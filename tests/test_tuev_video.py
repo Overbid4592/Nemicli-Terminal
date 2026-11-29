@@ -460,34 +460,6 @@ class Portraet(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Bewegung (SprongMotion)
-# ---------------------------------------------------------------------------
-
-class Bewegung(unittest.TestCase):
-    def test_unbrauchbares_modell_wird_entladen(self):
-        import bewegung as BW
-        for gueltig in (False, True):                       # ungültig · gültig, aber falsche Gelenkzahl
-            with self.subTest(gueltig=gueltig):
-                lib = mock.MagicMock()
-                lib.sm_is_model_valid.return_value = gueltig
-                lib.sm_get_error.return_value = b"kaputt"
-                with mock.patch.object(BW, "_datei_stimmt", lambda *a: True), \
-                        mock.patch.object(BW.C, "CDLL", lambda pfad, lib=lib: lib), self.assertRaises(RuntimeError):
-                    BW.Motor()._laden()
-                lib.sm_unload_model.assert_called_once()
-
-    def test_ungueltige_bewegung_wird_freigegeben(self):
-        import bewegung as BW
-        m = BW.Motor()
-        m._lib, m._modell = mock.MagicMock(), object()
-        m._lib.sm_is_motion_valid.return_value = False
-        m._lib.sm_get_error.return_value = b"nichts"
-        with self.assertRaisesRegex(RuntimeError, "nichts"):
-            m.rechnen("wave")
-        m._lib.sm_unload_motion.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
 # Werkzeuge (tools/actions.py)
 # ---------------------------------------------------------------------------
 

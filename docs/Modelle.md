@@ -17,7 +17,6 @@ KI-Modelle/
 ├─ KI-Musik/Musikmodell/          ACE-Step 1.5
 ├─ KI-Gedaechtnis/Suchmodell/     Embedding fürs Gedächtnis (Sortiermodell/: Reranker)
 ├─ KI-Portraet/Portraetmodell/    LivePortrait
-├─ KI-Bewegung/Bewegungsmodell/   SprongMotion-14M
 └─ KI-Wache/Vorpruefer/           Vorprüfer der Wache
 ```
 
@@ -65,12 +64,6 @@ NemiCLI prüft die offiziellen Bewegungs-Module vor dem ersten Laden per SHA-256
 
 `.ckpt`-Dateien werden nur mit passender Prüfsumme als reine Gewichte gelesen und einmal nach `.safetensors`
 umgeschrieben.
-
-## SprongMotion
-
-Die Figur im Terminal-Fenster bewegt sich mit [SprongMotion-14M](https://huggingface.co/SegerEnd/SprongMotion-14M)
-(Apache-2.0). Das Setup bringt Modell und Laufzeit mit und legt sie beim ersten Start geprüft ab; ohne Setup lädt
-`/bewegung holen` die Laufzeit und `/bewegung einrichten` übernimmt das Modell aus dem Download-Ordner.
 
 ## TensorRT-RTX
 

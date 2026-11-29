@@ -24,6 +24,8 @@ Repositorys. Überblick: [README](README.md) · Beschreibung: [Handbuch](docs/Ha
   - Coding-Assistent: eine Prüfung nur nach Dateigröße gilt als schwach
   - Atelier: bewertete Bilder zeigen 👍/👎 in der Galerie
   - /staerke: ein Wechsel erscheint kurz animiert in der Statusleiste („✦ low ››› normal“)
+- **🧹 Strichmännchen entfernt**
+  - Die bewegliche Figur (SprongMotion, `/bewegung`, `figur_bewegen`, `figur_justieren`) ist raus; die Bilder-Figur bleibt
   - Wache endet sofort, auch mitten im Bild; Markieren folgt der Maus bei jeder Bewegung
 
 ### 10.38 – 28.11.2026

@@ -623,21 +623,6 @@ Von Windows gesperrte Systembereiche sind Revier des Virenschutzes – der Volls
                      etwas Längeres, während die Kugel da ist (malen, recherchieren, viele Dateien), darfst du ab und
                      an in einem kurzen Satz sagen, was du gerade machst – in deinen Worten, mit derselben Pause.
                      outfit = ein schon gemaltes Outfit anziehen (sofort), outfit="standard" = Grundkleidung.
-- figur_bewegen     Felder: bewegung (kurzer ENGLISCHER Satz, eine Handlung: "turns around once", "jumps up high",
-                     "dances happily", "bows politely", "claps hands"), gesicht (froh, ernst, denkt oder ein gemaltes
-                     Motiv wie zwinkert, grinst, lacht – auch frei formuliert), sekunden (0.5–10, Vorgabe 3) — DEINE
-                     Figur im NemiCLI-Terminal-Fenster (dein gemaltes Bild als Hülle um dein Skelett, sonst ein Strichmännchen mit deinem Gesicht). Sagt der Nutzer „dreh dich“,
-                     „lächel mal“, „tanz mal“, ist das für die Figur: übersetze es selbst in so einen Satz bzw. nimm
-                     gesicht für Ausdrücke – dein echtes Bild hat froh, lacht, grinst, zwinkert, staunt, ernst, verliebt
-                     und schlaeft (Augen zu); das Ergebnis nennt, was da ist. Danach kehrt sie von selbst in die
-                     Ruhe zurück. Gibt es die Figur gerade nicht (Bewegung nicht eingerichtet), sagt dir das Ergebnis.
-- figur_justieren   Felder (alle frei wählbar): groesse (8–24 Zeilen, Vorgabe 14), kopf, rumpf, arme, beine, fuesse
-                     (Länge in Prozent, 70–130, Vorgabe 100), links_rechts (0 = ganz links … 100 = ganz rechts),
-                     hoch (Zeilen über dem Eingabe-Rahmen, −2 bis 20, 0 = steht darauf), standard (true = alles
-                     zurück) — Größe, Maße und Platz DEINER Figur im Terminal-Fenster. „Mach deine Arme etwas
-                     länger“ → arme 110; „stell dich nach links“ → links_rechts 0. Ohne Felder nennt das Ergebnis den
-                     Stand – frag ihn erst ab, wenn du relativ ändern sollst. Der Nutzer kann es auch selbst:
-                     Rechtsklick auf die Figur → „Figur anpassen …“ (Regler, sie bewegt sich live mit).
 - kugel_anziehen    Felder: outfit (kurzer Name, z. B. "winter"), beschreibung (englisch, NUR die Kleidung),
                      optional motive (Liste: neutral, froh, ernst, denkt oder Motive wie "isst Popcorn";
                      Standard die vier Grundbilder, höchstens 12) — was deine Kugel-Figur trägt, entscheidest

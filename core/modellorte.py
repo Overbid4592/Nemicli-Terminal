@@ -33,7 +33,6 @@ BEREICHE: dict[str, tuple[str, str]] = {
     "suche":     ("KI-Gedaechtnis", "Suchmodell"),
     "sortieren": ("KI-Gedaechtnis", "Sortiermodell"),
     "portraet":  ("KI-Portraet", "Portraetmodell"),
-    "bewegung":  ("KI-Bewegung", "Bewegungsmodell"),
     "helfer":    ("KI-Helfer", "Helfermodell"),
     "wache":     ("KI-Wache", "Vorpruefer"),
 }
@@ -41,7 +40,6 @@ BEREICHE: dict[str, tuple[str, str]] = {
 # Modellordner mit festem Namen
 KREA = "Krea2"                          # unter KI-Bild/BildgenKI
 PORTRAET = "LivePortrait"               # unter KI-Portraet/Portraetmodell
-BEWEGUNG = "SprongMotion-14M"           # unter KI-Bewegung/Bewegungsmodell
 VORPRUEFER = "granite-4.0-h-350m"      # unter KI-Wache/Vorpruefer
 
 
@@ -92,7 +90,6 @@ def _alte_orte(schluessel: str) -> list[Path]:
         "suche":     [i / "Models" / "embeddings"],
         "sortieren": [i / "Models" / "reranker"],
         "portraet":  [d / "Models" / "LivePortrait", i / "Models" / "LivePortrait"],
-        "bewegung":  [i / "Models" / "Motion"],
         "helfer":    [i / "Models" / "helfer"],
         "wache":     [],
     }[schluessel]
@@ -210,14 +207,6 @@ LivePortrait liegt im Ordner "LivePortrait", mit den Unterordnern wie im Origina
   Portraetmodell/LivePortrait/base_models/...
   Portraetmodell/LivePortrait/retargeting_models/...
 """,
-    "bewegung": """=== Bewegungsmodelle (Figur im Terminal, /bewegung) ===
-
-SprongMotion liegt im Ordner "SprongMotion-14M", die Laufzeit im selben Ordner:
-  Bewegungsmodell/SprongMotion-14M/SprongMotion-14M-v1.0-Q8_0.gguf
-  Bewegungsmodell/SprongMotion-14M/sprongmotion-<version>/
-
-/bewegung holen bzw. /bewegung einrichten legt die Dateien hierher (mit SHA-256-Pruefung).
-""",
     "helfer": """=== Helfermodelle (Einrichtungs-Helfer) ===
 
 Ein Ordner je Modell, Ordnername = Modellname, darin die .gguf.
@@ -244,7 +233,7 @@ sie liegt im Datenordner unter Wache/vorpruefer/. Rechnen braucht torch und tran
 _ZWECK = {"chat": "Chatten (eigener GGUF-Motor)", "sehen": "Bilder ansehen", "bild": "Bilder malen",
           "video": "Videos", "stimme": "Sprechen", "musik": "Musik", "suche": "Gedaechtnis: Suche",
           "sortieren": "Gedaechtnis: Treffer sortieren", "portraet": "Gesichter bewegen",
-          "bewegung": "Figur bewegen", "helfer": "Einrichtungs-Helfer", "wache": "Wache: Alarme vorpruefen"}
+          "helfer": "Einrichtungs-Helfer", "wache": "Wache: Alarme vorpruefen"}
 
 _UEBERSICHT = """=== KI-Modelle ===
 

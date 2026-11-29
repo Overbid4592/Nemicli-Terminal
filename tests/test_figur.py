@@ -164,9 +164,6 @@ class Melden(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         figur._STAND.update(pose=None, posen=None, herz=False, antwort="", art="")
-        p = patch.object(figur, "_strich_bereit", lambda: False)        # Bilder-Figur, unabhängig vom Rechner
-        p.start()
-        self.addCleanup(p.stop)
 
     def test_neue_persoenlichkeit_winkt_einmal(self):
         a = ("buste", {"sitzen": Path("a.png")})
@@ -213,8 +210,7 @@ class Malen(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         for name, wert in (("motiv_ordner", lambda n: self.tmp / n),
                            ("figur", lambda n: {"beschreibung": "a person", "seed": 42, "kleidung": ""}),
-                           ("veraltet", lambda n: False), ("_mit_lora", lambda n, b: (b, {})),
-                           ("_koerper_noetig", lambda: False)):      # nur die Bild-Posen (Körper: test_figurrig)
+                           ("veraltet", lambda n: False), ("_mit_lora", lambda n, b: (b, {}))):
             p = patch.object(KB, name, wert)
             p.start()
             self.addCleanup(p.stop)

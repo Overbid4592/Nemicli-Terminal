@@ -29,26 +29,6 @@ import qt_testhilfe                  # noqa: E402
 
 tearDownModule = qt_testhilfe.aufraeumen
 
-NAMEN = ["pelvis", "l_hip", "r_hip", "spine1", "l_knee", "r_knee", "spine2", "l_ankle", "r_ankle", "spine3", "l_foot",
-         "r_foot", "neck", "l_collar", "r_collar", "head", "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist",
-         "r_wrist"]
-ELTERN = [-1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 12, 13, 14, 16, 17, 18, 19]
-
-
-def _bewegung(ordner: Path, bilder: int = 12) -> Path:
-    import math
-    pfad = ordner / "b.json"
-    frames = []
-    for i in range(bilder):
-        roh = {n: [0.0, 1.0, 0.0] for n in NAMEN}
-        roh.update(head=[0.0, 1.65, 0.0], neck=[0.0, 1.5, 0.0], l_shoulder=[0.18, 1.45, 0.0],
-                   r_shoulder=[-0.18, 1.45, 0.0], l_foot=[0.1, 0.0, 0.05], r_foot=[-0.1, 0.0, 0.05],
-                   l_wrist=[0.3, 1.2 + 0.2 * math.sin(i), 0.0])
-        frames.append([roh[n] for n in NAMEN])
-    pfad.write_text(json.dumps({"fps": 20, "namen": NAMEN, "eltern": ELTERN, "schleife": True, "bilder": frames}),
-                    encoding="utf-8")
-    return pfad
-
 
 def _text(schirm) -> str:
     return "\n".join("".join(schirm.buffer[y][x].data for x in range(schirm.columns)) for y in range(schirm.lines))
@@ -154,10 +134,8 @@ class Steuerbefehle(unittest.TestCase):
 
     def test_laden_im_faden(self):
         self.assertTrue(TF.braucht_laden("bild0-3=abc"))
-        self.assertTrue(TF.braucht_laden("bewegung=abc"))
         self.assertTrue(TF.braucht_laden("posen="))
-        self.assertTrue(TF.braucht_laden("rig="))
-        for b in ("pose=winken", "sitz=4", "puls=1", "justierung=x", "tray"):
+        for b in ("pose=winken", "sitz=4", "puls=1", "tray", "bewegung=abc", "rig="):
             self.assertFalse(TF.braucht_laden(b))
 
     def test_maus_nur_bei_zellwechsel(self):
@@ -167,21 +145,6 @@ class Steuerbefehle(unittest.TestCase):
         self.assertTrue(TF.maus_gewechselt(zuletzt, (3, 4), 0, (False, False, False)))
         self.assertTrue(TF.maus_gewechselt(zuletzt, (3, 4), 3, (True, False, False)))
         self.assertTrue(TF.maus_gewechselt(None, (3, 4), 3, (False, False, False)))
-
-    def test_bewegung_einmal_gelesen(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
-        pfad = _bewegung(tmp)
-        a = TF.strich_lesen(pfad, "froh", True)
-        with mock.patch.object(TF, "_strich_pruefen", side_effect=AssertionError("neu gelesen")):
-            b = TF.strich_lesen(pfad, "neutral", False)
-        self.assertIs(a["bilder"], b["bilder"])
-        self.assertEqual((a["gesicht"], a["vorrang"], b["gesicht"], b["vorrang"]), ("froh", True, "neutral", False))
-        self.assertIsNot(a, b)
-        alt = pfad.stat().st_mtime_ns
-        _bewegung(tmp, 13)
-        os.utime(pfad, ns=(alt + 10_000_000, alt + 10_000_000))
-        self.assertEqual(len(TF.strich_lesen(pfad)["bilder"]), 13)        # geändert: neu gelesen
 
     def test_protokoll_ende(self):
         stuecke = ["\x1b[2mhinweis\x1b[0m\r\n"] + [f"zeile {i}\r\n" for i in range(50)] \
@@ -232,11 +195,6 @@ class FensterTempo(unittest.TestCase):
             sys.stdout.flush()
             time.sleep(8)
         """)
-        bewegung = _bewegung(tmp)
-        import figurrig
-        import test_figurrig
-        test_figurrig.t_haltung().save(tmp / "k.png")
-        rig = figurrig.bauen(tmp / "k.png", tmp / "rig_vorne", "vorne")
         b = {}
 
         def teil1():
@@ -268,28 +226,20 @@ class FensterTempo(unittest.TestCase):
                 haupt._takt()
             b["gemeldet"] = melden.call_count
             b["sitz"] = haupt.figur_sitz
-            # Strichmännchen: Bewegung im Lade-Faden, ein Bild der Figur wird je Zeitpunkt einmal gerechnet
-            haupt._figur_steuern("posen", ("strich", {}))
-            haupt._laden("rig=" + __import__("base64").urlsafe_b64encode(
-                json.dumps({"vorne": str(rig)}).encode()).decode())
-            haupt._laden("bewegung=" + __import__("base64").urlsafe_b64encode(
-                json.dumps({"datei": str(bewegung)}).encode()).decode())
+            # die Figur (Bild) rechts auf der Eingabe
+            from PySide6.QtGui import QColor, QImage
+            bild = QImage(60, 120, QImage.Format_ARGB32)
+            bild.fill(QColor("#c080ff"))
+            bild.save(str(tmp / "sitzen.png"))
+            haupt._figur_steuern("posen", ("buste", {"sitzen": str(tmp / "sitzen.png")}))
             QTimer.singleShot(600, lambda: teil2(fenster, haupt))
 
         def teil2(fenster, haupt):
-            b["bewegung"] = haupt.strich_basis is not None
-            rechnen = []
             haupt.figur_zeit = time.monotonic()                 # ein neues Figur-Bild
-            echt = haupt._strich_rechnen
-            haupt._strich_rechnen = lambda *a: (rechnen.append(1), echt(*a))[1]
             haupt.repaint()
-            haupt.repaint()
-            b["einmal"] = len(rechnen)
             b["figur"] = haupt.figur_rect is not None
             erstes = haupt.grab().toImage()
             b["gleiches_figurbild"] = erstes == haupt.grab().toImage()
-            del haupt._strich_rechnen
-            b["huelle"] = bool(haupt.strich_rig) and haupt.figur_merk[1]["rig"] is not None
             # Teilbild unter der Figur: sie bleibt dieselbe, keine Reste
             with haupt.lock:
                 zeile = haupt.schirm.lines - haupt.figur_sitz - 1
@@ -330,11 +280,8 @@ class FensterTempo(unittest.TestCase):
         self.assertTrue(b["gleich"])
         self.assertEqual(b["sitz"], 4)
         self.assertEqual(b["gemeldet"], 1)
-        self.assertTrue(b["bewegung"])
         self.assertTrue(b["figur"])
-        self.assertEqual(b["einmal"], 1)
         self.assertTrue(b["gleiches_figurbild"])
-        self.assertTrue(b["huelle"])
         self.assertTrue(b["unter_figur"])
         self.assertTrue(b["figur_teilbild_gleich"])
         self.assertTrue(b["alt_bleibt"])

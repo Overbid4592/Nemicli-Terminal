@@ -40,8 +40,6 @@ class KugelbilderTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        koerper = mock.patch.object(KB, "_koerper_noetig", lambda: False)   # bewegliche Körper: test_figurrig
-        koerper.start(); self.addCleanup(koerper.stop)
         self._alt = (KB.ORDNER, snapshot.ORDNER, KB._maler, KB._rembg_session)
         KB.ORDNER, snapshot.ORDNER = root / "Persoenlichkeiten", root / "Papierkorb"
         self.roh = root / "roh"; self.roh.mkdir()

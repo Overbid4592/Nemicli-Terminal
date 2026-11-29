@@ -44,7 +44,6 @@ from pathlib import Path
 import pyte
 import pyte.screens
 
-import figurmass
 import terminal_text
 
 
@@ -164,15 +163,14 @@ def steuer_wert(befehl: str) -> tuple[str, str] | None:
 # ---------------------------------------------------------------------------
 # Figur der Persönlichkeit (ui/figur.py): sitzt rechts auf der Kopfzeile der Eingabe. Das Programm meldet
 # Bilder („posen=“), Pose („pose=“) und Sitzzeile („sitz=“); für die sitzenden Bilder hält das Fenster rechts
-# Spalten frei, die stehende Figur (strich) steht oben auf dem Rahmen über dem Inhalt. Bewegt per Code.
+# Spalten frei. Bewegt per Code.
 # ---------------------------------------------------------------------------
 
 FIGUR_POSEN = ("sitzen", "winken", "nachdenken", "pruefen", "arbeiten", "freude", "herz", "grinsen",
                "neugierig", "schlafen")
 FIGUR_KURZ = {"winken": 3.2, "freude": 2.4, "herz": 2.8, "grinsen": 2.4, "neugierig": 3.4}   # Sekunden
-FIGUR_ZEILEN = {"figur": 13, "buste": 8, "strich": 14}   # Höhe der Figur in Zeilen
+FIGUR_ZEILEN = {"figur": 13, "buste": 8}   # Höhe der Figur in Zeilen
 FIGUR_HOECHSTENS = 0.5                    # … aber höchstens dieser Anteil der Fensterhöhe
-FIGUR_STEHT_BREITE = 0.55                 # Platz rechts für sie: Anteil ihrer Höhe
 FIGUR_TEXT_MIN = 80                       # so viele Spalten bleiben dem Text mindestens, sonst keine Figur
 FIGUR_SITZ_ANTEIL = 0.58                  # Sitzfläche bei 58 % der Bildhöhe (ganze, sitzende Figur)
 FIGUR_SITZ_VORGABE = 5                    # Zeilen vom unteren Rand, solange das Programm nichts meldet
@@ -181,392 +179,10 @@ FIGUR_WECHSEL_S = 0.25                    # weicher Übergang zwischen zwei Pose
 FIGUR_ZEICHEN = {"nachdenken": "…", "neugierig": "?", "herz": "♥", "freude": "✦", "schlafen": "z"}
 
 
-STRICH_GROESSE_M = 1.75                   # so groß ist ein Mensch im Modell: Figurhöhe in Bildpunkten / 1,75 m
-STRICH_WINKEL = math.radians(25)          # leicht schräg gesehen: Sitzen und Verbeugen haben Tiefe
-STRICH_WECHSEL_S = 0.45                   # weicher Übergang zwischen zwei Bewegungen (sanft an- und auslaufend)
-STRICH_MAX_BYTES = 8 << 20
-STRICH_MAX_BILDER = 12001
-STRICH_GELENKE = 22
-
-
-STRICH_MERK_MAX = 24                      # so viele geprüfte Bewegungen bleiben gemerkt (nach Pfad und Stand)
-_STRICH_MERK: collections.OrderedDict = collections.OrderedDict()
-_STRICH_MERK_LOCK = threading.Lock()
-
-
-def strich_lesen(pfad: Path, gesicht: str = "neutral", vorrang: bool = False) -> dict | None:
-    """Eine Bewegung aus dem Cache (engines/bewegung.py) – geprüft: Größe, Form, Zahlen. None, wenn sie nicht
-    taugt. Gelesen und geprüft wird je Datei und Stand (Änderungszeit, Größe) nur einmal."""
-    try:
-        pfad = Path(pfad)
-        if pfad.suffix.lower() != ".json" or not pfad.is_file():
-            return None
-        st = pfad.stat()
-        if st.st_size > STRICH_MAX_BYTES:
-            return None
-        schluessel = (str(pfad), st.st_mtime_ns, st.st_size)
-    except OSError:
-        return None
-    with _STRICH_MERK_LOCK:
-        roh = _STRICH_MERK.get(schluessel)
-        if roh is not None:
-            _STRICH_MERK.move_to_end(schluessel)
-    if roh is None:
-        roh = _strich_pruefen(pfad)
-        if roh is None:
-            return None
-        with _STRICH_MERK_LOCK:
-            _STRICH_MERK[schluessel] = roh
-            while len(_STRICH_MERK) > STRICH_MERK_MAX:
-                _STRICH_MERK.popitem(last=False)
-    return {**roh, "gesicht": re.sub(r"[^a-z]", "", str(gesicht or "neutral"))[:30] or "neutral",
-            "vorrang": bool(vorrang)}
-
-
-def _strich_pruefen(pfad: Path) -> dict | None:
-    try:
-        d = json.loads(pfad.read_text(encoding="utf-8"))
-        bilder, eltern, namen = d["bilder"], [int(e) for e in d["eltern"]], [str(n) for n in d["namen"]]
-        fps = int(d.get("fps") or 20)
-        if not (1 <= len(bilder) <= STRICH_MAX_BILDER and len(eltern) == len(namen) == STRICH_GELENKE
-                and 1 <= fps <= 60 and all(-1 <= e < i for i, e in enumerate(eltern))):
-            return None
-        sauber = []
-        for b in bilder:
-            if len(b) != STRICH_GELENKE:
-                return None
-            punkte = [(float(q[0]), float(q[1]), float(q[2])) for q in b]
-            if not all(math.isfinite(v) and abs(v) < 50 for q in punkte for v in q):
-                return None
-            sauber.append(punkte)
-    except Exception:
-        return None
-    return {"bilder": sauber, "eltern": eltern, "namen": namen, "fps": fps, "schleife": bool(d.get("schleife"))}
-
-
-def strich_bild(bew: dict, sekunden: float) -> tuple[int, bool]:
-    """(Bildnummer, fertig) nach `sekunden` in der Bewegung – eine Schleife läuft immer weiter."""
-    n = len(bew["bilder"])
-    f = max(0, int(sekunden * bew["fps"]))
-    if bew["schleife"]:
-        return f % n, False
-    return min(f, n - 1), f >= n
-
-
-def strich_mischen(von: list, nach: list, anteil: float) -> list:
-    anteil = min(1.0, max(0.0, anteil))
-    return [tuple(a + (b - a) * anteil for a, b in zip(p, q)) for p, q in zip(von, nach)]
-
-
-def strich_sanft(anteil: float) -> float:
-    """0 … 1 sanft an- und auslaufend (statt mit einem Ruck zu beginnen und zu enden)."""
-    anteil = min(1.0, max(0.0, anteil))
-    return anteil * anteil * (3 - 2 * anteil)
-
-
-def strich_zwischen(bew: dict, sekunden: float) -> tuple[list, bool]:
-    """(Gelenke, fertig) nach `sekunden` – zwischen zwei Bildern der Bewegung überblendet, damit sie bei jedem
-    Takt flüssig läuft. Eine Schleife geht vom letzten Bild weich ins erste."""
-    bilder, fps = bew["bilder"], bew["fps"]
-    n = len(bilder)
-    f = max(0.0, sekunden * fps)
-    if bew["schleife"]:
-        f %= n
-        i = int(f)
-        return strich_mischen(bilder[i], bilder[(i + 1) % n], f - i), False
-    if f >= n - 1:
-        return bilder[-1], f >= n
-    i = int(f)
-    return strich_mischen(bilder[i], bilder[i + 1], f - i), False
-
-
-def strich_projektion(gelenke: list, winkel: float = STRICH_WINKEL) -> list[tuple[float, float, float]]:
-    """(waagerecht, Höhe, Tiefe) je Gelenk in Metern: um die Hochachse gedreht, von vorn gesehen; Tiefe > 0 = näher."""
-    c, s = math.cos(winkel), math.sin(winkel)
-    return [(x * c + z * s, y, -x * s + z * c) for x, y, z in gelenke]
-
-
-def strich_von_vorn(gelenke: list, namen: list, winkel: float = STRICH_WINKEL) -> bool:
-    """Schaut die Figur zum Betrachter? (Blick aus der Schulterlinie: links × oben; zu Beginn nach +Z)."""
-    try:
-        links, rechts = gelenke[namen.index("l_shoulder")], gelenke[namen.index("r_shoulder")]
-    except ValueError:
-        return True
-    lx, lz = links[0] - rechts[0], links[2] - rechts[2]
-    vx, vz = -lz, lx                                    # (links × oben) in der Ebene
-    return -vx * math.sin(winkel) + vz * math.cos(winkel) >= 0
-
-
-RIG_VERSION = 8                           # tools/figurrig.py: Hülle aus Röhren (weiche Gelenke, Hände, Gesichter) und Kappen
-RIG_MAX_NETZ = 400                        # Punkte im Netz einer Röhre höchstens
-# Hände: die Bewegung kennt sie nicht – sie folgen dem Unterarm, hängen locker etwas zur Schwerkraft hin und werden
-# schmal, wenn der Arm hängt (die Handfläche zeigt dann zum Bein, man sieht sie von der Seite)
-RIG_HAND = {("l_wrist", "l_hand"): ("l_elbow", "l_wrist"), ("r_wrist", "r_hand"): ("r_elbow", "r_wrist")}
-RIG_HAND_LOCKER = 0.35                    # so viel des Winkels zur Senkrechten gibt die Hand nach (höchstens 30°)
-RIG_HAND_SCHMAL = 0.45                    # so viel schmaler ist die Hand bei hängendem Arm
-RIG_NAHT = 0.6                            # jedes Dreieck wird um so viele Bildpunkte größer gemalt: keine Fugen
-RIG_MAX_BYTES = 1 << 20
-RIG_MAX_KNOCHEN = 64
-RIG_MAX_STUECKE = 96
-# Rücken, Hals und Kopf: werden kaum gestreckt, der Kopf nie (fest wie Knorpel); beim Drehen werden sie quer schmal,
-# höchstens bis auf ihre Tiefe von der Seite gesehen (Rumpf flach, Kopf fast rund)
-RIG_SENKRECHT = {("pelvis", "spine1"): 0.5, ("spine1", "spine2"): 0.5, ("spine2", "spine3"): 0.5,
-                 ("spine3", "neck"): 0.8, ("neck", "head"): 0.85}
-RIG_FEST = {("neck", "head")}
-RIG_RUMPF_TIEFE = 0.5
-# Der Fuß zeigt in der Bewegung nach vorn – von vorn gesehen kippt seine Richtung beliebig; er folgt dem Unterschenkel
-RIG_WIE = {("l_ankle", "l_foot"): ("l_knee", "l_ankle"), ("r_ankle", "r_foot"): ("r_knee", "r_ankle")}
-# Quer liegende Knochen (Hüfte, Schlüsselbein, Schulter): von der Seite gesehen hat ihr Bild keine Richtung mehr –
-# sie drehen sich mit dem Rumpf und werden so schmal wie er
-RIG_QUER = {("pelvis", "l_hip"): ("pelvis", "spine1"), ("pelvis", "r_hip"): ("pelvis", "spine1"),
-            ("spine3", "l_collar"): ("spine3", "neck"), ("spine3", "r_collar"): ("spine3", "neck"),
-            ("l_collar", "l_shoulder"): ("spine3", "neck"), ("r_collar", "r_shoulder"): ("spine3", "neck")}
-
-
-def rig_lesen(pfad: Path) -> dict | None:
-    """Eine Ansicht der beweglichen Figur (tools/figurrig.py, Version 4): Gelenke, Knochen und die Stücke der Hülle
-    (Röhren und Kappen, je ein Bild stueck_<n>.png daneben, mit Knochen und Lage im Bild) – geprüft auf Form, Zahlen
-    und Grenzen. None, wenn etwas nicht stimmt."""
-    try:
-        pfad = Path(pfad)
-        if pfad.name != "rig.json" or not pfad.is_file() or pfad.stat().st_size > RIG_MAX_BYTES:
-            return None
-        d = json.loads(pfad.read_text(encoding="utf-8"))
-        if int(d.get("version") or 0) != RIG_VERSION:
-            return None
-        hoehe = float(d["hoehe"])
-        gelenke = {str(n)[:30]: (float(v[0]), float(v[1])) for n, v in dict(d["gelenke"]).items()}
-        knochen = [(str(e), str(k)) for e, k in d["knochen"]]
-        stuecke = []
-        for s in d["stuecke"]:
-            art, datei = str(s["art"]), str(s["bild"])
-            bild = pfad.parent / datei
-            if (art not in ("roehre", "kappe") or not re.fullmatch(r"stueck_\d{1,3}\.png", datei) or not bild.is_file()
-                    or bild.stat().st_size > BILD_MAX):
-                return None
-            netz = None
-            if s.get("netz") is not None:
-                n = s["netz"]
-                punkte = [(float(x), float(y)) for x, y in n["punkte"]]
-                netz = {"punkte": punkte,
-                        "dreiecke": [(int(a), int(b), int(c)) for a, b, c in n["dreiecke"]],
-                        "gewichte": [[(int(k), float(w)) for k, w in g] for g in n["gewichte"]]}
-                if (not 3 <= len(punkte) <= RIG_MAX_NETZ or len(netz["gewichte"]) != len(punkte)
-                        or not all(0 <= i < len(punkte) for d3 in netz["dreiecke"] for i in d3)
-                        or not all(1 <= len(g) <= 3 for g in netz["gewichte"])
-                        or not all(math.isfinite(v) for p in punkte for v in p)
-                        or not all(math.isfinite(w) for g in netz["gewichte"] for _k, w in g)):
-                    return None
-            gesichter = {}
-            for name, datei_g in dict(s.get("gesichter") or {}).items():
-                name, datei_g = str(name), str(datei_g)
-                pfad_g = pfad.parent / datei_g
-                if (not re.fullmatch(r"[a-z]{1,30}", name) or not re.fullmatch(r"stueck_\d{1,3}_[a-z]{1,30}\.png", datei_g)
-                        or not pfad_g.is_file() or pfad_g.stat().st_size > BILD_MAX):
-                    return None
-                gesichter[name] = pfad_g
-            stuecke.append({"art": art, "knochen": int(s["knochen"]), "bild": bild, "netz": netz,
-                            "gesichter": gesichter,
-                            "ursprung": (float(s["ursprung"][0]), float(s["ursprung"][1]))})
-    except Exception:
-        return None
-    zahlen = [v for p in list(gelenke.values()) + [s["ursprung"] for s in stuecke] for v in p]
-    if (not (10 < hoehe < 20000) or not all(math.isfinite(v) and abs(v) < 1e6 for v in zahlen)
-            or not 1 <= len(knochen) <= RIG_MAX_KNOCHEN or not all(e in gelenke and k in gelenke for e, k in knochen)
-            or not 1 <= len(stuecke) <= RIG_MAX_STUECKE
-            or not all(0 <= s["knochen"] < len(knochen) for s in stuecke)
-            or not all(0 <= k < len(knochen) for s in stuecke if s["netz"] for g in s["netz"]["gewichte"]
-                       for k, _w in g)):
-        return None
-    return {"ansicht": str(d.get("ansicht") or ""), "hoehe": hoehe, "gelenke": gelenke, "knochen": knochen,
-            "stuecke": stuecke}
-
-
-def rig_hand(unterarm_z, bild_von, bild_nach, mass: float) -> tuple:
-    """Die Abbildung einer Hand: am Handgelenk angesetzt, in Richtung des Unterarms; zeigt der Arm nach unten, gibt sie
-    ein Stück zur Senkrechten nach (locker) und wird quer schmaler, je mehr der Arm hängt."""
-    (ex, ey), (wx, wy) = unterarm_z
-    richtung = math.atan2(wy - ey, wx - ex)
-    haengt = max(0.0, math.sin(richtung))                             # 1 = Unterarm zeigt senkrecht nach unten
-    # nur ein Arm, der nach unten zeigt, lässt die Hand hängen – eine winkende Hand bleibt oben
-    zur_senkrechten = math.atan2(math.sin(math.pi / 2 - richtung), math.cos(math.pi / 2 - richtung))
-    nachgeben = max(-math.radians(30), min(math.radians(30), zur_senkrechten * RIG_HAND_LOCKER)) * haengt
-    richtung += nachgeben
-    nach = (wx + math.cos(richtung), wy + math.sin(richtung))
-    return rig_abbildung(bild_von, bild_nach, (wx, wy), nach, mass, mass * (1 - RIG_HAND_SCHMAL * haengt))
-
-
-def rig_knochen(rig: dict, ziel: dict, mass: float, blick: float, werte: dict | None = None) -> list | None:
-    """Je Knochen die Abbildung Bild -> Fenster (Drehung, Streckung längs, Maß quer) auf seinen Knochen der Bewegung.
-    `ziel`: Gelenkname -> (x, y, Tiefe) im Fenster. `werte`: Maße aus dem Figur-Justierer (ui/figurmass.py) – die
-    Gelenke in `ziel` sind damit schon gestreckt; hier wächst der Kopf mit und der Fuß um seinen Knöchel.
-    None, wenn der Bewegung ein Gelenk fehlt."""
-    werte = werte or {}
-    if not all(e in ziel and (k in ziel or (e, k) in RIG_HAND) for e, k in rig["knochen"]):
-        return None
-
-    def winkel(a, b):
-        return math.atan2(b[1] - a[1], b[0] - a[0])
-
-    abb = {}
-    for e, k in rig["knochen"]:
-        if (e, k) in RIG_HAND:
-            ue, uk = RIG_HAND[(e, k)]
-            abb[(e, k)] = rig_hand((ziel[ue][:2], ziel[uk][:2]), rig["gelenke"][e], rig["gelenke"][k], mass)
-            continue
-        von_b, nach_b = rig["gelenke"][e], rig["gelenke"][k]
-        von_z, nach_z = ziel[e], ziel[k]
-        rumpf = RIG_QUER.get((e, k))
-        if rumpf is not None and rumpf[0] in rig["gelenke"] and rumpf[1] in rig["gelenke"]:
-            drehung = winkel(ziel[rumpf[0]], ziel[rumpf[1]]) - winkel(rig["gelenke"][rumpf[0]], rig["gelenke"][rumpf[1]])
-            richtung = winkel(von_b, nach_b) + drehung
-            nach = (von_z[0] + math.cos(richtung), von_z[1] + math.sin(richtung))
-            abb[(e, k)] = rig_abbildung(von_b, nach_b, von_z[:2], nach, mass * max(RIG_RUMPF_TIEFE, abs(blick)), mass)
-            continue
-        bild_l = math.hypot(nach_b[0] - von_b[0], nach_b[1] - von_b[1]) or 1.0
-        ziel_l = math.hypot(nach_z[0] - von_z[0], nach_z[1] - von_z[1])
-        faktor = float(werte.get(figurmass.KETTE.get(k, ""), 1.0))
-        if (e, k) in RIG_FEST:
-            laengs = mass * faktor
-        elif (e, k) in RIG_SENKRECHT:
-            laengs = min(1.15 * mass * faktor, max(0.85 * mass * faktor, ziel_l / bild_l))
-        else:
-            laengs = min(1.3 * mass * max(1.0, faktor), max(0.2 * mass, ziel_l / bild_l))
-        quer = mass * max(RIG_SENKRECHT[(e, k)], abs(blick)) if (e, k) in RIG_SENKRECHT else mass
-        if (e, k) in RIG_FEST:
-            quer *= faktor
-        abb[(e, k)] = rig_abbildung(von_b, nach_b, von_z[:2], nach_z[:2], laengs, quer)
-    raus = []
-    for e, k in rig["knochen"]:
-        wie = RIG_WIE.get((e, k))
-        if wie not in abb:
-            raus.append(abb[(e, k)])
-            continue
-        a, b, c, d, ee, f = abb[wie]                     # wie der Unterschenkel, um den Knöchel gestreckt
-        s = float(werte.get(figurmass.KETTE.get(k, ""), 1.0))
-        kx, ky = ziel[e][0], ziel[e][1]
-        raus.append((a * s, b * s, c * s, d * s, kx + (ee - kx) * s, ky + (f - ky) * s))
-    return raus
-
-
-def rig_tiefen(rig: dict, ziel: dict) -> list[float]:
-    """Tiefe je Knochen (Mitte seiner Gelenke); eine Hand – die Bewegung kennt sie nicht – liegt auf ihrem Handgelenk."""
-    return [(ziel[e][2] + ziel.get(k, ziel[e])[2]) / 2 for e, k in rig["knochen"]]
-
-
-def rig_netz(netz: dict, abbildungen: list) -> list:
-    """Die Punkte eines Röhren-Netzes im Fenster: jeder Punkt mit seinen Knochen bewegt (gewichtet)."""
-    raus = []
-    for (x, y), gewicht in zip(netz["punkte"], netz["gewichte"]):
-        sx = sy = summe = 0.0
-        for k, w in gewicht:
-            a, b, c, d, e, f = abbildungen[k]
-            sx += w * (a * x + c * y + e)
-            sy += w * (b * x + d * y + f)
-            summe += w
-        summe = summe or 1.0
-        raus.append((sx / summe, sy / summe))
-    return raus
-
-
-def dreieck_abbildung(q, z):
-    """Affine Abbildung (a, b, c, d, e, f) – x' = a·x + c·y + e, y' = b·x + d·y + f –, die das Dreieck q genau auf z
-    legt. None, wenn q keine Fläche hat."""
-    (x0, y0), (x1, y1), (x2, y2) = q
-    nenner = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-    if abs(nenner) < 1e-9:
-        return None
-
-    def zeile(u0, u1, u2):
-        a = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / nenner
-        c = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / nenner
-        return a, c, u0 - a * x0 - c * y0
-
-    a, c, e = zeile(z[0][0], z[1][0], z[2][0])
-    b, d, f = zeile(z[0][1], z[1][1], z[2][1])
-    return a, b, c, d, e, f
-
-
-def dreieck_weiter(z, um: float = RIG_NAHT):
-    """Das Dreieck z ein Stück größer (jede Ecke `um` Bildpunkte weiter weg vom Schwerpunkt)."""
-    mx, my = sum(p[0] for p in z) / 3, sum(p[1] for p in z) / 3
-    raus = []
-    for x, y in z:
-        dx, dy = x - mx, y - my
-        laenge = math.hypot(dx, dy) or 1.0
-        raus.append((x + dx / laenge * um, y + dy / laenge * um))
-    return raus
-
-
-def rig_reihe(rig: dict, tiefen: list) -> list[int]:
-    """In welcher Reihenfolge die Stücke gemalt werden: erst alle Kappen (sie füllen nur Lücken und liegen unter
-    jeder Röhre), dann die Röhren, hintere zuerst (Tiefe ihres Knochens)."""
-    def tiefe(i):
-        s = rig["stuecke"][i]
-        return (s["art"] != "kappe", tiefen[s["knochen"]])
-    return sorted(range(len(rig["stuecke"])), key=tiefe)
-
-
-def rig_abbildung(von_bild, nach_bild, von_ziel, nach_ziel, laengs: float, quer: float):
-    """Affine Abbildung (a, b, c, d, e, f) Bild -> Fenster: x' = a·x + c·y + e, y' = b·x + d·y + f. Der Knochen im
-    Bild liegt danach auf dem Knochen der Bewegung (Anfang genau, Richtung genau), längs um `laengs`, quer um `quer`
-    gestreckt."""
-    wi = math.atan2(nach_bild[1] - von_bild[1], nach_bild[0] - von_bild[0])
-    wz = math.atan2(nach_ziel[1] - von_ziel[1], nach_ziel[0] - von_ziel[0])
-    ci, si, cz, sz = math.cos(wi), math.sin(wi), math.cos(wz), math.sin(wz)
-    # R(wz) · diag(laengs, quer) · R(−wi)
-    a = cz * laengs * ci + sz * quer * si
-    c = cz * laengs * si - sz * quer * ci
-    b = sz * laengs * ci - cz * quer * si
-    d = sz * laengs * si + cz * quer * ci
-    e = von_ziel[0] - (a * von_bild[0] + c * von_bild[1])
-    f = von_ziel[1] - (b * von_bild[0] + d * von_bild[1])
-    return a, b, c, d, e, f
-
-
-def strich_blick(gelenke: list, namen: list, winkel: float = STRICH_WINKEL) -> float:
-    """−1 … 1: wie sehr die Figur zum Betrachter schaut (1 = genau her, 0 = seitlich, −1 = weg)."""
-    try:
-        links, rechts = gelenke[namen.index("l_shoulder")], gelenke[namen.index("r_shoulder")]
-    except ValueError:
-        return 1.0
-    lx, lz = links[0] - rechts[0], links[2] - rechts[2]
-    laenge = math.hypot(lx, lz) or 1.0
-    return (lz * math.sin(winkel) + lx * math.cos(winkel)) / laenge
-
 
 def figur_befehl(befehl: str) -> tuple[str, object] | None:
     """„posen=<base64 JSON>“ -> ("posen", (Art, {Pose: Pfad})), „pose=<name>“ -> ("pose", name),
-    „sitz=<n>“ -> ("sitz", n), „bewegung=<base64 JSON>“ -> ("bewegung", Bewegung). Unlesbares oder Unbekanntes
-    -> None; leeres „posen=“ = keine Figur. Beim Strichmännchen sind die Bilder Gesichter (beliebige Namen)."""
-    m = re.fullmatch(r"justierung=([A-Za-z0-9_=-]+)", befehl or "")
-    if m:                                        # {"datei": …/justierung.json, "werte": {…}} – Figur-Justierer
-        try:
-            d = json.loads(base64.urlsafe_b64decode(m.group(1)).decode("utf-8"))
-            datei = Path(str(d.get("datei") or "")) if d.get("datei") else None
-        except Exception:
-            return None
-        if datei is not None and datei.name != figurmass.DATEI:
-            datei = None
-        return ("justierung", {"datei": datei, "werte": figurmass.sauber(d.get("werte"))})
-    m = re.fullmatch(r"rig=([A-Za-z0-9_=-]*)", befehl or "")
-    if m:
-        if not m.group(1):
-            return ("rig", {})
-        try:
-            pfade = json.loads(base64.urlsafe_b64decode(m.group(1)).decode("utf-8"))
-            rigs = {a: r for a in ("vorne", "hinten") if a in pfade and (r := rig_lesen(Path(str(pfade[a]))))}
-        except Exception:
-            return None
-        return ("rig", rigs if "vorne" in rigs else {})
-    m = re.fullmatch(r"bewegung=([A-Za-z0-9_=-]+)", befehl or "")
-    if m:
-        try:
-            kopf = json.loads(base64.urlsafe_b64decode(m.group(1)).decode("utf-8"))
-            bew = strich_lesen(Path(str(kopf["datei"])), kopf.get("gesicht", "neutral"), bool(kopf.get("vorrang")))
-        except Exception:
-            return None
-        return ("bewegung", bew) if bew is not None else None
+    „sitz=<n>“ -> ("sitz", n). Unlesbares oder Unbekanntes -> None; leeres „posen=“ = keine Figur."""
     m = re.fullmatch(r"pose=([a-z]+)", befehl or "")
     if m:
         return ("pose", m.group(1)) if m.group(1) in FIGUR_POSEN else None
@@ -585,13 +201,10 @@ def figur_befehl(befehl: str) -> tuple[str, object] | None:
         for pose, pfad in dict(daten.get("bilder") or {}).items():
             pfad = Path(str(pfad))
             lesbar = pfad.suffix.lower() in BILD_ENDUNGEN and pfad.is_file() and pfad.stat().st_size <= BILD_MAX
-            erlaubt = re.fullmatch(r"[a-z]{1,30}", str(pose)) if art == "strich" else pose in FIGUR_POSEN
-            if erlaubt and lesbar:
+            if pose in FIGUR_POSEN and lesbar:
                 bilder[pose] = pfad
     except Exception:
         return None
-    if art == "strich":
-        return ("posen", ("strich", bilder))
     if art not in FIGUR_ZEILEN or "sitzen" not in bilder:
         return ("posen", ("", {}))
     return ("posen", (art, bilder))
@@ -635,12 +248,9 @@ def figur_bewegung(pose: str, t: float) -> tuple[float, float, float, float]:
     return dy, winkel, sx, sy
 
 
-def figur_hoehe(art: str, zh: float, fenster_hoehe: float, sitz: int, zeilen: int | None = None) -> float:
+def figur_hoehe(art: str, zh: float, fenster_hoehe: float, sitz: int) -> float:
     """Höhe der Figur in Bildpunkten: FIGUR_ZEILEN, höchstens FIGUR_HOECHSTENS des Fensters – und eine ganze,
-    sitzende Figur nur so groß, dass ihre Füße unter der Sitzzeile noch ins Fenster passen. Die stehende (strich)
-    behält ihre Größe bei jeder Fenstergröße und wird nur kleiner, wenn sie über der Eingabe sonst nicht passt."""
-    if art == "strich":            # `zeilen`: Größe aus dem Figur-Justierer
-        return max(zh * 3, min((zeilen or FIGUR_ZEILEN[art]) * zh, (fenster_hoehe / max(zh, 1) - sitz - 1) * zh * 0.85))
+    sitzende Figur nur so groß, dass ihre Füße unter der Sitzzeile noch ins Fenster passen."""
     hoehe = min(FIGUR_ZEILEN[art] * zh, fenster_hoehe * FIGUR_HOECHSTENS)
     if art == "figur":
         unten = (sitz - 0.5) * zh + 8 - 4                 # bis zum unteren Rand, 4 px Luft
@@ -676,8 +286,7 @@ FEED_STUECK = 8 * 1024                # Zeichen je pyte-Durchgang; dazwischen is
 PULS_STUFEN = 16                      # Stärke des Atmens in Stufen: neu gezeichnet wird nur beim Wechsel
 PULS_TAKT_S = 0.1                     # so oft wird die Stufe geprüft (≈ 10 Bilder je Sekunde)
 FIGUR_RUHE_BILDER = 10                # sitzende Figur, nur Atmen: Bilder je Sekunde
-FIGUR_BILDER = 15                     # sitzende Figur in Bewegung, Strichmännchen in Ruhe
-STRICH_BILDER = 30                    # Strichmännchen in Bewegung
+FIGUR_BILDER = 15                     # sitzende Figur in Bewegung
 KI_EINSPEISEN_S = 0.008               # Reiter „KI“: so lange je Takt Text einspeisen, der Rest folgt im nächsten
 KI_RASTER_WARTEN_MS = 150             # Reiter „KI“: erst neu aufbauen, wenn die Größe so lange steht
 BILD_KANTE_MAX = 4096                 # größere Bilder werden beim Laden auf diese Kantenlänge verkleinert
@@ -802,7 +411,7 @@ def maus_gewechselt(zuletzt, zelle, knopf, tasten) -> bool:
     return zuletzt != (zelle, knopf, tasten)
 
 
-_LADEN = re.compile(r"bild\d-|posen=|rig=|bewegung=")
+_LADEN = re.compile(r"bild\d-|posen=")
 
 
 def braucht_laden(befehl: str) -> bool:
@@ -838,15 +447,6 @@ def steuer_laden(befehl: str):
     if name == "posen":
         art, pfade = wert
         return name, (art, {pose: b for pose, pfad in pfade.items() if (b := bild_laden(pfad, None)) is not None})
-    if name == "rig":
-        rigs = {}
-        for ansicht, rig in wert.items():
-            stuecke = [bild_laden(s["bild"], None) for s in rig["stuecke"]]
-            gesichter = [{n: b for n, p in s["gesichter"].items() if (b := bild_laden(p, None)) is not None}
-                         for s in rig["stuecke"]]
-            if stuecke and all(b is not None for b in stuecke):
-                rigs[ansicht] = dict(rig, roh_bilder=stuecke, roh_gesichter=gesichter)
-        return name, rigs
     return name, wert
 
 
@@ -1331,12 +931,11 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
     Weitere Reiter: Kommandozeile (Strg+Umschalt+T) und „🤖 KI“ (Befehle der KI live, nur lesen)."""
     _app_kennung()
     from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
-    from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
-                               QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
-                               QRegion, QShortcut, QTransform)
-    from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QSlider,
-                                   QSplitter, QStackedWidget, QSystemTrayIcon, QTabBar, QToolButton, QToolTip,
-                                   QVBoxLayout, QWidget)
+    from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
+                               QKeySequence, QPainter, QPen, QPixmap, QRadialGradient,
+                               QRegion, QShortcut)
+    from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QSplitter, QStackedWidget,
+                                   QSystemTrayIcon, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
     import terminal_pty
 
     e = _einstellungen()
@@ -1434,17 +1033,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             # Zeitpunkt des Figur-Bildes, das gerade gilt: jedes Zeichnen (auch ein Teilbild) zeigt dasselbe Bild
             self.figur_zeit = time.monotonic()
             self.figur_naechste = 0.0
-            self.figur_merk = None        # (Schlüssel, Daten): Strichmännchen und Hülle für das aktuelle Bild
-            self.strich_basis = None      # Strichmännchen: Ruhe- bzw. Status-Schleife
-            self.strich_akt = None        # die Bewegung, die gerade läuft
-            self.strich_start = 0.0
-            self.strich_von = None        # (Gelenke, Zeit): woher der weiche Übergang kommt
-            self.strich_gesichter = {}    # Name -> rund ausgeschnittenes Gesicht (QPixmap), nach Größe
-            self.strich_rig = {}          # Ansicht -> bewegliche Figur (Bild als QPixmap, verkleinerte Fassungen)
-            self.figur_justierung = dict(figurmass.VORGABE)   # Größe, Längen, Platz (Figur-Justierer)
-            self.justier_datei = None     # wohin der Justierer die Werte schreibt (vom Programm gemeldet)
-            self.justierer = None         # das Feld mit den Reglern, wenn es offen ist
-            self.figur_koerper = None     # wo ihr Körper gerade ist (Rechtsklick darauf öffnet den Justierer)
             self.leuchten_bild = None     # (Größe, Bild) des Leuchtens
             self.roll = self.roll_ziel = 0.0          # nur Lesen: Bildpunkte über dem Ende des Verlaufs
             self.geschoben_alt = 0
@@ -1582,9 +1170,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             return self.isVisible() and not self.window().isMinimized()
 
         def _figur_bilder_je_s(self) -> int:
-            if self.figur_art == "strich":
-                ruhe = (self.strich_akt is None or self.strich_akt is self.strich_basis) and self.strich_von is None
-                return FIGUR_BILDER if ruhe else STRICH_BILDER
             ruhe = self.figur_zeigt == "sitzen" and self.figur_alt is None
             return FIGUR_RUHE_BILDER if ruhe else FIGUR_BILDER
 
@@ -1763,11 +1348,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.fenster.figur_setzen(wert == "1")
 
         def _figur_steuern(self, name, wert):
-            if name == "justierung":
-                self.justier_datei = wert["datei"]
-                if self.justierer is None:              # offen: die Regler des Nutzers gelten
-                    self._justierung_setzen(wert["werte"])
-                return
             if name == "pose":
                 jetzt = time.monotonic()
                 if wert in FIGUR_KURZ:
@@ -1787,42 +1367,17 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     bild = _pixmap(quelle)
                     if not bild.isNull():
                         bilder[pose] = bild
-                self.figur_art = art if art == "strich" or "sitzen" in bilder else ""
+                self.figur_art = art if "sitzen" in bilder else ""
                 self.figur_bilder = bilder if self.figur_art else {}
                 self.figur_skaliert.clear()
-                self.strich_gesichter.clear()
-                if art != "strich":
-                    self.strich_basis = self.strich_akt = self.strich_von = None
                 self._figur_neues_bild()
                 self.raster_anwenden()
-                self.update()
-            elif name == "rig":
-                rigs = {}
-                for ansicht, rig in wert.items():
-                    roh = rig.get("roh_bilder") or [s["bild"] for s in rig["stuecke"]]
-                    roh_g = rig.get("roh_gesichter") or [s["gesichter"] for s in rig["stuecke"]]
-                    bilder = [_pixmap(b) for b in roh]
-                    gesichter = [{n: _pixmap(q) for n, q in g.items()} for g in roh_g]
-                    if bilder and not any(b.isNull() for b in bilder):
-                        rig = {k: v for k, v in rig.items() if k not in ("roh_bilder", "roh_gesichter")}
-                        rigs[ansicht] = dict(rig, pixmaps=bilder, gesicht_pixmaps=gesichter, klein={})
-                self.strich_rig = rigs if "vorne" in rigs else {}
-                self._figur_neues_bild()
-                self.update()
-            elif name == "bewegung":
-                erste = self.strich_akt is None and self.strich_basis is None
-                jetzt = time.monotonic()
-                self._strich_neu(wert, jetzt)
-                self._figur_neues_bild(jetzt)
-                if erste:                           # erst jetzt hat sie eine Größe: rechts Platz machen
-                    self.raster_anwenden()
                 self.update()
 
         def _figur_neues_bild(self, jetzt=None):
             """Die Figur hat sich geändert: gleich ein neues Bild (nicht erst zum nächsten Figur-Takt)."""
             self.figur_zeit = time.monotonic() if jetzt is None else jetzt
             self.figur_naechste = 0.0
-            self.figur_merk = None
             self._antreiben()
 
         def _rollen_takt(self):
@@ -1937,20 +1492,16 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             """(Breite, Höhe) der Figur in Bildpunkten – None ohne Figur."""
             if not (self.haupt and self.fenster.figur and self.figur_art):
                 return None
-            hoehe = figur_hoehe(self.figur_art, self.zh, self.height(), self.figur_sitz,
-                                self.figur_justierung["groesse"])
-            if self.figur_art == "strich":
-                return (hoehe * FIGUR_STEHT_BREITE, hoehe) if (self.strich_akt or self.strich_basis) else None
+            hoehe = figur_hoehe(self.figur_art, self.zh, self.height(), self.figur_sitz)
             bild = self.figur_bilder.get("sitzen")
             if bild is None:
                 return None
             return hoehe * bild.width() / max(1, bild.height()), hoehe
 
         def _figur_spalten(self, spalten):
-            """Rechts frei gehaltene Spalten – die stehende Figur braucht keine: sie steht oben auf dem Rahmen der
-            Eingabe, über dem Inhalt, und NemiCLI behält die volle Breite."""
+            """Rechts frei gehaltene Spalten für die Figur."""
             groesse = self._figur_groesse()
-            if groesse is None or self.figur_art == "strich":
+            if groesse is None:
                 return 0
             return figur_reserve(spalten, self.zb, groesse[0])
 
@@ -2144,13 +1695,10 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             """Die Figur rechts in den freien Spalten: Sitzfläche auf der Kopfzeile der Eingabe (Büste: unten
             bündig darauf). Kurzer Übergang zwischen Posen, kleines Zeichen über dem Kopf."""
             groesse = self._figur_groesse()
-            if groesse is None or (self.figur_art != "strich" and spalten >= int((self.width() - 16) // self.zb)):
+            if groesse is None or spalten >= int((self.width() - 16) // self.zb):
                 self.figur_rect = None
                 return
             b, h = groesse
-            if self.figur_art == "strich" and not figur_reserve(spalten, self.zb, b):
-                self.figur_rect = None                   # zu schmal: sie verdeckte zu viel vom Text
-                return
             jetzt = self.figur_zeit                      # das Bild, das der Takt gerade zeigt
             pose = figur_pose(self.figur_basis, self.figur_kurz, self.figur_kurz_seit, jetzt, self.figur_taste)
             if pose != self.figur_zeigt:
@@ -2159,12 +1707,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             links = 8 + spalten * self.zb
             mitte_x = links + (self.width() - 8 - links) / 2
             linie = 8 + (zeilen - self.figur_sitz) * self.zh + self.zh / 2
-            if self.figur_art == "strich":                # oben auf dem Rahmen der Eingabe, Platz aus dem Justierer
-                j = self.figur_justierung
-                rechts, ganz_links = self.width() - 8 - b / 2 - self.zb, 8 + b / 2 + self.zb
-                mitte_x = ganz_links + (rechts - ganz_links) * j["x"]
-                self._strich_malen(p, mitte_x - b / 2, mitte_x, linie - j["y"] * self.zh, b, h, pose, jetzt)
-                return
             anker = h * FIGUR_SITZ_ANTEIL if self.figur_art == "figur" else h
             dpr = self.devicePixelRatioF()
 
@@ -2198,322 +1740,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 p.drawText(QPointF(mitte_x + b * 0.28, linie - anker - self.zh * 0.2 + schwebt), zeichen)
             self.figur_rect = QRectF(links - 4, linie - anker - h * 0.2 - self.zh, self.width() - links + 4,
                                      h * 1.3 + self.zh * 2)
-
-        # -- Strichmännchen ---------------------------------------------------------------------------------
-        def _strich_neu(self, bew, jetzt):
-            """Eine neue Bewegung: Schleifen ohne Vorrang werden die Grundbewegung; läuft gerade eine der KI
-            (Vorrang), wartet die Grundbewegung, und kurze Status-Bewegungen fallen weg."""
-            akt = self.strich_akt
-            laeuft_vorrang = akt is not None and akt["vorrang"] and not strich_bild(akt, jetzt - self.strich_start)[1]
-            if bew["schleife"] and not bew["vorrang"]:
-                self.strich_basis = bew
-                if laeuft_vorrang:
-                    return
-            elif laeuft_vorrang and not bew["vorrang"]:
-                return
-            self._strich_wechsel(bew, jetzt)
-
-        def _strich_wechsel(self, bew, jetzt):
-            gelenke = self._strich_gelenke(jetzt) if self.strich_akt is not None else None
-            self.strich_von = (gelenke, jetzt) if gelenke is not None else None
-            self.strich_akt, self.strich_start = bew, jetzt
-
-        def _strich_gelenke(self, jetzt):
-            """Die Gelenke dieses Augenblicks; eine fertige kurze Bewegung geht in die Grundbewegung über."""
-            akt = self.strich_akt
-            if akt is None:
-                if self.strich_basis is None:
-                    return None
-                self.strich_akt, self.strich_start, akt = self.strich_basis, jetzt, self.strich_basis
-            gelenke, fertig = strich_zwischen(akt, jetzt - self.strich_start)
-            if fertig and self.strich_basis is not None and akt is not self.strich_basis:
-                self.strich_von = (akt["bilder"][-1], jetzt)
-                self.strich_akt, self.strich_start, akt = self.strich_basis, jetzt, self.strich_basis
-                gelenke = akt["bilder"][0]
-            if self.strich_von is not None:
-                anteil = (jetzt - self.strich_von[1]) / STRICH_WECHSEL_S
-                if anteil < 1:
-                    return strich_mischen(self.strich_von[0], gelenke, strich_sanft(anteil))
-                self.strich_von = None
-            return gelenke
-
-        def _rig_gesicht(self, rig, i, name, stufe):
-            """Der Kopf mit Ausdruck `name`, verkleinert wie die übrigen Stücke (einmal je Größe gemerkt)."""
-            klein = rig.setdefault("klein_gesicht", {})
-            schluessel = (i, name, stufe)
-            if schluessel not in klein:
-                voll = rig["gesicht_pixmaps"][i].get(name)
-                if voll is None or voll.isNull():
-                    return None
-                if len(klein) > 64:
-                    klein.clear()
-                klein[schluessel] = voll.scaled(max(1, round(voll.width() * stufe)), max(1, round(voll.height() * stufe)),
-                                                Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            return klein[schluessel]
-
-        def _strich_gesicht(self, name, durchmesser, dpr):
-            """Ein Gesicht rund ausgeschnitten: aus dem Kugel-Bild der obere, mittlere Teil (Kopf und Schultern)."""
-            bild = self.figur_bilder.get(name) or self.figur_bilder.get("neutral")
-            if bild is None:
-                return None
-            schluessel = (name if name in self.figur_bilder else "neutral", int(durchmesser * dpr))
-            fertig = self.strich_gesichter.get(schluessel)
-            if fertig is None:
-                seite = schluessel[1]
-                fertig = QPixmap(max(1, seite), max(1, seite))
-                fertig.fill(Qt.transparent)
-                q = QPainter(fertig)
-                q.setRenderHint(QPainter.Antialiasing)
-                q.setRenderHint(QPainter.SmoothPixmapTransform)
-                rund = QPainterPath()
-                rund.addEllipse(QRectF(0, 0, seite, seite))
-                q.setClipPath(rund)
-                w, hh = bild.width(), bild.height()
-                q.drawPixmap(QRectF(0, 0, seite, seite), bild, QRectF(w * 0.22, hh * 0.06, w * 0.56, w * 0.56))
-                q.end()
-                fertig.setDevicePixelRatio(dpr)
-                self.strich_gesichter[schluessel] = fertig
-            return fertig
-
-        def _strich_malen(self, p, links, mitte_x, linie, b, h, pose, jetzt):
-            """Körper aus den 22 Gelenken (leicht schräg, hintere Knochen dunkler), Kopf mit dem Gesicht der
-            Persönlichkeit – von hinten ohne Gesicht. Steht auf der Kopfzeile der Eingabe. Gelenke, Knochen und
-            Hülle werden je Figur-Bild einmal gerechnet; Teilbilder zeichnen sie nur noch."""
-            dpr = self.devicePixelRatioF()
-            schluessel = (jetzt, b, h, mitte_x, linie, self.width(), dpr, id(self.strich_rig),
-                          tuple(sorted(self.figur_justierung.items())))
-            if self.figur_merk is None or self.figur_merk[0] != schluessel:
-                self.figur_merk = (schluessel, self._strich_rechnen(mitte_x, linie, h, jetzt))
-            d = self.figur_merk[1]
-            if d is None:
-                self.figur_rect = None
-                return
-            self.figur_rect, self.figur_koerper = d["rect"], d["koerper"]
-            punkte, gelenke, namen, eltern = d["punkte"], d["gelenke"], d["namen"], d["eltern"]
-            p.save()
-            p.setClipRect(self.figur_rect)
-            p.setRenderHint(QPainter.Antialiasing)
-            if d["rig"] is not None:
-                self._rig_zeichnen(p, d["rig"], h, pose, jetzt)
-                return
-            dicke = max(2.0, h * 0.024)
-            knochen = sorted(((j, e) for j, e in enumerate(eltern) if e >= 0),
-                             key=lambda je: punkte[je[0]][2] + punkte[je[1]][2])
-            for j, e in knochen:
-                farbe = QColor(akzent2)
-                if punkte[j][2] + punkte[e][2] < 0:          # hinten: etwas dunkler
-                    farbe = farbe.darker(150)
-                stift = QPen(farbe, dicke)
-                stift.setCapStyle(Qt.RoundCap)
-                p.setPen(stift)
-                p.drawLine(QPointF(punkte[e][0], punkte[e][1]), QPointF(punkte[j][0], punkte[j][1]))
-            try:
-                kopf, hals = punkte[namen.index("head")], punkte[namen.index("neck")]
-            except ValueError:
-                kopf, hals = punkte[-1], punkte[-1]
-            radius = max(6.0, h * 0.085)
-            dx, dy = kopf[0] - hals[0], kopf[1] - hals[1]
-            laenge = math.hypot(dx, dy) or 1.0
-            mitte = QPointF(kopf[0] + dx / laenge * radius * 0.55, kopf[1] + dy / laenge * radius * 0.55)
-            kreis = QRectF(mitte.x() - radius, mitte.y() - radius, 2 * radius, 2 * radius)
-            gesicht = self._strich_gesicht(d["gesicht"], 2 * radius, dpr) if strich_von_vorn(gelenke, namen) else None
-            p.setPen(QPen(QColor(akzent), max(1.5, dicke * 0.6)))
-            if gesicht is not None:
-                p.drawPixmap(kreis.topLeft(), gesicht)
-                p.setBrush(Qt.NoBrush)
-            else:                                            # von hinten (oder ohne Bilder): Hinterkopf
-                p.setBrush(QColor(akzent2).darker(170))
-            p.drawEllipse(kreis)
-            p.setBrush(Qt.NoBrush)
-            if (zeichen := FIGUR_ZEICHEN.get(pose)) is not None:
-                schwebt = 4 * math.sin(2 * math.pi * (jetzt - self.figur_seit) / 1.8)
-                gross = QFont(self.fett)
-                gross.setPointSizeF(self.fett.pointSizeF() * 1.6)
-                p.setFont(gross)
-                p.setPen(QColor(akzent2 if pose == "herz" else akzent))
-                p.drawText(QPointF(mitte.x() + radius * 1.1, mitte.y() - radius + schwebt), zeichen)
-            p.restore()
-
-        def _strich_rechnen(self, mitte_x, linie, h, jetzt):
-            """Gelenke im Fenster, Bereich, Körper und (mit Hülle) der Plan der Stücke für ein Figur-Bild."""
-            gelenke = self._strich_gelenke(jetzt)
-            akt = self.strich_akt
-            if gelenke is None or akt is None:
-                return None
-            namen, eltern = akt["namen"], akt["eltern"]
-            mass = h / STRICH_GROESSE_M
-            punkte = [(mitte_x + x * mass, linie - y * mass, z) for x, y, z in strich_projektion(gelenke)]
-            punkte = figurmass.strecken(punkte, eltern, namen, self.figur_justierung)
-            # fester Bereich für das Neuzeichnen im Takt (Arme, Sprünge): keine Reste der letzten Pose über dem Text
-            oben = max(0.0, linie - h * 1.8 - self.zh)
-            frei_links = max(0.0, mitte_x - h)
-            rect = QRectF(frei_links, oben, min(self.width(), mitte_x + h) - frei_links, linie - oben + self.zh * 2)
-            xs, ys = [q[0] for q in punkte], [q[1] for q in punkte]
-            koerper = QRectF(min(xs) - h * 0.08, min(ys) - h * 0.2, max(xs) - min(xs) + h * 0.16,
-                             max(ys) - min(ys) + h * 0.25)
-            plan = self._rig_plan(punkte, gelenke, namen, h) if self.strich_rig else None
-            return {"rect": rect, "koerper": plan["koerper"] if plan is not None else koerper, "punkte": punkte,
-                    "gelenke": gelenke, "namen": namen, "eltern": eltern, "gesicht": akt["gesicht"], "rig": plan}
-
-        def _rig_plan(self, punkte, gelenke, namen, h):
-            """Ihr echtes Bild als Hülle um das Skelett (vorn oder hinten je nach Blick): jedes Stück – Röhre oder
-            Kappe – liegt starr auf seinem Knochen, hintere zuerst. Gerechnet wird hier, gezeichnet in _rig_zeichnen.
-            None, wenn die Bewegung nicht passt (dann zeichnet der Aufrufer Striche)."""
-            blick = strich_blick(gelenke, namen)
-            ansicht = "vorne" if blick >= 0 or "hinten" not in self.strich_rig else "hinten"
-            rig = self.strich_rig[ansicht]
-            mass = h / rig["hoehe"]
-            ziel = {n: punkte[i] for i, n in enumerate(namen)}
-            abbildungen = rig_knochen(rig, ziel, mass, blick, self.figur_justierung)
-            if abbildungen is None:
-                return None
-            tiefen = rig_tiefen(rig, ziel)
-            # jedes Stück nur einmal je Größe verkleinern (scharf statt flimmernd), in Stufen von 5 %
-            dpr = self.devicePixelRatioF()
-            stufe = min(1.0, max(0.05, round(mass * dpr * 20) / 20))
-            bilder = rig["klein"].get(stufe)
-            if bilder is None:
-                bilder = [voll.scaled(max(1, round(voll.width() * stufe)), max(1, round(voll.height() * stufe)),
-                                      Qt.IgnoreAspectRatio, Qt.SmoothTransformation) for voll in rig["pixmaps"]]
-                rig["klein"] = {stufe: bilder}
-            ecken, stuecke = [], []
-            gesicht = (self.strich_akt or {}).get("gesicht", "neutral")
-            for i in rig_reihe(rig, tiefen):
-                s, bild = rig["stuecke"][i], bilder[i]
-                if gesicht in s["gesichter"]:             # der Kopf mit dem gewünschten Ausdruck
-                    bild = self._rig_gesicht(rig, i, gesicht, stufe) or bild
-                x0, y0 = s["ursprung"]
-                if s["netz"] is not None:                 # Röhre: starr in der Mitte, weich an den Gelenken
-                    quelle, ziel_n = s["netz"]["punkte"], rig_netz(s["netz"], abbildungen)
-                    ecken += [QPointF(x, y) for x, y in ziel_n]
-                    textur = QTransform.fromScale(1 / stufe, 1 / stufe) * QTransform.fromTranslate(x0, y0)
-                    dreiecke = []
-                    for a, b, c in s["netz"]["dreiecke"]:
-                        z = (ziel_n[a], ziel_n[b], ziel_n[c])
-                        abb_d = dreieck_abbildung((quelle[a], quelle[b], quelle[c]), z)
-                        if abb_d is None:
-                            continue
-                        dreiecke.append((textur * QTransform(*abb_d),
-                                         QPolygonF([QPointF(x, y) for x, y in dreieck_weiter(z)])))
-                    stuecke.append(("netz", bild, dreiecke))
-                    continue
-                abb = QTransform(*abbildungen[s["knochen"]])
-                w, hh = bild.width() / stufe, bild.height() / stufe
-                ecken += [abb.map(QPointF(x0 + dx, y0 + dy)) for dx, dy in ((0, 0), (w, 0), (0, hh), (w, hh))]
-                stuecke.append(("starr", bild, abb, x0, y0))
-            xs, ys = [q.x() for q in ecken], [q.y() for q in ecken]
-            return {"stuecke": stuecke, "stufe": stufe, "kopf": ziel.get("head", punkte[-1]),
-                    "koerper": QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))}
-
-        def _rig_zeichnen(self, p, plan, h, pose, jetzt):
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            stufe = plan["stufe"]
-            for stueck in plan["stuecke"]:
-                if stueck[0] == "netz":
-                    _art, bild, dreiecke = stueck
-                    pinsel = QBrush(bild)
-                    p.setPen(Qt.NoPen)
-                    p.setRenderHint(QPainter.Antialiasing, False)
-                    for transform, dreieck in dreiecke:
-                        pinsel.setTransform(transform)
-                        p.setBrush(pinsel)
-                        p.drawPolygon(dreieck)
-                    p.setBrush(Qt.NoBrush)
-                    continue
-                _art, bild, abb, x0, y0 = stueck
-                p.save()
-                p.setTransform(abb, True)
-                p.translate(x0, y0)
-                p.scale(1 / stufe, 1 / stufe)
-                p.drawPixmap(0, 0, bild)
-                p.restore()
-            p.setRenderHint(QPainter.Antialiasing)
-            if (zeichen := FIGUR_ZEICHEN.get(pose)) is not None:
-                kopf = plan["kopf"]
-                schwebt = 4 * math.sin(2 * math.pi * (jetzt - self.figur_seit) / 1.8)
-                gross = QFont(self.fett)
-                gross.setPointSizeF(self.fett.pointSizeF() * 1.6)
-                p.setFont(gross)
-                p.setPen(QColor(akzent2 if pose == "herz" else akzent))
-                p.drawText(QPointF(kopf[0] + h * 0.1, kopf[1] - h * 0.12 + schwebt), zeichen)
-            p.restore()
-
-        # -- Figur-Justierer -----------------------------------------------------
-        def _justierung_setzen(self, werte):
-            alt = self.figur_justierung
-            self.figur_justierung = figurmass.sauber(werte)
-            if alt["groesse"] != self.figur_justierung["groesse"]:
-                self.raster_anwenden()
-            if self.figur_rect is not None:                 # auch die alte Stelle neu malen
-                self.update(self.figur_rect.toAlignedRect())
-            self.update()
-
-        def _justierer_zeigen(self):
-            """Regler für Größe, Längen und Platz der Figur; sie bewegt sich dabei live mit. Fertig legt die Werte
-            in justierung.json ab (das Programm hat den Ort gemeldet)."""
-            if self.justierer is not None:
-                self.justierer.raise_()
-                return
-            feld = QFrame(self)
-            feld.setObjectName("justierer")
-            grund = QColor(thema["hintergrund"]).lighter(130)
-            feld.setStyleSheet(
-                f"QFrame#justierer {{ background: {grund.name()}; border: 1px solid {akzent}; border-radius: 8px; }}"
-                f"QLabel {{ color: {thema['vordergrund']}; background: transparent; }}"
-                f"QToolButton {{ color: {thema['vordergrund']}; background: transparent; border: 1px solid {akzent};"
-                f" border-radius: 4px; padding: 3px 10px; }}"
-                f"QToolButton:hover {{ background: {akzent2}; }}")
-            gitter = QGridLayout(feld)
-            gitter.setContentsMargins(14, 10, 14, 10)
-            kopf = QLabel("🎚️ Figur anpassen")
-            kopf.setFont(self.fett)
-            gitter.addWidget(kopf, 0, 0, 1, 3)
-            zeilen = [("groesse", "Größe", 1, "{} Zeilen"), ("kopf", "Kopf", 100, "{} %"), ("rumpf", "Rumpf", 100, "{} %"),
-                      ("arme", "Arme", 100, "{} %"), ("beine", "Beine", 100, "{} %"), ("fuesse", "Füße", 100, "{} %"),
-                      ("x", "Links ↔ Rechts", 100, "{} %"), ("y", "Runter ↕ Hoch", 1, "{} Zeilen")]
-            regler = {}
-            for nr, (k, wort, mal, form) in enumerate(zeilen, 1):
-                unten, oben = figurmass.GRENZEN[k]
-                r = QSlider(Qt.Horizontal)
-                r.setRange(round(unten * mal), round(oben * mal))
-                r.setValue(round(self.figur_justierung[k] * mal))
-                r.setMinimumWidth(170)
-                wert = QLabel(form.format(r.value()))
-                wert.setMinimumWidth(80)
-
-                def geaendert(v, k=k, mal=mal, form=form, wert=wert):
-                    wert.setText(form.format(v))
-                    self._justierung_setzen(dict(self.figur_justierung, **{k: v / mal}))
-                r.valueChanged.connect(geaendert)
-                gitter.addWidget(QLabel(wort), nr, 0)
-                gitter.addWidget(r, nr, 1)
-                gitter.addWidget(wert, nr, 2)
-                regler[k] = (r, mal)
-            knoepfe = QHBoxLayout()
-
-            def standard():
-                for k, (r, mal) in regler.items():
-                    r.setValue(round(figurmass.VORGABE[k] * mal))
-
-            def fertig():
-                if self.justier_datei is not None:
-                    try:
-                        figurmass.schreiben(self.justier_datei, self.figur_justierung)
-                    except Exception:
-                        pass
-                self.justierer = None
-                feld.deleteLater()
-                self.setFocus()
-            for text, tun in (("Standard", standard), ("Fertig", fertig)):
-                knopf = QToolButton()
-                knopf.setText(text)
-                knopf.clicked.connect(tun)
-                knoepfe.addWidget(knopf)
-            gitter.addLayout(knoepfe, len(zeilen) + 1, 0, 1, 3)
-            feld.adjustSize()
-            feld.move(16, max(8, (self.height() - feld.height()) // 3))
-            feld.show()
-            self.justierer = feld
 
         def _glanz(self) -> float:
             """0 … 1 … 0 während GLANZ_S nach dem Ende einer Arbeit, sonst 0."""
@@ -2848,12 +2074,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
 
         def mousePressEvent(self, ev):
             k = self._KNOPF.get(ev.button())
-            if (k == 2 and self.figur_art == "strich" and self.figur_rect is not None
-                    and self.figur_koerper is not None and self.figur_koerper.contains(ev.position())):
-                menue = QMenu(self)                        # Rechtsklick auf die Figur: Justierer statt Programm
-                menue.addAction("🎚️ Figur anpassen …", self._justierer_zeigen)
-                menue.exec(ev.globalPosition().toPoint())
-                return
             shift, _alt, strg = self._tasten(ev)
             if k == 0 and strg and not shift:
                 link = self._link_bei(ev.position())

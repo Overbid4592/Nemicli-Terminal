@@ -536,7 +536,7 @@ class Vollstaendig(_Config):
         for z in ("impuls an", "ankommen aus", "leben an", "musik aus", "zuschauen an", "erinnerungen"):
             self.assertIn(z, werte)
         self.assertEqual(len(werte), len(set(werte)))
-        for name in ("/model", "/charakter", "/einrichten", "/appstore", "/bewegung", "/help", "/gui"):
+        for name in ("/model", "/charakter", "/einrichten", "/appstore", "/help", "/gui"):
             self.assertTrue(KZ.eintrag(name, [])["auswahl"], name)
         self.assertEqual(KZ.mit_extra("/version", []), [])
 

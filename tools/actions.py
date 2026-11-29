@@ -5243,35 +5243,6 @@ def _kugel(a: dict) -> str | ActionResult:
         return ActionResult(f"Kugel nicht erreichbar: {exc}", ok=False)
 
 
-def _figur_bewegen(a: dict) -> ActionResult:
-    """Die Figur im Terminal-Fenster bewegen (ui/figur.py, SprongMotion): bewegung = kurzer englischer Satz,
-    gesicht = Ausdruck (froh, ernst, denkt oder ein gemaltes Motiv, auch frei formuliert), sekunden 0,5–10."""
-    import figur
-    text = str(a.get("bewegung") or a.get("motion") or "").strip()
-    gesicht = str(a.get("gesicht") or a.get("face") or "").strip()
-    if not text and not gesicht:
-        return ActionResult("figur_bewegen braucht bewegung (kurzer englischer Satz, z. B. \"turns around once\") "
-                            "und/oder gesicht (z. B. froh, zwinkert).", ok=False)
-    try:
-        sekunden = float(a.get("sekunden") or 3.0)
-    except (TypeError, ValueError):
-        sekunden = 3.0
-    try:
-        return ActionResult(figur.bewegen(text, gesicht, sekunden), ok=True)
-    except Exception as exc:
-        return ActionResult(str(exc), ok=False)
-
-
-def _figur_justieren(a: dict) -> ActionResult:
-    """Größe, Längen und Platz der Figur im Terminal-Fenster (ui/figur.py, ui/figurmass.py): groesse (Zeilen),
-    kopf/rumpf/arme/beine/fuesse (Prozent), links_rechts (0–100), hoch (Zeilen über dem Rahmen), standard."""
-    import figur
-    try:
-        return ActionResult(figur.justieren(a), ok=True)
-    except Exception as exc:
-        return ActionResult(f"Figur nicht angepasst: {exc}", ok=False)
-
-
 def _kugel_anziehen(a: dict) -> ActionResult:
     """Outfit der Kugel-Figur malen und anziehen (tools/kugelbilder.py). Felder: outfit (kurzer Name),
     beschreibung (Kleidung, englisch), motive (Liste; Standard: die vier Grundbilder)."""
@@ -5694,8 +5665,6 @@ ACTIONS: dict[str, dict] = {
     "kugel":            {"func": _kugel,            "confirm": False, "felder": []},
     "kugel_anziehen":   {"func": _kugel_anziehen,   "confirm": False, "felder": [], "hintergrund": True},
     # Die Figur im Terminal-Fenster: freie Bewegung (englischer Satz) und Gesicht
-    "figur_bewegen":    {"func": _figur_bewegen,    "confirm": False, "felder": []},
-    "figur_justieren":  {"func": _figur_justieren,  "confirm": False, "felder": []},
     "erinnern":         {"func": _erinnern,         "confirm": False, "felder": []},
     "stimme_probe":     {"func": _stimme_probe,     "confirm": False, "felder": ["beschreibung", "satz"]},
     "stimme_festlegen": {"func": _stimme_festlegen, "confirm": False, "felder": ["beschreibung", "seed"]},
@@ -6488,13 +6457,6 @@ def _describe(action: dict) -> str:
         if "versteckt" in action:
             teile.append("versteckt" if action.get("versteckt") in (True, "true", "ja", 1, "1") else "zeigt sich")
         return "Kugel 🔮: " + (", ".join(teile) or "?")
-    if t == "figur_bewegen":
-        teile = [str(g(k))[:60] for k in ("bewegung", "gesicht") if g(k)]
-        return "Figur 🕺: " + (" · ".join(teile) or "?")
-    if t == "figur_justieren":
-        teile = [f"{k} {str(g(k))[:12]}" for k in ("groesse", "kopf", "rumpf", "arme", "beine", "fuesse",
-                                                     "links_rechts", "hoch") if g(k) not in (None, "")]
-        return "Figur 🎚️: " + (" · ".join(teile) or ("Standard" if g("standard") else "Stand ansehen"))
     if t == "kugel_anziehen":
         m = g("motive") or []
         return (f"Kugel-Outfit 👗: {g('outfit', '?')}" + (f" – {str(g('beschreibung'))[:60]}" if g("beschreibung") else "")

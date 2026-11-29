@@ -646,7 +646,7 @@ LESEN, HARMLOS, AENDERT, RISKANT = "lesen", "harmlos", "aendert", "riskant"
 
 _HARMLOS = {"ordner_erstellen", "bildschirm_ansehen", "merken", "skill_merken",
             "ordner_lernen", "bild_malen", "bild_serie", "comic_malen", "tagesrueckblick", "musik_machen", "musik_cover", "wache_bewerten", "wache_justieren", "kugel",
-            "kugel_anziehen", "erinnern", "figur_bewegen", "figur_justieren"}
+            "kugel_anziehen", "erinnern"}
 _MIT_VORSCHAU = {"datei_schreiben", "datei_bearbeiten", "pdf_erstellen", "skill_schreiben", "skill_ausbessern"}
 
 

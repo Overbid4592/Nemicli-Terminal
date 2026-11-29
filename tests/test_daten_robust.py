@@ -262,18 +262,6 @@ class ZeitplanAlterAuftrag(_Tmp):
 
 
 class Kugelbilder(_Tmp):
-    def test_koerper_bleibt_ohne_sicherung(self):
-        import kugelbilder as KB
-        ziel = self.d / "koerper_vorne.png"
-        ziel.write_bytes(b"alt")
-        maler = mock.Mock(side_effect=AssertionError("darf nicht malen"))
-        with mock.patch.object(KB, "koerper_fehlend", return_value={"koerper_vorne"}), \
-                mock.patch.object(KB, "KOERPER", {"vorne": "standing"}), \
-                mock.patch("snapshot.sichern", return_value=None), \
-                mock.patch.object(KB, "_gesichter_malen"), mock.patch.object(KB, "koerper_bauen"):
-            self.assertEqual([], KB._koerper_malen(self.d, "figur", "", 1, maler, {}))
-        self.assertEqual(b"alt", ziel.read_bytes())
-
     def test_kaputte_outfits(self):
         import kugelbilder as KB
         with mock.patch.object(KB, "ORDNER", self.d):

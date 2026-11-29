@@ -22,7 +22,9 @@ EINTRAEGE: list[tuple[str, str, str]] = [
      "NemiCLI läuft. Als OfficeAI arbeitest du darin selbst: in der Datenbank mit suchen, eintragen, aendern, "
      "loeschen, feld und sortieren (Einträge heißen mit ihrer Nummer #), im Planer mit termin, termin_loeschen, "
      "aufgabe, abhaken, aufgabe_loeschen und zeigen – Datumsangaben wie „Dienstag“ rechnest du in TT.MM.JJJJ um. "
-     "Diagramme (Balken, Linie, Torte) gibt es in der Tabelle unter Einfügen schon seit 10.38."),
+     "Diagramme (Balken, Linie, Torte) gibt es in der Tabelle unter Einfügen schon seit 10.38. "
+     "Entfernt: das Strichmännchen (SprongMotion, /bewegung, figur_bewegen, figur_justieren) – deine Figur im "
+     "Terminal-Fenster zeigt nur noch ihre Bilder; ältere Einträge dazu gelten nicht mehr."),
     ("10.38", "🗂 Nemi Office: Hell/Dunkel/System, Band mit Wörtern, Beschriftungen, Rechtschreibung, Diagramme",
      "Nemi Office (/office) gibt es hell, dunkel oder wie Windows, in vier Farbschemas (Lila, Rosé, Minze, Sonne). "
      "Die Werkzeuge stehen in einem Band mit Reitern, jeder Knopf mit Zeichen und Wort. Schreiben kann jetzt "

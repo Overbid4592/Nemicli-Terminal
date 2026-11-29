@@ -708,40 +708,6 @@ async def _llamacpp_holen_mit_balken(art: str, namen: list[str], aufgabe=None) -
         ui.success("🦙 Im /model-Menü steht jedes lokale Modell jetzt auch mit 🦙 (über llama.cpp).")
 
 
-async def bewegung_befehl(arg: str) -> None:
-    """/bewegung: Strichmännchen-Figur mit SprongMotion – Stand · holen · einrichten [pfad] · an · aus · probe <text>."""
-    import bewegung
-    import figur
-    teile = arg.strip().split(maxsplit=1)
-    was = teile[0].lower() if teile else ""
-    rest = teile[1].strip() if len(teile) > 1 else ""
-    if was in ("holen", "laden"):
-        with ui.thinking(f"lade SprongMotion {bewegung.VERSION} von GitHub und prüfe die SHA-256"):
-            ok, zeilen = await asyncio.to_thread(bewegung.holen)
-    elif was == "einrichten":
-        with ui.thinking("prüfe die Modelldatei (SHA-256)"):
-            ok, zeilen = await asyncio.to_thread(bewegung.modell_einrichten, Path(rest) if rest else None)
-    elif was in ("an", "aus"):
-        config.update(figur_strich=was == "an")
-        ok, zeilen = True, ["🕺 Strichmännchen " + ("an" if was == "an" else "aus – die Figur zeigt wieder Bilder")]
-    elif was == "probe":
-        try:
-            ok, zeilen = True, [figur.bewegen(rest or "waves with both hands", "froh")]
-        except Exception as exc:
-            ok, zeilen = False, [str(exc)]
-    else:
-        ok, zeilen = True, bewegung.stand()["zeilen"] + [
-            "   /bewegung holen · einrichten [pfad] · an · aus · probe <englischer Satz>"]
-    for z in zeilen:
-        (ui.info if ok else ui.warn)(z)
-    if was in ("holen", "laden", "einrichten", "an", "aus") and ok:
-        figur._STAND["posen"] = None              # neu melden: Strichmännchen oder Bilder-Figur
-        figur.melden()
-        if bewegung.stand()["bereit"] and config.load().get("figur_strich", True):
-            ui.success("🕺 Alles da – im eigenen Terminal-Fenster steht jetzt das Strichmännchen. Sag ihr z. B. "
-                       "„dreh dich mal“.")
-
-
 async def llamacpp_befehl(ctx, arg: str) -> None:
     """/llamacpp: Stand der Reserve · holen · einrichten · aktualisieren · wechseln <build> · vergleich [frage]."""
     import llamareserve
@@ -1656,8 +1622,6 @@ def _schalter_an(cmd: str, basis: str) -> bool | None:
         if cmd == "/kugel":
             from wache import lebendig as LB
             return {"auto": lambda: LB.auto_stand() is True, "vorne": LB.vorne_an}[basis]()
-        if (cmd, basis) == ("/bewegung", ""):
-            return bool(config.load().get("figur_strich", True))
         if cmd == "/debug":
             import debugbericht as _DBG
             return {"": _DBG.an, "motor": _DBG.motor_log_an}[basis]()
@@ -1716,8 +1680,7 @@ _SCHALTER_NAME = {("/kugel", "auto"): "✨ AUTO", ("/kugel", "vorne"): "📌 Imm
                   ("/kugel", "ankommen"): "👋 Begrüßung nach längerer Pause",
                   ("/kugel", "leben"): "🐾 Desktop-Leben – schläft, gähnt, geht ein paar Schritte",
                   ("/kugel", "musik"): "🎵 Musik spüren – sagt ab und zu etwas dazu",
-                  ("/kugel", "zuschauen"): "🎮 Beim Spielen zuschauen",
-                  ("/bewegung", ""): "🕺 Strichmännchen-Figur"}
+                  ("/kugel", "zuschauen"): "🎮 Beim Spielen zuschauen"}
 _SCHALTER_ZEICHEN = {}   # sonst ✔️ / 🛑
 
 
@@ -2613,8 +2576,6 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         await llamacpp_befehl(ctx, arg)
     elif cmd == "/zip":
         await zip_befehl(arg)
-    elif cmd == "/bewegung":
-        await bewegung_befehl(arg)
     elif cmd == "/name":
         await name_befehl(arg)
     elif cmd == "/skills":

@@ -78,21 +78,6 @@ COMMAND_LIST: list[Cmd] = [
         "🔐 ChatGPT-Konto (Plus/Pro): unter „Cloud-Anbieter hinzufügen“ oder '/model chatgpt' – Anmeldung im Browser "
         "(Sign in with ChatGPT), es zählt dein ChatGPT-Plan statt eines API-Schlüssels; '/model chatgpt abmelden' "
         "löscht den Zugang. OpenAI-Modelle laufen über die Responses API (Denkstufen bis max bei GPT-5.6/6.x)."),
-    Cmd("/bewegung", "Figur bewegt sich nach Text 🕺: Stand · holen · einrichten · an|aus · probe",
-        "[holen · einrichten [pfad] · an · aus · probe <englischer Satz>]",
-        "🕺 Die Figur im eigenen Terminal-Fenster wird ein Strichmännchen mit dem Gesicht der Persönlichkeit, das "
-        "sich nach Text bewegt (SprongMotion, 20 Mio. Parameter, nur CPU, unter einer Sekunde je Bewegung). "
-        "'/bewegung holen' lädt die Laufzeit 1.1.0 (173 KB) nur von GitHub, Größe und SHA-256 von Paket und DLL "
-        "sind fest. Das Modell SprongMotion-14M-v1.0-Q8_0.gguf (33 MB, Apache-2.0, huggingface.co/SegerEnd/"
-        "SprongMotion-14M) und die Laufzeit liegen der exe bei und kommen beim ersten Start nach KI-Modelle/KI-Bewegung/Bewegungsmodell/ im "
-        "Installationsordner (neben NemiCLI.exe). Ohne die exe lädt NemiCLI das Modell nicht selbst: dorthin legen oder "
-        "'/bewegung einrichten' verschiebt es aus dem Download-Ordner an seinen Platz (ein angegebener Pfad wird kopiert), nur mit passender SHA-256. "
-        "'/bewegung aus' zeigt wieder die Bilder-Figur, 'an' das Strichmännchen. '/bewegung probe waves with both "
-        "hands' lässt sie gleich etwas tun. Die KI bewegt sie mit dem Werkzeug figur_bewegen: „dreh dich“ → "
-        "„turns around once“, „lächel mal“ → Gesicht froh. In Ruhe lässt sie die Arme hängen; Status und Zugende "
-        "zeigt sie mit passenden Bewegungen (nachdenken, prüfen, tippen, Freudensprung, winken). Größe, Länge von "
-        "Kopf, Rumpf, Armen, Beinen und Füßen und ihren Platz stellst du mit Rechtsklick auf die Figur → „Figur "
-        "anpassen …“ ein (Regler, sie bewegt sich live mit) – oder sag es der KI („mach deine Arme etwas länger“)."),
     Cmd("/llamacpp", "llama.cpp-Reserve 🦙: Stand · holen · aktualisieren · wechseln · einrichten · vergleich",
         "[holen [auto|cuda-13.5|cuda-12.4|vulkan|cpu] · aktualisieren · wechseln [build] · einrichten · "
         "vergleich [frage]]",
@@ -326,10 +311,7 @@ COMMAND_LIST: list[Cmd] = [
         "Seed über den Bild-Motor, stellt sie frei und legt sie in Persoenlichkeiten/<Name>/ ab. "
         "`/kugel malen <beschreibung>` nimmt deine Beschreibung. `/kugel motive` zeigt 20 Bereiche "
         "mit 400 Motiven; `/kugel malen <nummer|bereich>` oder `alle` malt die fehlenden mit derselben "
-        "Figur (10 Schritte je Bild). `/kugel malen figur` malt zuerst den beweglichen Körper (in T-Haltung, von vorn "
-        "und von hinten; NemiCLI legt alle 22 Gelenke selbst darauf und legt ihr Bild als Hülle um das Skelett: je Knochen "
-        "ein starres Stück, an den Gelenken runde Kappen, dazu acht Gesichter vom Porträt-Motor – so bewegt sich die Figur im Terminal mit ihrem echten Aussehen; ältere Körper malt es neu; bei einem neuen Outfit wird er mitgemalt), "
-        "dann dieselbe Figur ganz und sitzend in 10 Posen "
+        "Figur (10 Schritte je Bild). `/kugel malen figur` malt dieselbe Figur ganz und sitzend in 10 Posen "
         "(sitzt, winkt, denkt nach, prüft, arbeitet, freut sich, Herz, grinst, neugierig, döst) für die Figur rechts "
         "im eigenen Terminal-Fenster (Persoenlichkeiten/<Name>/Figur/, /terminal figur an|aus). `/kugel impuls an`: ab und an (alle 1–3 h) ein freier Moment – "
         "sie entscheidet selbst, ob sie etwas sagt, malt oder still bleibt; das steht auch im NemiCLI-Chat, und schaust "
@@ -564,8 +546,7 @@ COMMAND_LIST: list[Cmd] = [
         "atmet, solange die KI arbeitet, und kurz aufleuchtet, wenn sie fertig ist. weich: weiches Rollen und gleitender Cursor. geteilt: der Reiter „KI“ steht "
         "rechts neben dem Chat (auch Strg+Umschalt+G). figur: die aktive Persönlichkeit sitzt rechts auf der "
         "Eingabe und zeigt, was gerade passiert (sitzt, winkt, denkt nach, prüft, arbeitet, freut sich, Herz, "
-        "grinst, legt den Kopf schief, döst nach 10 Minuten Ruhe); bewegt sie sich (/bewegung), steht sie rechts oben "
-        "auf dem Rahmen der Eingabe und NemiCLI behält die volle Breite, sonst bleiben für sie rechts ein paar Spalten "
+        "grinst, legt den Kopf schief, döst nach 10 Minuten Ruhe); für sie bleiben rechts ein paar Spalten "
         "frei; unter 80 Spalten Text ist sie weg. Bilder: ganz und sitzend nach /kugel malen figur, sonst ihre "
         "Kugel-Bilder. Diese vier wirken sofort. thema: auto nimmt die Farben von "
         "/theme, breeze und mint sind feste Farben – ab dem nächsten Start. tempo: Bilder je Sekunde der "
@@ -804,7 +785,7 @@ THEMEN: list[tuple[str, str, tuple[str, ...]]] = [
     ("✨", "Aussehen & Bedienung", ("/control", "/gui", "/aussehen", "/ablauf")),
     ("🧠", "Modell & Wissen", ("/model", "/denken", "/vision", "/gedaechtnis", "/lernen", "/skills", "/subagenten")),
     ("🎨", "Erschaffen", ("/bild", "/lora", "/video", "/musik", "/office", "/appstore", "/spiel", "/code")),
-    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/bewegung", "/name", "/eigenes", "/nemi")),
+    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/name", "/eigenes", "/nemi")),
     ("🛡️", "Sicherheit", ("/wache", "/wächter", "/cve", "/web", "/freigaben", "/backup", "/zip")),
     ("🔧", "Wartung", ("/llamacpp", "/einrichten", "/system")),
     ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
@@ -1376,7 +1357,7 @@ Nur der Nutzer selbst – nenne ihm den Weg:
 - Daten-Ordner wählen /start: chats, Bilder, Persoenlichkeiten, Skills, Papierkorb (/undo),
   Protokoll learned/aktionen.log
 - Modellordner: KI-Modelle/ im Programm-Ordner (Config modelle_ordner setzt einen anderen Ort), ein Bereich je Art
-  (KI-Chat, KI-Vision, KI-Bild, KI-Video, KI-Stimme, KI-Musik, KI-Gedaechtnis, KI-Portraet, KI-Bewegung, KI-Helfer),
+  (KI-Chat, KI-Vision, KI-Bild, KI-Video, KI-Stimme, KI-Musik, KI-Gedaechtnis, KI-Portraet, KI-Helfer),
   darin ein Ordner je Modell, je Bereich eine Anleitung.txt; frühere Orte (ModelGGUF/, Vision/, Models/…) gelten weiter
 - Lokales Modell holen: /model → „Modell von Hugging Face holen“ (oder /model huggingface) –
   Größe und MoE wählen, landet in KI-Modelle/KI-Chat/Chatmodell/<Name>/; danach /model → Lokal.

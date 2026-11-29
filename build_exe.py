@@ -78,32 +78,7 @@ def check() -> bool:
     if not (ROOT / "NemiCLI.spec").exists():
         print("FEHLT: NemiCLI.spec")
         ok = False
-    for fehler in motion_fehlt():
-        print(f"FEHLT: {fehler}")
-        ok = False
     return ok
-
-
-def motion_fehlt() -> list[str]:
-    """Jede exe bringt die Bewegung der Figur mit (NemiCLI.spec): Modell und Laufzeit im Bewegungs-Modellordner,
-    mit der festen SHA-256 aus engines/bewegung.py. Gibt zurück, was fehlt oder nicht stimmt."""
-    sys.path.insert(0, str(ROOT / "engines"))
-    import bewegung
-    ordner = ROOT / "KI-Modelle" / "KI-Bewegung" / "Bewegungsmodell" / "SprongMotion-14M"   # wie NemiCLI.spec
-    if not (ordner / bewegung.MODELL).is_file() and (ROOT / "Models" / "Motion" / bewegung.MODELL).is_file():
-        ordner = ROOT / "Models" / "Motion"                                            # früherer Ort
-    noetig = [(ordner / bewegung.MODELL, bewegung.MODELL_SHA),
-              (ordner / f"sprongmotion-{bewegung.VERSION}" / bewegung.DLL, bewegung.DLL_SHA)]
-    fehlt = []
-    for pfad, soll in noetig:
-        if not pfad.is_file():
-            fehlt.append(f"{pfad.relative_to(ROOT)}  ->  /bewegung holen bzw. einrichten (Entwicklungsordner)")
-        elif bewegung.sha256(pfad) != soll:
-            fehlt.append(f"{pfad.relative_to(ROOT)}: SHA-256 stimmt nicht")
-    for name in ("LICENSE", "NOTICE"):
-        if not (ordner / f"sprongmotion-{bewegung.VERSION}" / name).is_file():
-            fehlt.append(f"{(ordner / f'sprongmotion-{bewegung.VERSION}' / name).relative_to(ROOT)} (gehört zur DLL)")
-    return fehlt
 
 
 def eigene_daten_im_ziel() -> list[str]:

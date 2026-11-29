@@ -80,29 +80,6 @@ RAHMEN_FIGUR_SATZ = ("Full-body view of a single character sitting on the edge o
                      "both legs hanging down, the whole figure from head to feet visible, centered, "
                      "in front of a plain, flat, solid bright green background.")
 FIGUR_HOEHE = 768                   # Bildhöhe der Figur-Posen in px (Breite nach Inhalt)
-# Körper-Bilder für die bewegliche Figur (tools/figurrig.py): T-Haltung, gerade von vorn und von hinten –
-# Arme frei vom Rumpf, damit jedes Gelenk im Umriss zu finden ist
-RAHMEN_KOERPER_SATZ = ("Full-body view of a single character from the top of the head to the soles of the feet, the "
-                       "whole figure visible with empty space above the head and below the feet, centered, in front "
-                       "of a plain, flat, solid bright green background.")
-KOERPER = {
-    "vorne": "standing perfectly straight in a T-pose, facing the viewer directly, both arms stretched out horizontally "
-             "to the sides at shoulder height, hands relaxed with the fingers gently together, legs straight and "
-             "slightly apart, a calm, gentle expression",
-    "hinten": "standing perfectly straight in a T-pose, seen from directly behind with the back to the viewer, both "
-              "arms stretched out horizontally to the sides at shoulder height, hands relaxed with the fingers gently "
-              "together, legs straight and slightly apart",
-}
-KOERPER_HOEHE = 1024
-# je Ansicht: 2 = T-Haltung; hinten 3 = Rückansicht zuerst im Prompt; vorne 3 / hinten 4 = Hände locker, Finger
-# zusammen. Ältere Körper-Bilder werden neu gemalt
-KOERPER_VERSION = {"vorne": 3, "hinten": 4}
-# steht vor allem anderen im Prompt – sonst malt das Bildmodell bei der langen Beschreibung doch die Vorderseite
-KOERPER_VORSATZ = {"hinten": "Back view of the character, seen from directly behind: the back, the back of the head "
-                              "and the hair are visible, the face is not visible."}
-KOERPER_STAND = "koerper.json"   # {ansicht: Version} der gemalten Körper-Bilder
-
-
 def _kleid_satz(kleidung: str) -> str:
     k = " ".join(kleidung.split()).rstrip(".")
     return f" The character is wearing {k}." if k else ""
@@ -300,7 +277,6 @@ def _motive_weg(name: str) -> int:
     alle += list((motiv_ordner(name) / "Outfits").rglob("*.png"))       # Outfits zeigen dieselbe Figur
     alle += list((motiv_ordner(name) / "Figur").glob("*.png"))          # die Figur im Terminal-Fenster auch
     alle += list((motiv_ordner(name) / "Outfits").glob("*/Figur/*.png"))
-    _rigs_weg(motiv_ordner(name))
     for f in alle:
         try:
             if snapshot.sichern(f, "kugel_motive", verschieben=True):
@@ -308,14 +284,6 @@ def _motive_weg(name: str) -> int:
         except Exception:
             pass
     return n
-
-
-def _rigs_weg(ordner: Path) -> None:
-    """Bewegliche Figuren (aus den Körper-Bildern gebaut) unter `ordner` entfernen – sie passen nicht mehr."""
-    import shutil
-    for rig in list(ordner.glob("Figur/rig_*")) + list(ordner.glob("Outfits/*/Figur/rig_*")) + list(ordner.glob("rig_*")):
-        if rig.is_dir():
-            shutil.rmtree(rig, ignore_errors=True)
 
 
 def motive_fehlend(name: str, schluessel: list[str]) -> list[str]:
@@ -357,116 +325,7 @@ def motive_malen(name: str, schluessel: list[str], *, on_status=None, abbruch=No
 
 def figur_fehlend(name: str) -> list[str]:
     import figur as FG
-    koerper = koerper_fehlend(FG.ordner(name)) if _koerper_noetig() else []
-    if _koerper_noetig() and not koerper and _gesichter_noetig(FG.ordner(name)):
-        koerper = ["gesichter"]                             # Körper da, die Gesichter dazu fehlen noch
-    return koerper + [k for k in FG.POSEN if not (FG.ordner(name) / f"{k}.png").exists()]
-
-
-def _gesichter_noetig(ordner: Path) -> bool:
-    """Fehlen Gesichter zum Körper, und kann der Porträt-Motor sie rechnen?"""
-    try:
-        import figurgesicht
-        return figurgesicht.fehlen(ordner) and figurgesicht.bereit()
-    except Exception:
-        return False
-
-
-def _gesichter_malen(ordner: Path, on_status=None) -> list[Path]:
-    """Die Gesichter zum Körper (tools/figurgesicht.py) – geht es nicht, bleibt die Figur ohne sie."""
-    if not _gesichter_noetig(ordner):
-        return []
-    import figurgesicht
-    try:
-        return figurgesicht.malen(ordner, on_status=on_status)
-    except Exception as exc:
-        if on_status:
-            on_status(f"Gesichter · übersprungen: {exc}")
-        return []
-
-
-def _koerper_stand(ordner: Path) -> dict:
-    try:
-        d = json.loads((ordner / KOERPER_STAND).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
-def koerper_fehlend(ordner: Path) -> list[str]:
-    """Körper-Bilder, die fehlen oder in einer älteren Form gemalt sind (KOERPER_VERSION)."""
-    stand = _koerper_stand(ordner)
-    return [f"koerper_{a}" for a in KOERPER
-            if not (ordner / f"koerper_{a}.png").exists() or stand.get(a) != KOERPER_VERSION[a]]
-
-
-def _koerper_noetig() -> bool:
-    """Körper-Bilder lohnen nur, wenn sich die Figur bewegen kann (SprongMotion eingerichtet)."""
-    try:
-        import bewegung
-        return bewegung.stand()["bereit"]
-    except Exception:
-        return False
-
-
-def koerper_bauen(ordner: Path) -> list[Path]:
-    """Aus koerper_vorne/hinten.png die bewegliche Figur (rig_vorne/, rig_hinten/) – was fehlt, älter als das Bild
-    oder in einer älteren Form gebaut ist."""
-    import figurrig
-    fertig = []
-    for ansicht in KOERPER:
-        bild, ziel = ordner / f"koerper_{ansicht}.png", ordner / f"rig_{ansicht}"
-        rig = ziel / "rig.json"
-        neuer = [p.stat().st_mtime for p in ordner.glob("gesicht_*.png")] if ansicht == "vorne" else []
-        if bild.is_file() and (not rig.is_file() or rig.stat().st_mtime < max([bild.stat().st_mtime] + neuer)
-                               or not figurrig.aktuell(rig)):
-            fertig.append(figurrig.bauen(bild, ziel, ansicht))
-    return fertig
-
-
-def _koerper_malen(ordner: Path, figur_text: str, kleidung: str, seed: int, paint, mit_lora: dict, *,
-                   on_status=None, abbruch=None, kopf: str = "") -> list[Path]:
-    """Die Körper-Bilder malen, die fehlen oder veraltet sind (alte in den Papierkorb), und daraus die bewegliche
-    Figur bauen."""
-    fertig = []
-    offen = koerper_fehlend(ordner)
-    for ansicht, satz in KOERPER.items():
-        ziel = ordner / f"koerper_{ansicht}.png"
-        if f"koerper_{ansicht}" not in offen:
-            continue
-        if abbruch and abbruch():
-            break
-        if ziel.exists():
-            try:
-                import snapshot
-                gesichert = snapshot.sichern(ziel, "kugel_figur", verschieben=True)
-            except Exception:
-                gesichert = None
-            if gesichert is None and ziel.exists():    # nicht im Papierkorb: altes Bild behalten, nicht neu malen
-                if on_status:
-                    on_status(f"{kopf}Körper {ansicht}: altes Bild ließ sich nicht sichern – bleibt")
-                continue
-            ziel.unlink(missing_ok=True)
-            import shutil
-            shutil.rmtree(ordner / f"rig_{ansicht}", ignore_errors=True)
-        titel = f"{kopf}Körper {'von vorn' if ansicht == 'vorne' else 'von hinten'}"
-        if on_status:
-            on_status(f"{titel} · male …")
-        prompt = (f"{KOERPER_VORSATZ.get(ansicht, '')} {figur_text.strip().rstrip(',.')}.{_kleid_satz(kleidung)} "
-                  f"The character is {satz}. {RAHMEN_KOERPER_SATZ}").strip()
-        roh = paint(prompt, size=(1024, 1024), seed=int(seed), steps=SCHRITTE, **mit_lora,
-                    on_status=(lambda m, titel=titel: on_status(f"{titel} · {m}")) if on_status else None)
-        if on_status:
-            on_status(f"{titel} · stelle frei …")
-        fertig.append(freistellen(Path(roh), ziel, KOERPER_HOEHE, quadrat=False))
-        stand = _koerper_stand(ordner)
-        stand[ansicht] = KOERPER_VERSION[ansicht]
-        (ordner / KOERPER_STAND).write_text(json.dumps(stand), encoding="utf-8")
-    if on_status and fertig:
-        on_status("bewegliche Figur · lege das Skelett auf …")
-    _gesichter_malen(ordner, on_status)
-    koerper_bauen(ordner)
-    return fertig
+    return [k for k in FG.POSEN if not (FG.ordner(name) / f"{k}.png").exists()]
 
 
 def figur_malen(name: str, *, on_status=None, abbruch=None) -> list[Path]:
@@ -483,13 +342,6 @@ def figur_malen(name: str, *, on_status=None, abbruch=None) -> list[Path]:
     paint = _maler()
     figur_text, mit_lora = _mit_lora(name, f["beschreibung"])
     fertig: list[Path] = []
-    if any(k.startswith("koerper_") for k in offen):       # zuerst der bewegliche Körper (mit Gesichtern)
-        fertig += _koerper_malen(FG.ordner(name), figur_text, str(f.get("kleidung") or ""), int(f["seed"]), paint,
-                                 mit_lora, on_status=on_status, abbruch=abbruch)
-    elif "gesichter" in offen:                             # nur die Gesichter zum vorhandenen Körper
-        _gesichter_malen(FG.ordner(name), on_status)
-        koerper_bauen(FG.ordner(name))
-    offen = [k for k in offen if k in FG.POSEN]
     for i, k in enumerate(offen, 1):
         if abbruch and abbruch():
             break
@@ -602,7 +454,6 @@ def outfit_malen(name: str, key: str, kleidung: str, motive: list[str], *, on_st
                 snapshot.sichern(alt, "kugel_outfit", verschieben=True)
         except Exception:
             pass
-        _rigs_weg(ordner)
     d["liste"][key] = kleidung
     _outfits_schreiben(name, d)
     paint = _maler() if offen else None
@@ -619,12 +470,6 @@ def outfit_malen(name: str, key: str, kleidung: str, motive: list[str], *, on_st
         if on_status:
             on_status(f"{kopf} · stelle frei …")
         fertig.append(freistellen(Path(roh), ordner / f"{m}.png"))
-    if _koerper_noetig() and not (abbruch and abbruch()):       # die bewegliche Figur trägt das Outfit mit
-        if paint is None:
-            paint = _maler()
-            figur_text, mit_lora = _mit_lora(name, f["beschreibung"])
-        fertig += _koerper_malen(ordner / "Figur", figur_text, kleidung, int(f["seed"]), paint, mit_lora,
-                                 on_status=on_status, abbruch=abbruch, kopf=f"{key} · ")
     return fertig
 
 

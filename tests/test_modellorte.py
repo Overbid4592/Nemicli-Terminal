@@ -97,16 +97,6 @@ class Motoren(unittest.TestCase):
                 mock.patch.object(memory, "_gewuenscht", lambda: "Emb"):
             self.assertEqual(self.alt / "Emb", memory.modell_ordner())
 
-    def test_bewegung_bleibt_am_alten_ort(self):
-        import bewegung as BW
-        with mock.patch.object(BW, "_neuer_ordner", lambda: self.neu), \
-                mock.patch.object(BW, "_alter_ordner", lambda: self.alt):
-            self.assertEqual(self.neu, BW.modell_ordner())                 # nichts da: neuer Ort
-            self._gguf(self.alt, BW.MODELL)
-            self.assertEqual(self.alt, BW.modell_ordner())                 # nur am alten Ort: bleibt dort
-            self._gguf(self.neu, BW.MODELL)
-            self.assertEqual(self.neu, BW.modell_ordner())
-
     def test_helfer_am_alten_ort(self):
         sys.path.insert(0, str(ROOT))
         from einrichtungshelfer import gemmahelfer as GH

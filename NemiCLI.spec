@@ -126,23 +126,6 @@ for _zusatz in ("LIZENZ.txt", "gemma-4-E2B-it-Q4_K_M.safetensors", "gemma-4-E4B-
     if (ROOT / "einrichtungshelfer" / "lora" / _zusatz).is_file():
         DATAS.append((str(ROOT / "einrichtungshelfer" / "lora" / _zusatz), "einrichtungshelfer/lora"))
 
-# Bewegung der Figur (engines/bewegung.py): SprongMotion-Modell und -Laufzeit mit Lizenz, Apache-2.0. Die exe legt sie
-# beim ersten Start in den Bewegungs-Modellordner der Installation (nur mit passender SHA-256).
-_MOTION = ROOT / "KI-Modelle" / "KI-Bewegung" / "Bewegungsmodell" / "SprongMotion-14M"
-if not (_MOTION / "SprongMotion-14M-v1.0-Q8_0.gguf").is_file():
-    _MOTION = ROOT / "Models" / "Motion"                  # früherer Ort
-_sys.path.insert(0, str(ROOT / "engines"))
-import bewegung as _bewegung                              # feste SHA-256 von Modell und DLL
-for _pfad, _soll in ((_MOTION / _bewegung.MODELL, _bewegung.MODELL_SHA),
-                     (_MOTION / f"sprongmotion-{_bewegung.VERSION}" / _bewegung.DLL, _bewegung.DLL_SHA)):
-    if _pfad.is_file() and _bewegung.sha256(_pfad) != _soll:
-        raise SystemExit(f"SHA-256 stimmt nicht, wird nicht eingepackt: {_pfad}")
-if (_MOTION / _bewegung.MODELL).is_file():
-    DATAS.append((str(_MOTION / _bewegung.MODELL), "Motion"))
-for _datei in (_bewegung.DLL, "LICENSE", "NOTICE"):
-    if (_MOTION / f"sprongmotion-{_bewegung.VERSION}" / _datei).is_file():
-        DATAS.append((str(_MOTION / f"sprongmotion-{_bewegung.VERSION}" / _datei), f"Motion/sprongmotion-{_bewegung.VERSION}"))
-
 # Build-Nummer in die exe: dort gibt es kein Git, das die Commits zählt.
 _sys.path.insert(0, str(ROOT / "core"))
 import version as _version

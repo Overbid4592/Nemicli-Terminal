@@ -123,7 +123,7 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
   Eingabefeld direkt an der Kugel, Antwort als Blase, Ring in der Farbe der Wache. Sie reagiert auf die Maus,
   zeigt passende Motive, spielt beim Arbeiten ihr bewegtes Porträt und kann beim Spielen zuschauen
   (`Strg+Alt+N`). Dieselbe lebendige Kugel sitzt in Office, Atelier, Controllcenter und Wache-Fenster.
-- **Figur im Terminal:** ein bewegliches Strichmännchen mit dem Gesicht der Persönlichkeit (SprongMotion).
+- **Figur im Terminal:** die Persönlichkeit sitzt rechts auf der Eingabe und zeigt mit zehn Posen, was passiert.
 
 ## Systemwache
 
