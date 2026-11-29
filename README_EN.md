@@ -17,7 +17,7 @@ images, video, music and speech.**
 
 NemiCLI talks to language models and uses tools while doing so: files, commands, web research, coding, images.
 Every action that changes something is shown first and only carried out after approval. Written in Python, without
-Node.js or transformers. **Alpha, version 10.29** · Windows 11 (Windows 10 untested). The user interface and the
+Node.js or transformers. **Alpha, version 10.39** · Windows 11 (Windows 10 untested). The user interface and the
 detailed documentation are in German.
 
 ## Features
@@ -27,7 +27,7 @@ detailed documentation are in German.
 - 🛠 **Tools with approval** – files, PowerShell, web search through an allowlist, research sources, PDF, scheduler
 - 🟦 **Coding assistant** – to-do list with verified steps, code runs in a Windows AppContainer
 - 💾 **Memory** – hybrid search across conversations, notes, knowledge and media
-- 🎨 **Images** – Krea 2 in its own engine, further image models, Krea studio, LoRA training
+- 🎨 **Images** – Krea 2 in its own engine, further image models, Krea studio, LoRAs for all engines, LoRA training
 - 🎬 **Video, music, speech** – LTX-2.5 with audio, music with ACE-Step, speech with Qwen3-TTS, talking portraits
 - 🖥 **Interfaces** – own terminal window, desktop window, control center, Nemi Office, WebUI, Chrome extension
 - 🛡 **System guard** – processes, services, autostart and network with rules and learning models

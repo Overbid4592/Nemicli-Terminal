@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 
 GN_GRUPPEN = 32
 KOPF_BREITE = 64                 # SDXL: Breite je Kopf; SD 1.5 rechnet fest mit 8 Köpfen
@@ -106,14 +107,22 @@ def _gn(x, sd, p, eps=1e-5):
     return F.group_norm(x, GN_GRUPPEN, sd[p + ".weight"], sd[p + ".bias"], eps)
 
 
+def _lora():
+    """Das LoRA-Modul, wenn gerade LoRAs angemeldet sind (lora.aktiv) – sonst None."""
+    mod = sys.modules.get("lora")
+    return mod if mod is not None and mod.angemeldet() else None
+
+
 def _conv(x, sd, p, pad=1, schritt=1):
     import torch.nn.functional as F
-    return F.conv2d(x, sd[p + ".weight"], sd[p + ".bias"], stride=schritt, padding=pad)
+    y = F.conv2d(x, sd[p + ".weight"], sd[p + ".bias"], stride=schritt, padding=pad)
+    return y if (L := _lora()) is None else L.zusatz_faltung(p, x, y, schritt, pad)
 
 
 def _lin(x, sd, p):
     import torch.nn.functional as F
-    return F.linear(x, sd[p + ".weight"], sd.get(p + ".bias"))
+    y = F.linear(x, sd[p + ".weight"], sd.get(p + ".bias"))
+    return y if (L := _lora()) is None else L.zusatz(p, x, y)
 
 
 def _ln(x, sd, p):

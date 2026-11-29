@@ -1,10 +1,11 @@
 """
 video.py - NemiCLIs eigener Video-Motor (Wan 2.2 TI2V), getrennt von Krea 2 und vom Chat-Motor.
 Erwarteter Ordner `VideoGen/` im Programm-Ordner (oder Daten-Ordner; `Models/Video/` geht auch):
-    <Modell>/*.gguf                      Wan-DiT (GGUF) – oder *.safetensors mit gleichnamiger .json
+    <Modell>/*.gguf                      Wan-DiT (GGUF, am Dateikopf erkannt) – oder *.safetensors mit .json
     <Modell>/*vae*.safetensors           Wan-2.2-VAE (3D, kausal: 4× Zeit, 16× Fläche, 48 Kanäle), auch in vae/
-    text_encoders/*.gguf                 umT5-XXL-Encoder (GGUF), im Modell-Ordner oder geteilt hier oben
-    tokenizer/tokenizer.json             umT5-Tokenizer (Unigram), ebenso
+    <Modell>/*.gguf, *.safetensors       umT5-XXL-Encoder (GGUF oder safetensors, auch ComfyUI-int8 mit ConvRot):
+                                         flach daneben, in text_encoders/ oder geteilt oben
+    tokenizer.json oder tokenizer/       umT5-Tokenizer (Unigram), ebenso – oder im Encoder (spiece_model)
     tae/taew2_2[_super].safetensors      Mini-VAE zum schnellen Auspacken (optional, sonst die große VAE)
 Ablauf je Clip (121 Bilder = 5 s bei 24 fps):
     Prompt -> umT5 -> Kontext · Startbild -> VAE-Latent (bleibt erstes Latent-Bild)
@@ -100,13 +101,25 @@ def _groesse_cfg(wert) -> tuple[int, int] | None:
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+def _orte() -> list[Path]:
+    """KI-Modelle/KI-Video/Videomodell (modellorte) zuerst, danach die früheren Orte."""
+    try:
+        import modellorte
+        neu = list(modellorte.orte("video"))
+    except Exception:
+        neu = []
+    alt = [Path(_INSTALL) / ORDNER, Path(_ROOT) / ORDNER,
+           Path(_ROOT) / "Models" / "Video", Path(_INSTALL) / "Models" / "Video"]
+    return list(dict.fromkeys(neu + alt))
+
+
 def video_dir() -> Path:
-    """Config `video_ordner`, sonst `Models/Video` im Daten-Ordner – oder im Programm-Ordner (wie Krea)."""
+    """Config `video_ordner`, sonst der erste Ort mit einem Modell (KI-Modelle/KI-Video/Videomodell zuerst) –
+    ohne Modell der neue Ort."""
     eigen = _cfg("video_ordner", "")
     if eigen:
         return Path(eigen)
-    kandidaten = [Path(_INSTALL) / ORDNER, Path(_ROOT) / ORDNER,
-                  Path(_ROOT) / "Models" / "Video", Path(_INSTALL) / "Models" / "Video"]
+    kandidaten = _orte()
     for d in kandidaten:
         if d.is_dir() and any(_dit_in(u) is not None for u in d.iterdir() if u.is_dir() and u.name not in _GETEILT):
             return d
@@ -120,13 +133,70 @@ def _erste(d: Path, muster: str) -> Path | None:
     return treffer[0] if treffer else None
 
 
-_GETEILT = ("text_encoders", "tokenizer", "tae")
+_GETEILT = ("text_encoders", "tokenizer", "tae", "vae", "bewegung", "tokenizer_clip")   # geteiltes Zubehör
+
+
+_GGUF_ART: dict[tuple[str, int, int], str] = {}
+_TEXT_BAUARTEN = ("t5", "t5encoder", "umt5")
+
+
+def _gguf_art(p: Path) -> str:
+    """„dit“ (Bauart wan), „text“ (T5/umT5-Encoder), „fremd“ (andere Bauart, z. B. ein LTX-Modell im selben
+    Ordner) – am Dateikopf, nicht am Namen; „unbekannt“, wenn er nicht lesbar ist. Gemerkt je Pfad, Größe und
+    Änderungszeit."""
+    try:
+        st = p.stat()
+    except OSError:
+        return "unbekannt"
+    schluessel = (str(p), st.st_size, st.st_mtime_ns)
+    if (art := _GGUF_ART.get(schluessel)) is None:
+        try:
+            from ggufengine.gguf import GGUFFile
+            with GGUFFile(str(p)) as gg:
+                bauart = str(gg.architecture or "").lower()
+                text = bauart in _TEXT_BAUARTEN or any(n.startswith(("enc.blk.", "encoder.block.")) for n in gg.tensors)
+            art = "text" if text else ("dit" if bauart == "wan" else "fremd")
+        except Exception:
+            art = "unbekannt"
+        _GGUF_ART[schluessel] = art
+    return art
+
+
+def _gguf_der_art(ordner: Path, art: str) -> Path | None:
+    if not ordner.is_dir():
+        return None
+    return next((p for p in sorted(ordner.glob("*.gguf")) if p.is_file() and _gguf_art(p) == art), None)
+
+
+def _st_umt5(ordner: Path) -> Path | None:
+    """Ein umT5-Encoder als .safetensors (Hugging-Face-/ComfyUI-Namen, am Kopf erkannt)."""
+    if not ordner.is_dir():
+        return None
+    import umt5st
+    for p in sorted(ordner.glob("*.safetensors")):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        schluessel = (str(p), st.st_size, st.st_mtime_ns)
+        if (art := _GGUF_ART.get(schluessel)) is None:
+            art = _GGUF_ART[schluessel] = "text" if umt5st.ist_umt5(p) else "fremd"
+        if art == "text":
+            return p
+    return None
 
 
 def _dit_in(ordner: Path) -> Path | None:
-    """DiT eines Modell-Ordners: eine .gguf, sonst eine .safetensors, die keine VAE ist."""
-    return _erste(ordner, "*.gguf") or next((p for p in sorted(ordner.glob("*.safetensors"))
-                                            if "vae" not in p.name.lower()), None)
+    """DiT eines Modell-Ordners: die .gguf der Bauart wan (am Dateikopf erkannt; eine unlesbare zählt, damit
+    die Prüfung sie als kaputt meldet), sonst eine .safetensors mit gleichnamiger .json. Text-Encoder, VAE und
+    Modelle anderer Motoren daneben zählen nicht – alle Teile dürfen flach in einem Ordner liegen."""
+    if not ordner.is_dir():
+        return None
+    ggufs = [p for p in sorted(ordner.glob("*.gguf")) if p.is_file()]
+    return (next((p for p in ggufs if _gguf_art(p) == "dit"), None)
+            or next((p for p in ggufs if _gguf_art(p) == "unbekannt"), None)
+            or next((p for p in sorted(ordner.glob("*.safetensors")) if "vae" not in p.name.lower()
+                     and p.with_suffix(".json").is_file()), None))
 
 
 def _vae_in(ordner: Path) -> Path | None:
@@ -236,9 +306,20 @@ def teile(name: str | None = None) -> dict:
     m = modelle().get(name or gewaehlt() or "", {"name": None, "ordner": None, "dit": None, "gguf": False,
                                                  "config": None, "vae": None, "vorgaben": {}})
     orte = ([m["ordner"]] if m["ordner"] else []) + [d]          # Modell-Ordner zuerst, dann geteilt
-    text = next((p for o in orte if (p := _erste(o / "text_encoders", "*.gguf"))), None)
-    tok = next((p for o in orte if (p := o / "tokenizer" / "tokenizer.json").exists()), d / "tokenizer" / "tokenizer.json")
-    return {**m, "text": text, "tokenizer": tok}
+    # Unterordner wie bisher, sonst flach im Modell-Ordner (Text-Encoder am Dateikopf erkannt); GGUF vor
+    # safetensors (umT5 in Hugging-Face-/ComfyUI-Namen, auch ComfyUI-int8)
+    text = (next((p for o in orte if (p := _erste(o / "text_encoders", "*.gguf"))), None)
+            or (_gguf_der_art(m["ordner"], "text") if m["ordner"] else None)
+            or next((p for o in orte if (p := _st_umt5(o / "text_encoders"))), None)
+            or (_st_umt5(m["ordner"]) if m["ordner"] else None))
+    tok_orte = [o / "tokenizer" / "tokenizer.json" for o in orte] + (
+        [m["ordner"] / "tokenizer.json"] if m["ordner"] else [])
+    tok = next((p for p in tok_orte if p.exists()), None)
+    if tok is None and text is not None and text.suffix == ".safetensors":
+        import umt5st
+        if umt5st.hat_tokenizer(text):
+            tok = text                                     # SentencePiece-Modell steckt im Encoder
+    return {**m, "text": text, "tokenizer": tok or d / "tokenizer" / "tokenizer.json"}
 
 
 def _gguf_dit_config(pfad: Path) -> dict:
@@ -299,11 +380,12 @@ def missing_reason(name: str | None = None) -> str | None:
     if not t["gguf"] and t["config"] is None:
         return f"Konfiguration fehlt: {t['dit'].with_suffix('.json')} (dim, num_layers …)"
     if t["text"] is None:
-        return f"Text-Encoder fehlt: eine umT5-XXL-.gguf nach {t['ordner'] / 'text_encoders'} oder {d / 'text_encoders'}"
+        return (f"Text-Encoder fehlt: umT5-XXL als .gguf oder .safetensors (auch ComfyUI-int8) in {t['ordner']} "
+                f"(oder {d / 'text_encoders'} für alle)")
     if t["vae"] is None:
-        return f"VAE fehlt für {t['name']}: eine *vae*.safetensors neben dem Modell"
+        return f"VAE fehlt für {t['name']}: eine *vae*.safetensors in {t['ordner']}"
     if not t["tokenizer"].exists():
-        return f"Tokenizer fehlt: {t['tokenizer']}"
+        return f"Tokenizer fehlt: tokenizer.json in {t['ordner']} (oder {d / 'tokenizer'} für alle)"
     for datei in (t["dit"], t["vae"], t["text"], t["tokenizer"]):   # das Modell zuerst: vor jeder Vorarbeit
         if (grund := _datei_kaputt(datei)):
             return f"{datei.name} {grund} – bitte neu laden: {datei}"
@@ -521,10 +603,40 @@ def _lade_gguf_dit(pfad: Path, dtype) -> dict:
 #  umT5-XXL-Encoder (Text -> 4096er Kontext)
 # ===========================================================================
 
-def _tokenizer():
+def _tokenizer(t: dict | None = None):
+    pfad = (t or teile())["tokenizer"]
+    if pfad.suffix == ".safetensors":                          # eingebautes SentencePiece-Modell
+        import umt5st
+        enc = umt5st.tokenizer(pfad)
+        return lambda text: enc(text)[:TEXT_LEN]
     from tokenizers import Tokenizer
-    tok = Tokenizer.from_file(str(teile()["tokenizer"]))
+    tok = Tokenizer.from_file(str(pfad))
     return lambda text: tok.encode(text).ids[:TEXT_LEN]        # mit </s> am Ende
+
+
+def _lade_text(pfad: Path, dtype) -> dict:
+    """umT5-Encoder: GGUF oder safetensors (Hugging-Face-/ComfyUI-Namen, auch ComfyUI-int8)."""
+    if pfad.suffix == ".safetensors":
+        import umt5st
+        return umt5st.laden(pfad, dtype)
+    return _lade_gguf(pfad, dtype)
+
+
+def _text_auf_cpu(device) -> bool:
+    """Der Encoder rechnet einmal je Video: auf der CPU bleiben VRAM und gepinnter RAM für das DiT frei."""
+    return str(device) == "cpu" or bool(_cfg("video_text_cpu", True))
+
+
+def _text_ram(t: dict, dtype) -> dict:
+    """Encoder für die CPU, ungepinnt im RAM (bis zum Entladen)."""
+    eintrag = _RAM.get("text-cpu")
+    if eintrag is not None and eintrag[0] == t["text"]:
+        return eintrag[1]
+    _RAM.pop("text-cpu", None)
+    _DBG.ereignis("Videomotor: Text-Encoder von der Platte (CPU)")
+    sd = _lade_text(t["text"], dtype)
+    _RAM["text-cpu"] = (t["text"], sd)
+    return sd
 
 
 def _rel_bucket(rel, buckets: int, max_distance: int = 128):
@@ -586,7 +698,8 @@ class UmT5:
         import torch.nn.functional as F
         sd = self.sd
         embd = sd["token_embd.weight"]
-        x = embd.zeilen(ids, dtype) if isinstance(embd, _Q) else embd[torch.as_tensor(ids, device=embd.device)].to(dtype)
+        x = (embd.zeilen(ids, dtype) if hasattr(embd, "zeilen")                # gepackt: _Q (GGUF) oder umt5st.I8
+             else embd[torch.as_tensor(ids, device=embd.device)].to(dtype))
         L = x.shape[0]
         pos = torch.arange(L, device=x.device)
         bucket = _rel_bucket(pos[None, :] - pos[:, None], self.buckets)        # Speicher - Anfrage
@@ -1460,6 +1573,9 @@ def _uhr(sek: float) -> str:
 
 _LOCK = threading.RLock()
 _RAM: dict = {}                         # art -> (pfad, objekt) im Arbeitsspeicher
+_PIN: dict = {}                         # art -> gepinnte Bytes dieser RAM-Kopie
+# Windows lässt höchstens etwa die Hälfte des RAM pinnen; Abstand für den Treiber und andere Programme
+PIN_ANTEIL = 0.40
 _TIMER: threading.Timer | None = None
 
 
@@ -1487,6 +1603,8 @@ def _kopie(obj, device, pin: bool = False):
         return type(obj)(_kopie(v, device, pin) for v in obj)
     if isinstance(obj, _Q):
         return _Q(_kopie(obj.raw, device, pin), obj.ggml_type, obj.n_out, obj.n_in)
+    if hasattr(obj, "kopie"):                              # umt5st.I8 (int8 mit Maßstab)
+        return obj.kopie(lambda x: _kopie(x, device, pin))
     return obj
 
 
@@ -1534,6 +1652,27 @@ def _trt_nach_video(t: dict, cfg: dict, lora, bauen: bool = True) -> None:
         _DBG.ereignis(f"TensorRT-Wan: {exc}")
 
 
+def _trt_bauen(t: dict, cfg: dict, lora, on_status=None, abbruch=None) -> None:
+    """TensorRT-Netz laden oder (nach vollständiger Einmessung) bauen – erst wenn die Karte frei ist (nach dem
+    Auspacken), und darauf warten statt parallel weiterzurechnen. ESC beendet nur das Warten."""
+    tv = _trt() if lora is None else None
+    ram = _RAM.get("dit:" + t["name"])
+    if tv is None or ram is None or ram[0] != t["dit"]:
+        return
+    try:
+        tv.vorbereiten(t["dit"], cfg, ram[1])
+    except Exception as exc:
+        _DBG.ereignis(f"TensorRT-Wan: {exc}")
+        return
+    if tv.baut() and on_status:
+        on_status("Video: TensorRT-Netz vorbereiten (einmalig je Modell) …")
+    while tv.baut():
+        if abbruch is not None and abbruch():
+            _DBG.ereignis("TensorRT-Wan: Warten abgebrochen – der Bau läuft im Hintergrund weiter")
+            return
+        time.sleep(0.2)
+
+
 def _auf_gpu(art: str, pfad: Path, bauen, device):
     """Arbeitskopie für die Karte: aus dem RAM, beim ersten Mal von der Platte (bleibt im RAM)."""
     eintrag = _RAM.get(art)
@@ -1541,10 +1680,53 @@ def _auf_gpu(art: str, pfad: Path, bauen, device):
         _DBG.ereignis(f"Videomotor: {art} aus dem RAM auf die GPU")
         return _kopie(eintrag[1], device)
     _RAM.pop(art, None)
+    _PIN.pop(art, None)
     _DBG.ereignis(f"Videomotor: {art} von der Platte")
     obj = bauen()
-    _RAM[art] = (pfad, _kopie(obj, "cpu", pin=True))
+    groesse = _bytes(obj)
+    pin = _pin_erlaubt(groesse)
+    _RAM[art] = (pfad, _kopie(obj, "cpu", pin=pin))
+    if pin:
+        _PIN[art] = groesse
+    else:
+        _DBG.ereignis(f"Videomotor: {art} ungepinnt im RAM (Grenze {PIN_ANTEIL:.0%} des RAM erreicht)")
     return _kopie(obj, device)
+
+
+def _bytes(obj) -> int:
+    """Größe aller Tensoren in obj (auch in dicts, Listen, _Q und umt5st.I8)."""
+    import torch
+    if isinstance(obj, torch.Tensor):
+        return obj.numel() * obj.element_size()
+    if isinstance(obj, dict):
+        return sum(_bytes(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return sum(_bytes(v) for v in obj)
+    if isinstance(obj, _Q):
+        return _bytes(obj.raw)
+    return sum(_bytes(v) for v in vars(obj).values()) if hasattr(obj, "kopie") else 0
+
+
+def _pin_erlaubt(groesse: int) -> bool:
+    """Gepinnt wird nur innerhalb von PIN_ANTEIL des RAM (alle RAM-Kopien zusammen)."""
+    try:
+        import psutil
+        grenze = psutil.virtual_memory().total * PIN_ANTEIL
+    except Exception:
+        return False
+    return sum(_PIN.values()) + groesse <= grenze
+
+
+def _host_leeren() -> None:
+    """Gepinnten Arbeitsspeicher aus dem Zwischenlager von torch an Windows zurückgeben
+    (torch.cuda.empty_cache gibt ihn nicht frei)."""
+    try:
+        import torch
+        leeren = getattr(torch._C, "_host_emptyCache", None)
+        if leeren and torch.cuda.is_available():
+            leeren()
+    except Exception:
+        pass
 
 
 def im_ram() -> list[str]:
@@ -1563,12 +1745,14 @@ def entladen() -> None:
             _DBG.ereignis("Videomotor: Entladen übersprungen – CUDA-Sitzung unbrauchbar")
             return
         _RAM.clear()
+        _PIN.clear()
         try:
             from trtmotor import video as _tv
             _tv.entladen()
         except Exception:
             pass
         _frei()
+        _host_leeren()
     _DBG.ereignis("Videomotor entladen")
 
 
@@ -1683,13 +1867,16 @@ def _clip(prompt, negativ, start, t, steps, cfg, shift, W, H, seed, device, dtyp
         _abbruch_pruefen(abbruch)
         if on_status:
             on_status("Video: Text lesen (umT5) …")
-        tok = _tokenizer()
-        sd = _auf_gpu("text", t["text"], lambda: _lade_gguf(t["text"], dtype), device)
+        tok = _tokenizer(t)
+        if _text_auf_cpu(device):
+            sd, rechnen_als = _text_ram(t, dtype), torch.float32         # ohne bf16-Einheit ist fp32 schneller
+        else:
+            sd, rechnen_als = _auf_gpu("text", t["text"], lambda: _lade_text(t["text"], dtype), device), dtype
         enc = UmT5(sd)
         with torch.no_grad():
-            ctx_t = enc(tok(prompt), dtype).float().cpu()
+            ctx_t = enc(tok(prompt), rechnen_als).float().cpu()
             _abbruch_pruefen(abbruch)
-            neg_t = enc(tok(negativ), dtype).float().cpu() if cfg != 1.0 else None
+            neg_t = enc(tok(negativ), rechnen_als).float().cpu() if cfg != 1.0 else None
         kontext_cache.update(ctx=ctx_t, neg=neg_t)
         del sd, enc, ctx_t, neg_t
         _frei()
@@ -1797,7 +1984,7 @@ def _clip(prompt, negativ, start, t, steps, cfg, shift, W, H, seed, device, dtyp
         del dit_sd, dit, ctx, ctx_neg, fest, cache, y, bedingungen
         fertig = True
     finally:
-        _trt_nach_video(t, cfg_json, lora, bauen=fertig and trt)
+        _trt_nach_video(t, cfg_json, lora, bauen=False)
     _frei()
 
     # 4) Auspacken: Mini-VAE (Vorgabe) oder die große VAE in Kacheln
@@ -1812,8 +1999,12 @@ def _clip(prompt, negativ, start, t, steps, cfg, shift, W, H, seed, device, dtyp
             out = WanVAE22(vae_sd).decode_kacheln(lat, on_status, int(_cfg("video_vae_kachel", 32)),
                                                   abbruch=abbruch)
     del vae_sd, lat
+    bilder = ((out.permute(1, 2, 3, 0).cpu().numpy() + 1.0) * 127.5).round().clip(0, 255).astype("uint8")
+    del out
     _frei()
-    return ((out.permute(1, 2, 3, 0).cpu().numpy() + 1.0) * 127.5).round().clip(0, 255).astype("uint8")
+    if fertig and trt:
+        _trt_bauen(t, cfg_json, lora, on_status, abbruch)
+    return bilder
 
 
 # Bauarten mit demselben Rückgrat (Wan 2.2 5B): Fun InP ist aus TI2V nachtrainiert, die Block-Matrizen sind gleich
@@ -1978,6 +2169,7 @@ def generate(prompt: str, *, sekunden: float = 5.0, startbild: str | None = None
     figur}): Nimmt der Motor ein Startbild und ist keines da, malt der Bild-Motor zuerst eines daraus."""
     import bildsperre
     prompt, negativ = bildsperre.pruefen(prompt, negativ)  # feste Grenzen, vor jedem Video-Motor
+    bildsperre.vorlage_pruefen(prompt, startbild, *(schluesselbilder or []))   # Bild-Vorlagen zu freizügigem Prompt
     if motor_aktiv(modell):
         import videomotoren
         HINWEISE.clear()

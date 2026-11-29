@@ -596,6 +596,9 @@ def group_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float, groups: int) ->
     return xf.flatten(-2) * w
 
 
+_ROPE_STUECK = 1 << 16                 # Positionen je Stück beim Anlegen der RoPE-Tabellen
+
+
 class RoPE:
     """Rotary embedding on the first `dim` features of each head.
 
@@ -622,9 +625,15 @@ class RoPE:
             inv = inv / freq_factors.float().to(inv.device)
         if scale != 1.0:
             inv = inv / scale
-        t = torch.arange(max_pos, device=device, dtype=torch.float32)
-        freqs = torch.outer(t, inv)                     # (n, dim/2)
-        self.cos, self.sin = freqs.cos() * mscale, freqs.sin() * mscale
+        # Stückweise füllen: am Stück lägen Winkel, cos und sin für den ganzen Kontext zugleich im Speicher
+        # (bei 1M Positionen und breiten Köpfen GB auf einmal).
+        self.cos = torch.empty((max_pos, inv.numel()), device=inv.device, dtype=torch.float32)
+        self.sin = torch.empty_like(self.cos)
+        for a in range(0, max_pos, _ROPE_STUECK):
+            e = min(max_pos, a + _ROPE_STUECK)
+            freqs = torch.outer(torch.arange(a, e, device=inv.device, dtype=torch.float32), inv)   # (n, dim/2)
+            self.cos[a:e] = freqs.cos() * mscale
+            self.sin[a:e] = freqs.sin() * mscale
 
     def __call__(self, x: torch.Tensor, pos_idx: torch.Tensor) -> torch.Tensor:
         """x: (L, H, D) float32, pos_idx: (L,) long.  Rotates x[..., :dim]."""

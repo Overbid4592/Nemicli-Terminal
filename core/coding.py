@@ -264,11 +264,17 @@ _NUR_DA = re.compile(r"test-path\s+(\"[^\"]*\"|'[^']*'|\S+)", re.I)
 _RAHMEN = re.compile(r"\"[^\"]*\"|'[^']*'|\b(if|else|exit\s+\d+)\b|-(and|or|not)\b|[(){};!]", re.I)
 
 
+_GROESSE = re.compile(r"\(\s*get-item\s+(\"[^\"]*\"|'[^']*'|[^)\s]+)\s*\)\.length\b", re.I)
+_VERGLEICH = re.compile(r"-(gt|ge|lt|le|eq|ne)\b|\b\d+(\.\d+)?\s*(kb|mb)?\b", re.I)
+
+
 def nur_vorhanden(befehl: str) -> bool:
-    """Prüft der Befehl nur, ob Dateien da sind (Test-Path ohne sonst etwas)?"""
-    if not _NUR_DA.search(befehl or ""):
+    """Prüft der Befehl nur, ob Dateien da sind – Test-Path, auch mit Dateigröße, ohne sonst etwas?"""
+    befehl = befehl or ""
+    if not (_NUR_DA.search(befehl) or _GROESSE.search(befehl)):
         return False
-    return not _RAHMEN.sub(" ", _NUR_DA.sub(" ", befehl)).strip()
+    rest = _RAHMEN.sub(" ", _GROESSE.sub(" ", _NUR_DA.sub(" ", befehl)))
+    return not _VERGLEICH.sub(" ", rest).strip()
 
 
 def _schwache(daten: dict) -> list[int]:
@@ -402,7 +408,8 @@ def ausfuehren(a: dict, befehl_ausfuehren) -> str:
         text = (f"Todo-Liste angelegt ({len(daten['punkte'])} Punkte) in {ablage()}. "
                 "Setz jetzt den ersten Punkt mit todo \"arbeiten\" in Arbeit.")
         if schwach := _schwache(daten):
-            text += (f"\n⚠ Punkt {', '.join(map(str, schwach))}: Der Prüfbefehl sieht nur nach, ob die Datei da ist – "
+            text += (f"\n⚠ Punkt {', '.join(map(str, schwach))}: Der Prüfbefehl sieht nur nach, ob die Datei da ist "
+                     "(oder wie groß sie ist) – "
                      "das Kriterium prüft er nicht, grün hieße nur „Datei vorhanden“. Besser ein Befehl, der das "
                      "Verhalten testet; bei Webseiten das Feld `seite` (lädt die Seite, grün nur ohne Konsolenfehler "
                      "und ohne fehlende Dateien). Ändern: todo \"aendern\".")
@@ -492,7 +499,10 @@ def ausfuehren(a: dict, befehl_ausfuehren) -> str:
             if not grund:
                 durch = " + ".join(w for w, da in (("Prüfbefehl", punkt["befehl"]), ("Seite", punkt.get("seite"))) if da)
                 _gruen(daten, punkt, durch)
-                return f"🟢 Punkt {nr} geprüft: {durch} erfolgreich. {_offen_text(daten)}\n{ausgabe}"
+                hinweis = ("\nDie Seitenprüfung heißt nur: lädt ohne Konsolenfehler und ohne fehlende Dateien. Ob die "
+                           "Seite das Kriterium erfüllt, zeigt erst seite_ansehen – vorher nicht „sieht aus wie "
+                           "verlangt“ melden." if punkt.get("seite") else "")
+                return f"🟢 Punkt {nr} geprüft: {durch} erfolgreich. {_offen_text(daten)}{hinweis}\n{ausgabe}"
             punkt["status"] = OFFEN
             _speichern(daten)
             return (f"🔴 Punkt {nr} NICHT bestanden: {grund}. Finde die Ursache, "
@@ -688,7 +698,8 @@ _WEG = """\
   heißt noch nicht „sieht richtig aus“. Das Foto liegt in `.nemicli\\probe\\`.
 - Web-Punkte (HTML/CSS/JS): seite_ansehen zeigt dir die Seite als Bild – prüf, ob sie aussieht wie verlangt.
   Als Prüfung des Punktes das Feld `seite` (z. B. "chat.html"): todo "pruefen" lädt sie und wird nur grün
-  ohne Konsolenfehler und ohne fehlende Dateien. `Test-Path` allein beweist nur, dass die Datei da ist.
+  ohne Konsolenfehler und ohne fehlende Dateien. `Test-Path` allein (oder die Dateigröße) beweist nur, dass die
+  Datei da ist. Sieh dir die Seite mit seite_ansehen an, BEVOR du einen Punkt „sieht aus wie verlangt“ prüfst.
 - Meldet etwas „⚠️ Veraltet“ oder stellst du fest, dass sich eine API geändert hat: modernisieren und mit
   skill_merken festhalten, Name „<Paket> <Version>: <Thema>“, Inhalt: was alt war, was jetzt gilt.
 """

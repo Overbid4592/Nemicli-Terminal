@@ -115,10 +115,17 @@ COMMAND_LIST: list[Cmd] = [
         "das, startet der Server einmal mit f16. Nach 'wechseln' beendet jeder NemiCLI-Prozess den alten Server vor "
         "seiner nächsten Anfrage. Esc bricht auch während des Einlesens eines langen Prompts ab."),
     Cmd("/staerke", "Denk-Stärke oder Denkbudget wählen", "[stufe]",
-        "Zeigt die passenden Stufen für dein Modell. Bei Kimi steuern sie das "
-        "gemeinsame Tokenbudget für Denken und Antwort. Eigener Motor: das Denk-Budget "
-        "(schnell 1.024 · normal 8.192 · stark 16.384 · max ohne Grenze)."),
-    Cmd("/denken", "Ob die KI nachdenkt – je Persönlichkeit 🧭", "auto · an · aus",
+        "Stufen: auto · schnell · low · normal · stark · max. auto beginnt bei jeder Nachricht bei low und geht eine "
+        "Stufe höher (normal, stark, max), wenn eine Antwort abgeschnitten wird; die KI macht dann dort weiter – "
+        "Anzeige „auto · normal“ (nicht beim eigenen Motor). Zeigt die passenden Werte für dein Modell. Bei Kimi und "
+        "bei Ollama-Cloud-Modellen mit Denken an/aus (z. B. MiMo, GLM) steuern sie das gemeinsame Tokenbudget für "
+        "Denken und Antwort – bei an/aus: schnell 4.096 ohne Denken · low 6.144 · normal 8.192 · stark 16.384 · "
+        "max 65.536. "
+        "Eigener Motor: das Denk-Budget (schnell 1.024 · low 3.072 · normal 8.192 · stark 16.384 · max ohne Grenze)."),
+    Cmd("/denken", "Denken 🧭: ob und wie tief die KI nachdenkt · Denkstärke · Auto-Stark",
+        "auto · an · aus · staerke [stufe] · autostark [an|aus]",
+        "staerke = Denkstärke oder Budget (früher /staerke), autostark = bei schweren Fragen aufs große Gemma "
+        "(früher /auto). "
         "auto (Vorgabe): denkt nach, wenn es etwas bringt – bei kniffligen Fragen und bei Bitten, etwas zu tun "
         "(malen, zeigen, lesen, nochmal probieren); Plaudern bleibt schnell. an: vor jeder Antwort. aus: nie. "
         "Gilt für jedes Modell: schaltbares Nachdenken (eigener Motor) wird eingeschaltet, sonst gibt das Denkwerk "
@@ -139,11 +146,17 @@ COMMAND_LIST: list[Cmd] = [
         "Modus; 🟦 Coding = frei (im Projekt durcharbeiten) oder vorsicht – solange der Coding-Assistent an ist, "
         "schaltet Shift+Tab diese Stufe, unten steht sie neben dem Projekt; 🎨 Bilder = frei (malen ohne Rückfrage, "
         "in jedem Bereich) oder fragen. Zusätze: coding frei|vorsicht · bild frei|fragen (auch unter ⚙ Einstellungen)."),
-    Cmd("/persönlichkeiten", "Persönlichkeit wählen oder eigene anlegen 🎭", "[name · neu]",
-        "🎭 Wer spricht? Ohne Name: Menü (eingebaute Nemi + deine eigenen). "
+    Cmd("/persönlichkeiten", "Persönlichkeit wählen oder eigene anlegen 🎭 – Übersicht jetzt in /charakter",
+        "[name · neu · bearbeiten · liste]",
+        "🎭 Wer spricht? Ohne Zusatz öffnet sich das Fenster /charakter (alle Charaktere, ein Klick macht einen "
+        "aktiv). '/persönlichkeiten <name>' setzt direkt, 'bearbeiten' ändert Name, Kurzbeschreibung, Geschlecht, "
+        "Ton und Zeilen der aktiven im Terminal, 'liste' zeigt das frühere Menü im Terminal. "
         "'/persönlichkeiten neu' legt per Fragen eine neue an – als Markdown-Datei "
         "in Persoenlichkeiten/, die du frei umschreiben kannst. Gilt sofort, bleibt gespeichert."),
-    Cmd("/bild", "Bild erzeugen 🎨 (Krea 2 · WebUI · ComfyUI)", "<beschreibung> [--figur] | schritte | gesicht [an|aus]",
+    Cmd("/bild", "Bilder 🎨: malen · Krea-Atelier · Bild-Modell · Schritte · Gesichts-Korrektur",
+        "<beschreibung> [--figur] | atelier | modell [name] | schritte | gesicht [an|aus]",
+        "Ohne Zusatz ein Menü. `/bild atelier` öffnet das Krea-Atelier (auch /pic), `/bild modell` wählt den "
+        "Bild-Motor (früher /bildmodel). "
         "Malt ein Bild mit dem aktiven Motor, den Prompt genau so, wie er dasteht. Mit --figur malt es die Figur der "
         "aktiven Persönlichkeit: der 🔒 Kern steht davor, dazu ihr Seed und die gebundene Bild-LoRA (Kern · [name] · "
         "Prompt). '/bild schritte' stellt die Krea-2-Schritte dauerhaft ein (8 bis 16, Auswahl mit Enter). "
@@ -197,10 +210,12 @@ COMMAND_LIST: list[Cmd] = [
         "Temperatur am besten ankommt – zu sehen in /control unter 🏆 Toplist-KI. Dort schaltest du auch, ob "
         "NemiCLI die Temperatur der Cloud-Modelle aus deinen Wertungen selbst wählt (Vorgabe aus)."),
     Cmd("/gedaechtnis",
-        "Langzeitgedächtnis ansehen/löschen · "
-        "`archiv` = Ersetztes und Vergessenes · `zurueck <Nr>` = aus dem Archiv zurückholen",
-        "",
-        "Notizen, Archiv und was noch offen ist. Einbetten: /einlesen."),
+        "Gedächtnis 🧠: Erinnerungen · Archiv · einlesen · aufräumen · Wissen · Embedding-Modell",
+        "[archiv · zurueck <Nr> · einlesen · aufraeumen · wissen · embeddings]",
+        "Ohne Zusatz ein Menü. Erinnerungen ansehen und löschen, `archiv` = Ersetztes und Vergessenes, "
+        "`zurueck <Nr>` holt aus dem Archiv zurück. Dazu, was früher eigene Befehle waren: `einlesen` (Einlese-"
+        "Speicher jetzt einlesen), `aufraeumen` (Gedächtnis verdichten), `wissen` (gelernte Schnipsel und "
+        "Notizen), `embeddings` (Embedding-Modell wählen) – die alten Namen gehen weiter."),
     Cmd("/einlesen", "Einlese-Speicher jetzt ins Gedächtnis einlesen 📦 · stand", "[stand]",
         "📦 Chats, Notizen, Skills, Berichte, Wissen und Bilder sammeln sich im Einlese-Speicher: gleich nach "
         "Stichworten findbar, nach Bedeutung erst nach dem Einlesen. Der Balken zeigt den Stand („38k │ 100k“) und füllt sich "
@@ -235,8 +250,10 @@ COMMAND_LIST: list[Cmd] = [
         "und alles, was nach einem Schlüssel oder Token aussieht, wird nie gespeichert. "
         "'/ablauf vergessen' leert den Verlauf, 'vorschlaege aus' schaltet die Vorschläge ab. "
         "Die KI startet keine Abläufe."),
-    Cmd("/lernen", "Lern-LoRA 🌙: das lokale Modell lernt nachts aus euren Gesprächen · je Thema ein LoRA",
-        "[an|aus · jetzt · anhalten · nacht <0–23>|aus · staerke <0–2> · vergessen]",
+    Cmd("/lernen", "Lernen 🌱: Lern-LoRA (nachts) · Lehren ziehen (reflektieren) · Übungsmodus",
+        "[an|aus · jetzt · anhalten · nacht <0–23>|aus · staerke <0–2> · vergessen · reflektieren … · uebung …]",
+        "`reflektieren` = Lehren ziehen und Selbstentwurf (früher /reflektieren), `uebung` = Übungsmodus "
+        "(früher /uebung). "
         "🌙 Lern-LoRA (nur lokale GGUF-Modelle im eigenen Motor, Bauarten qwen35 und gemma4): Aus den Gesprächen "
         "der aktiven Persönlichkeit entstehen Beispiele – Frage und direkte Antwort, nur Runden ohne Werkzeug und "
         "ohne Korrektur danach; was im Gedächtnis als neu galt, zählt mehr. Die Fragen werden nach Thema "
@@ -255,7 +272,10 @@ COMMAND_LIST: list[Cmd] = [
         "Programm-Ordner getrennt: so darf NemiCLI umziehen oder neu gebaut "
         "werden, ohne dass deine Daten das mitmachen. Es wird nichts gelöscht – "
         "beim Wechsel wird kopiert, das Original bleibt liegen."),
-    Cmd("/einrichten", "Einrichtungs-Assistent 🧰: prüft, fragt, installiert Fehlendes", "[modelle]",
+    Cmd("/einrichten", "Einrichten 🧰: prüft, fragt, installiert Fehlendes · Modelle · venv-Fenster · Offline-Doku",
+        "[modelle · venv · doku …]",
+        "`venv` öffnet das Fenster mit dem venv für torch (früher /venv), `doku` lädt die Offline-Doku für den "
+        "Coding-Assistenten (früher /doku). "
         "🧰 Prüft, was auf dem PC fehlt, und installiert es auf Wunsch selbst (Python, venv, Pakete). "
         "torch installierst du selbst im venv-Fenster, das es dir öffnet (/venv). Ist das LoRA eines "
         "Gemma-Helfers mitgeliefert, wählst du am Anfang Gemma 4 E2B/E4B (Grundmodell Q4_K_M von unsloth, "
@@ -281,12 +301,19 @@ COMMAND_LIST: list[Cmd] = [
         "📚 Lädt die offizielle Python-Doku (~4 MB, passend zur Python-Version) oder MDN (HTML, CSS, "
         "JavaScript, Web-APIs; großer Download) und legt einen Volltext-Index an. Die KI sucht darin mit "
         "doku_suchen, statt aus dem Gedächtnis zu raten. Ohne Zusatz: was geladen ist."),
-    Cmd("/charakter", "Charakter-Datei 🧬: feste Figur der Persönlichkeit für Bilder · Kopf-Editor", "[oeffnen · kopf]",
-        "🧬 Zeigt die Charakter-Datei der aktiven Persönlichkeit (Profile/<Name>/<name>.json): Kern-Look, "
-        "fester Seed, Stil, Outfits, Posen, Regeln. `/charakter oeffnen` öffnet sie im Editor. Anlegen und "
-        "ändern kann auch die KI (charakter_aendern, mit Bestätigung). 🙂 `/charakter kopf` öffnet den "
-        "Kopf-Editor: Wünsche auf Deutsch, die KI schreibt Gesichts-Varianten (Haare und Körper bleiben), Krea "
-        "malt sie, ein Klick übernimmt Kern und Seed (der alte Kern bleibt für /kern zurueck)."),
+    Cmd("/charakter", "Charakter 🎭: deine Charaktere wählen, Kern, Aussehen, Kopf-Editor, neue erschaffen",
+        "[kopf · oeffnen · zeigen]",
+        "🎭 Ein Fenster für alles rund um die Charaktere (fasst /persönlichkeiten, /charaktere und /kern zusammen; "
+        "die alten Namen gehen weiter). Oben deine Charaktere mit Porträt – ein Klick macht einen aktiv, ➕ Neu "
+        "führt zur Galerie (🎲 von der KI erfinden lassen, ⚡ selbst zusammenklicken, 💬 frei mit der KI). Darunter "
+        "für den aktiven: 🧬 Kern (der Körper ohne Kleidung) mit ✏️ Kern & Sprechweise ändern (Kern-Fenster), "
+        "🔒 sperren und ⏪ zurückholen · 🙂 Kopf-Editor (neue Gesichts-Varianten, ein Klick übernimmt Kern und "
+        "Seed) · 🎨 Aussehen, Stil und Seed mit Vorschau · 📝 Name, Wesen und Ton (im Terminal) · 🗝️ eigener "
+        "Bereich · 📄 Charakter-Datei · 📋 Kopie · 🗑 Löschen (mit Rückfrage). Die Knöpfe laufen wie "
+        "getippte Befehle, mit denselben Sperren. `/charakter kopf` öffnet den Kopf-Editor direkt, "
+        "`/charakter oeffnen` die Charakter-Datei (Profile/<Name>/<name>.json: Seed, Stil, Outfits, Posen, Regeln) "
+        "im Editor, `/charakter zeigen` zeigt sie im Terminal. Anlegen und ändern kann auch die KI "
+        "(charakter_aendern, mit Bestätigung)."),
     Cmd("/kugel", "Schwebekugel 🔮: Gesicht der Persönlichkeit malen, ansehen, entfernen",
         "[malen [beschreibung|bereich|alle] · motive · impuls an|aus · ankommen an|aus · leben an|aus · "
         "musik an|aus · zuschauen an|aus · auto an|aus · vorne an|aus · erinnerungen · weg · ordner]",
@@ -460,8 +487,8 @@ COMMAND_LIST: list[Cmd] = [
         "passenden torch-Installationsbefehl für genau diesen PC und listet, "
         "welche Modelle und Pakete noch fehlen"),
     Cmd("/ml", "ML-Bericht: was mein Ordner-Sinn erkennt & gelernt hat"),
-    Cmd("/ordner", "Ordner-Typ per ML einschätzen (aktueller oder [pfad])", "[pfad]",
-        "Ordner-Typ per ML einschätzen"),
+    Cmd("/ordner", "Ordner 📁: Typ per ML einschätzen (aktueller oder [pfad]) · ML-Bericht", "[pfad · ml]",
+        "Ordner-Typ per ML einschätzen; `ml` zeigt, was der Ordner-Sinn erkannt und gelernt hat (früher /ml)."),
     Cmd("/vision", "Bildbeschreiber 👁: Seh-Modell für Modelle, die selbst nicht sehen",
         "[<ordner>|restart|debug|protokoll|ordner]",
         "👁 Sieht das aktive Modell (lokal, Ollama oder Cloud) keine Bilder, schaut ein Seh-Modell aus "
@@ -502,7 +529,22 @@ COMMAND_LIST: list[Cmd] = [
         "aus dem Netz) und fragt eine KI-Zweitmeinung. Jeder Skill hat eine Strichliste (benutzt · Probleme · "
         "verbessert); nach Problemen wird er im Hintergrund nachgebessert. '/skills selbst aus' holt das "
         "Prüffenster zurück. 'alte' zeigt alte Notizen aus learned/skills zum Übernehmen."),
-    Cmd("/gui", "Desktop-Fenster öffnen (Chat | Work, Galerie, Persönlichkeiten, ⚙ Einstellungen) – mit dieser Sitzung verbunden"),
+    Cmd("/gui", "Desktop-Fenster öffnen (Chat | Work, Galerie, Persönlichkeiten, ⚙ Einstellungen) · browser = WebUI",
+        "[browser]", "🖥 Öffnet das Desktop-Fenster, mit dieser Sitzung verbunden. `/gui browser` öffnet die "
+        "Browser-Oberfläche mit Lesehilfen (früher /webui)."),
+    Cmd("/aussehen", "Aussehen ✨: Farben · Emojis · Werkzeug-Anzeige · Schrift · Terminal-Fenster · Startart · "
+        "Kompass", "[farben · emoji · anzeige · schrift · terminal · startart · kompass]",
+        "✨ Ohne Zusatz ein Menü mit allem, was das Aussehen betrifft; jeder Punkt öffnet seine eigene Auswahl. "
+        "Früher eigene Befehle, die weiter gehen: /theme, /emoji, /anzeige, /schriftgröße, /terminal, /startart, "
+        "/kompass."),
+    Cmd("/system", "System 🩺: PC-Steckbrief · Selbsttest · Version · Debugbericht · Statistik",
+        "[pc · selbsttest · version · debug … · statistik …]",
+        "🩺 Ohne Zusatz ein Menü. Früher eigene Befehle, die weiter gehen: /systemcheck (pc), /selbsttest, "
+        "/version, /debug, /statistik."),
+    Cmd("/freigaben", "Freigaben 🛡: Befehls-Whitelist · Lösch-Limit · Schlüssel auf Zeit · Sandbox · Aktions-Protokoll",
+        "[whitelist · limit · schluessel · sandbox · protokoll]",
+        "🛡 Ohne Zusatz ein Menü – nur für dich, eine KI öffnet es nicht. Früher eigene Befehle, die weiter "
+        "gehen: /whitelist, /limit, /schluessel, /sandbox, /protokoll."),
     Cmd("/einstellungen", "⚙ Einstellungen: die wichtigsten Schalter auf einen Blick · Für Profis", "",
         "⚙ Dieselbe Seite wie im Desktop-Fenster, hier im Terminal: vorne Stimme, Arbeitsweise, Nachdenken, Farben, "
         "Schriftgröße, Startart und Kugel; unter „🔧 Für Profis“ der Rest. Erst den Punkt wählen, dann den Wert "
@@ -532,12 +574,16 @@ COMMAND_LIST: list[Cmd] = [
     Cmd("/startart", "Wie NemiCLI startet 🚀: im Terminal oder gleich im Desktop-Fenster", "terminal · fenster",
         "🚀 terminal (Vorgabe): wie bisher. fenster: beim Start öffnet sich das Desktop-Fenster (/gui) von selbst, "
         "das Terminal wartet im Tray. Gilt ab dem nächsten Start."),
-    Cmd("/kern", "Kern 🧬: das feste Aussehen und die Sprechweise der Figur ansehen, ändern, sperren (nur du)",
+    Cmd("/kern", "Kern 🧬: Körper und Sprechweise der Figur ansehen, ändern, sperren (nur du) – auch in /charakter",
         "[aendern · sprechweise · sperren · entsperren · zurueck]",
-        "🧬 Der Kern ist das Grundskelett der Figur: Gesicht, Augen, Haarfarbe und -länge, Haut, Körperbau, Bleibendes wie "
-        "Tattoos. Er liegt in einer eigenen Datei neben der Charakter-Datei (mit Sicherung) und steht vor JEDEM "
+        "🧬 Der Kern ist alles, was zum Körper der Figur gehört: Gesicht, Augenfarbe, Haarfarbe und -länge, Haut, "
+        "Körperform (Brust, Po, Taille, Statur), Tattoos, Piercings, Narben, Schmuck – bis 2.500 Zeichen. Alles "
+        "davon gibt es auch im Fenster /charakter. Kleidung gehört nie hinein – ein "
+        "Kern mit Kleidung wird nicht gespeichert, aus älteren Kernen fällt sie beim Malen weg. Er liegt in einer "
+        "eigenen Datei neben der Charakter-Datei (mit Sicherung) und steht vor JEDEM "
         "Selbstbild – bei bild_malen, Serien, Comics und /kugel malen, mit Bild-LoRA zusammen mit ihrem [name]. "
-        "Kleidung, Frisur, Make-up, Pose und Szene bleiben je Bild frei. 🔒 Gesperrt ändert ihn nur der Nutzer: Will "
+        "Kleidung spricht die Persönlichkeit je Bild mit dir ab (`outfit`, auch \"keins\"); Frisur, Make-up, Pose und "
+        "Szene bleiben je Bild frei. 🔒 Gesperrt ändert ihn nur der Nutzer: Will "
         "eine KI ihn mit charakter_aendern ändern, fragt NemiCLI in jedem Modus und zeigt alt → neu. ⏪ holt einen der "
         "letzten fünf Stände zurück. ✏️ aendern öffnet das Kern-Fenster (ganzer Stand als JSON, Speichern ohne KI). "
         "🙂 Neue Gesichter findet der Kopf-Editor unter /charakter kopf. 🗣 Die Sprechweise (wie die Figur redet, z. B. frech, duzt, kurze Sätze) gehört "
@@ -566,21 +612,36 @@ COMMAND_LIST: list[Cmd] = [
         "Ohne Fenster: einfach der KI sagen, welchen Song sie machen oder covern soll."),
     Cmd("/atelier", "🎨 Krea-Atelier: alle Einstellungen von Krea 2, großes Bild, Galerie und A/B-Vergleich",
         "",
-        "Eigenes Fenster zum Malen mit Krea 2. Links Prompt (mit Token-Zahl und Hinweisen des Prompt-Schmieds), "
-        "Gegen-Prompt, ✨ Detail-Satz, 😊 Gesicht nachmalen, 🧍 Figur (Kern der Persönlichkeit davor), Bildmodell, "
-        "Text-Encoder und VAE zum Auswählen, Sampler (euler, euler_ancestral), Zeitplan (simple, beta), Schritte, "
-        "CFG, Verschiebung, Größe mit Seitenverhältnis-Knöpfen und Seed (🎲 zufällig, 📌 letzten festhalten). In "
-        "der Mitte das große Bild mit Fortschritt (ESC hält an), darunter 👍/👎 für den Prompt-Schmied, „↩ "
-        "Einstellungen übernehmen“ aus einem Bild und Öffnen. Rechts die Galerie der aktiven Persönlichkeit. ⚖️ "
-        "A/B-Vergleich: gleicher Seed, eine Einstellung anders, beide Bilder nebeneinander. 💾 Vorlagen merken, "
-        "⭐ als Standard für alle Krea-Bilder übernehmen. Unten rechts die Kugel: die KI verbessert den Prompt, "
+        "Eigenes Fenster zum Malen mit Krea 2. Links Klappgruppen: 📐 Format & Seed (Kacheln für die "
+        "Seitenverhältnisse, Breite, Höhe, Seed mit 🎲 zufällig und 📌 letzten festhalten, Chips ✨ Detail, 😊 Gesicht "
+        "nachmalen, 🧍 Figur), ⚙ Rechnen (Sampler euler/euler_ancestral, Zeitplan simple/beta, Schritte, CFG, "
+        "Verschiebung), 🧠 Modelle (Bildmodell, Text-Encoder, VAE), ⚖ A/B-Vergleich (gleicher Seed, eine Einstellung "
+        "anders, beide Bilder nebeneinander), 🚫 Gegen-Prompt und Detail-Satz. In der Mitte das große Bild mit "
+        "👍/👎 für den Prompt-Schmied, „↩ Werte übernehmen“, Öffnen und Ordner, darunter „Gerade gemalt“ und der Prompt "
+        "(Token-Zahl, Hinweise des Prompt-Schmieds, 🧩 LoRA-Chips: ＋ LoRA setzt eine freigegebene Krea-LoRA ein, Klick "
+        "ändert die Stärke, ✕ nimmt sie heraus) mit dem großen 🎨 Malen-Knopf und Fortschritt (ESC hält an). Rechts die "
+        "Galerie der aktiven Persönlichkeit: Strg+Klick wählt mehrere, 🔲 Als Raster setzt sie zu einem Bild zusammen. "
+        "Vorlagen als Chips im Kopf (＋ merken), ⭐ als Standard für alle Krea-Bilder. Unten rechts die Kugel: die KI verbessert den Prompt, "
         "stellt ein, malt, vergleicht und schaut sich das Ergebnis an – ihr lila Zeiger fliegt sichtbar zu jedem "
         "Feld. Auch /pic und /bild atelier."),
     Cmd("/pic", "🎨 Kurz für /atelier: das Krea-Atelier öffnen", ""),
-    Cmd("/office", "Nemi Office 🗂: ✍️ Schreiben, 📊 Tabelle und 🎨 Malen – die 🔮 OfficeAI-Kugel arbeitet selbst im Dokument",
+    Cmd("/office", "Nemi Office 🗂: ✍️ Schreiben, 📊 Tabelle, 🎨 Malen, 🗃 Datenbank und 📅 Planer – die 🔮 OfficeAI-Kugel "
+        "arbeitet selbst im Dokument",
         "",
         "🗂 Startseite mit App-Kacheln und „zuletzt benutzt“ (mit Vorschau), Reiter für mehrere offene Dokumente, "
-        "Dateien einfach ins Fenster ziehen. ✍️ Schreiben öffnet .md .txt .html .docx .odt .rtf (.pdf als Text) und "
+        "Dateien einfach ins Fenster ziehen. Oben ☀ Hell · 🌙 Dunkel · 🖥 System (folgt Windows), dazu vier "
+        "Farbschemas (Lila, Rosé, Minze, Sonne) – gemerkt fürs nächste Mal. Die Werkzeuge stehen in einem Band mit "
+        "Reitern (Schreiben: Start · Einfügen · Layout · Verweise · Prüfen · Ansicht; Tabelle: Start · Einfügen · "
+        "Daten · Ansicht), jeder Knopf mit Zeichen und Wort. ✍️ Schreiben: Schriftart und -größe, hoch-/tiefgestellt, "
+        "Formatvorlagen (Text, Titel 1–3, Zitat, Beschriftung), 🔍 Suchen & Ersetzen (Strg+H), 🏷 Beschriftungen "
+        "„Abbildung n:“/„Tabelle n:“ zählen von selbst, ¹ Fußnoten (Text am Ende des Dokuments), 📑 "
+        "Inhaltsverzeichnis mit Seitenzahlen, ▤ Kopf- und Fußzeile mit Seitenzahl (auch in .docx, .odt, .rtf und "
+        "PDF), ✓ Rechtschreibung mit der Prüfung von Windows (rote Wellenlinie, Rechtsklick für Vorschläge), 🔊 "
+        "Vorlesen mit der eigenen Stimme, 📖 Lesemodus (Esc beendet ihn), Gliederung links und Eigenschaften rechts. "
+        "📊 Tabelle: Zahlenformate (zwei Stellen, Tausenderpunkt, €, %, Datum), Rahmen, SVERWEIS, Diagramme "
+        "(Balken, Linie, Torte – mit Titel, als PNG oder zum Einfügen), Rückgängig auch nach Zeilen, Spalten und "
+        "Blättern. 🛟 Alle zwei Minuten wird Ungespeichertes gesichert; nach einem Absturz bietet die Startseite es "
+        "zum Wiederherstellen an. ✍️ Schreiben öffnet .md .txt .html .docx .odt .rtf (.pdf als Text) und "
         "speichert als Markdown, Word, OpenDocument (.odt), Text, HTML, RTF oder PDF; Formatleiste (Überschriften, "
         "Fett/Kursiv, Textfarbe, 🖍 Textmarker, 📄 Papierfarbe der Seite, Listen, Ausrichtung, Tabellen, Bilder) und "
         "Umschalter „</> Markdown“ für den Quelltext; Farben bleiben in .docx .odt .html und PDF (.rtf ohne Papier). "
@@ -609,8 +670,17 @@ COMMAND_LIST: list[Cmd] = [
         "einfärben, leeren, Zeilen/Spalten, sortieren, Blatt wechseln – ein lila Geist-Zeiger zeigt live, wo. "
         "„ansehen“ ist ihr Selbstblick zur Orientierung (was sichtbar ist). Sie kann keine Dateien öffnen, "
         "speichern oder löschen; alles geht mit Rückgängig zurück, ESC hält sie sofort an. Gefragt wird das Modell "
-        "der Sitzung (bis 12 Runden je Auftrag). Ablage: Profile/<Name>/Office/. Nicht dabei: Makros, Diagramme, "
-        "Zahlenformate, Rahmen und Pivot-Tabellen."),
+        "der Sitzung (bis 12 Runden je Auftrag). Ablage: Profile/<Name>/Office/. "
+        "🗃 Datenbank: eigene Felder (Text, Notiz, Zahl, Datum, Ja/Nein, Auswahl, Bild), Vorlagen (Kontakte, Rezepte, "
+        "Bücher & Filme, leer), 📋 Liste mit Suche in allen Feldern, Filter und Sortieren per Klick auf die Spalte, "
+        "📝 Formular für einen Eintrag nach dem anderen; jede Änderung landet sofort in der Datei (.nemidb), "
+        "Rückgängig geht trotzdem. 📥 Tabelle oder CSV anhängen, 📤 Export als CSV, Excel, OpenDocument, Markdown, "
+        "HTML; in der Tabelle macht „🗃 Datenbank“ (Daten) aus einem Blatt eine Datenbank. Die OfficeAI sucht, trägt "
+        "ein, ändert, legt Felder an und sortiert. 📅 Planer: Monat und Woche mit Terminen (ganztägig oder mit "
+        "Uhrzeit, Ort, Wiederholung täglich bis jährlich), 🔔 Erinnerung im Office-Fenster und im Terminal, solange "
+        "NemiCLI läuft; daneben der gewählte Tag und ✅ Aufgaben mit Fälligkeit und Wichtigkeit zum Abhaken. Die "
+        "OfficeAI trägt Termine und Aufgaben ein, ändert, hakt ab und blättert. Nicht dabei: Makros und "
+        "Pivot-Tabellen."),
     Cmd("/webui", "Browser-Oberfläche öffnen (gut lesbar, mit Vorlesen) – das Desktop-Fenster /gui kann das auch",
         "", "Die ältere Oberfläche im Browser. Ihre Stärken hat jetzt auch das Desktop-Fenster (/gui): gut lesbare, "
         "größere Schrift mit /schriftgröße, Vorlesen per 🔊 an jeder Antwort, dazu Galerie, Persönlichkeiten und ⚙."),
@@ -670,8 +740,8 @@ COMMAND_LIST: list[Cmd] = [
         "(halber Platz), 6 Bit, 4 Bit (gut ein Viertel, Werte vorher gedreht), dann wandern Schichten in den RAM (Hybrid, über PCIe, langsamer) – bei MoE-Modellen bleiben "
         "die meistgebrauchten Experten in der Grafikkarte (Experten-Lager, lernt im Gespräch mit), zuletzt ein "
         "Teil des Gesprächsspeichers. Die Anzeige zeigt, was gewählt wurde."),
-    Cmd("/charaktere", "Charakter-Galerie 🎭: Charaktere von der KI erfinden lassen oder eigene erschaffen", "",
-        "🎭 Eigenes Fenster. 🎲 Zufall: wählen, wen die KI erfinden soll (Frauen, Männer, nichtbinär oder gemischt), wie viele (3, 6 oder 9), das Alter (leer = zufällig, eine Zahl oder von–bis, immer ab 18) und Wünsche, die für alle gelten; die KI erfindet jeden mit eigenem Namen, Wesen, eigener Geschichte und eigenem Aussehen, Krea malt je ein Porträt – anklicken, ändern, übernehmen. Oder eine eigene erschaffen, auf zwei Wegen. 💬 Frei mit der KI: erzählen, wie man ihn sich vorstellt, ganz in eigenen Worten ohne Auswahllisten; die KI fragt locker nach und schreibt einen Steckbrief (Aussehen, Wesen, Eigenheiten & Stil) mit, den man selbst ändern kann – daraus 6 Varianten. ⚡ Schnell: Geschlecht (weiblich, männlich, nichtbinär) und Alter (ab 18, getippt), Aussehen (Haare mit Farbwahl, Augenfarbe, Busen/Brust, Taille, Po; die Körperform wird errechnet und lässt sich ändern), bis zu 8 Eigenschaften und eigene Wünsche; die KI schreibt 6 Varianten mit genau diesem Aussehen, Krea malt je ein Porträt. Schritt-Leiste oben, rechts der Steckbrief; 💬 „Mit der KI reden“: erzählen, wie man sich den Charakter vorstellt – die KI stellt die Felder ein, alles bleibt per Klick änderbar, ↺ nimmt ihre letzte Änderung zurück. Beim Ansehen hilft ✨ die KI, ein Feld zu verbessern (Wesen, Aussehen, Kleidung, Stil), 🎨 malt neu (gleiches oder neues Gesicht), 👗 ändert die Angaben zum Aussehen. Zum Schluss schlägt die KI 6 Namen vor (🎲 neue) – oder ein eigener. Übernehmen legt die Persönlichkeit an, dazu im Profil die Charakter-Datei (Aussehen, fester Seed) und das Porträt als Profilbild – und macht sie aktiv. ✏ „Charakter bearbeiten“: Persönlichkeit wählen (Vorgabe: die aktive), Aussehen, Bildstil und Angaben zum Aussehen ändern; den Seed selbst eintippen oder 🎲 würfeln, 🎨 Vorschau malen und erst mit 💾 speichern. Auch als /galerie."),
+    Cmd("/charaktere", "Charakter-Galerie 🎭: Charaktere erfinden lassen oder erschaffen – jetzt in /charakter", "",
+        "🎭 Öffnet das Fenster /charakter (dort ➕ Neu). 🎲 Zufall: wählen, wen die KI erfinden soll (Frauen, Männer, nichtbinär oder gemischt), wie viele (3, 6 oder 9), das Alter (leer = zufällig, eine Zahl oder von–bis, immer ab 18) und Wünsche, die für alle gelten; die KI erfindet jeden mit eigenem Namen, Wesen, eigener Geschichte und eigenem Aussehen, Krea malt je ein Porträt – anklicken, ändern, übernehmen. Oder eine eigene erschaffen, auf zwei Wegen. 💬 Frei mit der KI: erzählen, wie man ihn sich vorstellt, ganz in eigenen Worten ohne Auswahllisten; die KI fragt locker nach und schreibt einen Steckbrief (Aussehen, Wesen, Eigenheiten & Stil) mit, den man selbst ändern kann – daraus 6 Varianten. ⚡ Schnell: Geschlecht (weiblich, männlich, nichtbinär) und Alter (ab 18, getippt), Aussehen (Haare mit Farbwahl, Augenfarbe, Busen/Brust, Taille, Po; die Körperform wird errechnet und lässt sich ändern), bis zu 8 Eigenschaften und eigene Wünsche; die KI schreibt 6 Varianten mit genau diesem Aussehen, Krea malt je ein Porträt. Schritt-Leiste oben, rechts der Steckbrief; 💬 „Mit der KI reden“: erzählen, wie man sich den Charakter vorstellt – die KI stellt die Felder ein, alles bleibt per Klick änderbar, ↺ nimmt ihre letzte Änderung zurück. Beim Ansehen hilft ✨ die KI, ein Feld zu verbessern (Wesen, Aussehen, Kleidung, Stil), 🎨 malt neu (gleiches oder neues Gesicht), 👗 ändert die Angaben zum Aussehen. Zum Schluss schlägt die KI 6 Namen vor (🎲 neue) – oder ein eigener. Übernehmen legt die Persönlichkeit an, dazu im Profil die Charakter-Datei (Aussehen, fester Seed) und das Porträt als Profilbild – und macht sie aktiv. ✏ „Charakter bearbeiten“: Persönlichkeit wählen (Vorgabe: die aktive), Aussehen, Bildstil und Angaben zum Aussehen ändern; den Seed selbst eintippen oder 🎲 würfeln, 🎨 Vorschau malen und erst mit 💾 speichern. Auch als /galerie."),
     Cmd("/compact", "Gespräch jetzt zusammenfassen 📌 (Stand des Gesprächs) · zeigen", "[jetzt|zeigen]",
         "📌 Wie /compact bei Claude Code: die KI fasst das bisherige Gespräch im „Stand des Gesprächs“ zusammen "
         "(Ziel, Wünsche, Erledigtes, Fehler & Lösungen, Offenes, nächster Schritt, Fakten – deine Nachrichten "
@@ -731,30 +801,46 @@ COMMANDS: dict[str, str] = {c.name: c.short for c in COMMAND_LIST}
 THEMEN: list[tuple[str, str, tuple[str, ...]]] = [
     ("💬", "Chat", ("/help", "/reset", "/compact", "/kontext", "/clear", "/undo", "/modus", "/voice", "/restart",
                     "/exit")),
-    ("✨", "Aussehen & Bedienung", ("/control", "/einstellungen", "/gui", "/kompass", "/ablauf", "/theme",
-                                    "/emoji", "/anzeige", "/schriftgröße", "/startart", "/terminal")),
-    ("🧠", "Modell & Wissen", ("/model", "/staerke", "/denken", "/auto", "/vision", "/gedaechtnis", "/einlesen",
-                               "/embeddings", "/reflektieren", "/lernen", "/aufraeumen", "/wissen", "/skills",
-                               "/subagenten", "/uebung")),
-    ("🎨", "Erschaffen", ("/bild", "/atelier", "/pic", "/bildmodel", "/lora", "/video", "/musik", "/office", "/appstore", "/spiel",
-                          "/code")),
-    ("👤", "Persönlichkeit", ("/persönlichkeiten", "/charaktere", "/charakter", "/kern", "/kugel", "/bewegung", "/name",
-                              "/eigenes", "/nemi")),
-    ("🛡️", "Sicherheit", ("/wache", "/wächter", "/cve", "/web", "/whitelist", "/limit", "/schluessel", "/sandbox", "/backup", "/zip")),
-    ("🔧", "Wartung", ("/llamacpp", "/venv", "/einrichten", "/systemcheck", "/selbsttest", "/debug",
-                      "/protokoll", "/statistik", "/doku")),
-    ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/ml", "/zeitplan", "/chrome", "/kontextmenue", "/webui")),
-    ("🔢", "Version & Updates", ("/version", "/update")),      # steht immer zuletzt
+    ("✨", "Aussehen & Bedienung", ("/control", "/gui", "/aussehen", "/ablauf")),
+    ("🧠", "Modell & Wissen", ("/model", "/denken", "/vision", "/gedaechtnis", "/lernen", "/skills", "/subagenten")),
+    ("🎨", "Erschaffen", ("/bild", "/lora", "/video", "/musik", "/office", "/appstore", "/spiel", "/code")),
+    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/bewegung", "/name", "/eigenes", "/nemi")),
+    ("🛡️", "Sicherheit", ("/wache", "/wächter", "/cve", "/web", "/freigaben", "/backup", "/zip")),
+    ("🔧", "Wartung", ("/llamacpp", "/einrichten", "/system")),
+    ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
+    ("🔢", "Version & Updates", ("/update",)),      # steht immer zuletzt
 ]
 INFO_THEMA = "Version & Updates"
 REST_THEMA = "Ordner & Verbindungen"          # hierhin kommen Befehle, die noch kein Thema haben
 # Kurzwort je Thema für „/help <thema>“ (Titel → Wort)
-THEMA_KURZ: dict[str, str] = {"Chat": "chat", "Aussehen & Bedienung": "aussehen", "Modell & Wissen": "modell",
+THEMA_KURZ: dict[str, str] = {"Chat": "chat", "Aussehen & Bedienung": "bedienung", "Modell & Wissen": "modell",
                               "Erschaffen": "erschaffen", "Persönlichkeit": "persoenlichkeit",
                               "Sicherheit": "sicherheit", "Wartung": "wartung", "Ordner & Verbindungen": "verbindungen",
                               "Version & Updates": "updates"}
-OFT = ("/model", "/bild", "/office", "/kugel", "/persönlichkeiten", "/einstellungen", "/reset", "/wache", "/update")
-VERSTECKT = frozenset({"/codeend", "/schriftgroesse"})
+OFT = ("/model", "/bild", "/office", "/kugel", "/charakter", "/aussehen", "/reset", "/wache", "/update")
+# Sammelbefehle: ein Befehl je Thema. „/sammel stichwort …“ führt den Befehl dahinter aus (weiterleiten),
+# ohne Zusatz zeigt der Sammelbefehl sein Menü. Die alten Namen bleiben tippbar, stehen aber nicht mehr im Menü.
+SAMMEL: dict[str, dict[str, str]] = {
+    "/bild": {"modell": "/bildmodel"},
+    "/denken": {"staerke": "/staerke", "autostark": "/auto"},
+    "/gedaechtnis": {"einlesen": "/einlesen", "aufraeumen": "/aufraeumen", "wissen": "/wissen",
+                     "embeddings": "/embeddings"},
+    "/lernen": {"reflektieren": "/reflektieren", "uebung": "/uebung"},
+    "/control": {"einstellungen": "/einstellungen"},
+    "/aussehen": {"farben": "/theme", "theme": "/theme", "emoji": "/emoji", "anzeige": "/anzeige",
+                  "schrift": "/schriftgröße", "terminal": "/terminal", "startart": "/startart", "kompass": "/kompass"},
+    "/system": {"pc": "/systemcheck", "systemcheck": "/systemcheck", "selbsttest": "/selbsttest", "version": "/version",
+                "debug": "/debug", "statistik": "/statistik"},
+    "/einrichten": {"venv": "/venv", "doku": "/doku"},
+    "/freigaben": {"whitelist": "/whitelist", "limit": "/limit", "schluessel": "/schluessel", "sandbox": "/sandbox",
+                "protokoll": "/protokoll"},
+    "/ordner": {"ml": "/ml"},
+    "/gui": {"browser": "/webui", "webui": "/webui"},
+}
+SAMMEL_OHNE_EIGENES = frozenset({"/aussehen", "/system", "/freigaben"})     # nur Menü und Weiterleitung
+# In einem Sammelbefehl aufgegangen oder Gegenstück eines anderen: tippbar wie bisher, aber nicht im Menü.
+VERSTECKT = frozenset({"/codeend", "/schriftgroesse", "/persönlichkeiten", "/charaktere", "/kern", "/atelier", "/pic"}
+                      | {ziel for ziele in SAMMEL.values() for ziel in ziele.values()})
 # Nur für den Nutzer: kommt in keine Hilfe, Befehlsliste oder Suche, die eine KI liest.
 NUR_NUTZER = frozenset({"/wächter"})
 
@@ -860,6 +946,15 @@ def grundname(name: str) -> str:
     return ALIASSE.get(name, name)
 
 
+def weiterleiten(cmd: str | None, arg: str) -> tuple[str | None, str]:
+    """Sammelbefehl mit Stichwort → der Befehl dahinter: („/system“, „debug an“) → („/debug“, „an“). Alles
+    andere bleibt, wie es ist (auch der eigene Zusatz eines Sammelbefehls, z. B. „/bild a fox“)."""
+    ziele = SAMMEL.get(cmd or "")
+    wort, _, rest = (arg or "").strip().partition(" ")
+    ziel = ziele.get(_fold(wort)) if ziele and wort else None
+    return (ziel, rest.strip()) if ziel else (cmd, arg)
+
+
 def im_terminal(name: str) -> bool:
     """Darf der Nutzer diesen Befehl im Terminal tippen? Intern (Controllcenter, Menüs, Abläufe) geht immer alles."""
     if terminal_modus() == "alle":
@@ -887,6 +982,8 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("nacht {}", "🕒 Nachts ab … Uhr (0–23 oder aus)", "Ab welcher Stunde (0–23) oder „aus“?"),
         ("staerke {}", "🎚 Stärke (0–2)", "Stärke 0–2, z. B. 0.7?"),
         ("vergessen", "🗑 Gelerntes löschen", None),
+        ("reflektieren", "🪞 Lehren ziehen · Selbstentwurf", None),
+        ("uebung", "🎓 Übungsmodus: im Leerlauf selbst üben", None),
     ],
     "/wache": [
         ("fenster", "🛡 Wache-Fenster: Alarme mit Belegen, Wache-KI hilft", None),
@@ -922,7 +1019,7 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
     "/llamacpp": [
         ("", "🦙 Stand: aktiver Build, eingerichtete Builds", None),
         ("aktualisieren", "⬆ Aktualisieren: neuester Build von GitHub, geprüft", None),
-        ("wechseln {}", "↶ Build wechseln", "Welcher Build? (z. B. b12199)"),
+        ("wechseln {}", "↶ Build wechseln", "Welcher Build? (z. B. b12722)"),
         ("holen", "📦 Holen: Paket für diese Grafikkarte", None),
         ("einrichten", "🔧 Einrichten: Pakete in der Ablage prüfen", None),
         ("vergleich", "⚖ Motorvergleich", None),
@@ -1014,6 +1111,47 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("gesicht an", "✨ Gesichts-Korrektur an (Gesichter nach dem Malen vergrößert nachmalen)", None),
         ("gesicht aus", "✨ Gesichts-Korrektur aus", None),
         ("atelier", "🎨 Krea-Atelier öffnen (alle Einstellungen, Galerie, A/B-Vergleich)", None),
+        ("modell", "🖌 Bild-Modell wählen (Krea 2, Z-Image, FLUX.2 … oder Cloud)", None),
+        ("prompts", "📚 Prompt-Bibliothek: Stand", None),
+        ("prompts einlesen", "📚 Prompts vorhandener Krea-Bilder einlesen und vektorisieren", None),
+        ("schmied an", "🔨 Prompt-Schmied an – fehlerhafte KI-Prompts gehen einmal zurück", None),
+        ("schmied zeigen", "🔨 Prompt-Schmied zeigt nur – malt sofort, Hinweise im Ergebnis", None),
+        ("schmied aus", "🔨 Prompt-Schmied aus", None),
+    ],
+    "/gedaechtnis": [
+        ("", "🧠 Erinnerungen ansehen und löschen", None),
+        ("archiv", "🗄 Archiv: Ersetztes und Vergessenes", None),
+        ("einlesen", "📦 Einlese-Speicher jetzt einlesen", None),
+        ("aufraeumen", "🧹 Gedächtnis aufräumen (verdichten)", None),
+        ("wissen", "📚 Wissen: gelernte Schnipsel und Notizen", None),
+        ("embeddings", "🧬 Embedding-Modell wählen", None),
+    ],
+    "/ordner": [
+        ("", "📁 Diesen Ordner einschätzen", None),
+        ("ml", "📊 ML-Bericht: was der Ordner-Sinn gelernt hat", None),
+    ],
+    "/aussehen": [
+        ("farben", "🎨 Farben (Theme)", None),
+        ("emoji", "😀 Emojis", None),
+        ("anzeige", "🧾 Werkzeug-Anzeige: kompakt oder mit Rahmen", None),
+        ("schrift", "🔠 Schriftgröße", None),
+        ("terminal", "🖥 Eigenes Terminal-Fenster", None),
+        ("startart", "🚀 Wie NemiCLI startet", None),
+        ("kompass", "🧭 Kompass neben dem Terminal", None),
+    ],
+    "/system": [
+        ("pc", "🩺 PC-Steckbrief: CPU, Grafikkarten, RAM, Pakete", None),
+        ("selbsttest", "🔧 Selbsttest: Module, Ordner, Einrichtung", None),
+        ("version", "🔢 Version, Build, Python, Modell", None),
+        ("debug", "🐞 Debugbericht", None),
+        ("statistik", "📊 Statistik: was du mit NemiCLI machst", None),
+    ],
+    "/freigaben": [
+        ("whitelist", "✅ Befehls-Whitelist", None),
+        ("limit", "🛑 Lösch-Limit je Sitzung", None),
+        ("schluessel", "🔑 Programm-Ordner auf Zeit für die KI öffnen", None),
+        ("sandbox", "🧪 Sandbox: Projektordner freigeben oder entziehen", None),
+        ("protokoll", "📜 Aktions-Protokoll", None),
     ],
     "/doku": [
         ("", "📚 Was ist geladen?", None),
@@ -1045,11 +1183,6 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("pruefen", "🔍 Prüfsummen aller Backups nachrechnen", None),
         ("auspacken", "♻ Wiederherstellen in einen neuen Ordner (Name aus der Liste)", None),
         ("ordner", "📁 Backup-Ordner öffnen", None),
-    ],
-    "/charakter": [
-        ("", "🧬 Charakter-Datei ansehen", None),
-        ("oeffnen", "📝 Im Editor öffnen", None),
-        ("kopf", "🙂 Kopf-Editor: Gesichts-Varianten malen und eins wählen", None),
     ],
     "/terminal": [
         ("leuchten an", "✨ Leuchten im Hintergrund an", None),
@@ -1215,10 +1348,10 @@ def vorschlaege(text: str, n: int = 12) -> list[tuple[str, str]]:
 
 TASTEN = ("Enter senden · Strg+J neue Zeile · Esc abbrechen · F2 Denktext · F8 Änderung freigeben · "
           "F12 Gespräch sichern · Shift+Tab Modus · Tab/↑↓ im /-Menü (/ + Wort findet auch Unterpunkte, z. B. /fullscan → /wache fullscan) · Strg+C markierten Text kopieren · "
-          "Strg+K Suche (alle Befehle, Einstellungen, Modelle; Tippfehler okay) · F3 Cockpit (Grafikkarte, Tempo, "
-          "Kontext, Hintergrund-Aufgaben, Todo) · Klick auf ✓/⚙-Zeilen klappt Werkzeug-Ergebnisse auf · "
-          "Strg+F im Verlauf suchen (Enter/↑ älterer Treffer, ↓ neuerer, Esc schließt) · Rechtsklick auf einen "
-          "Block kopiert ihn ganz · Klick auf die Titelzeile einer Antwort klappt sie ein und auf · "
+          "Strg+K Suche (alle Befehle, Einstellungen, Modelle; Tippfehler okay) · F3 Cockpit als eigenes Fenster "
+          "(Grafikkarte, Tempo, Kontext, Hintergrund-Aufgaben, Todo, Wache) · Klick auf ✓/⚙-Zeilen klappt Werkzeug-Ergebnisse auf · "
+          "Strg+F im Verlauf suchen (Enter/↑ älterer Treffer, ↓ neuerer, Esc schließt) · Rechtsklick kopiert die "
+          "Markierung, ohne Markierung den ganzen Block (ohne Umbrüche der Fensterbreite) · Klick auf die Titelzeile einer Antwort klappt sie ein und auf · "
           "Alt+↑/↓ von Antwort zu Antwort · Bild↑/↓ blättert")
 
 EINSTELLUNGEN = """\
@@ -1303,7 +1436,7 @@ def auswahl(name: str) -> list[tuple[str, str, str | None]]:
 # wiedereintrittsfähig).
 MENUE_GESPERRT = {"/schluessel", "/schlüssel", "/limit", "/whitelist", "/sandbox", "/modus", "/auto",
                   "/wache", "/code", "/compact", "/uebung", "/restart", "/neustart", "/kern", "/eigenes", "/zip",
-                  "/cve", "/ablauf", "/lernen", "/control"}
+                  "/cve", "/ablauf", "/lernen", "/control", "/freigaben"}
 # /appstore öffnet nur das Store-Fenster – Bauen, Entfernen und debugAI löst dort der Nutzer selbst aus.
 MENUE_EIGENE = {"/theme", "/emoji", "/staerke", "/denken", "/kontext", "/embeddings", "/model",
                 "/bildmodel",

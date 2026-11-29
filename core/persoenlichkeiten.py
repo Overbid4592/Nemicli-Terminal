@@ -204,17 +204,22 @@ def menu() -> dict[str, str]:
 
 
 def resolve(name: str) -> Persoenlichkeit | None:
-    """Findet eine Persönlichkeit: exakter Key, exakter Name, sonst Teilstring."""
-    q = (name or "").strip().lower()
+    """Findet eine Persönlichkeit: exakter Key, exakter Name, sonst Teilstring – ohne Rücksicht auf Groß- und
+    Kleinschreibung (der Key ist der Dateiname, auch mit Emoji wie „♥️Name♥️“)."""
+    roh = (name or "").strip()
+    q = roh.lower()
     if not q:
         return None
     alle = list_all()
-    if q in alle:
-        return alle[q]
+    if roh in alle:
+        return alle[roh]
+    for p in alle.values():
+        if p.key.lower() == q:
+            return p
     for p in alle.values():
         if p.name.lower() == q:
             return p
-    treffer = [p for p in alle.values() if q in p.key or q in p.name.lower()]
+    treffer = [p for p in alle.values() if q in p.key.lower() or q in p.name.lower()]
     return treffer[0] if len(treffer) == 1 else None
 
 

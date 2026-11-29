@@ -548,7 +548,8 @@ class NemiJS:
 
     # -- Ausführen ----------------------------------------------------------------
     def ausfuehren(self, quelle: str, name: str = "skript"):
-        """Skript im globalen Bereich ausführen (mit Rechenbremse); danach die Mikroaufgaben."""
+        """Skript im globalen Bereich ausführen (mit Rechenbremse); danach die Mikroaufgaben. Oberste let, const
+        und function landen wie im Browser im gemeinsamen Bereich – das nächste <script> sieht sie."""
         try:
             baum = parsen(quelle)
         except SyntaxFehler as e:
@@ -556,7 +557,7 @@ class NemiJS:
         self.einstieg()
         for n in _var_namen(baum["body"]):
             self.global_scope.vars.setdefault(n, UNDEF)
-        self._block(baum["body"], self.global_scope)
+        self._block(baum["body"], self.global_scope, eigener=False)
         self.mikro_abarbeiten()
 
     def aufrufen(self, f, this=UNDEF, args=()):

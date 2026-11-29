@@ -9,6 +9,8 @@ Themes lassen sich zur Laufzeit per ui.set_theme(name) wechseln  (Befehl /theme)
 
 from __future__ import annotations
 
+import contextvars
+import io
 import random
 import re
 import time
@@ -201,7 +203,47 @@ def _build_theme(name: str) -> Theme:
     )
 
 
-console = Console(theme=_build_theme(_active))
+# Mitschrift: Was ein Befehl ausgibt, zusätzlich als Klartext sammeln (Controllcenter zeigt es an der Karte).
+# Gilt im Kontext von mitschrift() – auch in Aufgaben und Fäden, die von dort starten.
+_MITSCHRIFT: contextvars.ContextVar = contextvars.ContextVar("ui_mitschrift", default=None)
+MITSCHRIFT_MAX = 8000
+
+
+@contextmanager
+def mitschrift():
+    """Sammelt den Klartext aller console.print-Ausgaben im Block; die Ausgabe im Terminal bleibt."""
+    liste: list[str] = []
+    marke = _MITSCHRIFT.set(liste)
+    try:
+        yield liste
+    finally:
+        _MITSCHRIFT.reset(marke)
+
+
+def mitschreiben(*objects) -> None:
+    liste = _MITSCHRIFT.get()
+    if liste is None or not objects or sum(map(len, liste)) >= MITSCHRIFT_MAX:
+        return
+    try:
+        sio = io.StringIO()
+        Console(file=sio, width=100, color_system=None, force_terminal=False, theme=_build_theme(_active),
+                soft_wrap=False).print(*objects)
+        text = sio.getvalue().rstrip()
+    except Exception:
+        text = " ".join(str(o) for o in objects)
+    if text:
+        liste.append(text)
+
+
+class NemiConsole(Console):
+    """Console mit Mitschrift (mitschrift())."""
+
+    def print(self, *objects, **kwargs):  # noqa: A003 – Name von rich
+        mitschreiben(*objects)
+        return super().print(*objects, **kwargs)
+
+
+console = NemiConsole(theme=_build_theme(_active))
 _theme_pushed = False
 
 
@@ -2277,7 +2319,7 @@ def _responsive_toolbar(state: dict, width: int):
     fragments = [(muted, "  ")] + fit_fragments([(acc, model)], model_room) + details
     extras = []
     if state.get("strength"):
-        extras.append([(muted, "Stärke "), (brand, str(state["strength"]))])
+        extras.append([(muted, "Stärke ")] + _staerke_fragmente(str(state["strength"]), bg, brand))
     if state.get("cost", 0) > 0:
         extras.append([(brand, fmt_cost(state["cost"]))])
     if state.get("start"):
@@ -2287,6 +2329,31 @@ def _responsive_toolbar(state: dict, width: int):
         if fragment_list_width(fragments + sep + extra) + 2 <= width:
             fragments += sep + extra
     return _footer_line(fragments, width)
+
+
+STAERKE_ANIM_S = 2.5                     # so lange zeigt die Leiste einen Stärke-Wechsel animiert
+_staerke_anim: dict = {}
+
+
+def staerke_wechsel(von: str | None, nach: str | None) -> None:
+    """Merkt einen Wechsel der Stärke (auto schaltet hoch, /staerke): die Statusleiste zeigt ihn kurz animiert."""
+    if von and nach and von != nach:
+        _staerke_anim.update(von=str(von), nach=str(nach), seit=time.monotonic())
+
+
+def _staerke_fragmente(text: str, bg: str, ruhig: str) -> list:
+    """Stärke in der Statusleiste: ruhig als Text – direkt nach einem Wechsel „✦ low ››› normal“ mit wanderndem Pfeil
+    und Farbwechsel (die Leiste zeichnet 5× je Sekunde neu)."""
+    a = _staerke_anim
+    t = time.monotonic() - a.get("seit", -1e9)
+    if t > STAERKE_ANIM_S or not a.get("nach"):
+        return [(ruhig, text)]
+    p = THEMES[_active]
+    bild = int(t * 5 + 1e-6)                           # 5 Bilder je Sekunde, ohne Rundungs-Doppel
+    pfeil = ("›  ", "›› ", "›››", " ››", "  ›")[bild % 5]
+    farbe = p["accent"] if bild % 2 else p["brand"]
+    vorne = text[: -len(a["nach"])] if text.endswith(a["nach"]) else ""
+    return [(ruhig, vorne), (f"fg:{farbe} bg:{bg} bold", f"{'✦' if bild % 2 else '✧'} {a['von']} {pfeil} {a['nach']}")]
 
 
 def bottom_toolbar(state: dict, width: int | None = None):
@@ -2304,7 +2371,7 @@ def bottom_toolbar(state: dict, width: int | None = None):
     frags = [(mut, "  ⌬ "), (acc, state.get("model", "—"))]
     frags += [sep] + _mode_fragments(bg) + _coding_fragments(bg, [sep])
     if state.get("strength"):
-        frags += [sep, (mut, "⚡ "), (brand, state["strength"])]
+        frags += [sep, (mut, "⚡ ")] + _staerke_fragmente(str(state["strength"]), bg, brand)
     # Kontext-Balken (Ampel): wie voll ist das Modell-Gedächtnis?
     frags += [sep] + _ctx_fragments(state.get("ctx", 0),
                                     state.get("ctx_max", 0) or 1, bg)

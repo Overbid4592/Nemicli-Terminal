@@ -629,6 +629,7 @@ def video_generate(prompt: str, *, sekunden: float = 5.0, startbild: str | None 
     `startbild`: das erste Bild des Videos (Bild zu Video). Länge wird auf das Höchstmaß des Anbieters gekürzt."""
     import bildsperre
     prompt, _neg = bildsperre.pruefen(prompt)              # feste Grenzen
+    bildsperre.vorlage_pruefen(prompt, startbild)          # Startbild zu freizügigem Prompt: Seh-Modell bestätigt
     anbieter = anbieter or gewaehlt("video")
     if anbieter is None:
         raise CloudFehler("Kein Cloud-Anbieter für Videos: über /video → ☁ Anbieter hinzufügen einen Schlüssel "

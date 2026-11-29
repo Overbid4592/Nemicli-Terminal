@@ -1,26 +1,29 @@
-"""control_fenster.py – 🎛 Nemi Controllcenter (/control): Einstellungen, Gesundheit, System und Favoriten.
+"""control_fenster.py – 🎛 Nemi Controllcenter (/control): alle Befehle und Einstellungen an einem Ort.
 
-Oben eine schlanke Kopfleiste, links der Einstellungsbaum in Gruppen (Übersicht · Einstellungen · Daten &
-Werkzeuge · Info mit 🔢 Version & Updates zuletzt; Befehle zweizeilig: Name und Kurztext), in der Mitte zuerst die
-KI mit ihrem Eingabefeld und Kacheln für den Schnellzugriff. Beim ersten Klick im Baum (oder der ersten Frage)
-fliegt das Feld als kleine Kugel nach unten rechts, die Mitte zeigt die gewählte Einstellung. Die Kugel bleibt
-bereit für Fragen.
+Oben die Kopfleiste mit der Suche über alle Befehle, links die Bereiche in Gruppen (Übersicht · Einstellungen ·
+Daten & Werkzeuge · Info & Prüfen), rechts ein Bereich als Karten: je Befehl Zeichen, Titel, Befehlsname und ein
+Satz, rechts die Bedienung (Schalter, Auswahl oder Ausführen); ein Klick klappt weitere Knöpfe, eigene Eingabe,
+Hilfe, Favorit und das Ergebnis auf. Ein Sammelbefehl wird zum Abschnitt mit seinen Unterbefehlen. Zu Beginn die
+KI mit großem Eingabefeld und Kacheln; beim ersten Klick fliegt das Feld als Kugel nach unten rechts.
 
-Eigener Prozess an der Sitzung (Leitung wie gui_fenster). Ausgeführt wird nur, was hier angeklickt wird; die KI
-schlägt vor (Ja/Nein in der Blase) und bewegt den lila Zeiger nur, um etwas zu zeigen.
+Eigener Prozess an der Sitzung (Leitung wie gui_fenster). Ausgeführt wird nur, was hier angeklickt wird; fragt ein
+Befehl nach, erscheint die Frage hier (FrageDialog), seine Ausgabe steht an der Karte. Die KI schlägt vor (Ja/Nein
+in der Blase) und bewegt den lila Zeiger nur, um etwas zu zeigen.
 """
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLayout,
                                QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QScrollArea, QSpinBox,
+                               QScrollArea, QSizePolicy, QSpinBox,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -45,12 +48,20 @@ SCHRIFT_SCHRITT = 2                    # A−/A+ ändern die Schrift um so viele
 SCHRIFT_MIN, SCHRIFT_MAX = 12, 28
 _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufbau ein neues Objekt)
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
-          "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11}
+          "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13}
+# Leiste links: Bereiche in Gruppen. Themen und Seiten kommen aus kontrollzentrum.baum(); hier nur die Ordnung.
+LEISTE_INFO = ("gesundheit", "system", "rangliste", "gesetzbuch")     # unten unter „Info & Prüfen“
+BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
+                "suche": "Treffer in allen Bereichen."}
 HUB_ALS_MODELL = {"chat": "/model", "bild": "/bildmodel", "sehen": "/vision"}    # „Als Modell wählen“ je Art
 HUB_FRAGE = ("NemiCLI verbindet sich jetzt mit huggingface.co, damit du Modelle suchen und laden kannst.\n\n"
              "Die Verbindung bleibt nur offen, solange das Controllcenter offen ist – oder bis du sie schließt.")
 SD_VORLAGEN_ZEIGEN = 60                # so viele Vorlagen stehen auf einmal in der Liste (Suche grenzt ein)
 ZEICHEN = {"ok": "✅", "warn": "⚠️", "fehler": "❌"}
+NUR_TERMINAL = frozenset({"/control", "/exit", "/quit", "/restart", "/neustart"})   # lehnt die Sitzung hier ab
+SCHALTER_AN, SCHALTER_AUS = "✔️", "🛑"            # so markiert _menue_aufbereiten einen umgeschalteten An/Aus-Eintrag
+_SCHALTER_ZUSATZ = re.compile(r"(?:(.*) )?(an|aus|on|off)")
+_GEGENTEIL = {"an": "aus", "aus": "an", "on": "off", "off": "on"}
 AUFTRAEGE = [
     ("🩺", "Alles prüfen", "Mach eine Selbstdiagnose (Werkzeug pruefen) und erkläre mir kurz, was gut ist und was "
                           "ich tun sollte."),
@@ -190,6 +201,35 @@ class _Kachel(QFrame):
         super().mouseReleaseEvent(e)
 
 
+def suchform(text: str) -> str:
+    """Für die Suche im Baum: klein, Umlaute ausgeschrieben („Größe“ findet „groesse“)."""
+    t = text.casefold()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    return t
+
+
+def schalter_teilen(auswahl: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(Schalter, übrige Auswahl): ein Schalter ist ein An/Aus-Eintrag mit ✔️/🛑, dessen Gegenstück fehlt – die Wahl
+    schaltet um. Stufen-Menüs (an · knopf · aus) behalten beide Einträge und bleiben Auswahl."""
+    werte = {a.get("zusatz", "") for a in auswahl}
+    schalter, rest = [], []
+    for a in auswahl:
+        m = _SCHALTER_ZUSATZ.fullmatch(a.get("zusatz", ""))
+        if (m and a.get("text", "").rstrip().endswith((SCHALTER_AN, SCHALTER_AUS))
+                and f"{m.group(1) or ''} {_GEGENTEIL[m.group(2)]}".strip() not in werte):
+            schalter.append(a)
+        else:
+            rest.append(a)
+    return schalter, rest
+
+
+def schalter_text(text: str) -> tuple[str, bool]:
+    """(Beschriftung ohne Marke, an?) eines Schalters."""
+    t = text.rstrip()
+    return t.removesuffix(SCHALTER_AN).removesuffix(SCHALTER_AUS).rstrip(), t.endswith(SCHALTER_AN)
+
+
 class _Wahl(Knopf):
     """Auswahl-Knopf als Karte: immer mit Fläche und Rand, die aktive Wahl mit lila Rand."""
 
@@ -208,12 +248,63 @@ class _Wahl(Knopf):
         super().paintEvent(e)
 
 
+class _Schalter(_Wahl):
+    """Schalter als Karte: Beschriftung links, Kippschalter rechts (lila = an)."""
+    BREIT, HOCH = 40, 22
+
+    def __init__(self, text: str, an: bool):
+        super().__init__(text, "", klein=False)
+        self.an = an
+
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(s.width() + self.BREIT + 16, s.height())
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+        drueber = self.underMouse()
+        p.setPen(QPen(QColor(FARBE["lila" if drueber else "rand"]), 1.0))
+        p.setBrush(QColor(FARBE["flaeche_hell" if drueber else "flaeche"]))
+        p.drawRoundedRect(r, 11, 11)
+        b, h = self.BREIT, self.HOCH
+        bahn = QRectF(r.right() - b - 12, r.center().y() - h / 2, b, h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(FARBE["lila" if self.an else "flaeche_hoch"]))
+        p.drawRoundedRect(bahn, h / 2, h / 2)
+        d = h - 6
+        p.setBrush(QColor("#ffffff" if self.an else FARBE["dim"]))
+        p.drawEllipse(QRectF(bahn.right() - d - 3 if self.an else bahn.left() + 3, bahn.top() + 3, d, d))
+        p.setPen(QColor(FARBE["text"]))
+        p.setFont(self.font())
+        rt = r.adjusted(14, 0, -(b + 24), 0)
+        p.drawText(rt, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                   self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, int(rt.width())))
+        p.end()
+
+
 class ControlAI(OfficeAI):
     """Die Kugel des Controllcenters: wie die OfficeAI, mit eigenen Aufträgen und Vorschlägen (Ja/Nein)."""
 
     def __init__(self, fenster: QWidget, kontext_fn, ja_fn):
         super().__init__(fenster, kontext_fn)
         self.ja_fn = ja_fn
+        self.offener_vorschlag = ""
+
+    def antwort(self, nr: int, text: str, geaendert: bool = False) -> None:
+        """Steht noch ein Vorschlag mit Ja/Nein aus, bleibt er unter der Antwort sichtbar (und die Blase offen)."""
+        if self.offener_vorschlag:
+            text = f"{text}\n\n💡 **Vorschlag:** `{self.offener_vorschlag}` – unten mit Ja oder Nein entscheiden."
+        super().antwort(nr, text, geaendert)
+        if self.offener_vorschlag:
+            self._blase_uhr.stop()
+
+    def fragen(self, auftrag: str | None = None, anzeige: str | None = None) -> None:
+        if self.offener_vorschlag:                     # neue Frage: der alte Vorschlag gilt nicht mehr
+            self.offener_vorschlag = ""
+            self.app_setzen(self.app)
+        super().fragen(auftrag, anzeige)
 
     def stand(self, name: str, modell: bool, gesichter: dict | None = None) -> None:
         super().stand(name, modell, gesichter)
@@ -256,6 +347,7 @@ class ControlAI(OfficeAI):
     def vorschlag(self, befehl: str, zusatz: str, grund: str) -> None:
         """Vorschlag der KI: in der Blase mit „Ja, einstellen“ und „Nein“ – erst das Ja führt aus."""
         zeile = f"{befehl} {zusatz}".strip()
+        self.offener_vorschlag = zeile
         self.blase.zeigen(status="", text=f"💡 **Vorschlag:** `{zeile}`" + (f"\n\n{grund}" if grund else ""))
         self._chips_leeren()
         ja = Knopf("Ja, einstellen", "✔", klein=True)
@@ -263,6 +355,7 @@ class ControlAI(OfficeAI):
         nein = Knopf("Nein", "✕", klein=True)
 
         def fertig(an: bool) -> None:
+            self.offener_vorschlag = ""
             if an:
                 self.ja_fn(befehl, zusatz)
                 self.blase.zeigen(status=f"✓ eingestellt: {zeile}", text="")
@@ -316,6 +409,7 @@ def _layout_leeren(lay) -> None:
     while lay.count():
         teil = lay.takeAt(0)
         if teil.widget() is not None:
+            teil.widget().hide()
             teil.widget().deleteLater()
         elif teil.layout() is not None:
             _layout_leeren(teil.layout())
@@ -332,7 +426,7 @@ class StartSeite(QWidget):
         self.gruss = label("Hallo! Frag mich alles rund um deine Einstellungen.", 17, "text", fett=True)
         self.gruss.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.gruss)
-        hinweis = label("Ich helfe, berate und stelle ein – oder wähle links im Baum, was du ansehen möchtest.",
+        hinweis = label("Ich helfe, berate und stelle ein – oder wähle links einen Bereich.",
                         11, "dim")
         hinweis.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(hinweis)
@@ -421,6 +515,13 @@ class BefehlSeite(_Seite):
         titel = label(e["name"], 20, "text", fett=True)
         kv.addWidget(titel)
         kv.addWidget(label(e.get("kurz", ""), 12, "dim"))
+        if e.get("aufruf", e["name"]) != e["name"]:
+            aufruf = label(f"⌨  {e['aufruf']}", 9.5, "blass")
+            f = QFont(aufruf.font())
+            f.setFamilies(["Cascadia Mono", "Consolas"])
+            aufruf.setFont(f)
+            aufruf.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            kv.addWidget(aufruf)
         marken = [m for m in (e.get("thema", ""), "🔒 gesperrter Bereich – nur du schaltest das" if e.get("gesperrt")
                               else "", "⭐ Favorit im Terminal" if e.get("favorit") else "") if m]
         if marken:
@@ -452,36 +553,74 @@ class BefehlSeite(_Seite):
         text.setStyleSheet(f"color: {FARBE['text']}; padding: 12px; background: {FARBE['flaeche']}; "
                            f"border: 1px solid {FARBE['rand']}; border-radius: 12px;")
         self.lay.addWidget(text)
-        auswahl = e.get("auswahl") or []
+        self.zusatz = None
+        schalter, auswahl = schalter_teilen(e.get("auswahl") or [])
+        if schalter:
+            self.lay.addWidget(label("Schalter", 12, "text", fett=True))
+            raster = QGridLayout()
+            raster.setHorizontalSpacing(8)
+            raster.setVerticalSpacing(6)
+            for i, a in enumerate(schalter):
+                text, an = schalter_text(a.get("text", ""))
+                k = _Schalter(text, an)
+                k.setToolTip(f"{'An' if an else 'Aus'} – ein Klick schaltet {'aus' if an else 'ein'}  "
+                             f"({e['name']} {a.get('zusatz', '')})")
+                k.clicked.connect(lambda _=False, a=a: self._waehlen(a))
+                raster.addWidget(k, i // 2, i % 2)
+            self.lay.addLayout(raster)
         if auswahl:
             self.lay.addWidget(label("Auswahl", 12, "text", fett=True))
             raster = QGridLayout()
             raster.setHorizontalSpacing(8)
             raster.setVerticalSpacing(6)
             for i, a in enumerate(auswahl):
-                k = _Wahl(a.get("text", "").strip(), "", klein=False)
-                k.setToolTip(f"{e['name']} {a.get('zusatz', '')}".strip())
-                k.aktiv = "✔️" in a.get("text", "")
+                eingabe = "{}" in a.get("zusatz", "")
+                k = _Wahl(a.get("text", "").strip() + ("  ✎" if eingabe else ""), "", klein=False)
+                k.setToolTip(f"{e['name']} {a.get('zusatz', '')}".strip()
+                             + (f"\n✎ fragt nach: {a['frage']}" if eingabe and a.get("frage") else ""))
+                k.aktiv = SCHALTER_AN in a.get("text", "")
                 k.clicked.connect(lambda _=False, a=a: self._waehlen(a))
                 raster.addWidget(k, i // 2, i % 2)
             self.lay.addLayout(raster)
-        else:
+        if e["name"] in NUR_TERMINAL:
+            self.lay.addWidget(self._pille(f"⌨  Das geht nur im Terminal – dort {e['name']} tippen.", "blass"))
+        elif e.get("aufruf", e["name"]) != e["name"]:      # mit Zusatz: auch frei eintippen
+            if schalter or auswahl:
+                self.lay.addSpacing(4)
+                self.lay.addWidget(label("Selbst eingeben", 10, "dim", fett=True))
             zeile = QHBoxLayout()
             self.zusatz = QLineEdit()
             self.zusatz.setFont(schrift(10.5))
-            self.zusatz.setPlaceholderText(f"Zusatz (optional) – {e.get('aufruf', '')}")
+            self.zusatz.setPlaceholderText(f"Zusatz – {e.get('aufruf', '')}")
             self.zusatz.setStyleSheet(f"QLineEdit {{ background: {FARBE['flaeche']}; color: {FARBE['text']}; "
-                                      f"border: 1px solid {FARBE['rand']}; border-radius: 10px; padding: 6px 10px; }}")
+                                      f"border: 1px solid {FARBE['rand']}; border-radius: 10px; padding: 6px 10px; }}"
+                                      f"QLineEdit:focus {{ border: 1px solid {FARBE['lila']}; }}")
             self.zusatz.returnPressed.connect(self._ausfuehren)
             zeile.addWidget(self.zusatz, 1)
             k = Knopf("Ausführen", "▶")
-            k.akzent = True
+            k.akzent = not (schalter or auswahl)
             k.clicked.connect(self._ausfuehren)
             zeile.addWidget(k)
             self.lay.addLayout(zeile)
-        self.ergebnis = label("", 10, "dim")
+        elif not (schalter or auswahl):                   # ohne Zusatz: ein Knopf genügt
+            zeile = QHBoxLayout()
+            k = Knopf(f"{e['name']} ausführen", "▶")
+            k.akzent = True
+            k.clicked.connect(self._ausfuehren)
+            zeile.addWidget(k)
+            zeile.addStretch(1)
+            self.lay.addLayout(zeile)
+        self.ergebnis = self._pille("", "rand")
+        self.ergebnis.hide()
         self.lay.addWidget(self.ergebnis)
         self.lay.addStretch(1)
+
+    @staticmethod
+    def _pille(text: str, farbname: str) -> QLabel:
+        lb = label(text, 10, "text")
+        lb.setStyleSheet(f"background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; "
+                         f"border-left: 4px solid {FARBE[farbname]}; border-radius: 10px; padding: 8px 12px;")
+        return lb
 
     def _waehlen(self, a: dict) -> None:
         zusatz = a.get("zusatz", "")
@@ -493,14 +632,21 @@ class BefehlSeite(_Seite):
         self.fenster.ausfuehren(self.e["name"], zusatz)
 
     def _ausfuehren(self) -> None:
-        self.fenster.ausfuehren(self.e["name"], self.zusatz.text().strip())
+        self.fenster.ausfuehren(self.e["name"], self.zusatz.text().strip() if self.zusatz is not None else "")
 
     def ergebnis_setzen(self, text: str) -> None:
-        if getattr(self, "ergebnis", None) is not None:
-            try:
-                self.ergebnis.setText(text)
-            except RuntimeError:                     # Seite gerade neu aufgebaut
-                pass
+        """Rückmeldung als farbige Pille: ✓ grün, ⚠ gelb, ⏳ lila."""
+        if getattr(self, "ergebnis", None) is None:
+            return
+        farbname = {"✓": "ok", "⚠": "warn", "⏳": "lila"}.get(text[:1], "rand")
+        try:
+            self.ergebnis.setText(text)
+            self.ergebnis.setStyleSheet(f"background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; "
+                                        f"border-left: 4px solid {FARBE[farbname]}; border-radius: 10px; "
+                                        "padding: 8px 12px;")
+            self.ergebnis.setVisible(bool(text))
+        except RuntimeError:                     # Seite gerade neu aufgebaut
+            pass
 
 
 class GesundheitSeite(_Seite):
@@ -955,6 +1101,248 @@ class KreaSeite(_Seite):
                              "shift": self.shift.value(),
                              "schritte": self.schritte.value(), "detail": self.detail.isChecked(),
                              "detail_satz": self.detail_satz.toPlainText()})
+
+
+def _mb(n: int) -> str:
+    return f"{n / 2**20:.0f} MB" if n < 2**30 else f"{n / 2**30:.1f} GB"
+
+
+class LoraSeite(_Seite):
+    """🧩 LoRAs aus der Ablage (KI-Modelle/KI-Bild/LoRA/<bauart>/): je Datei eine Karte mit Bauart, Prüfsumme,
+    Trainings-Tags und der Freigabe – Stärke, Slider (negative Stärke) und Auslösewörter. Freigeben kann nur der
+    Nutzer hier; die Bildsperre prüft Name, Auslösewörter und Tags vorher."""
+
+    def __init__(self, fenster: "ControlFenster"):
+        super().__init__()
+        self.fenster = fenster
+        self.daten: dict = {}
+        self.civitai: dict[str, dict] = {}             # SHA-256 -> Antwort von Civitai (bleibt beim Neuzeichnen)
+        self._civitai_platz: dict[str, QVBoxLayout] = {}
+        self._ausloeser_feld: dict[str, QLineEdit] = {}
+        self.lay.addWidget(label("🧩 LoRAs", 20, "text", fett=True))
+        self.lay.addWidget(label("wird geladen … (neue Dateien bekommen erst ihre Prüfsumme)", 11, "dim"))
+
+    def setzen(self, daten: dict) -> None:
+        self.daten = daten
+        self._civitai_platz, self._ausloeser_feld = {}, {}
+        self.leeren()
+        kopf = QHBoxLayout()
+        kopf.addWidget(label("🧩 LoRAs", 20, "text", fett=True))
+        kopf.addStretch(1)
+        neu = Knopf("Neu einlesen", "↻", klein=True)
+        neu.clicked.connect(lambda: self.fenster.senden({"op": "loras"}))
+        kopf.addWidget(neu)
+        ordner = Knopf("Ablage öffnen", "📂", klein=True)
+        ordner.clicked.connect(lambda: self.fenster.senden({"op": "lora_ordner", "bauart": ""}))
+        kopf.addWidget(ordner)
+        self.lay.addLayout(kopf)
+        bauarten = daten.get("bauarten") or {}
+        malt = set(daten.get("malt") or [])
+        info = label(f"Ablage: {daten.get('wurzel', '')}\nJe Bauart ein Ordner – eine LoRA passt auf alle Modelle "
+                     "ihrer Bauart. Im Prompt: <lora:name:0.8>. Klassische LoRAs, LoCon (SD), LyCORIS LoHa und LoKr. "
+                     "Tempo-LoRAs (Lightning, Turbo …) bekommen eigene Schritte und CFG.", 10.5, "dim")
+        info.setWordWrap(True)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lay.addWidget(info)
+        eintraege = daten.get("eintraege") or []
+        if not eintraege:
+            leer = label("Noch keine LoRA in der Ablage. Lege eine .safetensors in den Ordner ihrer Bauart (z. B. "
+                         "krea2/) und klick „Neu einlesen“. Vergleich vorher die SHA-256 mit der Seite, von der sie "
+                         "stammt.", 10.5, "text")
+            leer.setWordWrap(True)
+            self.lay.addWidget(leer)
+        for bauart, titel in bauarten.items():
+            liste = [e for e in eintraege if e.get("bauart") == bauart]
+            if not liste:
+                continue
+            zeile = QHBoxLayout()
+            zeile.addWidget(label(f"{titel}  ·  {bauart}/" + ("" if bauart in malt else "  (Motor kommt noch)"),
+                                  12, "text", fett=True))
+            zeile.addStretch(1)
+            k = Knopf("Ordner", "📂", klein=True)
+            k.clicked.connect(lambda _=False, b=bauart: self.fenster.senden({"op": "lora_ordner", "bauart": b}))
+            zeile.addWidget(k)
+            self.lay.addLayout(zeile)
+            for e in liste:
+                self.lay.addWidget(self._karte(e))
+        self.lay.addStretch(1)
+
+    def _karte(self, e: dict) -> QFrame:
+        lo, hi = self.daten.get("slider_staerke" if e.get("slider") else "staerke") or (0.0, 2.0)
+        karte = QFrame()
+        karte.setObjectName("lorakarte")
+        rand = "ok" if e.get("freigegeben") else ("fehler" if e.get("gesperrt") else "rand")
+        karte.setStyleSheet(_stil_rahmen("lorakarte", 14) + f" QFrame#lorakarte {{ border-left: 4px solid "
+                                                            f"{FARBE[rand]}; }}")
+        v = QVBoxLayout(karte)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(6)
+        oben = QHBoxLayout()
+        oben.addWidget(label(e.get("name", ""), 13, "text", fett=True, umbruch=False))
+        stand = (("✅ freigegeben · " + ("🤖 auch für die KI" if e.get("ki") else "🙋 nur für dich"))
+                 if e.get("freigegeben") else
+                 "🔒 gesperrt" if e.get("gesperrt") else "⏸ nicht freigegeben")
+        art = e.get("typ") if e.get("art") == "lora" and e.get("typ") else (e.get("art") or "?")
+        oben.addWidget(label(f"{stand}  ·  {_mb(int(e.get('groesse') or 0))}  ·  {art}", 10, "dim", umbruch=False))
+        oben.addStretch(1)
+        v.addLayout(oben)
+        sha = label(f"SHA-256: {e.get('sha') or '–'}", 9, "blass")
+        sha.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        sha.setToolTip("Mit der Seite vergleichen, von der die Datei stammt – erst dann freigeben.")
+        v.addWidget(sha)
+        for text, farbe_ in ((e.get("warnung"), "warn"), (e.get("gesperrt") and f"🔒 Bildsperre: {e['gesperrt']}",
+                                                           "fehler")):
+            if text:
+                w = label(text, 10, farbe_)
+                w.setWordWrap(True)
+                v.addWidget(w)
+        if e.get("tags"):
+            t = label("Trainings-Tags: " + ", ".join(e["tags"]), 9.5, "dim")
+            t.setWordWrap(True)
+            v.addWidget(t)
+        werte = QHBoxLayout()
+        staerke = _zahlfeld(werte, "Stärke", float(e.get("staerke") or 0.8), float(lo), float(hi), 0.05)
+        slider = QCheckBox("Slider (negative Stärke erlaubt, nur durch dich)")
+        slider.setChecked(bool(e.get("slider")))
+        slider.setFont(schrift(10))
+        slider.setStyleSheet(f"QCheckBox {{ color: {FARBE['text']}; }}")
+        slider_lo = float((self.daten.get("slider_staerke") or (-4.0, 4.0))[0])
+        slider.toggled.connect(lambda an, s=staerke: s.setMinimum(slider_lo if an else 0.0))
+        ausloeser = QLineEdit(str(e.get("ausloeser") or ""))
+        ausloeser.setPlaceholderText("Auslösewörter (von der Seite der LoRA) – kommen von selbst in den Prompt")
+        _zahlfeld(werte, "Auslösewörter", None, 0, 0, 0, widget=ausloeser)
+        ausloeser.setMinimumWidth(320)
+        self._ausloeser_feld[str(e.get("sha") or "")] = ausloeser
+        werte.addWidget(slider)
+        werte.addStretch(1)
+        v.addLayout(werte)
+        tempo_zeile = QHBoxLayout()
+        s_hi = int((self.daten.get("tempo_schritte") or (1, 80))[1])
+        c_lo, c_hi = self.daten.get("tempo_cfg") or (1.0, 20.0)
+        schritte = _zahlfeld(tempo_zeile, "⚡ Schritte (0 = wie eingestellt)", int(e.get("schritte") or 0), 0, s_hi, 1)
+        cfg = _zahlfeld(tempo_zeile, "⚡ CFG (0 = wie eingestellt)", float(e.get("cfg") or 0), 0.0, float(c_hi), 0.1)
+        hinweis = label(f"Für Tempo-LoRAs (Lightning, Turbo, Hyper …): z. B. 4–8 Schritte, CFG {c_lo:g}. Gilt, "
+                        "wenn die LoRA im Bild ist.", 9.5, "blass")
+        hinweis.setWordWrap(True)
+        tempo_zeile.addWidget(hinweis, 1)
+        v.addLayout(tempo_zeile)
+        knoepfe = QHBoxLayout()
+        ki = QCheckBox("🤖 KI darf sie nutzen")
+        ki.setChecked(bool(e.get("ki")) if e.get("freigegeben") else True)
+        ki.setFont(schrift(10.5))
+        ki.setStyleSheet(f"QCheckBox {{ color: {FARBE['text']}; }}")
+        ki.setToolTip("Angehakt: die KIs sehen die LoRA und dürfen sie mit <lora:…> nutzen. Leer: nur du (/bild, "
+                      "Atelier).")
+        felder = (staerke, slider, ausloeser, ki, schritte, cfg)
+        if e.get("freigegeben"):                     # bei einer freigegebenen gilt der Haken sofort
+            ki.toggled.connect(lambda _an: self._setzen(e, True, *felder))
+        knoepfe.addWidget(ki)
+        knoepfe.addStretch(1)
+        if e.get("sha"):
+            pruef = Knopf("Bei Civitai prüfen", "🔍", klein=True)
+            pruef.setToolTip("Fragt civitai.com nur mit der SHA-256 dieser Datei: Welche Modellversion ist das, "
+                             "welches Grundmodell, sind die Scans sauber? Ohne Konto, ohne weitere Daten.")
+            pruef.clicked.connect(lambda _=False, s=e["sha"]: self._civitai_fragen(s))
+            knoepfe.addWidget(pruef)
+        erkannt = e.get("erkannt") or []
+        darf = (not e.get("gesperrt") and e.get("art") == "lora" and bool(e.get("sha"))
+                and (not erkannt or e.get("bauart") in erkannt))
+        if e.get("freigegeben"):
+            speichern = Knopf("Speichern", "💾", klein=True)
+            speichern.clicked.connect(lambda: self._setzen(e, True, *felder))
+            knoepfe.addWidget(speichern)
+            weg = Knopf("Freigabe entziehen", "⏸", klein=True)
+            weg.clicked.connect(lambda: self._setzen(e, False, *felder))
+            knoepfe.addWidget(weg)
+        else:
+            frei = Knopf("Freigeben", "✅", klein=True)
+            frei.akzent = darf
+            frei.setEnabled(darf)
+            frei.setToolTip("Erst die SHA-256 mit der Quelle vergleichen." if darf else
+                            "Geht nicht: gesperrt, falscher Ordner, Bauart nicht unterstützt oder ohne Prüfsumme.")
+            frei.clicked.connect(lambda: self._setzen(e, True, *felder))
+            knoepfe.addWidget(frei)
+        v.addLayout(knoepfe)
+        platz = QVBoxLayout()
+        platz.setSpacing(2)
+        v.addLayout(platz)
+        if e.get("sha"):
+            self._civitai_platz[e["sha"]] = platz
+            if e["sha"] in self.civitai:
+                self._civitai_zeigen(e["sha"], self.civitai[e["sha"]])
+        return karte
+
+    # -- Civitai -------------------------------------------------------------------------
+    def _civitai_fragen(self, sha: str) -> None:
+        self.civitai.pop(sha, None)
+        self._civitai_zeigen(sha, {"laeuft": True})
+        self.fenster.senden({"op": "lora_civitai", "sha": sha})
+
+    def civitai_antwort(self, ev: dict) -> None:
+        sha, erg = str(ev.get("sha") or ""), ev.get("ergebnis")
+        if isinstance(erg, dict):
+            self.civitai[sha] = erg
+            self._civitai_zeigen(sha, erg)
+
+    def _civitai_zeigen(self, sha: str, erg: dict) -> None:
+        """Antwort von Civitai unter der Karte – fremder Text, darum nur als reiner Text."""
+        platz = self._civitai_platz.get(sha)
+        if platz is None:
+            return
+        _layout_leeren(platz)
+
+        def zeile(text: str, farbe_: str = "dim") -> None:
+            w = label(text, 10, farbe_)
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            w.setWordWrap(True)
+            w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            platz.addWidget(w)
+
+        if erg.get("laeuft"):
+            zeile("🔍 frage Civitai …", "blass")
+            return
+        if erg.get("fehler"):
+            zeile(f"🔍 {erg['fehler']}", "warn")
+            return
+        if not erg.get("gefunden"):
+            zeile("🔍 Civitai kennt diese Datei nicht (keine Modellversion mit dieser SHA-256). Das heißt nicht, "
+                  "dass sie schlecht ist – aber prüfen lässt sie sich dort nicht.", "warn")
+            return
+        zeile(f"🔍 Civitai: {erg.get('modell') or '?'} · {erg.get('version') or '?'}", "text")
+        zeile(f"Grundmodell: {erg.get('grundmodell') or '?'} · Art: {erg.get('art') or '?'} · Datei: "
+              f"{erg.get('datei') or '?'} ({_mb(int(erg.get('groesse') or 0))})")
+        zeile(f"Scans: Pickle {erg.get('pickle')} · Viren {erg.get('virus')}",
+              "ok" if erg.get("virus", "").startswith("✅") else "warn")
+        if erg.get("seite"):
+            zeile(f"Seite: {erg['seite']}", "blass")
+        woerter = [w for w in erg.get("ausloeser") or [] if isinstance(w, str)]
+        if woerter:
+            reihe = QHBoxLayout()
+            text = ", ".join(woerter)
+            w = label(f"Auslösewörter laut Civitai: {text}", 10, "dim")
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            w.setWordWrap(True)
+            reihe.addWidget(w, 1)
+            feld = self._ausloeser_feld.get(sha)
+            if feld is not None:
+                nehmen = Knopf("Übernehmen", "↩", klein=True)
+                nehmen.setToolTip("Ins Feld „Auslösewörter“ – gespeichert wird erst mit Freigeben/Speichern.")
+                nehmen.clicked.connect(lambda _=False, f=feld, t=text: f.setText(t[:200]))
+                reihe.addWidget(nehmen)
+            platz.addLayout(reihe)
+
+    def _setzen(self, e: dict, an: bool, staerke, slider, ausloeser, ki, schritte=None, cfg=None) -> None:
+        if an and not e.get("freigegeben"):
+            wer = "Danach dürfen sie auch die KIs mit <lora:…> benutzen." if ki.isChecked() else \
+                "Danach darfst nur du sie benutzen (die KIs nicht)."
+            frage = (f"LoRA „{e.get('name')}“ freigeben?\n\nSHA-256:\n{e.get('sha')}\n\nStimmt sie mit der Seite "
+                     f"überein, von der du die Datei hast? {wer}")
+            if QMessageBox.question(self, "LoRA freigeben", frage) != QMessageBox.StandardButton.Yes:
+                return
+        self.fenster.senden({"op": "lora_setzen", "pfad": e.get("pfad"), "an": an, "staerke": staerke.value(),
+                             "slider": slider.isChecked(), "ausloeser": ausloeser.text(), "ki": ki.isChecked(),
+                             "sha": e.get("sha") or "", "schritte": schritte.value() if schritte else 0,
+                             "cfg": cfg.value() if cfg else 0})
 
 
 class SdSeite(_Seite):
@@ -1731,13 +2119,608 @@ class GesetzbuchSeite(_Seite):
             self.fenster.senden({"op": "gesetz_aendern", "art": "loeschen", "id": nr})
 
 
+# ---------------------------------------------------------------------------
+# Bereiche: alle Befehle eines Themas als Karten (Schalter, Auswahl, Knöpfe direkt an der Zeile)
+# ---------------------------------------------------------------------------
+
+_EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B06\u2B07\u2194-\u21AA\u231A-\u23FF]\uFE0F?")
+SEGMENT_MAX = 4                        # bis zu so vielen kurzen Optionen als Segment, sonst Auswahlliste
+SEGMENT_ZEICHEN = 14
+
+
+def karten_kopf(e: dict, zeichen_vorgabe: str = "⌘") -> tuple[str, str, str]:
+    """(Zeichen, Titel, Beschreibung) aus dem Kurztext „Aussehen ✨: Farben · Emojis …“. `_titel` (Text des
+    Verweises im Sammelbefehl, z. B. „🎨 Farben (Theme)“) geht vor."""
+    kurz = str(e.get("kurz") or "").strip()
+    titel, _, rest = kurz.partition(":")
+    if not rest.strip():
+        titel, rest = "", kurz
+    zeichen = next(iter(_EMOJI.findall(kurz)), "")
+    if e.get("_titel"):
+        verweis = str(e["_titel"])
+        zeichen = next(iter(_EMOJI.findall(verweis)), "") or zeichen
+        titel = verweis
+    titel = _EMOJI.sub("", titel).strip(" ·-") or str(e.get("name") or "").lstrip("/").capitalize()
+    return zeichen or zeichen_vorgabe, titel, rest.strip()
+
+
+def eintraege_ordnen(e: dict) -> dict:
+    """Die Einträge eines Befehls nach Bedienung: schalter (An/Aus), optionen (eine Auswahl mit ✔️ am aktiven),
+    aktionen (Knöpfe), eingaben (mit Frage), links (führen zu einem anderen Befehl)."""
+    auswahl = [a for a in e.get("auswahl") or [] if isinstance(a, dict)]
+    links = [a for a in auswahl if a.get("ziel")]
+    schalter, rest = schalter_teilen([a for a in auswahl if not a.get("ziel")])
+    eingaben = [a for a in rest if "{}" in str(a.get("zusatz") or "")]
+    uebrig = [a for a in rest if "{}" not in str(a.get("zusatz") or "")]
+    mit_marke = [a for a in uebrig if str(a.get("text") or "").rstrip().endswith(SCHALTER_AN)]
+    optionen = [a for a in uebrig if a.get("zusatz")] if mit_marke else []
+    aktionen = [a for a in uebrig if a not in optionen]
+    return {"schalter": schalter, "optionen": optionen, "aktionen": aktionen, "eingaben": eingaben, "links": links}
+
+
+def option_text(a: dict) -> str:
+    return str(a.get("text") or "").rstrip().removesuffix(SCHALTER_AN).strip()
+
+
+class _Kipp(QWidget):
+    """Kippschalter (lila → cyan = an). Ein Klick meldet sich über `umschalten`."""
+    umschalten = Signal()
+
+    def __init__(self, an: bool):
+        super().__init__()
+        self.an = an
+        self.setFixedSize(46, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, _):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        p.setPen(Qt.PenStyle.NoPen if self.an else QPen(QColor(FARBE["blass"]), 1.2))
+        p.setBrush(design.verlauf_farbe(r, "lila", "cyan") if self.an else QColor(FARBE["flaeche_hell"]))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        d = r.height() - 8
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(FARBE["grund"] if self.an else FARBE["blass"]))
+        p.drawEllipse(QRectF(r.right() - d - 4 if self.an else r.left() + 4, r.top() + 4, d, d))
+
+    def mouseReleaseEvent(self, e):  # noqa: N802
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.umschalten.emit()
+
+
+class _Segment(QFrame):
+    """Wenige kurze Optionen nebeneinander; die aktive ist gefüllt."""
+    gewaehlt = Signal(str)
+
+    def __init__(self, optionen: list[dict]):
+        super().__init__()
+        self.setObjectName("segment")
+        self.setStyleSheet(f"QFrame#segment {{ background: {FARBE['grund']}; border: 1px solid {FARBE['rand']}; "
+                           "border-radius: 10px; }")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(3, 3, 3, 3)
+        h.setSpacing(2)
+        self.knoepfe = []
+        for a in optionen:
+            k = Knopf(option_text(a), klein=True, mitte=True)
+            k.aktiv = str(a.get("text") or "").rstrip().endswith(SCHALTER_AN)
+            k.clicked.connect(lambda _=False, z=str(a.get("zusatz") or ""): self.gewaehlt.emit(z))
+            h.addWidget(k)
+            self.knoepfe.append(k)
+
+
+def _wahlliste(optionen: list[dict]) -> QComboBox:
+    box = QComboBox()
+    box.setFont(schrift(10))
+    box.setStyleSheet(f"QComboBox {{ background: {FARBE['flaeche_hell']}; color: {FARBE['text']}; border: 1px solid "
+                      f"{FARBE['rand']}; border-radius: 8px; padding: 4px 10px; }} QComboBox QAbstractItemView "
+                      f"{{ background: {FARBE['flaeche']}; color: {FARBE['text']}; selection-background-color: "
+                      f"{FARBE['flaeche_hoch']}; }}")
+    for a in optionen:
+        box.addItem(option_text(a), str(a.get("zusatz") or ""))
+        if str(a.get("text") or "").rstrip().endswith(SCHALTER_AN):
+            box.setCurrentIndex(box.count() - 1)
+    breit = max((box.fontMetrics().horizontalAdvance(box.itemText(i)) for i in range(box.count())), default=100)
+    box.setMinimumWidth(min(340, max(140, breit + 50)))
+    return box
+
+
+class FlussLayout(QLayout):
+    """Reiht Widgets nebeneinander und bricht um, wenn die Breite nicht reicht."""
+
+    def __init__(self, parent=None, abstand: int = 6):
+        super().__init__(parent)
+        self._teile = []
+        self._abstand = abstand
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):  # noqa: N802
+        self._teile.append(item)
+
+    def count(self) -> int:
+        return len(self._teile)
+
+    def itemAt(self, i):  # noqa: N802
+        return self._teile[i] if 0 <= i < len(self._teile) else None
+
+    def takeAt(self, i):  # noqa: N802
+        return self._teile.pop(i) if 0 <= i < len(self._teile) else None
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, breite: int) -> int:  # noqa: N802
+        return self._ordnen(QRect(0, 0, breite, 0), nur_messen=True)
+
+    def setGeometry(self, rect):  # noqa: N802
+        super().setGeometry(rect)
+        self._ordnen(rect, nur_messen=False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802
+        s = QSize()
+        for t in self._teile:
+            s = s.expandedTo(t.minimumSize())
+        return s
+
+    def _ordnen(self, rect: QRect, nur_messen: bool) -> int:
+        x, y, zeile = rect.x(), rect.y(), 0
+        for t in self._teile:
+            w = t.sizeHint()
+            if x + w.width() > rect.right() + 1 and zeile > 0:
+                x, y, zeile = rect.x(), y + zeile + self._abstand, 0
+            if not nur_messen:
+                t.setGeometry(QRect(QPoint(x, y), w))
+            x += w.width() + self._abstand
+            zeile = max(zeile, w.height())
+        return y + zeile - rect.y()
+
+
+class Karte(QFrame):
+    """Ein Befehl als Karte: Zeichen, Titel, Befehlsname, ein Satz – rechts die Bedienung. Ein Klick auf den Kopf
+    klappt die Einzelheiten auf (weitere Schalter und Knöpfe, eigene Eingabe, Hilfe, Favorit, Ergebnis)."""
+
+    def __init__(self, seite: "BereichSeite", e: dict):
+        super().__init__()
+        self.seite, self.fenster = seite, seite.fenster
+        self.offen = False
+        self.zusatz = None
+        self.setObjectName("karte")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(16, 10, 14, 10)
+        self.v.setSpacing(8)
+        self.ergebnis_text, self.ergebnis_farbe = "", "rand"
+        self.aktualisieren(e)
+
+    @property
+    def name(self) -> str:
+        return str(self.e.get("name") or "")
+
+    def _stil(self, leuchten: bool = False) -> None:
+        rand = FARBE["lila"] if leuchten else FARBE["rand"]
+        self.setStyleSheet(f"QFrame#karte {{ background: {FARBE['flaeche']}; border: 1px solid {rand}; "
+                           "border-radius: 12px; }")
+
+    def aufleuchten(self) -> None:
+        self._stil(True)
+        QTimer.singleShot(2200, lambda: self._stil(False) if self.isVisible() else None)
+
+    def aktualisieren(self, e: dict) -> None:
+        self.e = e
+        _layout_leeren(self.v)
+        self._stil()
+        self.teile = t = eintraege_ordnen(e)
+        zeichen, titel, text = karten_kopf(e, self.seite.zeichen)
+        kopf = QHBoxLayout()
+        kopf.setSpacing(14)
+        z = label(zeichen, 15, "text", umbruch=False)
+        z.setFixedWidth(28)
+        kopf.addWidget(z)
+        tv = QVBoxLayout()
+        tv.setSpacing(1)
+        zeile = QHBoxLayout()
+        zeile.setSpacing(8)
+        zeile.addWidget(label(titel, 10.5, "text", fett=True, umbruch=False))
+        chip = label(self.name, 8.5, "blass", umbruch=False)
+        f = QFont(chip.font())
+        f.setFamilies(["Cascadia Mono", "Consolas"])
+        chip.setFont(f)
+        chip.setStyleSheet(f"background: {FARBE['grund']}; border: 1px solid {FARBE['rand']}; border-radius: 6px; "
+                           "padding: 1px 6px;")
+        zeile.addWidget(chip)
+        if e.get("gesperrt"):
+            zeile.addWidget(label("🔒 nur du", 8.5, "warn", umbruch=False))
+        if e.get("favorit"):
+            zeile.addWidget(label("⭐", 9, "text", umbruch=False))
+        zeile.addStretch(1)
+        tv.addLayout(zeile)
+        if text:
+            tv.addWidget(label(text, 9, "dim"))
+        kopf.addLayout(tv, 1)
+        self.bedienung_kopf = ""
+        nur_stand = all(not a.get("zusatz") for a in t["aktionen"])
+        if self.name in NUR_TERMINAL:
+            kopf.addWidget(label("⌨ nur im Terminal", 9, "blass", umbruch=False))
+        elif len(t["schalter"]) == 1 and not (t["optionen"] or t["eingaben"] or t["links"]) and nur_stand:
+            text_s, an = schalter_text(str(t["schalter"][0].get("text") or ""))
+            kopf.addWidget(label("An" if an else "Aus", 9.5, "text" if an else "blass", umbruch=False))
+            kipp = _Kipp(an)
+            kipp.setToolTip(text_s)
+            kipp.umschalten.connect(lambda a=t["schalter"][0]: self._los(str(a.get("zusatz") or "")))
+            kopf.addWidget(kipp)
+            self.bedienung_kopf = "schalter"
+        elif t["optionen"] and not t["schalter"]:
+            kopf.addWidget(self._optionen_bedienung(t["optionen"]))
+            self.bedienung_kopf = "optionen"
+        elif not e.get("auswahl"):
+            k = Knopf("Ausführen", "▶", klein=True)
+            k.clicked.connect(lambda: self._los(""))
+            kopf.addWidget(k)
+            self.bedienung_kopf = "knopf"
+        self.mehr = label("⌃" if self.offen else "⌄", 12, "dim", umbruch=False)
+        self.mehr.setToolTip("Einzelheiten")
+        kopf.addWidget(self.mehr)
+        self.v.addLayout(kopf)
+        self.koerper = QWidget()
+        self.kv = QVBoxLayout(self.koerper)
+        self.kv.setContentsMargins(42, 2, 0, 2)
+        self.kv.setSpacing(8)
+        self._koerper_bauen()
+        self.koerper.setVisible(self.offen)
+        self.v.addWidget(self.koerper)
+
+    def _optionen_bedienung(self, optionen: list[dict]) -> QWidget:
+        if len(optionen) <= SEGMENT_MAX and all(len(option_text(a)) <= SEGMENT_ZEICHEN for a in optionen):
+            seg = _Segment(optionen)
+            seg.gewaehlt.connect(self._los)
+            return seg
+        box = _wahlliste(optionen)
+        box.activated.connect(lambda i, b=box: self._los(str(b.itemData(i) or "")))
+        return box
+
+    def _koerper_bauen(self) -> None:
+        t, e = self.teile, self.e
+        if self.bedienung_kopf != "schalter":
+            for a in t["schalter"]:
+                text_s, an = schalter_text(str(a.get("text") or ""))
+                zeile = QHBoxLayout()
+                zeile.addWidget(label(text_s, 10, "text"), 1)
+                zeile.addWidget(label("An" if an else "Aus", 9, "text" if an else "blass", umbruch=False))
+                kipp = _Kipp(an)
+                kipp.umschalten.connect(lambda a=a: self._los(str(a.get("zusatz") or "")))
+                zeile.addWidget(kipp)
+                self.kv.addLayout(zeile)
+        if t["optionen"] and self.bedienung_kopf != "optionen":
+            zeile = QHBoxLayout()
+            zeile.addWidget(label("Auswahl", 10, "text"), 1)
+            zeile.addWidget(self._optionen_bedienung(t["optionen"]))
+            self.kv.addLayout(zeile)
+        if t["aktionen"] or t["links"]:
+            fluss = QWidget()
+            fl = FlussLayout(fluss)
+            for a in t["aktionen"]:
+                k = Knopf(str(a.get("text") or "").strip() or "Stand zeigen", klein=True)
+                k.setToolTip(f"{self.name} {a.get('zusatz', '')}".strip())
+                k.clicked.connect(lambda _=False, z=str(a.get("zusatz") or ""): self._los(z))
+                fl.addWidget(k)
+            for a in t["links"]:
+                k = Knopf(f"{str(a.get('text') or '').strip()}  ›", klein=True)
+                k.setToolTip(f"Zu {a['ziel']}")
+                k.clicked.connect(lambda _=False, ziel=str(a["ziel"]): self.fenster.waehlen_id(f"befehl:{ziel}"))
+                fl.addWidget(k)
+            self.kv.addWidget(fluss)
+        for a in t["eingaben"]:
+            zeile = QHBoxLayout()
+            feld = QLineEdit()
+            feld.setFont(schrift(10))
+            feld.setPlaceholderText(str(a.get("frage") or a.get("text") or "Angabe"))
+            feld.setStyleSheet(_feld_stil())
+            zeile.addWidget(label(str(a.get("text") or "").strip(), 10, "text", umbruch=False))
+            zeile.addWidget(feld, 1)
+            k = Knopf("", "▶", klein=True, mitte=True)
+            senden = (lambda _=False, a=a, f=feld: self._mit_angabe(a, f))
+            k.clicked.connect(senden)
+            feld.returnPressed.connect(senden)
+            zeile.addWidget(k)
+            self.kv.addLayout(zeile)
+        if self.name not in NUR_TERMINAL and e.get("aufruf", self.name) != self.name:
+            zeile = QHBoxLayout()
+            self.zusatz = QLineEdit()
+            self.zusatz.setFont(schrift(10))
+            self.zusatz.setPlaceholderText(f"Selbst eingeben – {e.get('aufruf', '')}")
+            self.zusatz.setStyleSheet(_feld_stil())
+            self.zusatz.returnPressed.connect(lambda: self._los(self.zusatz.text().strip()))
+            zeile.addWidget(self.zusatz, 1)
+            k = Knopf("Ausführen", "▶", klein=True)
+            k.clicked.connect(lambda: self._los(self.zusatz.text().strip()))
+            zeile.addWidget(k)
+            self.kv.addLayout(zeile)
+        if e.get("lang"):
+            hilfe = label(str(e["lang"]), 9, "dim")
+            hilfe.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.kv.addWidget(hilfe)
+        fuss = QHBoxLayout()
+        fav = Knopf("Favorit entfernen" if e.get("favorit") else "Als Favorit ins Terminal",
+                    "★" if e.get("favorit") else "⭐", klein=True)
+        fav.clicked.connect(lambda: self.fenster.senden({"op": "favorit", "befehl": self.name,
+                                                         "an": not e.get("favorit")}))
+        fuss.addWidget(fav)
+        frag = Knopf("Frag die KI dazu", "💬", klein=True)
+        frag.clicked.connect(lambda: self.fenster.erste_frage(
+            f"Erkläre mir {self.name} einfach: wofür ist das, und was bewirken die Knöpfe?", f"💬 {self.name}"))
+        fuss.addWidget(frag)
+        fuss.addStretch(1)
+        self.kv.addLayout(fuss)
+        self.ergebnis = label(self.ergebnis_text, 9.5, "text")
+        self.ergebnis.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._ergebnis_stil()
+        self.ergebnis.setVisible(bool(self.ergebnis_text))
+        self.kv.addWidget(self.ergebnis)
+
+    def _ergebnis_stil(self) -> None:
+        f = QFont(self.ergebnis.font())
+        f.setFamilies(["Cascadia Mono", "Consolas"])
+        self.ergebnis.setFont(f)
+        self.ergebnis.setStyleSheet(f"color: {FARBE['text']}; background: {FARBE['grund']}; border: 1px solid "
+                                    f"{FARBE['rand']}; border-left: 3px solid {FARBE[self.ergebnis_farbe]}; "
+                                    "border-radius: 8px; padding: 8px 10px;")
+
+    def _mit_angabe(self, a: dict, feld: QLineEdit) -> None:
+        wert = " ".join(feld.text().split())
+        if wert:
+            self._los(str(a.get("zusatz") or "").replace("{}", wert))
+
+    def _los(self, zusatz: str) -> None:
+        self.ergebnis_setzen(f"⏳ {self.name} {zusatz}".strip(), "lila")
+        self.fenster.ausfuehren(self.name, zusatz)
+
+    def ergebnis_setzen(self, text: str, farbe: str = "rand") -> None:
+        self.ergebnis_text, self.ergebnis_farbe = text, farbe if farbe in FARBE else "rand"
+        try:
+            self.ergebnis.setText(text)
+            self._ergebnis_stil()
+            self.ergebnis.setVisible(bool(text))
+        except RuntimeError:
+            return
+        if text and not self.offen:
+            self.umklappen()
+
+    def umklappen(self) -> None:
+        self.offen = not self.offen
+        self.koerper.setVisible(self.offen)
+        self.mehr.setText("⌃" if self.offen else "⌄")
+
+    def mouseReleaseEvent(self, e):  # noqa: N802
+        kopf = self.v.itemAt(0)
+        if e.button() == Qt.MouseButton.LeftButton and kopf is not None and \
+                e.position().y() <= kopf.geometry().bottom() + 6:
+            self.umklappen()
+        super().mouseReleaseEvent(e)
+
+
+def _hat_bedienung(e: dict) -> bool:
+    t = eintraege_ordnen(e)
+    return bool(t["schalter"] or t["optionen"] or t["eingaben"])
+
+
+class BereichSeite(_Seite):
+    """Ein Bereich (Thema, Häufig genutzt, Suche): Kopf mit Satz, dann die Befehle als Karten – ein Sammelbefehl
+    als Abschnitt mit seinen Unterbefehlen, Einstellungen zuerst, reine Befehle im Raster dahinter."""
+
+    def __init__(self, fenster: "ControlFenster"):
+        super().__init__()
+        self.fenster = fenster
+        self.kennung = ""
+        self.titel = self.satz = ""
+        self.befehle: list[tuple[str, bool]] = []
+        self.karten: dict[str, Karte] = {}
+        self.fokus = ""
+        self.zeichen = "⌘"
+        self.lay.setContentsMargins(40, 18, 96, 110)
+
+    def laden(self, kennung: str, titel: str, satz: str, befehle: list[tuple[str, bool]], fokus: str = "") -> None:
+        neu = kennung != self.kennung or [b for b, _ in befehle] != [b for b, _ in self.befehle]
+        self.kennung, self.befehle, self.fokus = kennung, befehle, fokus
+        if neu:
+            self.karten = {}
+            self.leeren()
+            self._kopf(titel, satz)
+            self.lay.addWidget(label("⏳ Einstellungen werden gelesen …" if befehle else "Hier ist noch nichts.",
+                                     10, "dim"))
+            self.lay.addStretch(1)
+        elif fokus:
+            self._fokus()
+        if befehle:
+            self.fenster.senden({"op": "bereich", "id": kennung, "befehle": [b for b, _ in befehle]})
+
+    def _kopf(self, titel: str, satz: str) -> None:
+        self.titel, self.satz = titel, satz
+        self.zeichen = next(iter(_EMOJI.findall(titel)), "⌘")
+        rein = _EMOJI.sub("", titel).strip()
+        self.lay.addWidget(label(f"Controllcenter  ›  {rein}", 9, "blass", umbruch=False))
+        self.lay.addWidget(label(titel, 20, "text", fett=True))
+        if satz:
+            self.lay.addWidget(label(satz, 10, "dim"))
+        links = QHBoxLayout()
+        frag = Knopf(f"Frag {self.fenster.nemi.name or 'die KI'} dazu", "💬", klein=True)
+        frag.clicked.connect(lambda: self.fenster.erste_frage(
+            f"Erkläre mir kurz den Bereich „{rein}“: was kann ich hier einstellen und was lohnt sich?", f"💬 {rein}"))
+        links.addWidget(frag)
+        links.addStretch(1)
+        self.lay.addLayout(links)
+
+    def setzen(self, kennung: str, eintraege: list[dict]) -> None:
+        if kennung != self.kennung:
+            return
+        nach_name = {str(e.get("name")): dict(e) for e in eintraege if isinstance(e, dict)}
+        for e in list(nach_name.values()):                 # Verweise im Sammelbefehl benennen die Unterbefehle
+            for a in e.get("auswahl") or []:
+                ziel = a.get("ziel") if isinstance(a, dict) else None
+                if ziel in nach_name and not nach_name[ziel].get("_titel"):
+                    nach_name[ziel]["_titel"] = str(a.get("text") or "").strip()
+        offen = {n for n, k in self.karten.items() if k.offen}
+        self.leeren()
+        self._kopf(self.titel, self.satz)
+        self.karten = {}
+        reihe = [(nach_name[b], unter) for b, unter in self.befehle if b in nach_name]
+        einstellungen: list = []
+        befehle: list = []
+        i = 0
+        while i < len(reihe):
+            e = reihe[i][0]
+            kinder = []
+            while i + 1 < len(reihe) and reihe[i + 1][1]:
+                kinder.append(reihe[i + 1][0])
+                i += 1
+            if kinder:
+                einstellungen.append(("abschnitt", e, kinder))
+            elif _hat_bedienung(e):
+                einstellungen.append(("karte", e, []))
+            else:
+                befehle.append(e)
+            i += 1
+        for art, e, kinder in einstellungen:
+            if art == "abschnitt":
+                zeichen, titel, text = karten_kopf(e, self.zeichen)
+                self.lay.addSpacing(8)
+                self.lay.addWidget(label(f"{zeichen}  {titel}", 11.5, "text", fett=True))
+                if _hat_bedienung(e) or not eintraege_ordnen(e)["links"]:
+                    self.lay.addWidget(self._karte(e, offen))
+                elif text:
+                    self.lay.addWidget(label(text, 9, "blass"))
+                for k in kinder:
+                    self.lay.addWidget(self._karte(k, offen))
+            else:
+                self.lay.addWidget(self._karte(e, offen))
+        if befehle:
+            self.lay.addSpacing(10)
+            self.lay.addWidget(label("Befehle in diesem Bereich" if einstellungen else "Befehle", 11.5, "text",
+                                     fett=True))
+            raster = QGridLayout()
+            raster.setHorizontalSpacing(10)
+            raster.setVerticalSpacing(8)
+            for n, e in enumerate(befehle):
+                raster.addWidget(self._karte(e, offen), n // 2, n % 2, Qt.AlignmentFlag.AlignTop)
+            self.lay.addLayout(raster)
+        if not reihe:
+            self.lay.addWidget(label("Keine Befehle gefunden.", 10, "dim"))
+        self.lay.addStretch(1)
+        self._fokus()
+
+    def _karte(self, e: dict, offen: set) -> Karte:
+        k = Karte(self, e)
+        if k.name in offen:
+            k.umklappen()
+        self.karten[k.name] = k
+        return k
+
+    def _fokus(self) -> None:
+        k = self.karten.get(self.fokus)
+        if k is None:
+            return
+        if not k.offen:
+            k.umklappen()
+        k.aufleuchten()
+        QTimer.singleShot(60, lambda: self.ensureWidgetVisible(k, 40, 80))
+
+    def eintrag(self, e: dict) -> bool:
+        k = self.karten.get(str(e.get("name") or ""))
+        if k is None:
+            return False
+        try:
+            k.aktualisieren(e)
+        except RuntimeError:
+            return False
+        return True
+
+    def ergebnis(self, befehl: str, text: str, farbe: str) -> bool:
+        k = self.karten.get(befehl)
+        if k is None:
+            return False
+        k.ergebnis_setzen(text, farbe)
+        return True
+
+
+class FrageDialog(QDialog):
+    """Rückfrage eines Befehls aus dem Controllcenter: Auswahl als Knöpfe oder eine Eingabe. ESC = die letzte
+    (sichere) Wahl bzw. leer."""
+
+    def __init__(self, eltern: QWidget, ev: dict):
+        super().__init__(eltern)
+        self.setWindowTitle("Rückfrage")
+        self.setModal(True)
+        self.setMinimumWidth(540)
+        self.setStyleSheet(f"QDialog {{ background: {FARBE['flaeche']}; }}")
+        self.optionen = [(str(o[0]), str(o[1])) for o in (ev.get("optionen") or [])
+                         if isinstance(o, (list, tuple)) and len(o) == 2]
+        self.wert = self.optionen[-1][0] if self.optionen else ""
+        self.feld = None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 18, 22, 18)
+        v.setSpacing(10)
+        v.addWidget(label(str(ev.get("frage") or ""), 11.5, "text", fett=True))
+        if ev.get("wie") == "text":
+            self.feld = QLineEdit()
+            self.feld.setFont(schrift(11))
+            self.feld.setStyleSheet(_feld_stil())
+            if ev.get("passwort"):
+                self.feld.setEchoMode(QLineEdit.EchoMode.Password)
+            self.feld.returnPressed.connect(self._text_fertig)
+            v.addWidget(self.feld)
+            h = QHBoxLayout()
+            h.addStretch(1)
+            ok = Knopf("OK", "✔", klein=True)
+            ok.akzent = True
+            ok.clicked.connect(self._text_fertig)
+            h.addWidget(ok)
+            v.addLayout(h)
+            return
+        liste = QWidget()
+        lv = QVBoxLayout(liste)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setSpacing(4)
+        for w, t in self.optionen:
+            k = _Wahl(t, "", klein=False)
+            k.clicked.connect(lambda _=False, w=w: self._gewaehlt(w))
+            lv.addWidget(k)
+        lv.addStretch(1)
+        if len(self.optionen) > 8:
+            rollen = QScrollArea()
+            rollen.setWidgetResizable(True)
+            rollen.setFrameShape(QFrame.Shape.NoFrame)
+            rollen.setWidget(liste)
+            rollen.setMinimumHeight(420)
+            v.addWidget(rollen)
+        else:
+            v.addWidget(liste)
+
+    def _gewaehlt(self, w: str) -> None:
+        self.wert = w
+        self.accept()
+
+    def _text_fertig(self) -> None:
+        self.wert = self.feld.text() if self.feld is not None else ""
+        self.accept()
+
+
 class ControlFenster(QWidget):
     def __init__(self, leitung=None, fortsetzen: bool = False):
         super().__init__()
         self.leitung = leitung
         self.kugel_da = False
         self.gewaehlt = ""
+        self._vor_suche = ""
         self.baum_daten: list[dict] = []
+        self.bereich_daten: dict[str, dict] = {}
+        self.befehl_ort: dict[str, str] = {}
+        self.befehl_kurz: dict[str, str] = {}
         self.testbilder, self.testbild_max = 0, 1
         self.setObjectName("control")
         self.setWindowTitle("Nemi Controllcenter")
@@ -1751,22 +2734,35 @@ class ControlFenster(QWidget):
         kopf.setObjectName("kopf")
         kopf.setStyleSheet(f"QFrame#kopf {{ background: {FARBE['leiste']}; border-bottom: 1px solid {FARBE['rand']}; }}")
         kh = QHBoxLayout(kopf)
-        kh.setContentsMargins(22, 12, 22, 12)
+        kh.setContentsMargins(18, 10, 18, 10)
         kh.setSpacing(14)
         logo = QLabel("🎛")
-        logo.setFont(schrift(17))
-        logo.setFixedSize(50, 50)
+        logo.setFont(schrift(15))
+        logo.setFixedSize(42, 42)
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo.setStyleSheet(f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {FARBE['lila']}, stop:1 "
                            f"{FARBE['cyan']}); border-radius: 15px;")
         kh.addWidget(logo)
         texte = QVBoxLayout()
         texte.setSpacing(0)
-        texte.addWidget(label("Nemi Controllcenter", 16, "text", fett=True, umbruch=False))
-        texte.addWidget(label("Control Setting for your NemiCLI · dein Einstellungen-Center", 9.5, "cyan",
-                              umbruch=False))
+        texte.addWidget(label("Nemi Controllcenter", 14, "text", fett=True, umbruch=False))
+        texte.addWidget(label("alle Befehle und Einstellungen", 9, "cyan", umbruch=False))
         kh.addLayout(texte)
-        kh.addStretch(1)
+        kh.addSpacing(30)
+        self.suche = QLineEdit()
+        self.suche.setFont(schrift(10.5))
+        self.suche.setPlaceholderText("🔍  Befehl oder Einstellung suchen …  z. B. „emoji“, „/theme“, „dunkel“   "
+                                      "Strg+K")
+        self.suche.setStyleSheet(f"QLineEdit {{ background: {FARBE['flaeche']}; color: {FARBE['text']}; border: "
+                                 f"1px solid {FARBE['rand']}; border-radius: 12px; padding: 8px 14px; }}"
+                                 f"QLineEdit:focus {{ border: 1px solid {FARBE['lila']}; }}")
+        self.suche.textChanged.connect(self._filtern)
+        self._such_uhr = QTimer(self)
+        self._such_uhr.setSingleShot(True)
+        self._such_uhr.setInterval(300)
+        self._such_uhr.timeout.connect(self._suchen)
+        kh.addWidget(self.suche, 1)
+        kh.addSpacing(30)
         schrift_pille = QFrame()
         schrift_pille.setObjectName("schriftpille")
         schrift_pille.setStyleSheet(f"QFrame#schriftpille {{ background: {FARBE['flaeche']}; border: 1px solid "
@@ -1795,20 +2791,12 @@ class ControlFenster(QWidget):
         koerper.setSpacing(0)
         links = QFrame()
         links.setObjectName("links")
-        links.setFixedWidth(380)
+        links.setFixedWidth(290)
         links.setStyleSheet(f"QFrame#links {{ background: {FARBE['leiste']}; border-right: 1px solid "
                             f"{FARBE['rand']}; }}")
         lv = QVBoxLayout(links)
-        lv.setContentsMargins(14, 14, 8, 12)
-        lv.setSpacing(10)
-        self.suche = QLineEdit()
-        self.suche.setFont(schrift(10.5))
-        self.suche.setPlaceholderText("🔍 Einstellung suchen …")
-        self.suche.setStyleSheet(f"QLineEdit {{ background: {FARBE['flaeche']}; color: {FARBE['text']}; border: "
-                                 f"1px solid {FARBE['rand']}; border-radius: 14px; padding: 8px 12px; }}"
-                                 f"QLineEdit:focus {{ border: 1px solid {FARBE['lila']}; }}")
-        self.suche.textChanged.connect(self._filtern)
-        lv.addWidget(self.suche)
+        lv.setContentsMargins(10, 10, 6, 10)
+        lv.setSpacing(6)
         self.baum = QTreeWidget()
         self.baum.setHeaderHidden(True)
         self.baum.setFont(schrift(10.5))
@@ -1838,8 +2826,10 @@ class ControlFenster(QWidget):
         self.rangliste = RanglisteSeite(self)
         self.gesetzbuch = GesetzbuchSeite(self)
         self.krea = KreaSeite(self)
+        self.loras = LoraSeite(self)
+        self.bereich = BereichSeite(self)
         for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
-                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea):
+                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich):
             self.stapel.addWidget(s)
         koerper.addWidget(self.stapel, 1)
         v.addLayout(koerper, 1)
@@ -1850,6 +2840,7 @@ class ControlFenster(QWidget):
         self.nemi.stopp.connect(self._anhalten)
         self._kugel_sichtbar(False)
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._esc_gedrueckt)
+        self._suchtasten = [QShortcut(QKeySequence(t), self, self._suche_fokus) for t in ("Ctrl+F", "Ctrl+K")]
 
         if leitung is not None:
             leitung.ereignis.connect(self._ereignis)
@@ -1929,97 +2920,161 @@ class ControlFenster(QWidget):
 
     # -- Baum ---------------------------------------------------------------------------------
     def _baum_bauen(self, aeste: list[dict]) -> None:
+        """Leiste links: Übersicht (Start, Häufig genutzt) · Einstellungen (die Themen) · Daten & Werkzeuge ·
+        Info & Prüfen. Befehle stehen nicht in der Leiste, sondern als Karten im Bereich."""
         self.baum_daten = aeste
-        offen = {self.baum.topLevelItem(i).data(0, ROLLE_ID) for i in range(self.baum.topLevelItemCount())
-                 if self.baum.topLevelItem(i).isExpanded()}
-        self.baum.clear()
+        self.bereich_daten: dict[str, dict] = {}
+        self.befehl_ort: dict[str, str] = {}
+        self.befehl_kurz: dict[str, str] = {}
+        einstellungen, daten, info, seiten = [], [], [], {}
+        gruppe = ""
         for ast in aeste:
-            it = QTreeWidgetItem([ast["titel"]])
-            it.setData(0, ROLLE_ID, ast["id"])
             if ast.get("gruppe"):
-                it.setData(0, ROLLE_ART, "gruppe")
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled)                    # Überschrift: nicht wählbar
-                self.baum.addTopLevelItem(it)
+                gruppe = str(ast.get("titel") or "")
                 continue
-            it.setData(0, ROLLE_ART, "ast" if ast["id"].startswith("thema:") else "seite")
-            if ast.get("kinder") and ast["id"] != "favoriten":
-                it.setData(0, ROLLE_ZAHL, len(ast["kinder"]))
-            for kind in ast.get("kinder", []):
-                k = QTreeWidgetItem([kind["titel"]])
-                k.setData(0, ROLLE_ID, kind["id"])
-                k.setData(0, ROLLE_ART, "befehl")
-                k.setData(0, ROLLE_NAME, ("⭐ " if kind.get("favorit") else "") + str(kind.get("name") or kind["titel"]))
-                k.setData(0, ROLLE_KURZ, str(kind.get("kurz") or ""))
-                k.setToolTip(0, kind["titel"])
-                it.addChild(k)
-            self.baum.addTopLevelItem(it)
-            it.setExpanded(ast["id"] in offen or ast["id"] == "favoriten")
-        self._filtern(self.suche.text())
+            kennung = str(ast.get("id") or "")
+            if kennung.startswith("thema:") or kennung == "favoriten":
+                befehle = []
+                for kind in ast.get("kinder") or []:
+                    name = str(kind.get("name") or kind.get("befehl") or "")
+                    if not name:
+                        continue
+                    befehle.append((name, str(kind.get("titel") or "").lstrip().startswith("↳")))
+                    self.befehl_kurz[name] = str(kind.get("kurz") or "")
+                    if kennung != "favoriten":
+                        self.befehl_ort.setdefault(name, kennung)
+                titel = "⭐ Häufig genutzt" if kennung == "favoriten" else str(ast.get("titel") or "")
+                self.bereich_daten[kennung] = {"titel": titel, "befehle": befehle}
+                if kennung.startswith("thema:"):
+                    (info if gruppe == "Info" else einstellungen).append((kennung, titel, len(befehle)))
+                continue
+            seiten[kennung] = str(ast.get("titel") or kennung)
+            if kennung not in LEISTE_INFO:
+                daten.append((kennung, seiten[kennung], 0))
+        reihen = [("Übersicht", [("start", "🏠 Start", 0)] + ([("favoriten", "⭐ Häufig genutzt", 0)]
+                                                              if "favoriten" in self.bereich_daten else [])),
+                  ("Einstellungen", einstellungen), ("Daten & Werkzeuge", daten),
+                  ("Info & Prüfen", [(k, seiten[k], 0) for k in LEISTE_INFO if k in seiten] + info)]
+        self.baum.clear()
+        for titel, eintraege in reihen:
+            if not eintraege:
+                continue
+            kopf = QTreeWidgetItem([titel])
+            kopf.setData(0, ROLLE_ID, f"gruppe:{titel}")
+            kopf.setData(0, ROLLE_ART, "gruppe")
+            kopf.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.baum.addTopLevelItem(kopf)
+            for kennung, text, zahl in eintraege:
+                it = QTreeWidgetItem([text])
+                it.setData(0, ROLLE_ID, kennung)
+                it.setData(0, ROLLE_ART, "ast" if kennung in self.bereich_daten else "seite")
+                if zahl:
+                    it.setData(0, ROLLE_ZAHL, zahl)
+                self.baum.addTopLevelItem(it)
         if self.gewaehlt:
             self._markieren(self.gewaehlt)
+        if self.stapel.currentIndex() == SEITEN["bereich"] and self.bereich.kennung in self.bereich_daten:
+            self._bereich_zeigen(self.bereich.kennung, self.bereich.fokus)        # neuer Stand (z. B. Favoriten)
 
     def _item(self, kennung: str) -> QTreeWidgetItem | None:
-        for i in range(self.baum.topLevelItemCount()):
-            ast = self.baum.topLevelItem(i)
-            if ast.data(0, ROLLE_ID) == kennung:
-                return ast
-            for j in range(ast.childCount()):
-                if ast.child(j).data(0, ROLLE_ID) == kennung:
-                    return ast.child(j)
-        if kennung.startswith("befehl:"):                  # Favorit oder Thema: der erste Treffer
+        """Eintrag der Leiste – für „befehl:/x“ der Bereich, in dem der Befehl steht."""
+        if kennung.startswith("befehl:"):
+            kennung = self.befehl_ort.get(kennung[7:], "")
+        if kennung == "suche":
             return None
+        for i in range(self.baum.topLevelItemCount()):
+            it = self.baum.topLevelItem(i)
+            if it.data(0, ROLLE_ID) == kennung:
+                return it
         return None
 
     def _markieren(self, kennung: str) -> None:
         it = self._item(kennung)
         if it is not None:
-            if it.parent() is not None:
-                it.parent().setExpanded(True)
             self.baum.setCurrentItem(it)
             self.baum.scrollToItem(it)
+        else:
+            self.baum.clearSelection()
+
+    def _suche_fokus(self) -> None:
+        self.suche.setFocus()
+        self.suche.selectAll()
 
     def _filtern(self, text: str) -> None:
-        q = text.strip().casefold()
-        for i in range(self.baum.topLevelItemCount()):
-            ast = self.baum.topLevelItem(i)
-            if ast.data(0, ROLLE_ART) == "gruppe":                         # beim Suchen ohne Überschriften
-                ast.setHidden(bool(q))
-                continue
-            treffer = 0
-            for j in range(ast.childCount()):
-                k = ast.child(j)
-                zeigen = not q or q in k.text(0).casefold()
-                k.setHidden(not zeigen)
-                treffer += zeigen
-            ast.setHidden(bool(q) and not treffer and q not in ast.text(0).casefold())
-            if q and treffer:
-                ast.setExpanded(True)
+        """Suche im Kopf: nach kurzer Pause die Treffer aus allen Bereichen als Karten; leer = zurück."""
+        if text.strip():
+            self._such_uhr.start()
+            return
+        self._such_uhr.stop()
+        if self.gewaehlt == "suche":
+            self.waehlen_id(self._vor_suche or "start")
+
+    def treffer(self, text: str) -> list[tuple[str, bool]]:
+        """Befehle, deren Name oder Kurztext alle Wörter der Suche enthält (Umlaute egal)."""
+        woerter = [w for w in suchform(text).replace("/", " ").split() if w]
+        if not woerter:
+            return []
+        raus = []
+        for name, kurz in self.befehl_kurz.items():
+            heu = suchform(f"{name} {kurz}")
+            if all(w in heu for w in woerter):
+                raus.append((name, False))
+        return raus
+
+    def _suchen(self) -> None:
+        text = self.suche.text().strip()
+        if not text:
+            return
+        if self.gewaehlt != "suche":
+            self._vor_suche = self.gewaehlt
+        self.gewaehlt = "suche"
+        self._zur_kugel()
+        self._markieren("suche")
+        self.stapel.setCurrentIndex(SEITEN["bereich"])
+        liste = self.treffer(text)
+        self.bereich.laden(f"suche:{text}", f"🔍 Suche: „{text}“",
+                           f"{len(liste)} Treffer in allen Bereichen." if liste else "Nichts gefunden – anders "
+                           "schreiben oder die KI fragen.", liste)
 
     def _geklickt(self, it: QTreeWidgetItem) -> None:
         kennung = it.data(0, ROLLE_ID) or ""
         if kennung.startswith("gruppe:"):
             return
-        if kennung.startswith("thema:") or (kennung == "favoriten" and it.childCount()):
-            it.setExpanded(not it.isExpanded())
-            return
         self.waehlen_id(kennung)
         if kennung == "gesetzbuch":          # nur der eigene Klick des Nutzers, nicht das „zeigen“ der KI
             self.gesetzbuch.nutzer_aktiv()
 
+    def _bereich_zeigen(self, kennung: str, fokus: str = "") -> None:
+        d = self.bereich_daten.get(kennung) or {}
+        befehle = list(d.get("befehle") or [])
+        satz = BEREICH_SATZ.get(kennung) or (f"{len(befehle)} Befehle mit ihren Einstellungen – ein Klick gilt "
+                                            "sofort, das Ergebnis steht an der Karte.")
+        self.stapel.setCurrentIndex(SEITEN["bereich"])
+        self.bereich.laden(kennung, str(d.get("titel") or kennung), satz, befehle, fokus)
+
     def waehlen_id(self, kennung: str) -> None:
-        """Eine Seite zeigen: „befehl:/x“, „gesundheit“, „system“, „modelle“, „terminal“, „favoriten“."""
-        if kennung == "favoriten":
-            kennung = "terminal"
+        """Eine Seite zeigen: „start“, „favoriten“, „thema:…“, „befehl:/x“ (sein Bereich, die Karte offen),
+        „gesundheit“, „system“, „modelle“, „terminal“ …"""
         self.gewaehlt = kennung
+        if kennung == "start":
+            self._markieren("start")
+            self.stapel.setCurrentIndex(SEITEN["start"])
+            return
         self._zur_kugel()
         self._markieren(kennung)
-        if kennung.startswith("befehl:"):
-            self.stapel.setCurrentIndex(SEITEN["befehl"])
-            self.senden({"op": "eintrag", "befehl": kennung[7:]})
+        if kennung in self.bereich_daten:
+            self._bereich_zeigen(kennung)
+        elif kennung.startswith("befehl:"):
+            name = kennung[7:]
+            if (ort := self.befehl_ort.get(name)) is not None:
+                self._bereich_zeigen(ort, name)
+            else:
+                self.stapel.setCurrentIndex(SEITEN["befehl"])
+                self.senden({"op": "eintrag", "befehl": name})
         elif kennung in SEITEN:
             self.stapel.setCurrentIndex(SEITEN[kennung])
             if kennung in ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch",
-                           "krea"):
+                           "krea", "loras"):
                 self.senden({"op": kennung})
 
     # -- Vom Feld zur Kugel ----------------------------------------------------------------
@@ -2129,12 +3184,19 @@ class ControlFenster(QWidget):
             self.testbild_max = int(ev.get("testbild_max") or 1)
             self.gesundheit.testbild_moeglich(self.testbilder < self.testbild_max)
         elif t == "eintrag" and isinstance(ev.get("eintrag"), dict):
-            if self.gewaehlt == f"befehl:{ev['eintrag'].get('name')}":
+            if not self.bereich.eintrag(ev["eintrag"]) and self.gewaehlt == f"befehl:{ev['eintrag'].get('name')}":
                 self.befehl.zeigen(ev["eintrag"])
+        elif t == "bereich" and isinstance(ev.get("eintraege"), list):
+            self.bereich.setzen(str(ev.get("id") or ""), ev["eintraege"])
         elif t == "ausgefuehrt":
             text = ("✓ " if ev.get("ok") else "⚠ ") + str(ev.get("zeile") or "") + (
                 f" – {ev['text']}" if ev.get("text") else "")
-            self.befehl.ergebnis_setzen(text + ("  (Rückfragen stehen im Terminal)" if ev.get("ok") else ""))
+            ausgabe = str(ev.get("ausgabe") or "").strip()
+            if not self.bereich.ergebnis(str(ev.get("befehl") or ""), text + (f"\n\n{ausgabe}" if ausgabe else ""),
+                                         "ok" if ev.get("ok") else "warn"):
+                self.befehl.ergebnis_setzen(text + (f"\n{ausgabe[:1500]}" if ausgabe else ""))
+        elif t == "frage_fenster":
+            self._rueckfrage(ev)
         elif t == "befunde" and isinstance(ev.get("befunde"), list):
             self.gesundheit.zeilen(ev["befunde"])
         elif t == "system" and isinstance(ev.get("werte"), list):
@@ -2168,6 +3230,10 @@ class ControlFenster(QWidget):
             self.sd.setzen(ev)
         elif t == "krea" and isinstance(ev.get("modelle"), list):
             self.krea.setzen(ev)
+        elif t == "loras" and isinstance(ev.get("eintraege"), list):
+            self.loras.setzen(ev)
+        elif t == "lora_civitai":
+            self.loras.civitai_antwort(ev)
         elif t == "tresor_zeigen":
             self.tresor.wunsch = str(ev.get("name") or "")
             self.waehlen_id("tresor")
@@ -2202,6 +3268,15 @@ class ControlFenster(QWidget):
             self.showNormal()
             self.raise_()
             self.activateWindow()
+
+    def _rueckfrage(self, ev: dict) -> None:
+        """Ein Befehl aus dem Fenster fragt nach: Auswahl oder Eingabe hier zeigen und die Antwort zurückgeben."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        dialog = FrageDialog(self, ev)
+        dialog.exec()
+        self.senden({"op": "frage_antwort", "nr": ev.get("nr"), "wert": dialog.wert})
 
     def _esc_gedrueckt(self) -> None:
         """ESC hält alles an: die KI und einen laufenden Download (Angefangenes bleibt für später)."""

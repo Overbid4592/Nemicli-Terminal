@@ -331,11 +331,75 @@ def im_ram() -> list[str]:
     return gemeinsam.im_ram()
 
 
+# ===========================================================================
+#  LoRAs aus der Ablage (loraablage) – für alle Bauarten dieser Motoren
+# ===========================================================================
+
+LORAS_MAX = 3                                          # LoRAs je Bild
+MINDESTANTEIL = 0.5                                    # so viele Schichten einer LoRA muss das Modell kennen
+# Dateiformen, die der wahren Form der Matrix entsprechen (gepackte Formate wie NVFP4 speichern weniger Spalten)
+_ECHTE_FORM = frozenset({"F16", "BF16", "F32", "F64", "F8_E4M3", "F8_E5M2", "I8"})
+
+
+def lora_bauart(name: str | None = None) -> str | None:
+    """Ordner der LoRA-Ablage, der zum Modell passt (sdxl, sd15, flux1, flux2, zimage, qwenimage, chroma)."""
+    m = modelle().get(_aufloesen(name) or "")
+    if m is None:
+        return None
+    return sd.art_von(m["dit"]) if m["bauart"] == "sd" else m["bauart"]
+
+
+def _schichten(dit: Path) -> tuple[set[str], dict[str, tuple]]:
+    """(Schichtnamen des Bildnetzes ohne Vorsatz und „.weight“, {Name: wahre Form}) – nur aus den Dateiköpfen."""
+    from .gewichte import st_kopf, teile_von
+    roh: dict[str, tuple] = {}
+    if dit.suffix.lower() == ".gguf":
+        roh = namen(dit)                                   # GGUF nennt die logische Form, auch gepackt
+    else:
+        for teil in teile_von(dit):
+            for k, v in st_kopf(teil).items():
+                if k != "__metadata__" and isinstance(v, dict):
+                    roh[k] = tuple(v.get("shape", ())) if v.get("dtype") in _ECHTE_FORM else ()
+    alle, _ = ohne_praefix(roh)
+    gewichte = {k[:-len(".weight")]: f for k, f in alle.items() if k.endswith(".weight")}
+    return set(gewichte), {k: f for k, f in gewichte.items() if f}
+
+
+def loras_lesen(dit: Path, loras: list[tuple[Path, float]], faltung: bool = False) -> tuple[dict, list[str]]:
+    """{Schichtname: [lora.Teil …]} für lora.aktiv und Hinweise (übersprungene Teile). Passt eine LoRA nicht zum
+    Modell (zu wenige Schichten bekannt, andere Form, nicht unterstützte Bauart): RuntimeError."""
+    import lora as L
+    if len(loras) > LORAS_MAX:
+        raise RuntimeError(f"Höchstens {LORAS_MAX} LoRAs je Bild")
+    namen_, formen = _schichten(dit)
+    schichten: dict[str, list] = {}
+    hinweise: list[str] = []
+    for pfad, staerke in loras:
+        try:
+            teile_, info = L.fremd_lesen(pfad, namen_, formen=formen, lycoris=True, faltung=faltung)
+        except L.LoraFehler as e:
+            raise RuntimeError(f"LoRA {pfad.stem}: {e}") from None
+        gesamt = info["schichten"] + info["unbekannt"]
+        if not teile_ or info["schichten"] < MINDESTANTEIL * gesamt:
+            raise RuntimeError(f"LoRA {pfad.stem} passt nicht zu diesem Modell ({info['schichten']} von {gesamt} "
+                               "Schichten bekannt) – sie gehört zu einem anderen Grundmodell oder einer anderen "
+                               "Schreibweise")
+        for name, teil in teile_.items():
+            schichten.setdefault(name, []).append(L.als_teil(teil, staerke))
+        if info["unbekannt"]:
+            hinweise.append(f"{pfad.stem}: {info['unbekannt']} Schichten gibt es in diesem Modell nicht, übersprungen")
+        if info["text_encoder"]:
+            hinweise.append(f"{pfad.stem}: Teil für den Text-Encoder übersprungen")
+    return schichten, hinweise
+
+
 def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
              size: tuple[int, int] | None = None, seed: int | None = None, on_status=None,
-             neg: str | None = None) -> str:
+             neg: str | None = None, loras: list | None = None, cfg: float | None = None) -> str:
     """Malt EIN Bild mit dem gewählten Bild-Modell und gibt den Pfad zurück. Blockiert.
-    `neg`: Gegen-Prompt – nur Bauarten mit NEGATIV nehmen ihn (dort kommt er zum festgenagelten dazu)."""
+    `neg`: Gegen-Prompt – nur Bauarten mit NEGATIV nehmen ihn (dort kommt er zum festgenagelten dazu).
+    `loras`: freigegebene LoRAs aus der Ablage [(Pfad, Stärke)] (loraablage.aufloesen) – sie rechnen neben den
+    Gewichten mit, die Gewichte selbst bleiben unverändert. `cfg`: nur Bauarten mit CFG (z. B. eine Tempo-LoRA)."""
     import bildsperre
     prompt, neg = bildsperre.pruefen(prompt, neg)          # feste Grenzen, vor jedem Motor
     from . import gemeinsam
@@ -355,7 +419,14 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     if seed is None:
         seed = int(time.time() * 1000) & 0x7FFFFFFF
 
+    import inspect
+    import lora as L
     import notstopp
+    loras = [(Path(pf), float(st)) for pf, st in (loras or [])]
+    schichten, hinweise = loras_lesen(t["dit"], loras, faltung=t["bauart"] == "sd") if loras else ({}, [])
+    for h in hinweise:
+        if on_status:
+            on_status(h)
     fehler, abbruch = None, False
     with gemeinsam.SPERRE:
         gemeinsam.uhr_halt()
@@ -366,8 +437,11 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
                     pruefen(p, on_status)
             device, dtype = gemeinsam.geraet()
             extra = {"neg": neg} if neg and getattr(modul, "NEGATIV", False) else {}
-            arr = modul.malen(prompt, t, schritte=n, breite=W, hoehe=H, seed=seed,
-                              device=device, dtype=dtype, on_status=on_status, **extra)
+            if cfg is not None and "cfg" in inspect.signature(modul.malen).parameters:
+                extra["cfg"] = float(cfg)
+            with L.aktiv(schichten):
+                arr = modul.malen(prompt, t, schritte=n, breite=W, hoehe=H, seed=seed,
+                                  device=device, dtype=dtype, on_status=on_status, **extra)
         except FormatFehler as e:
             fehler = str(e)
         except Exception as e:
@@ -394,7 +468,10 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     meta.add_text("model", t["name"])
     if neg and getattr(modul, "NEGATIV", False):
         meta.add_text("neg", " ".join(str(neg).split())[:2000])
-    meta.add_text("params", f"steps={n}, size={W}x{H}, seed={seed}, backend={t['bauart']}")
+    meta.add_text("params", f"steps={n}, size={W}x{H}, seed={seed}, backend={t['bauart']}"
+                  + (f", cfg={float(cfg):g}" if "cfg" in extra else ""))
+    if loras:
+        meta.add_text("loras", ", ".join(f"{pf.stem}:{st:g}" for pf, st in loras))
     Image.fromarray(arr).save(out, pnginfo=meta)
     return str(out)
 

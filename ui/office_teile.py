@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QMenu, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -13,10 +13,14 @@ APP_FARBEN = {
     "schreiben": ("#8b5cf6", "#3b82f6"),
     "tabelle": ("#10b981", "#06b6d4"),
     "malen": ("#ec4899", "#f97316"),
+    "datenbank": ("#6366f1", "#0ea5e9"),
+    "planer": ("#eab308", "#22c55e"),
     "oeffnen": ("#f59e0b", "#ef4444"),
 }
 
-WERKZEUG_STIL = f"""
+def werkzeug_stil() -> str:
+    """Stil der Werkzeugknöpfe und Menüs – mit den Farben, die gerade gelten (hell, dunkel, Schema)."""
+    return f"""
 QToolButton {{ color: {FARBE['text']}; background: transparent; border: none; border-radius: 7px;
                padding: 4px 9px; min-height: 26px; }}
 QToolButton:hover {{ background: {FARBE['flaeche_hell']}; }}
@@ -66,7 +70,7 @@ def farb_menue(eltern: QWidget, waehlen, titel: str = "", keine: str = "Keine Fa
     """Menü mit Farbraster; waehlen("#rrggbb") oder waehlen("") für „keine Farbe“."""
     from PySide6.QtWidgets import QColorDialog, QGridLayout, QWidgetAction
     menue = QMenu(eltern)
-    menue.setStyleSheet(WERKZEUG_STIL)
+    menue.setStyleSheet(werkzeug_stil())
     if titel:
         kopf = menue.addAction(titel)
         kopf.setEnabled(False)
@@ -188,19 +192,22 @@ class Leiste(QFrame):
         super().__init__(parent)
         self.setObjectName("leiste")
         self.setStyleSheet(f"QFrame#leiste {{ background: {FARBE['leiste']}; border-bottom: 1px solid {FARBE['rand']}; }}"
-                           + WERKZEUG_STIL)
+                           + werkzeug_stil())
         self.h = FlussLayout(self)
         self.h.setContentsMargins(10, 5, 10, 5)
         self._rechts = False
 
     def knopf(self, text: str, tipp: str, fn, *, umschalt: bool = False, fett: bool = False, kursiv: bool = False,
-              unter: bool = False, durch: bool = False, breit: bool = False) -> Werkzeugknopf:
+              unter: bool = False, durch: bool = False, breit: bool = False, wort: str = "") -> Werkzeugknopf:
+        """`wort`: das Zeichen steht oben, das Wort darunter (Knöpfe mit Wort statt nur Zeichen)."""
         k = Werkzeugknopf(text, tipp)
         f = schrift(10.5, fett)
         f.setItalic(kursiv)
         f.setUnderline(unter)
         f.setStrikeOut(durch)
         k.setFont(f)
+        if wort:
+            mit_wort(k, text, wort)
         if umschalt:
             k.setCheckable(True)
             k.toggled.connect(fn)
@@ -216,9 +223,12 @@ class Leiste(QFrame):
             w.setProperty("rechts", True)
         self.h.addWidget(w)
 
-    def farbknopf(self, text: str, tipp: str, waehlen, titel: str = "", keine: str = "Keine Farbe") -> Werkzeugknopf:
+    def farbknopf(self, text: str, tipp: str, waehlen, titel: str = "", keine: str = "Keine Farbe",
+                  wort: str = "") -> Werkzeugknopf:
         """Knopf mit Farbraster-Menü."""
         k = Werkzeugknopf(text, tipp)
+        if wort:
+            mit_wort(k, text, wort)
         k.setMenu(farb_menue(k, waehlen, titel, keine))
         k.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.dazu(k)
@@ -233,6 +243,96 @@ class Leiste(QFrame):
     def dehnen(self) -> None:
         """Alles danach rückt in seiner Zeile nach rechts."""
         self._rechts = True
+
+
+def zeichen_icon(zeichen: str, groesse: int = 22) -> QIcon:
+    """Ein Zeichen (Emoji oder Buchstaben) als Symbol – gezeichnet in der aktuellen Textfarbe."""
+    pm = QPixmap(groesse * 2, groesse * 2)
+    pm.setDevicePixelRatio(2.0)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    p.setPen(farbe("text"))
+    f = schrift(groesse * 0.55)
+    f.setPixelSize(int(groesse * 0.78))
+    p.setFont(f)
+    p.drawText(QRect(0, 0, groesse, groesse), Qt.AlignmentFlag.AlignCenter, zeichen)
+    p.end()
+    return QIcon(pm)
+
+
+def mit_wort(k: QToolButton, zeichen: str, wort: str) -> None:
+    """Knopf mit Zeichen oben und Wort darunter."""
+    k.setText(wort)
+    k.setIcon(zeichen_icon(zeichen))
+    k.setIconSize(QSize(22, 22))
+    k.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+    k.setFont(schrift(8.5))
+    k.setMinimumWidth(46)
+    k.setProperty("zeichen", zeichen)
+
+
+class Band(QFrame):
+    """Werkzeugleiste mit Reitern (Start · Einfügen · Layout …): je Reiter eine Leiste, deren Knöpfe ein Zeichen
+    und ein Wort tragen. `leiste(name)` legt den Reiter beim ersten Aufruf an."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("band")
+        self.setStyleSheet(f"QFrame#band {{ background: {FARBE['leiste']}; }}")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.reiter_zeile = QHBoxLayout()
+        self.reiter_zeile.setContentsMargins(14, 4, 14, 0)
+        self.reiter_zeile.setSpacing(4)
+        self.reiter_zeile.addStretch(1)
+        v.addLayout(self.reiter_zeile)
+        from PySide6.QtWidgets import QStackedWidget
+        self.stapel = QStackedWidget()
+        v.addWidget(self.stapel)
+        self.leisten: dict[str, Leiste] = {}
+        self.reiter: dict[str, QToolButton] = {}
+
+    def leiste(self, name: str) -> "Leiste":
+        if name not in self.leisten:
+            leiste = Leiste()
+            self.leisten[name] = leiste
+            self.stapel.addWidget(leiste)
+            k = QToolButton()
+            k.setText(name)
+            k.setCheckable(True)
+            k.setAutoExclusive(True)
+            k.setCursor(Qt.CursorShape.PointingHandCursor)
+            k.setFont(schrift(10))
+            k.setStyleSheet(f"QToolButton {{ color: {FARBE['dim']}; background: transparent; border: none; "
+                            f"border-bottom: 3px solid transparent; padding: 4px 10px; }}"
+                            f"QToolButton:hover {{ color: {FARBE['text']}; }}"
+                            f"QToolButton:checked {{ color: {FARBE['lila']}; border-bottom: 3px solid {FARBE['lila']}; "
+                            f"font-weight: bold; }}")
+            k.clicked.connect(lambda _=False, n=name: self.zeigen(n))
+            self.reiter_zeile.insertWidget(len(self.reiter), k)     # Reiter links, vor dem Abstand
+            self.reiter[name] = k
+            if len(self.leisten) == 1:
+                self.zeigen(name)
+        return self.leisten[name]
+
+    def rechts(self, w: QWidget) -> None:
+        """Ein Teil rechts in der Reiterzeile (z. B. Suchen)."""
+        self.reiter_zeile.addWidget(w)
+
+    def zeigen(self, name: str) -> None:
+        if name in self.leisten:
+            self.stapel.setCurrentWidget(self.leisten[name])
+            self.reiter[name].setChecked(True)
+
+    def farben_neu(self) -> None:
+        """Nach einem Wechsel von Hell/Dunkel: die gezeichneten Zeichen in der neuen Textfarbe."""
+        for leiste in self.leisten.values():
+            for k in leiste.findChildren(QToolButton):
+                if (z := k.property("zeichen")):
+                    k.setIcon(zeichen_icon(str(z)))
 
 
 def _trennstrich(w: QWidget) -> None:
@@ -259,6 +359,9 @@ class Statuszeile(QFrame):
         self._uhr = QTimer(self)
         self._uhr.setSingleShot(True)
         self._uhr.timeout.connect(lambda: self.links.setText(""))
+
+    def farben_neu(self) -> None:
+        self._farbe(self.rechts_lb, "blass")
 
     @staticmethod
     def _farbe(lb: QLabel, name: str) -> None:
@@ -357,6 +460,15 @@ def frage_speichern(parent: QWidget, name: str) -> str:
     """„speichern“, „verwerfen“ oder „abbrechen“ für ein geändertes Dokument."""
     return waehlen(parent, f"„{name}“ hat Änderungen, die noch nicht gespeichert sind.",
                    [("Speichern", "speichern", True), ("Nicht speichern", "verwerfen", False),
+                    ("Abbrechen", "abbrechen", False)], "abbrechen")
+
+
+def fremd_speichern(parent: QWidget, name: str, verlust: str) -> str:
+    """„kopie“, „ueberschreiben“ oder „abbrechen“, bevor eine vereinfacht geöffnete Datei überschrieben würde."""
+    return waehlen(parent, f"„{name}“ wurde vereinfacht geöffnet – Nemi Office kennt davon nicht alles: {verlust}.\n"
+                           "Beim Überschreiben gingen diese Teile im Original verloren. Speichere lieber als Kopie. "
+                           "Überschreibst du, legt Nemi Office vorher eine Sicherung des Originals daneben.",
+                   [("Als Kopie speichern", "kopie", True), ("Original überschreiben", "ueberschreiben", False),
                     ("Abbrechen", "abbrechen", False)], "abbrechen")
 
 

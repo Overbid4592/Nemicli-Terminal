@@ -375,6 +375,23 @@ class CloudChat:
             raise RuntimeError(FILTER_TEXT)
         return r.choices[0].message.content or ""
 
+    async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
+        """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` die volle Länge.
+        Abgeschnitten ergibt (Text, True) statt eines Fehlers – vollständige Aktionen darin bleiben nutzbar."""
+        r = await self.client.chat.completions.create(
+            model=self.model_id,
+            messages=[{"role": "system", "content": system},
+                      {"role": "user", "content": prompt}],
+            **reasoning.arbeit_options(self.provider_id, self.model_id, self.strength, mehr=mehr),
+        )
+        if not r.choices:
+            raise RuntimeError("Der Anbieter hat keine Antwort geliefert (leere Auswahl).")
+        text = r.choices[0].message.content or ""
+        grund = getattr(r.choices[0], "finish_reason", None)
+        if grund == "content_filter" and not text:
+            raise RuntimeError(FILTER_TEXT)
+        return text, grund == "length"
+
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         """Eine Antwort auf einen EIGENEN Verlauf (Helfer-Agent mit mehreren
         Schritten) – der Hauptverlauf bleibt unberührt.
@@ -568,6 +585,7 @@ class CloudChat:
         # damit im Verlauf nur die echte Antwort landet.
         feed, flush = think_splitter()
         truncated = gefiltert = False
+        self.abgeschnitten = False                   # für /staerke auto: die Hauptschleife schaltet dann höher
         try:
             async for teil in self._auswerten(stream):
                 art = teil["type"]
@@ -597,6 +615,7 @@ class CloudChat:
                     full += txt
                 yield {"type": kind, "text": txt}
             if truncated:
+                self.abgeschnitten = True
                 yield {"type": "note", "text": (
                     "⚠ Tokenbudget erreicht – die Antwort ist möglicherweise unvollständig."
                     if full else

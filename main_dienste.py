@@ -285,13 +285,40 @@ async def tresor_waechter(ctx: "Ctx") -> None:
     """Der Wächter des Tresors: alle TRESOR_PRUEF_S das Siegel prüfen. Passt der Tresor nicht mehr (von außen
     verändert, ersetzt, alter Stand), vernichtet tresor.pruefen() ihn sofort – hier nur Bescheid geben."""
     import tresor
+    zuletzt = ""                               # derselbe Fehler steht nur einmal im Bericht, nicht alle 15 s
     while True:
         await asyncio.sleep(TRESOR_PRUEF_S)
         try:
             if await asyncio.to_thread(tresor.pruefen) == "vernichtet":
                 tresor_vernichtet_melden()
+            zuletzt = ""
+        except Exception as e:
+            text = f"{type(e).__name__}: {e}"
+            if text != zuletzt:
+                zuletzt = text
+                try:
+                    import debugbericht
+                    debugbericht.ereignis(f"Tresor-Wächter: Siegel-Prüfung fehlgeschlagen – {text}")
+                except Exception:
+                    pass
+
+
+PLANER_PRUEF_S = 60.0
+
+
+async def planer_erinnerungen(ctx: "Ctx") -> None:
+    """📅 Erinnerungen aus dem Planer von Nemi Office (Ordner der aktiven Persönlichkeit) im Chat melden.
+    Das Office-Fenster schaut auch nach; jede Erinnerung kommt nur einmal (buero.planer.erinnert_markieren)."""
+    from buero import planer as PL
+    import profilordner
+    while True:
+        await asyncio.sleep(PLANER_PRUEF_S)
+        try:
+            texte = await asyncio.to_thread(PL.faellige_melden, profilordner.ordner("Office", anlegen=False))
         except Exception:
-            pass
+            continue
+        for text in texte:
+            ui.info(f"🔔 Erinnerung: {text}")
 
 
 def tresor_vernichtet_melden() -> None:
@@ -966,8 +993,9 @@ async def start_kern():
 
     def stand_senden(art: str, name: str) -> None:
         geladen[0] = name
-        bruecke.senden({"t": art, "name": name, "json": charakter.kern_json(name),
-                        "basis": charakter.kern_stand(name)})
+        stand = charakter.kern_stand(name)
+        bruecke.senden({"t": art, "name": name, "json": charakter.kern_json(name), "basis": stand,
+                        "kleidung": charakter.kleidung_im_kern(stand["kern"])})
 
     def laden(_a: dict) -> None:
         try:
@@ -982,10 +1010,6 @@ async def start_kern():
             return
         text = str(a.get("json") or "")
         try:
-            neu = charakter.kern_json_lesen(text)
-            if not a.get("trotzdem") and (kleidung := charakter.kleidung_im_kern(neu["kern"])):
-                bruecke.senden({"t": "kleidung", "woerter": kleidung})
-                return
             basis = a.get("basis") if isinstance(a.get("basis"), dict) else {}
             charakter.kern_json_setzen(text, name, basis=basis, grund="kern_fenster")
         except ValueError as e:
@@ -1457,10 +1481,14 @@ def gui_oeffnen(bruecke, schalter: str = "--gui") -> None:
 
 
 async def start_musik(ctx: "Ctx"):
-    """Brücke zum Musik-Fenster (/musik): Wunsch ausarbeiten lassen und komponieren."""
+    """Brücke zum Musik-Fenster (/musik): Wunsch ausarbeiten lassen und komponieren. „Stopp“ im Fenster hält
+    den Motor beim nächsten Rechenschritt an und bricht ein laufendes Ausarbeiten ab."""
+    import threading
     import gui_bruecke
     loop = asyncio.get_running_loop()
     bruecke = None
+    halt = threading.Event()
+    laufend: dict = {"auftrag": None}
 
     def antwort(art: str, **felder) -> None:
         bruecke.senden({"t": art, **felder})
@@ -1492,17 +1520,21 @@ async def start_musik(ctx: "Ctx"):
 
         def melden(text: str) -> None:
             antwort("status", text="🎵 " + text, laeuft=True)
+        halt.clear()
         try:
             async with TURN_LOCK:
                 erg = await asyncio.to_thread(imagegen._gpu_fuer_bild(motor.komponieren),
                                               str(a.get("stil") or ""), str(a.get("text") or ""),
                                               float(a.get("sekunden") or 30), bpm=a.get("bpm") or None,
                                               tonart=a.get("tonart") or None, sprache=a.get("sprache") or None,
-                                              seed=a.get("seed"), on_status=melden,
+                                              seed=a.get("seed"), on_status=melden, abbruch=halt.is_set,
                                               titel=str(a.get("titel") or ""), kuenstler=PS.active().name,
                                               planen=bool(a.get("planen", True)))
         except Exception as e:
-            antwort("fehler", text=f"Komponieren fehlgeschlagen: {e}")
+            if halt.is_set():
+                antwort("angehalten", text="⏹ Angehalten – es wurde nichts gespeichert.")
+            else:
+                antwort("fehler", text=f"Komponieren fehlgeschlagen: {e}")
             return
         ui.info(f"🎵 Musik-Fenster: {erg['pfad']}")
         antwort("fertig", pfad=str(erg["pfad"]), titel=erg.get("titel") or "", seed=erg["seed"],
@@ -1522,14 +1554,19 @@ async def start_musik(ctx: "Ctx"):
 
         def melden(text: str) -> None:
             antwort("status", text="🎙 " + text, laeuft=True)
+        halt.clear()
         try:
             async with TURN_LOCK:
                 erg = await asyncio.to_thread(imagegen._gpu_fuer_bild(motor.covern), vorlage,
                                               str(a.get("stil") or ""), a.get("text") or None,
                                               titel=str(a.get("titel") or ""), naehe=float(a.get("naehe") or 0),
-                                              seed=a.get("seed"), on_status=melden, kuenstler=PS.active().name)
+                                              seed=a.get("seed"), on_status=melden, abbruch=halt.is_set,
+                                              kuenstler=PS.active().name)
         except Exception as e:
-            antwort("fehler", text=f"Cover fehlgeschlagen: {e}")
+            if halt.is_set():
+                antwort("angehalten", text="⏹ Angehalten – es wurde nichts gespeichert.")
+            else:
+                antwort("fehler", text=f"Cover fehlgeschlagen: {e}")
             return
         ui.info(f"🎙 Musik-Fenster (Cover): {erg['pfad']}")
         antwort("fertig", pfad=str(erg["pfad"]), titel=erg.get("titel") or "", seed=erg["seed"],
@@ -1542,12 +1579,33 @@ async def start_musik(ctx: "Ctx"):
             if ordner.is_dir() else []
         antwort("songs", liste=[str(p) for p in liste], name=PS.active().name)
 
-    plane = lambda coro: asyncio.run_coroutine_threadsafe(coro, loop)     # noqa: E731
+    def plane(coro):
+        laufend["auftrag"] = asyncio.run_coroutine_threadsafe(coro, loop)
+        return laufend["auftrag"]
+
+    def stopp(_a: dict) -> None:
+        """Motor hält beim nächsten Rechenschritt an; ein Ausarbeiten (Frage ans Modell) endet sofort."""
+        halt.set()
+        auftrag = laufend["auftrag"]
+        if ausarbeiten_laeuft["an"] and auftrag is not None and not auftrag.done():
+            auftrag.cancel()
+            antwort("angehalten", text="⏹ Ausarbeiten abgebrochen.")
+
+    ausarbeiten_laeuft = {"an": False}
+
+    async def ausarbeiten_mit_merker(a: dict) -> None:
+        ausarbeiten_laeuft["an"] = True
+        try:
+            await ausarbeiten(a)
+        finally:
+            ausarbeiten_laeuft["an"] = False
+
     handlers = {
-        "ausarbeiten": lambda a: plane(ausarbeiten(a)),
+        "ausarbeiten": lambda a: plane(ausarbeiten_mit_merker(a)),
         "komponieren": lambda a: plane(komponieren(a)),
         "covern": lambda a: plane(covern(a)),
         "songs": songs,
+        "stopp": stopp,
     }
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
@@ -1578,18 +1636,28 @@ async def start_office(ctx: "Ctx"):
         senden("stand", name=p.name, ordner=str(profilordner.ordner("Office")), gesichter=gesichter(),
                modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")))
 
-    async def fragen_ki(prompt: str, system: str) -> str:
+    async def fragen_ki(prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
+        """(Antwort ohne Denk-Teil, abgeschnitten). Arbeits-Budget, wo das Backend es kennt (`mehr`: nach einer
+        abgeschnittenen Antwort die volle Länge); eine zu lange Antwort kommt mit dem vollständigen Teil zurück
+        statt als Fehler."""
         start = time.monotonic()
+        umfang = f"Prompt {len(prompt) + len(system)} Zeichen" + (" · mehr Platz" if mehr else "")
+        abgeschnitten = False
         try:
             async with TURN_LOCK:
-                antwort = await ctx.backend.ask_once(prompt, system)
+                if callable(getattr(type(ctx.backend), "ask_arbeit", None)):
+                    antwort, abgeschnitten = await (ctx.backend.ask_arbeit(prompt, system, mehr=True) if mehr else
+                                                    ctx.backend.ask_arbeit(prompt, system))
+                else:
+                    antwort = await ctx.backend.ask_once(prompt, system)
         except Exception as e:
-            _DBG.ereignis(f"Office-KI: Fehler nach {time.monotonic() - start:.1f} s – {type(e).__name__}: "
-                          f"{str(e)[:200]}", speicher=False)
+            _DBG.ereignis(f"Office-KI: Fehler nach {time.monotonic() - start:.1f} s · {umfang} – "
+                          f"{type(e).__name__}: {str(e)[:200]}", speicher=False)
             raise
         _DBG.ereignis(f"Office-KI: {getattr(ctx, 'model', '') or '?'} · {time.monotonic() - start:.1f} s · "
-                      f"{len(antwort or '')} Zeichen", speicher=False)
-        return BF.antwort_sauber(antwort)
+                      f"{len(antwort or '')} Zeichen · {umfang}" + (" · ABGESCHNITTEN (Tokenbudget)"
+                                                                     if abgeschnitten else ""), speicher=False)
+        return BF.antwort_sauber(antwort), bool(abgeschnitten)
 
     async def ausfuehren_lassen(nr: int, schritt: int, aktion: dict) -> tuple[bool, str, dict | None]:
         """Eine Aktion im Fenster ausführen lassen und auf das Ergebnis warten."""
@@ -1702,27 +1770,54 @@ async def start_office(ctx: "Ctx"):
         try:
             if app == "start":                       # kein Dokument offen: nur antworten
                 prompt, system = BF.anfrage(a, p.name, getattr(p, "kurz", ""))
-                senden("antwort", id=nr, text=await fragen_ki(prompt, system))
+                text, abgeschnitten = await fragen_ki(prompt, system)
+                senden("antwort", id=nr, text=text + ("\n\n(Antwort gekürzt – sie war zu lang.)"
+                                                      if abgeschnitten else ""))
                 return
             system = BF.agent_system(app, p.name, getattr(p, "kurz", ""))
             schritte: list[tuple[dict, bool, str]] = []
             zaehler = 0
             erinnert = False                         # Antwort mit JSON, aber ohne erkennbares Werkzeug: einmal nachfragen
+            gekappt = 0                              # abgeschnittene Antworten hintereinander
+            mehr = False                             # nach der ersten abgeschnittenen Antwort: volle Länge
             for _runde in range(WZ.MAX_SCHRITTE):
-                senden("status", id=nr, text="denkt nach …")
-                antwort = await fragen_ki(BF.agent_prompt(a, schritte), system)
+                senden("status", id=nr, text="denkt nach …" if not gekappt else "macht mit mehr Platz weiter …")
+                antwort, abgeschnitten = await fragen_ki(BF.agent_prompt(a, schritte), system, mehr)
                 # JSON ohne "tool": eindeutige Felder zeigen das Werkzeug (Reihenfolge der Antwort bleibt)
                 aktionen, rest = _ACT.parse_actions(WZ.namen_ergaenzen(app, antwort), WZ.erlaubt(app))
+                gekappt = gekappt + 1 if abgeschnitten else 0
+                mehr = mehr or abgeschnitten
+                if abgeschnitten and not aktionen:   # nur Vorüberlegung oder ein halber Block: kleiner neu ansetzen
+                    if gekappt >= BF.MAX_ABGESCHNITTEN:
+                        bilanz = WZ.zusammenfassung(schritte)
+                        senden("fehler", id=nr, text="Die Antworten der KI waren mehrmals zu lang und wurden "
+                                                     "abgeschnitten – bitte den Auftrag kleiner teilen."
+                               + (f"\n\n{bilanz}" if bilanz else ""))
+                        return
+                    schritte.append(({"tool": "(abgeschnitten)"}, False, BF.ABGESCHNITTEN))
+                    continue
                 if not aktionen:
-                    if not erinnert and WZ.sieht_nach_aktion_aus(rest):
+                    unklar = WZ.sieht_nach_aktion_aus(rest)
+                    if not erinnert and unklar:
                         erinnert = True
                         schritte.append(({"tool": "(kein Werkzeug)"}, False, BF.KEIN_BLOCK))
+                        _DBG.ereignis(f"Office-KI: Aktionen nicht erkannt, nachgefragt – Anfang: "
+                                      f"{' '.join(rest.split())[:200]}", speicher=False)
                         continue
-                    text = WZ.anzeige_sauber(rest) or ("Fertig." if schritte else (rest or antwort or "Fertig."))
+                    text = WZ.anzeige_sauber(rest)
+                    if WZ.aufruf_gemeint(rest):      # nach dem Nachfragen wieder nichts Lesbares: ehrlich sagen
+                        _DBG.ereignis(f"Office-KI: Aktionen wieder nicht erkannt – Anfang: "
+                                      f"{' '.join(rest.split())[:200]}", speicher=False)
+                        text = ((text + "\n\n") if text else "") + ("⚠ Die letzten Aktionen der KI hatten eine Form, "
+                                                                    "die NemiCLI nicht lesen konnte – sie wurden nicht "
+                                                                    "ausgeführt.")
+                    text = text or ("Fertig." if schritte else (WZ.anzeige_sauber(antwort) or "Fertig."))
                     if (bilanz := WZ.zusammenfassung(schritte)):
                         text += "\n\n" + bilanz
                     senden("antwort", id=nr, text=text, geaendert=any(ok for _a, ok, _t in schritte))
                     return
+                erinnert = False                     # nach lesbaren Aktionen darf später wieder einmal nachgefragt werden
+                vorher = len(schritte)
                 for aktion in aktionen[:WZ.MAX_AKTIONEN]:
                     zaehler += 1
                     if (grund := WZ.pruefen(app, aktion)) is not None:
@@ -1755,6 +1850,12 @@ async def start_office(ctx: "Ctx"):
                     if kontext:                       # neuer Stand des Dokuments für die nächste Runde
                         a = {**a, **{k: kontext[k] for k in ("kontext", "auswahl", "name", "groesse")
                                      if k in kontext}}
+                for aktion_, ok_, text_ in schritte[vorher:]:      # abgelehnte Schritte mit Grund im Debugbericht
+                    if not ok_:
+                        _DBG.ereignis(f"Office-KI: {aktion_.get('tool')} ging nicht – {' '.join(str(text_).split())[:200]}",
+                                      speicher=False)
+                if abgeschnitten:                     # der Rest der Antwort fehlt: die KI soll ihn kleiner nachreichen
+                    schritte.append(({"tool": "(abgeschnitten)"}, False, BF.ABGESCHNITTEN))
             bilanz = WZ.zusammenfassung(schritte)
             senden("antwort", id=nr, geaendert=True,
                    text=f"Ich habe nach {WZ.MAX_SCHRITTE} Runden aufgehört – schau bitte, ob es so passt."
@@ -1784,7 +1885,40 @@ async def start_office(ctx: "Ctx"):
         if fut is not None:
             fut.cancel()
 
-    handlers = {"stand": stand, "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp}
+    vorlese_nr = [0]
+
+    async def vorlesen(text: str) -> None:
+        """🔊 Vorlesen aus Schreiben: die eigene Stimme liest die Markierung oder das Dokument; am Ende (oder bei
+        Stopp) bekommt das Fenster Bescheid."""
+        import stimme
+        vorlese_nr[0] += 1
+        nr = vorlese_nr[0]
+        stimme.stopp()
+        text = " ".join(str(text or "").split())[:20000]
+        if not text:
+            senden("vorlesen_ende", hinweis="Nichts zum Vorlesen – erst Text schreiben oder markieren.")
+            return
+        if stimme.modus() == "aus":
+            senden("vorlesen_ende", hinweis="🔇 Die Stimme ist aus – im Terminal schaltet /voice knopf sie für "
+                                            "solche Anfragen ein.")
+            return
+        if not stimme.sagen(text):
+            senden("vorlesen_ende", hinweis="🔇 Kein Stimm-Modell gefunden (/voice zeigt mehr).")
+            return
+        await asyncio.sleep(0.5)                 # bis der Stimm-Faden den Auftrag hat
+        while stimme.spricht() and nr == vorlese_nr[0]:
+            await asyncio.sleep(0.3)
+        if nr == vorlese_nr[0]:
+            senden("vorlesen_ende")
+
+    def vorlesen_stopp(_a: dict | None = None) -> None:
+        import stimme
+        vorlese_nr[0] += 1
+        stimme.stopp()
+
+    handlers = {"stand": stand, "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp,
+                "vorlesen": lambda a: asyncio.run_coroutine_threadsafe(vorlesen(str(a.get("text") or "")), loop),
+                "vorlesen_stopp": vorlesen_stopp}
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
 
@@ -1802,7 +1936,7 @@ async def start_wachefenster(ctx: "Ctx"):
     bruecke = None
     laufend: dict[int, object] = {}
     backends: dict[str, object] = {}
-    zustand = {"filter": "aktiv", "suche": "", "cloud": []}
+    zustand = {"filter": "aktiv", "suche": "", "cloud": [], "einrichtung": None}
 
     def senden(art: str, **felder) -> None:
         if bruecke is not None:
@@ -1813,6 +1947,12 @@ async def start_wachefenster(ctx: "Ctx"):
 
     gesichter = fenster_gesichter
 
+    async def lage_senden() -> None:
+        try:
+            senden("lage", **await asyncio.to_thread(WZ.lage))
+        except Exception as e:
+            _DBG.ereignis(f"Wache-Fenster: Lage nicht lesbar ({type(e).__name__}: {e})", speicher=False)
+
     async def liste_senden() -> None:
         try:
             alarme = await asyncio.to_thread(WZ.liste, zustand["filter"], zustand["suche"])
@@ -1820,6 +1960,72 @@ async def start_wachefenster(ctx: "Ctx"):
             senden("liste", alarme=alarme, zahl=zahl, filter=zustand["filter"])
         except Exception as e:
             senden("hinweis", text=f"Alarme nicht lesbar: {type(e).__name__}: {e}")
+        await lage_senden()
+
+    async def einrichten_async() -> None:
+        """Ein Knopf für den Vorprüfer: Grundmodell laden (SHA-256 geprüft), lernen anstoßen, einschalten –
+        jeweils nur der Schritt, der noch fehlt. Gefragt hat das Fenster vorher."""
+        import threading
+
+        import hfladen as H
+        import modellkatalog as K
+        from wache import justierung as J
+        from wache import vorpruefer_lernen as VPL
+        if zustand["einrichtung"] is not None:
+            return
+        stopp = threading.Event()
+        zustand["einrichtung"] = stopp
+
+        def melden(phase: str, text: str, prozent: int = -1) -> None:
+            senden("einrichtung", phase=phase, text=text, prozent=prozent)
+        try:
+            st = await asyncio.to_thread(WZ.vorpruefer_stand)
+            if st["schritt"] == "modell":
+                t = K.teil("vorpruefer")
+                if H.frei_auf_platte(t.ziel()) < t.groesse + 2**30:
+                    melden("fehler", f"Nicht genug Platz auf der Platte (gebraucht {H.gb(t.groesse)}).")
+                    return
+                gesamt = max(1, t.groesse)
+                fertig = 0
+                for d in t.dateien:
+                    letzt = [0.0]
+
+                    def fortschritt(phase: str, erledigt: int, _gesamt: int, d=d, basis=fertig) -> None:
+                        if time.monotonic() - letzt[0] < 0.3:
+                            return
+                        letzt[0] = time.monotonic()
+                        wort = "prüft" if phase != "lade" else "lädt"
+                        melden("lade", f"Grundmodell {wort}: {d.name}", int((basis + erledigt) * 100 / gesamt))
+                    await asyncio.to_thread(H.laden, d.repo, K.als_hf_datei(d), K.ziel_ordner(t, d), fortschritt,
+                                            stopp, revision=d.revision)
+                    fertig += d.groesse
+                _einrichtung_melden("Modell vorpruefer geladen (Wache-Fenster)")
+                melden("lade", "Grundmodell ist da – SHA-256 geprüft.", 100)
+                st = await asyncio.to_thread(WZ.vorpruefer_stand)
+            if st["schritt"] == "lernen":
+                melden("lernt", await asyncio.to_thread(VPL.starten))
+            elif st["schritt"] == "aus":
+                ok = await asyncio.to_thread(J.speichern, {"vorpruefer": True})
+                melden("fertig" if ok else "fehler", "Vorprüfer ist an – gilt ab dem nächsten Weckruf." if ok else
+                       "Nicht gespeichert – der Vorprüfer bleibt aus.")
+            else:
+                melden("fertig" if st["schritt"] in ("bereit", "lernt") else "hinweis", st["text"])
+        except H.Abbruch:
+            melden("hinweis", "⏸ Angehalten – nochmal „Einrichten“ setzt an derselben Stelle fort.")
+        except H.PruefFehler as e:
+            melden("fehler", f"🔐 {e}")
+        except Exception as e:
+            melden("fehler", f"Das hat nicht geklappt: {type(e).__name__}: {e} – nochmal versuchen setzt fort.")
+        finally:
+            zustand["einrichtung"] = None
+            await lage_senden()
+
+    def einrichten(_a: dict) -> None:
+        im_loop(einrichten_async())
+
+    def einrichten_stopp(_a: dict) -> None:
+        if zustand["einrichtung"] is not None:
+            zustand["einrichtung"].set()
 
     def modell_stand() -> None:
         senden("modell", gewaehlt=config.load().get(WZ.MODELL_SCHLUESSEL) or "", aktiv=WZ.modell() or "",
@@ -1940,6 +2146,14 @@ async def start_wachefenster(ctx: "Ctx"):
         schritte: list[tuple[dict, bool, str]] = []
         runde = WZ.neue_runde()
         wer = f"{p.name} · Wache-KI ({M.split_ref(ref)[1]})"
+
+        def vorschlag_zeigen(aktion: dict) -> None:
+            sicher = str(aktion.get("sicherheit") or "").strip().lower()
+            senden("vorschlag", frage=nr, id=str(aktion.get("id")),
+                   urteil=str(aktion.get("urteil")).strip().lower(),
+                   grund=" ".join(str(aktion.get("begruendung") or "").split())[:400],
+                   bezeichnung=" ".join(str(aktion.get("bezeichnung") or "").split())[:120],
+                   sicherheit=sicher if sicher in WZ.SICHERHEIT else "")
         try:
             for _runde in range(WZ.MAX_SCHRITTE):
                 senden("status", id=nr, text="prüft …")
@@ -1952,6 +2166,9 @@ async def start_wachefenster(ctx: "Ctx"):
                     senden("antwort", id=nr, text=rest or antwort or "Fertig.")
                     return
                 for aktion in [x for x in aktionen if isinstance(x, dict)][:WZ.MAX_AKTIONEN]:
+                    if WZ.wiederholt(aktion, schritte):       # derselbe Fehlschlag noch einmal: Runde nicht verbrennen
+                        schritte.append((aktion, False, WZ.WIEDERHOLT))
+                        continue
                     if (grund := WZ.aktion_pruefen(aktion)) is not None:
                         schritte.append((aktion, False, grund))
                         continue
@@ -1960,10 +2177,7 @@ async def start_wachefenster(ctx: "Ctx"):
                         senden("zeigen", id=str(aktion.get("id")))
                         ok, text = True, "Im Fenster ausgewählt."
                     elif tool == "vorschlagen":
-                        senden("vorschlag", frage=nr, id=str(aktion.get("id")),
-                               urteil=str(aktion.get("urteil")).strip().lower(),
-                               grund=" ".join(str(aktion.get("begruendung") or "").split())[:400],
-                               bezeichnung=" ".join(str(aktion.get("bezeichnung") or "").split())[:120])
+                        vorschlag_zeigen(aktion)
                         ok, text = True, ("Vorschlag gezeigt – der Nutzer entscheidet mit Ja oder Nein. Melde es "
                                           "nicht als bewertet.")
                     else:
@@ -1980,7 +2194,16 @@ async def start_wachefenster(ctx: "Ctx"):
                             senden("geurteilt", id=str(aktion.get("id") or ""), ok=True, text=text, von_ki=True)
                             await liste_senden()
                     schritte.append((aktion, ok, text))
-            senden("antwort", id=nr, text=f"Ich habe nach {WZ.MAX_SCHRITTE} Runden aufgehört – frag gern genauer.")
+            # Runden aufgebraucht: eine Abschluss-Runde ohne Werkzeuge – Zusammenfassung, offene Fälle als Vorschlag
+            senden("status", id=nr, text="fasst zusammen …")
+            antwort = WZ.antwort_sauber(await backend.ask_once(WZ.prompt(auftrag, schritte) + "\n\n" + WZ.ABSCHLUSS,
+                                                              system))
+            aktionen, rest = _ACT.parse_actions(antwort, WZ.WERKZEUGE)
+            for aktion in [x for x in aktionen if isinstance(x, dict)][:WZ.MAX_AKTIONEN]:
+                if aktion.get("tool") == "vorschlagen" and WZ.aktion_pruefen(aktion) is None:
+                    vorschlag_zeigen(aktion)
+            senden("antwort", id=nr, text=rest.strip() or f"Ich habe nach {WZ.MAX_SCHRITTE} Runden aufgehört – frag "
+                                                          "gern genauer.")
         except asyncio.CancelledError:
             senden("fehler", id=nr, text="⏹ Angehalten.")
         except Exception as e:
@@ -1999,7 +2222,8 @@ async def start_wachefenster(ctx: "Ctx"):
 
     handlers = {"start": lambda a: loop.call_soon_threadsafe(start, a), "filtern": filtern,
                 "steckbrief": steckbrief, "urteilen": urteilen, "loeschen": loeschen, "aufgabe": aufgabe,
-                "ordner": ordner,
+                "ordner": ordner, "lage": lambda _a: im_loop(lage_senden()), "einrichten": einrichten,
+                "einrichten_stopp": einrichten_stopp,
                 "modell": modell_waehlen, "frage": frage_planen, "stopp": stopp}
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
@@ -2024,7 +2248,7 @@ async def start_atelier(ctx: "Ctx"):
     bruecke = None
     laufend: dict[int, object] = {}
     ergebnisse: dict[tuple[int, int], asyncio.Future] = {}
-    mal = {"laeuft": False, "stopp": threading.Event()}
+    mal = {"laeuft": False, "stopp": threading.Event(), "ki": 0}     # ki: laufende Mal-Aktionen der KI
 
     def senden(art: str, **felder) -> None:
         if bruecke is not None:
@@ -2049,8 +2273,28 @@ async def start_atelier(ctx: "Ctx"):
         except Exception as e:
             wahl, einst, fehlt = {}, {}, f"{type(e).__name__}: {e}"
         senden("stand", name=p.name, gesichter=gesichter(), auswahl=wahl, einst=einst, vorlagen=AT.vorlagen(),
-               fehlt=fehlt, modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")))
+               fehlt=fehlt, modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")),
+               loras=AT.loras())
         galerie_senden()
+
+    async def raster_async(pfade: list) -> None:
+        import rasterbild
+        if mal["laeuft"]:
+            senden("hinweis", text="Es malt gerade – das Raster danach.")
+            return
+        pfade = [str(p) for p in pfade[:rasterbild.MAX_BILDER] if isinstance(p, str) and AT.bild_ok(p)]
+        try:
+            pfad = await asyncio.to_thread(rasterbild.zusammensetzen, pfade)
+        except rasterbild.RasterFehler as e:
+            senden("hinweis", text=f"🔲 {e}")
+            return
+        senden("bild", pfad=pfad, seite=None, einst={})
+        senden("hinweis", text=f"🔲 Raster aus {len(pfade)} Bildern fertig.")
+        galerie_senden()
+
+    def raster(a: dict) -> None:
+        """🔲 Als Raster: die in der Galerie gewählten Bilder (nur Bilder dieser Persönlichkeit) zu einem Bild."""
+        im_loop(raster_async(a.get("pfade") if isinstance(a.get("pfade"), list) else []))
 
     async def pruefen_async(text: str) -> None:
         try:
@@ -2070,12 +2314,13 @@ async def start_atelier(ctx: "Ctx"):
         senden("fortschritt", text=str(text)[:200], schritt=int(m.group(1)) if m else 0,
                von=int(m.group(2)) if m else 0)
 
-    def _ein_bild(einst: dict) -> str:
+    def _ein_bild(einst: dict, von_ki: bool) -> str:
         args = AT.malen_args(einst)
         prompt, lora = einst["prompt"], None
         if einst["figur"]:
             prompt, lora = AT.figur_prompt(prompt)
-        pfad = str(imagegen.atelier(prompt, lora=lora, on_status=_status, **args))
+        pfad = str(imagegen.atelier(prompt, lora=lora, on_status=_status, von_ki=von_ki, figur=bool(einst["figur"]),
+                                    **args))
         if einst["gesicht"]:
             neu = imagegen.gesicht_nachbessern(pfad, on_status=_status, immer=True)
             if neu:
@@ -2086,6 +2331,7 @@ async def start_atelier(ctx: "Ctx"):
         """Ein Bild – oder mit `ab` ({feld, wert}) zwei mit gleichem Seed. Ergebnis {ok, text, pfade}."""
         if mal["laeuft"]:
             return {"ok": False, "text": "Es malt gerade schon – erst warten oder ESC.", "pfade": []}
+        von_ki = mal["ki"] > 0                # wartet eine Mal-Aktion der KI, ist es ihr Bild (nicht das Fenster sagt es)
         einst = await asyncio.to_thread(AT.einst_pruefen, a.get("einst"))
         if not einst["prompt"].strip():
             return {"ok": False, "text": "Erst einen Prompt schreiben.", "pfade": []}
@@ -2106,7 +2352,7 @@ async def start_atelier(ctx: "Ctx"):
         try:
             for seite, e in ((("A", einst), ("B", b)) if b else ((None, einst),)):
                 senden("fortschritt", text=f"{f'Bild {seite}: ' if seite else ''}Krea 2 startet …", schritt=0, von=0)
-                pfad = await asyncio.to_thread(_ein_bild, e)
+                pfad = await asyncio.to_thread(_ein_bild, e, von_ki)
                 pfade.append(pfad)
                 senden("bild", pfad=pfad, seite=seite, einst=e)
         except notstopp.Abgebrochen:
@@ -2150,6 +2396,8 @@ async def start_atelier(ctx: "Ctx"):
         senden("hinweis", text=("👍 Gemerkt – der Prompt-Schmied lernt daraus." if wertung == "gut" else
                                 "👎 Gemerkt – der Prompt-Schmied lernt daraus.") if ok else
                "Dieses Bild kann der Prompt-Schmied nicht zuordnen.")
+        if ok:
+            senden("bewertet", pfad=pfad, urteil=wertung)          # Zeichen auf dem Vorschaubild der Galerie
 
     def vorlage(a: dict) -> None:
         try:
@@ -2244,8 +2492,13 @@ async def start_atelier(ctx: "Ctx"):
                         senden("status", id=nr, text={"malen": "malt …", "vergleichen": "malt zwei Bilder …"}.get(
                             tool, "stellt ein …"))
                         aktion = {**aktion, "wert": AT.ki_wert(aktion, wahl)} if "feld" in aktion else aktion
-                        ok, text, kontext = await ausfuehren_lassen(nr, zaehler, aktion,
-                                                                    900 if tool != "einstellen" else 30)
+                        malt = tool in ("malen", "vergleichen")
+                        mal["ki"] += malt
+                        try:
+                            ok, text, kontext = await ausfuehren_lassen(nr, zaehler, aktion,
+                                                                        900 if tool != "einstellen" else 30)
+                        finally:
+                            mal["ki"] -= malt
                         if kontext:
                             auftrag.update({k: kontext[k] for k in ("einst", "letztes", "vergleich") if k in kontext})
                     schritte.append((aktion, ok, text))
@@ -2278,9 +2531,13 @@ async def start_atelier(ctx: "Ctx"):
 
     handlers = {"start": stand, "galerie": galerie_senden, "pruefen": pruefen, "malen": malen,
                 "stopp_malen": stopp_malen, "urteil": urteil, "vorlage": vorlage, "als_standard": als_standard,
-                "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp}
+                "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp, "raster": raster}
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
+
+
+FENSTER_FRAGE_S = 600                  # so lange wartet eine Rückfrage im Controllcenter auf die Antwort
+GESUNDHEIT_NETZ_S = 600                # Gesundheit im Controllcenter fragt das Netz höchstens so oft
 
 
 async def start_control(ctx: "Ctx"):
@@ -2312,12 +2569,12 @@ async def start_control(ctx: "Ctx"):
     gesichter = fenster_gesichter
 
     def auswahl_von(befehl: str) -> list[dict]:
+        """Einträge mit Stand; `ziel`: der Eintrag führt zu einem anderen Befehl (Sammelbefehl → /theme …)."""
         try:
-            roh = _menue_aufbereiten(befehl, _untermenue_eintraege(ctx, befehl))
+            roh = _menue_aufbereiten(befehl, KZ.mit_extra(befehl, _untermenue_eintraege(ctx, befehl)))
         except Exception:
-            roh = _C.auswahl(befehl)
-        roh = roh or KZ.EXTRA_AUSWAHL.get(befehl, [])
-        return [{"zusatz": z, "text": t, "frage": f or ""} for z, t, f in roh]
+            roh = KZ.mit_extra(befehl, _C.auswahl(befehl))
+        return KZ.ziele_setzen(befehl, [{"zusatz": z, "text": t, "frage": f or ""} for z, t, f in roh])
 
     def eintrag_daten(befehl: str) -> dict | None:
         e = KZ.eintrag(befehl, [])
@@ -2344,17 +2601,69 @@ async def start_control(ctx: "Ctx"):
         if e is not None:
             senden("eintrag", eintrag=e)
 
+    fragen: dict[int, asyncio.Future] = {}
+    fragen_nr = [0]
+
+    async def frage_ans_fenster(art: str, frage: str, optionen: list, passwort: bool):
+        """Rückfrage eines Befehls aus dem Fenster: dort als Auswahl oder Eingabe zeigen und auf die Antwort
+        warten. Ohne Antwort (Fenster zu) nach FENSTER_FRAGE_S die sichere Wahl (die letzte) bzw. leer."""
+        fragen_nr[0] += 1
+        nr = fragen_nr[0]
+        fut = loop.create_future()
+        fragen[nr] = fut
+        senden("frage_fenster", nr=nr, wie=art, frage=str(frage)[:2000], passwort=bool(passwort),
+               optionen=[[str(w), str(t)] for w, t in optionen][:200])
+        try:
+            return await asyncio.wait_for(fut, FENSTER_FRAGE_S)
+        except asyncio.TimeoutError:
+            return optionen[-1][0] if optionen else ""
+        finally:
+            fragen.pop(nr, None)
+
+    def frage_antwort(a: dict) -> None:
+        nr = a.get("nr") if isinstance(a.get("nr"), int) else -1
+
+        def setzen():
+            fut = fragen.get(nr)
+            if fut is not None and not fut.done():
+                fut.set_result(a.get("wert"))
+        loop.call_soon_threadsafe(setzen)
+
     async def ausfuehren_async(befehl: str, zusatz: str) -> None:
+        import confirm as _CONF
         zeile = f"{befehl} {zusatz}".strip()
+        ok, text, ausgabe = True, "", []
+        marken = (_CONF.UMLEITUNG.set(frage_ans_fenster), OHNE_MENUE.set(True))
         try:
             async with TURN_LOCK:                       # nie mitten in einem Zug umstellen
                 ui.info(f"🎛 Controllcenter: {zeile}")
-                await handle_line(ctx, zeile)
-            senden("ausgefuehrt", zeile=zeile, ok=True)
+                with ui.mitschrift() as ausgabe:
+                    await handle_line(ctx, zeile)
         except Exception as e:
-            senden("ausgefuehrt", zeile=zeile, ok=False, text=f"{type(e).__name__}: {e}")
+            ok, text = False, f"{type(e).__name__}: {e}"
+        finally:
+            _CONF.UMLEITUNG.reset(marken[0])
+            OHNE_MENUE.reset(marken[1])
+        if ok and any(z.lstrip().startswith(("✗", "⚠")) for z in ausgabe):
+            ok = False                                  # der Befehl lief, meldet aber einen Fehler oder eine Warnung
+        senden("ausgefuehrt", zeile=zeile, befehl=befehl, ok=ok, text=text,
+               ausgabe="\n".join(z for z in ausgabe if not z.startswith("ℹ 🎛 Controllcenter:"))[:ui.MITSCHRIFT_MAX])
         if (neu := eintrag_daten(befehl)) is not None:
             senden("eintrag", eintrag=neu)
+
+    async def bereich_async(a: dict) -> None:
+        """Alle Befehle eines Bereichs mit Stand (eine Seite voller Karten)."""
+        eintraege = []
+        for b in [str(x) for x in (a.get("befehle") or []) if isinstance(x, str)][:80]:
+            try:
+                if (e := await asyncio.to_thread(eintrag_daten, b)) is not None:
+                    eintraege.append(e)
+            except Exception as ex:
+                _DBG.ereignis(f"Controllcenter: {b} nicht lesbar ({type(ex).__name__}: {ex})", speicher=False)
+        senden("bereich", id=str(a.get("id") or ""), eintraege=eintraege)
+
+    def bereich(a: dict) -> None:
+        im_loop(bereich_async(a))
 
     def ausfuehren(a: dict) -> None:
         """Ein Klick des Nutzers im Fenster: Befehl mit Zusatz ausführen (wie getippt, ohne Terminal-Sperre)."""
@@ -2375,7 +2684,10 @@ async def start_control(ctx: "Ctx"):
         stand()
 
     async def befunde_async() -> list[dict]:
-        liste = await asyncio.to_thread(KZ.befunde, ctx.model or "", True)
+        online = time.monotonic() - zustand.get("online_zeit", -1e9) >= GESUNDHEIT_NETZ_S
+        if online:                                      # Netz (Updates, Lücken) höchstens alle GESUNDHEIT_NETZ_S
+            zustand["online_zeit"] = time.monotonic()
+        liste = await asyncio.to_thread(KZ.befunde, ctx.model or "", online)
         zustand["befunde"] = KZ.befunde_text(liste)
         senden("befunde", befunde=liste)
         return liste
@@ -2637,6 +2949,49 @@ async def start_control(ctx: "Ctx"):
         _cfg.update(**werte)
         ui.info("🎛 Krea 2: Einstellungen gespeichert – gelten ab dem nächsten Bild.")
         krea_senden()
+
+    async def loras_async() -> None:
+        try:                                          # SHA-256 großer Dateien dauert: im Hintergrund
+            senden("loras", **await asyncio.to_thread(KZ.lora_daten))
+        except Exception as e:
+            senden("hinweis", text=f"🧩 LoRAs: {type(e).__name__}: {e}")
+
+    def loras_senden(_a: dict | None = None) -> None:
+        im_loop(loras_async())
+
+    def lora_setzen(a: dict) -> None:
+        """Freigabe (mit Stärke, Slider, Auslösewörtern) setzen oder entziehen – nur ein Klick des Nutzers."""
+        import loraablage
+        fehler = loraablage.freigeben(str(a.get("pfad") or ""), bool(a.get("an")), a.get("staerke"),
+                                      bool(a.get("slider")), str(a.get("ausloeser") or ""), bool(a.get("ki", True)),
+                                      sha=str(a["sha"]) if a.get("sha") else None, schritte=a.get("schritte") or 0,
+                                      cfg=a.get("cfg") or 0)
+        if fehler:
+            senden("hinweis", text=f"🧩 {fehler}")
+        else:
+            ui.info(f"🧩 LoRA {Path(str(a.get('pfad') or '')).stem}: "
+                    + ("freigegeben." if a.get("an") else "Freigabe entzogen."))
+        loras_senden()
+
+    async def lora_civitai_async(sha: str) -> None:
+        import civitai
+        try:                                          # Netz: nicht auf der Hauptschleife
+            erg = await asyncio.to_thread(civitai.pruefen, sha)
+        except civitai.CivitaiFehler as e:
+            erg = {"gefunden": False, "fehler": str(e)}
+        senden("lora_civitai", sha=sha, ergebnis=erg)
+
+    def lora_civitai(a: dict) -> None:
+        """🔍 Bei Civitai prüfen – nur auf Klick des Nutzers, gefragt wird nur mit der Prüfsumme."""
+        im_loop(lora_civitai_async(str(a.get("sha") or "")))
+
+    def lora_ordner(a: dict) -> None:
+        import loraablage
+        bauart = str(a.get("bauart") or "")
+        try:
+            os.startfile(str(loraablage.ordner(bauart, anlegen=True) if bauart else loraablage.ordner_anlegen()))
+        except (ValueError, OSError) as e:
+            senden("hinweis", text=f"🧩 Ordner nicht geöffnet: {e}")
 
     def sd_vorlage(a: dict) -> None:
         from bildmotoren import sd as _sd
@@ -2917,14 +3272,22 @@ async def start_control(ctx: "Ctx"):
                 "tresor": tresor_senden, "tresor_setzen": tresor_setzen, "tresor_vernichten": tresor_vernichten,
                 "chatgpt_konto": chatgpt_konto, "sd": sd_senden, "sd_setzen": sd_setzen, "sd_vorlage": sd_vorlage,
                 "krea": krea_senden, "krea_setzen": krea_setzen,
+                "loras": loras_senden, "lora_setzen": lora_setzen, "lora_ordner": lora_ordner,
+                "lora_civitai": lora_civitai,
                 "sd_vorlagen_einlesen": sd_vorlagen_einlesen, "hub": hub_stand, "hub_oeffnen": hub_oeffnen,
                 "hub_schliessen": hub_schliessen, "hub_suchen": hub_suchen, "hub_dateien": hub_dateien,
                 "hub_laden": hub_laden, "hub_stopp": hub_stopp, "rangliste": rangliste,
                 "rangliste_temperatur": rangliste_temperatur, "gesetzbuch": gesetzbuch_senden,
                 "gesetz_aendern": gesetz_aendern, "gesetz_ki": gesetz_ki, "gesetz_vergleichen": gesetz_vergleichen,
                 "gesetz_fusion": gesetz_fusion, "gesetz_zurueck": gesetz_zurueck,
-                "atelier": lambda _a: __import__("atelier").wuenschen()}
-    bruecke = gui_bruecke.GuiBruecke(loop, handlers, bei_wechsel=fenster_gezaehlt)
+                "atelier": lambda _a: __import__("atelier").wuenschen(), "bereich": bereich,
+                "frage_antwort": frage_antwort}
+
+    def gezaehlt(anzahl: int) -> None:
+        fenster_gezaehlt(anzahl)
+        if anzahl == 0:                                 # Fenster zu: offene Rückfragen mit der sicheren Wahl beenden
+            loop.call_soon_threadsafe(lambda: [f.set_result(None) for f in list(fragen.values()) if not f.done()])
+    bruecke = gui_bruecke.GuiBruecke(loop, handlers, bei_wechsel=gezaehlt)
     return bruecke
 
 
@@ -3377,9 +3740,89 @@ async def start_charaktere(ctx: "Ctx"):
         ui.info(f"🎭 Charakter von {name} verbessert: {p}")
         senden("gespeichert", name=name, pfad=str(p))
 
+    # -- Übersicht: alle Charaktere, der aktive mit Kern-Stand; Knöpfe laufen als Befehle wie im Terminal ----------
+    def _bild_von(name: str, aktiv: bool) -> str:
+        if aktiv:
+            try:
+                import profilbild
+                if (p := profilbild.pfad()):
+                    return str(p)
+            except Exception:
+                pass
+        return CG.portraet_von(name)
+
+    def liste(_a: dict | None = None) -> None:
+        import charakter
+        aktiv = PS.active()
+        eintraege = [{"key": k, "name": p.name, "kurz": p.kurz or "", "aktiv": k == aktiv.key,
+                      "eingebaut": bool(p.eingebaut), "bild": _bild_von(p.name, k == aktiv.key)}
+                     for k, p in PS.list_all().items()]
+        stand = charakter.kern_stand(aktiv.name)
+        senden("liste", liste=eintraege, aktiv={
+            "key": aktiv.key, "name": aktiv.name, "eingebaut": bool(aktiv.eingebaut), "kern": stand["kern"],
+            "sprechweise": stand["sprechweise"], "gesperrt": bool(stand["gesperrt"]), "vorher": len(stand["vorher"]),
+            "kleidung": charakter.kleidung_im_kern(stand["kern"]), "datei": charakter.datei(aktiv.name).is_file()})
+
+    async def aktion(a: dict) -> None:
+        """Ein Knopf der Übersicht: als Befehl wie im Terminal (dieselben Prüfungen und Sperren), danach neu zeigen."""
+        was = str(a.get("was") or "")
+        if was == "aktivieren":
+            key = str(a.get("key") or "")
+            zeile = f"/persönlichkeiten {key}" if key in PS.list_all() else None
+        else:
+            zeile = CG.ZENTRALE_BEFEHLE.get(was)
+        if zeile is None:
+            senden("fehler", text="Diesen Charakter oder Knopf gibt es nicht (mehr).")
+            loop.call_soon(liste)
+            return
+        try:
+            async with TURN_LOCK:                # nie mitten in einem Zug
+                await handle_line(ctx, zeile)
+        except Exception as e:
+            senden("fehler", text=f"{zeile}: {e}")
+        liste()
+
+    async def kopie(a: dict) -> None:
+        try:
+            async with TURN_LOCK:
+                p = PS.list_all().get(str(a.get("key") or ""))
+                if p is None:
+                    raise ValueError("Diesen Charakter gibt es nicht mehr.")
+                pfad = PS.duplicate(p, " ".join(str(a.get("name") or "").split())[:60])
+                neu = PS.list_all().get(pfad.stem)
+        except Exception as e:
+            senden("fehler", text=f"Kopie: {e}")
+            return
+        ui.success(f"🎭 Kopie angelegt: {neu.name if neu else pfad.name}")
+        senden("status", text=f"📋 Kopie angelegt: {neu.name if neu else pfad.name}", laeuft=False)
+        liste()
+
+    async def loeschen(a: dict) -> None:
+        """Löschen nach der Rückfrage im Fenster – nur eigene Persönlichkeiten; Chats und Bilder bleiben liegen."""
+        try:
+            async with TURN_LOCK:
+                p = PS.list_all().get(str(a.get("key") or ""))
+                if p is None:
+                    raise ValueError("Diesen Charakter gibt es nicht mehr.")
+                war_aktiv = p.key == PS.active().key
+                beiseite = PS.delete(p)
+        except Exception as e:
+            senden("fehler", text=f"Löschen: {e}")
+            return
+        ui.success(f"🎭 {p.name} gelöscht." + ("  Nemi übernimmt." if war_aktiv else ""))
+        senden("status", text=f"🗑 {p.name} gelöscht" + (f" – Chats, Bilder und Eigenes liegen weiter unter {beiseite}."
+                                                          if beiseite else "."), laeuft=False)
+        if war_aktiv:
+            _neuer_chat_nach_wechsel(ctx)
+        liste()
+
     plane = lambda coro: asyncio.run_coroutine_threadsafe(coro, loop)     # noqa: E731
     handlers = {
         "start": lambda a: loop.call_soon_threadsafe(start, a),
+        "liste": lambda a: loop.call_soon_threadsafe(liste, a),
+        "aktion": lambda a: plane(aktion(a)),
+        "kopie": lambda a: plane(kopie(a)),
+        "loeschen": lambda a: plane(loeschen(a)),
         "vorschlaege": lambda a: plane(vorschlaege(a)),
         "zufall": lambda a: plane(zufall(a)),
         "verbessern": lambda a: plane(verbessern(a)),
@@ -3513,6 +3956,9 @@ async def make_backend(ref: str, carry: list | None, strength: str = M.DEFAULT_S
         import gguflokal
         if model_id not in gguflokal.modelle():
             raise RuntimeError(f"Kein lokales Modell '{model_id}' in {gguflokal.ORDNER}.")
+        # Kopf der Modelldatei im Faden lesen und merken: Kontext-Leiste und /kontext fragen ihn sonst zuerst auf
+        # der Hauptschleife (große Tokenizer-Listen brauchen Sekunden).
+        await asyncio.to_thread(gguflokal.kontext_max, model_id)
         backend = gguflokal.GgufChat(model_id)
         backend.strength = strength                  # Denk-Budget (/staerke)
     else:
@@ -3559,18 +4005,23 @@ def _fmt_bytes(n: int) -> str:
     return f"{n / 1_048_576:.0f} MB" if n >= 1_048_576 else f"{n / 1024:.0f} KB"
 
 
-async def _run_with_status(title: str, work) -> str:
+async def _run_with_status(title: str, work, esc: bool = False) -> str:
     """Führt blockierende Arbeit (work(on_status) -> str) in einem Thread aus und
-    zeigt dabei eine Live-Fortschrittsanzeige. Gibt das Ergebnis zurück."""
+    zeigt dabei eine Live-Fortschrittsanzeige. Gibt das Ergebnis zurück.
+    `esc`: nach ESC hört die Arbeit bei der nächsten Statusmeldung auf (notstopp.Abgebrochen) – der Aufrufer
+    meldet die Runde dafür mit notstopp.runde_aktiv an."""
+    import notstopp
     state = {"msg": "starte …", "done": False, "result": "", "err": None}
 
     def on_status(m: str) -> None:
         state["msg"] = m
+        if esc and notstopp.ausgeloest():
+            raise notstopp.Abgebrochen()
 
     def runner() -> None:
         try:
             state["result"] = work(on_status)
-        except Exception as e:                  # an den Aufrufer durchreichen
+        except BaseException as e:              # an den Aufrufer durchreichen, auch den Not-Stopp
             state["err"] = e
         finally:
             state["done"] = True
@@ -4736,8 +5187,17 @@ async def modelle_einrichten() -> None:
         stand = await asyncio.to_thread(K.stand)
         optionen = [(t.id, f"{'✅' if da else '⬜'} {t.titel}  ·  "
                            f"{H.gb(t.groesse) if t.ladbar else 'Hinweis'}  ·  {t.lizenz}") for t, da in stand]
+        vram = await asyncio.to_thread(_vram_mb)
+        da_ids = {x.id for x, d in stand if d}
+        paket = [t for t in K.empfohlen(vram) if t.id not in da_ids]
+        if paket:
+            optionen.insert(0, ("__empfohlen__", f"⭐ Empfohlen für deinen PC  ·  {len(paket)} Teil(e)  ·  "
+                                                 f"{H.gb(sum(t.groesse for t in paket))}"))
         wahl = await ask_confirm("Modelle für die Motoren – alles freiwillig, ✅ = schon eingerichtet",
                                  optionen + [("__fertig__", "Fertig  ·  später wieder mit /einrichten modelle")])
+        if wahl == "__empfohlen__":
+            await _empfohlen_laden(paket, vram)
+            continue
         t = K.teil(wahl)
         if t is None:
             return
@@ -4764,6 +5224,40 @@ async def modelle_einrichten() -> None:
                                 [("ja", "⬇  Ja, Lizenz gelesen – herunterladen"), ("nein", "Zurück zur Liste")])
         if los == "ja":
             await _modell_teil_laden(t)
+
+
+def _vram_mb() -> int:
+    """Grafikspeicher der Haupt-Grafikkarte in MB (0 = keine erkannt)."""
+    try:
+        import systemprofil as SP
+        g = SP.erkennen().haupt_gpu
+        return int(g.vram_mb) if g else 0
+    except Exception:
+        return 0
+
+
+async def _empfohlen_laden(paket: list, vram: int) -> None:
+    """Das empfohlene Paket: alle Lizenzen und Größen vorab, eine Frage, dann Teil für Teil laden."""
+    import hfladen as H
+    ui.info("⭐ Empfohlen für deinen PC" + (f" (Grafikkarte mit {vram / 1024:.0f} GB)" if vram else
+                                          " (ohne Grafikkarte – nur, was auf dem Prozessor gut läuft)") + ":")
+    for t in paket:
+        ui.info(f"   {t.titel}  ·  {H.gb(t.groesse)}  ·  📜 {t.lizenz} – {t.lizenz_link}")
+        ui.info(f"      {t.wozu}")
+    gesamt = sum(t.groesse for t in paket)
+    frei = H.frei_auf_platte(paket[0].ziel())
+    if frei < gesamt + 2**30:
+        ui.error(f"Nicht genug Platz: gebraucht {H.gb(gesamt)}, frei {H.gb(frei)}.")
+        return
+    los = await ask_confirm(f"Alle {len(paket)} Teile ({H.gb(gesamt)}) herunterladen?",
+                            [("ja", "⬇  Ja, Lizenzen gelesen – alle laden"), ("nein", "Zurück zur Liste")])
+    if los != "ja":
+        return
+    for t in paket:
+        if not await _modell_teil_laden(t):
+            ui.info("Der Rest des Pakets wartet – „⭐ Empfohlen“ nochmal wählen setzt fort.")
+            return
+    ui.success("⭐ Das empfohlene Paket ist komplett.")
 
 
 async def _modell_teil_laden(t) -> bool:

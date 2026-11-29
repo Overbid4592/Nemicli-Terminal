@@ -16,10 +16,13 @@ import re
 
 
 DEFAULT_STRENGTH = "normal"
-BUDGETS = {"schnell": 4096, "normal": 8192, "stark": 16384, "max": 32768}
+BUDGETS = {"schnell": 4096, "low": 6144, "normal": 8192, "stark": 16384, "max": 32768}
 UNKNOWN_BUDGET = 65536      # Deckel für Modelle ohne Denkstufen-Profil (Haupt-Agent)
 HELPER_BUDGET = 4096        # Helfer schreiben keine Romane – kurz helfen, Bericht abgeben
-EFFORTS = {"schnell": "low", "normal": "medium", "stark": "high", "max": "high"}
+EFFORTS = {"schnell": "low", "low": "low", "normal": "medium", "stark": "high", "max": "high"}
+# Ollama-Cloud-Modelle, die nur Denken an/aus kennen: die Stufen unterscheidet der gemeinsame Deckel für Denken
+# und Antwort (schnell denkt nicht, max lässt die volle Länge).
+AN_AUS_BUDGETS = {"schnell": 4096, "low": 6144, "normal": 8192, "stark": 16384, "max": UNKNOWN_BUDGET}
 
 # Bewusst eine Liste bekannter Chat-Modelle: pro/chat/preview/codex und
 # unbekannte Varianten bekommen nicht aufgrund eines Präfixes Parameter.
@@ -39,7 +42,7 @@ _OPENAI_MODELS = {
 # Familien mit den Stufen low … xhigh, max (Modellseiten): „max“ in NemiCLI ist dort die echte Stufe max.
 _OPENAI_BIS_MAX = ("gpt-5.6", "gpt-6", "gpt-6.1")
 # Responses API: max_output_tokens zählt das Denken mit (OpenAI rät zu mindestens 25.000). None = Modell-Maximum.
-RESPONSES_BUDGETS = {"schnell": 16384, "normal": 32768, "stark": 65536, "max": None}
+RESPONSES_BUDGETS = {"schnell": 16384, "low": 24576, "normal": 32768, "stark": 65536, "max": None}
 RESPONSES_HELFER = 16384
 
 
@@ -109,10 +112,10 @@ def ollama_family(model: str) -> str:
 def cloud_effort(family: str, strength: str, *, helper: bool = False) -> str | None:
     """reasoning_effort für ein Ollama-Cloud-Modell – oder None (nichts schicken).
 
-    Stufen-Modelle (low/high/max): schnell → niedrigste Stufe, normal → die
+    Stufen-Modelle (low/high/max): schnell und low → niedrigste Stufe, normal → die
     Voreinstellung des Modells, stark → high, max → max (oder high, wenn es
     kein max gibt). An/aus-Modelle: schnell → "none" (Denken aus), sonst wie
-    voreingestellt. Helfer nehmen immer die niedrigste Stufe."""
+    voreingestellt (die Stufen trennt dort der Deckel, AN_AUS_BUDGETS). Helfer nehmen immer die niedrigste Stufe."""
     info = cloud_info(family)
     if not info or not info["think"]:
         return None
@@ -122,7 +125,7 @@ def cloud_effort(family: str, strength: str, *, helper: bool = False) -> str | N
         if False in werte and (helper is False and strength == "schnell"):
             return "none"
         return None
-    if helper or strength == "schnell":
+    if helper or strength in ("schnell", "low"):
         return stufen[0]
     if strength == "normal":
         d = info["default"]
@@ -132,7 +135,42 @@ def cloud_effort(family: str, strength: str, *, helper: bool = False) -> str | N
     return "max" if "max" in stufen else ("high" if "high" in stufen else stufen[-1])
 
 
+def _nur_an_aus(family: str) -> bool:
+    """Denk-Modell ohne Stufen (nur Denken an/aus)?"""
+    info = cloud_info(family)
+    return bool(info and info["think"] and not any(isinstance(w, str) for w in info["think"]))
+
+
+AUTO = "auto"
+AUTO_LEITER = ("low", "normal", "stark", "max")   # auto beginnt unten und steigt, wenn eine Antwort abgeschnitten wird
+_auto = {"stufe": AUTO_LEITER[0]}
+
+
+def auto_stufe() -> str:
+    return _auto["stufe"]
+
+
+def auto_neu() -> None:
+    """Neue Nachricht des Nutzers: auto beginnt wieder unten."""
+    _auto["stufe"] = AUTO_LEITER[0]
+
+
+def auto_hoeher() -> str | None:
+    """Eine Stufe höher (Antwort war abgeschnitten) – die neue Stufe, oder None, wenn schon max."""
+    i = AUTO_LEITER.index(_auto["stufe"]) if _auto["stufe"] in AUTO_LEITER else 0
+    if i + 1 >= len(AUTO_LEITER):
+        return None
+    _auto["stufe"] = AUTO_LEITER[i + 1]
+    return _auto["stufe"]
+
+
+def wirksam(strength: str | None) -> str | None:
+    """Die Stufe, die gerade gilt: bei auto die aktuelle der Leiter."""
+    return _auto["stufe"] if strength == AUTO else strength
+
+
 def normalize_strength(strength: str | None) -> str:
+    strength = wirksam(strength)
     return strength if strength in BUDGETS else DEFAULT_STRENGTH
 
 
@@ -207,7 +245,8 @@ def request_options(provider: str, model: str, strength: str | None,
         # Flatrate-Modelle mit riesigem Fenster: der Haupt-Agent behält den hohen
         # Deckel (Denken zählt mit), Helfer bekommen genug Luft und Stufe niedrig.
         strength = normalize_strength(strength)
-        opts: dict[str, int | str] = {"max_tokens": CLOUD_HELPER_BUDGET if helper else UNKNOWN_BUDGET}
+        deckel = AN_AUS_BUDGETS[strength] if _nur_an_aus(ollama_family(model)) else UNKNOWN_BUDGET
+        opts: dict[str, int | str] = {"max_tokens": CLOUD_HELPER_BUDGET if helper else deckel}
         effort = cloud_effort(ollama_family(model), strength, helper=helper)
         if effort:
             opts["reasoning_effort"] = effort
@@ -219,6 +258,22 @@ def request_options(provider: str, model: str, strength: str | None,
     # modellinterne Stufe. Die Unterscheidung der Menüpunkte ist das Budget.
     effort = "high" if kind == "kimi" else EFFORTS[strength]
     return {token_key: budget, "reasoning_effort": effort}
+
+
+ARBEIT_BUDGET = 32768       # Arbeits-Agenten (Office): Denken plus viele Aktionen in einer Antwort
+
+
+def arbeit_options(provider: str, model: str, strength: str | None, *, mehr: bool = False) -> dict[str, int | str]:
+    """Wie ein Helfer (niedrigste Denkstufe), aber mit mehr Luft für Antworten voller Aktionen; `mehr` (nach einer
+    abgeschnittenen Antwort): die volle Länge des Haupt-Agenten. Nur Ollama (lokal und Cloud) und Moonshot bekommen
+    den höheren Deckel – andere Anbieter lehnen Werte über ihrem Modell-Maximum ab."""
+    opts = request_options(provider, model, strength, helper=True)
+    kind = profile(f"{provider}:{model}")
+    if provider in ("ollama", "ollama_cloud") or kind in ("ollama_cloud", "moonshot"):
+        for k in ("max_tokens", "max_completion_tokens"):
+            if k in opts:
+                opts[k] = max(int(opts[k]), UNKNOWN_BUDGET if mehr else ARBEIT_BUDGET)
+    return opts
 
 
 def strength_menu(ref: str | None) -> dict[str, str]:
@@ -246,8 +301,14 @@ def strength_menu(ref: str | None) -> dict[str, str]:
                 txt = "Denken an (Voreinstellung)"
             else:
                 txt = f"Denkstufe {e}"
-            antwort = "131.072" if kind == "moonshot" else "65.536"
-            out[key] = f"{txt} · Kontext {ctx} Tokens · Antwort bis {antwort}"
+            if kind == "moonshot":
+                umfang = "Antwort bis 131.072"
+            elif _nur_an_aus(fam):
+                umfang = ("Antwort bis " if e == "none" else "bis ") + f"{AN_AUS_BUDGETS[key]:,}".replace(",", ".") \
+                    + (" Tokens" if e == "none" else " Tokens für Denken und Antwort")
+            else:
+                umfang = "Antwort bis 65.536"
+            out[key] = f"{txt} · Kontext {ctx} Tokens · {umfang}"
         return out
     if kind == "kimi":
         return {key: "Thinking an · bis zu " + f"{budget:,}".replace(",", ".")
@@ -267,6 +328,7 @@ def strength_menu(ref: str | None) -> dict[str, str]:
         return out
     return {
         "schnell": "niedrige Denkstufe · bis zu 4.096 Tokens für Denken und Antwort",
+        "low": "niedrige Denkstufe · bis zu 6.144 Tokens für Denken und Antwort",
         "normal": "mittlere Denkstufe · bis zu 8.192 Tokens für Denken und Antwort",
         "stark": "hohe Denkstufe · bis zu 16.384 Tokens für Denken und Antwort",
         "max": "hohe Denkstufe wie stark · größeres Budget: 32.768 Tokens",

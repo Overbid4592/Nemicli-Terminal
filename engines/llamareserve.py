@@ -40,26 +40,26 @@ import time
 import zipfile
 from pathlib import Path
 
-BUILD = "b12199"                       # Grund-Build: Pakete und Hashes stehen fest im Code
+BUILD = "b12722"                       # Grund-Build: Pakete und Hashes stehen fest im Code
 RELEASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/tag/{BUILD}"
 # Offizielle Windows-x64-Pakete des Grund-Builds mit der SHA-256 aus dem Release.
 PAKETE = {
-    f"llama-{BUILD}-bin-win-cpu-x64.zip": "1cde1df073c2526ef3ad34a5b2884998802b837ed4b965a36d0af2920f10a1ae",
-    f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip": "3c80120dc7763d67d0e882dda1545fbf626b2db471270030731cca4913cfc228",
-    f"llama-{BUILD}-bin-win-cuda-13.5-x64.zip": "1cb9b561b0d62b3ecc48ecbff2003fa656bdbbf71bead919ae92110df7f961a5",
-    f"llama-{BUILD}-bin-win-vulkan-x64.zip": "7bb426133c32a424b2b74a14d6dae6aaf7ff56a742f1a93af0bc34dd6f224ce9",
-    f"llama-{BUILD}-bin-win-rocm-10.0-x64.zip": "89a1498d553981c9075d8668086cf22ae748c980e2391d2181bca5a1788b2b77",
-    f"llama-{BUILD}-bin-win-sycl-x64.zip": "c3fac08ec4cb7fda1a9b6e4a60791df3cede47feb64de26db11165f89f9976a4",
+    f"llama-{BUILD}-bin-win-cpu-x64.zip": "8e0bccb6f41a84ed623084af28530912c96c4194e1fbdce829af3bb2348e1edf",
+    f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip": "7f2655c88e80b30cbf94cbd2be0deb46c04920b6fd2c761d167fe443c0c07ed1",
+    f"llama-{BUILD}-bin-win-cuda-13.5-x64.zip": "917b602efa78fcb4f8c6f34e0cb65e0d31aacc50a86c54508d8caa4b7698c563",
+    f"llama-{BUILD}-bin-win-vulkan-x64.zip": "1241fdbe50964b74bad10b873688fb95aad3504fd7b159f80a59f59fbddb31f8",
+    f"llama-{BUILD}-bin-win-rocm-10.0-x64.zip": "243be3951e872fba038b4e5801c7ee367de0c91d894f1d3ba55f015b6216786d",
+    f"llama-{BUILD}-bin-win-sycl-x64.zip": "720d3939c261b00fd428bf896bd842823dff91eac4ffab1b2d9f021aed2fa584",
     "cudart-llama-bin-win-cuda-12.4-x64.zip": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
     "cudart-llama-bin-win-cuda-13.5-x64.zip": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
 }
 GROESSE = {
-    f"llama-{BUILD}-bin-win-cpu-x64.zip": 24758741,
-    f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip": 288734574,
-    f"llama-{BUILD}-bin-win-cuda-13.5-x64.zip": 170781058,
-    f"llama-{BUILD}-bin-win-vulkan-x64.zip": 37715448,
-    f"llama-{BUILD}-bin-win-rocm-10.0-x64.zip": 267336186,
-    f"llama-{BUILD}-bin-win-sycl-x64.zip": 156077103,
+    f"llama-{BUILD}-bin-win-cpu-x64.zip": 25224705,
+    f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip": 358622219,
+    f"llama-{BUILD}-bin-win-cuda-13.5-x64.zip": 226085437,
+    f"llama-{BUILD}-bin-win-vulkan-x64.zip": 39096976,
+    f"llama-{BUILD}-bin-win-rocm-10.0-x64.zip": 285286854,
+    f"llama-{BUILD}-bin-win-sycl-x64.zip": 173531181,
     "cudart-llama-bin-win-cuda-12.4-x64.zip": 391443627,
     "cudart-llama-bin-win-cuda-13.5-x64.zip": 426314199,
 }

@@ -593,6 +593,18 @@ def starten(rolle: str, ordner_pfad: Path | None = None, takt: bool = True) -> P
     return _datei
 
 
+def fenster_schutz(rolle: str, unterordner: str) -> None:
+    """Fenster-Prozess: Bericht der Rolle in einem Unterordner (die Berichte der Sitzung bleiben vollzählig), ohne
+    Takt – mit Fehler-Haken, Absturz-Spur und Marke, damit ein Absturz beim nächsten Start auffällt. Im Hintergrund:
+    das Fenster wartet nicht darauf."""
+    def los():
+        try:
+            starten(rolle, ordner() / unterordner, takt=False)
+        except Exception:
+            pass
+    threading.Thread(target=los, name=f"{rolle}-bericht", daemon=True).start()
+
+
 def _kopf() -> None:
     try:
         import version

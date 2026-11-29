@@ -95,7 +95,7 @@ def _wert_lesen(text: str):
     if _JSON_WERT.match(text.strip()):
         try:
             return json.loads(text.strip())
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):   # auch riesige Zahlen (int-Grenze)
             pass
     return text
 
@@ -103,10 +103,10 @@ def _wert_lesen(text: str):
 class Dialekt:
     """Ein Werkzeug-Format aus der Modell-Datenbank. `anfang`/`ende`: Marken eines Aufrufs im erzeugten
     Text (ohne Ende-Marke endet der Aufruf mit seinem JSON); `marken`: die Sonder-Token des Formats."""
-    LISTEN = ("json_zeilen", "gemma", "json_liste")
+    LISTEN = ("json_zeilen", "gemma", "json_liste", "llmon")
     ORTE = ("vor_text", "nach_text", "danach")
-    WERTE = ("text", "gemma", "json_ganz")
-    LESER = ("xml", "gemma", "json")
+    WERTE = ("text", "gemma", "json_ganz", "json_objekt")
+    LESER = ("xml", "gemma", "json", "json_objekt")
 
     def __init__(self, eintrag: dict):
         try:
@@ -122,8 +122,8 @@ class Dialekt:
             ok = (liste["art"] in self.LISTEN and liste["ort"] in self.ORTE and aufruf["werte"] in self.WERTE
                   and lesen["art"] in self.LESER and self.anfang and (self.ende or lesen["art"] == "json")
                   and "%{ergebnis}" in eintrag["antwort"]["vorlage"] and "%{liste}" in liste["vorlage"]
-                  and (aufruf["werte"] == "json_ganz" or "feld" in aufruf)
-                  and ("kopf" in lesen if lesen["art"] == "json" else "aufruf" in lesen)
+                  and (aufruf["werte"] in ("json_ganz", "json_objekt") or "feld" in aufruf)
+                  and ("kopf" in lesen if lesen["art"] in ("json", "json_objekt") else "aufruf" in lesen)
                   and (lesen["art"] != "xml" or "feld" in lesen))
             self._aufruf_re = _muster(lesen["aufruf"], dotall=True) if "aufruf" in lesen else None
             self._feld_re = _muster(lesen["feld"], dotall=True) if "feld" in lesen else None
@@ -154,6 +154,8 @@ class Dialekt:
             text = "".join("\n" + json.dumps(w, ensure_ascii=False) for w in ws)
         elif liste["art"] == "gemma":
             text = "".join(f"<|tool>{_gemma_deklaration(w)}<tool|>" for w in werkzeuge)
+        elif liste["art"] == "llmon":
+            text = _llmon_werkzeuge(werkzeuge)
         else:
             text = json.dumps(werkzeuge, ensure_ascii=False)
         return liste["vorlage"].replace("%{liste}", text)
@@ -180,6 +182,8 @@ class Dialekt:
         a = self.e["aufruf"]
         if a["werte"] == "json_ganz":
             inhalt: Teile | str = json.dumps(felder, ensure_ascii=False)
+        elif a["werte"] == "json_objekt":
+            inhalt = json.dumps({"name": name, "arguments": felder}, ensure_ascii=False)
         else:
             inhalt = []
             for i, k in enumerate(sorted(felder) if a.get("sortiert") else list(felder)):
@@ -194,9 +198,10 @@ class Dialekt:
         die Zeitgrenze, bleibt es bei den bis dahin gefundenen Aufrufen."""
         art, raus = self.e["lesen"]["art"], []
         try:
-            if art == "json":
+            if art in ("json", "json_objekt"):
+                lesen = self._json_aufruf if art == "json" else self._json_objekt
                 for m in self._kopf_re.finditer(text, **_zeit()):
-                    if (gelesen := self._json_aufruf(text, m.start())) is not None:
+                    if (gelesen := lesen(text, m.start())) is not None:
                         raus.append((m.start(), gelesen[2], gelesen[0], gelesen[1]))
                 return raus
             for m in self._aufruf_re.finditer(text, **_zeit()):
@@ -224,9 +229,33 @@ class Dialekt:
             start += 1
         try:
             felder, ende = json.JSONDecoder().raw_decode(text, start)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):   # auch riesige Zahlen (int-Grenze)
             return None
         return (m.group(1), felder, ende) if isinstance(felder, dict) else None
+
+    def _json_objekt(self, text: str, start: int):
+        """KOPF{"name": …, "arguments": {…}}ENDE ab `start`: (Name, Felder, Ende) oder None. Argumente
+        als JSON-Text werden gelesen; ohne Ende-Marke gilt der Aufruf nicht."""
+        m = self._kopf_re.match(text, start, **_zeit())
+        if m is None:
+            return None
+        pos = m.end()
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        try:
+            obj, pos = json.JSONDecoder().raw_decode(text, pos)
+            felder = obj.get("arguments", {}) if isinstance(obj, dict) else None
+            if isinstance(felder, str):
+                felder = json.loads(felder) if felder.strip() else {}
+        except (ValueError, RecursionError):   # auch riesige Zahlen (int-Grenze)
+            return None
+        if not isinstance(felder, dict) or not isinstance(obj.get("name"), str) or not obj["name"].strip():
+            return None
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if not text.startswith(self.ende, pos):
+            return None
+        return obj["name"].strip(), felder, pos + len(self.ende)
 
     def reparieren(self, rest: str) -> str | None:
         """Ein angefangener Aufruf, dem nur der Schluss fehlt (das Modell hörte mitten darin auf): mit den
@@ -302,12 +331,12 @@ def aktion_teile(dialekt: Dialekt, text: str) -> Teile:
     for m in _AKTION.finditer(text):
         try:
             obj = json.loads(m.group(1))
-        except RecursionError:
-            continue
         except json.JSONDecodeError:                 # Muster: ein Modell schrieb „<name>“ sonst wörtlich ab
             if not re.match(r'\{+\s*"tool"\s*:', m.group(1)):
                 continue                             # anderer Code-Block: bleibt Text
             obj = {"tool": "werkzeug_name", "feld_1": "wert_1"}
+        except (ValueError, RecursionError):         # zu tief verschachtelt oder riesige Zahl: bleibt Text
+            continue
         if not isinstance(obj, dict) or "tool" not in obj:
             continue
         try:
@@ -501,6 +530,34 @@ def _gemma_deklaration(w: dict) -> str:
         if p.get("type"):
             s += f"type:{_Q}{str(p['type']).upper()}{_Q}}}"
     return s + "}"
+
+
+# --- Bausteine für LLMON -----------------------------------------------------------------------------------
+
+def _llmon_flach(pfad: str, wert, oben: str = "", tiefe: int = 0) -> str:
+    """flatten_tool der LLMON-Vorlage: ein Block je JSON-Blatt; die Hüllen `function` und `properties`
+    fallen aus dem Pfad, ebenso `type` der Wurzel und von `parameters`."""
+    if tiefe > MAX_TIEFE:
+        raise ValueError("Wert zu tief verschachtelt")
+    if isinstance(wert, dict):
+        return "".join(
+            _llmon_flach(pfad if k in ("function", "properties") else f"{pfad}<|.|>{k}", v, k, tiefe + 1)
+            for k, v in wert.items() if not (k == "type" and oben in ("", "parameters")))
+    if isinstance(wert, (list, tuple)):
+        return "".join(_llmon_flach(pfad, x, oben, tiefe + 1) if isinstance(x, dict)
+                       else f"<|open|>{pfad}<|close|>{x}<|open_end|>" for x in wert)
+    return f"<|open|>{pfad}<|close|>{wert}<|open_end|>"
+
+
+def _llmon_werkzeuge(werkzeuge: list[dict]) -> str:
+    """Je Werkzeug ein Block tool<|:|>KK mit festen, eindeutigen Kennungen aus dem Namen."""
+    from ggufengine.chat import llmon_kennung
+    vergeben: set = set()
+    raus = []
+    for w in werkzeuge:
+        k = llmon_kennung(vergeben, "tool", w.get("function", w).get("name", ""))
+        raus.append(f"<|open|>tool<|:|>{k}<|close|>{_llmon_flach('tool', w)}<|open_end|>")
+    return "".join(raus)
 
 
 # --- Zugang über die Datenbank --------------------------------------------------------------------------

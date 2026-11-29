@@ -12,7 +12,7 @@ import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen)
+                           QPen, QRadialGradient, QTransform)
 
 from . import nemicss
 from .layout import Kasten, Messer
@@ -77,6 +77,57 @@ def qfarbe(t, aktuell=(0, 0, 0, 255)):
     if f is None:
         return None
     return QColor(f[0], f[1], f[2], f[3])
+
+
+def _farbstopps(g, teile: list[str]) -> bool:
+    """Farbstopps („rot“, „#fff 40%“) in einen Verlauf setzen; ohne Lage gleichmäßig verteilt. False ohne Stopps."""
+    stops = []
+    for t in teile:
+        w_ = nemicss.werte(t)
+        if not w_:
+            continue
+        pos = float(w_[1][:-1]) / 100 if len(w_) > 1 and w_[1].endswith("%") else None
+        stops.append([qfarbe(w_[0]), pos])
+    if not stops:
+        return False
+    for i, st in enumerate(stops):
+        if st[1] is None:
+            st[1] = i / max(1, len(stops) - 1)
+    for f, pos in stops:
+        if f is not None:
+            g.setColorAt(max(0.0, min(1.0, pos)), f)
+    return True
+
+
+_LAGE_X = {"left": 0.0, "center": 0.5, "right": 1.0}
+_LAGE_Y = {"top": 0.0, "center": 0.5, "bottom": 1.0}
+
+
+def _lage(teile: list[str], w: float, h: float) -> tuple[float, float]:
+    """„at …“ eines radial-gradient als Anteil (0–1) von Breite und Höhe: Wörter, Prozent oder px."""
+    def anteil(t: str, bezug: float, woerter: dict) -> float | None:
+        if t in woerter:
+            return woerter[t]
+        try:
+            if t.endswith("%"):
+                return float(t[:-1]) / 100
+            if t.endswith("px"):
+                return float(t[:-2]) / bezug if bezug > 0 else 0.5
+        except ValueError:
+            return None
+        return None
+    fx = fy = 0.5
+    if len(teile) == 1 and teile[0] in ("top", "bottom"):
+        return fx, _LAGE_Y[teile[0]]
+    if len(teile) >= 2 and teile[0] in ("top", "bottom") and teile[1] in _LAGE_X:
+        teile = [teile[1], teile[0]]
+    if teile:
+        fx = anteil(teile[0], w, _LAGE_X)
+        fx = 0.5 if fx is None else fx
+    if len(teile) > 1:
+        fy = anteil(teile[1], h, _LAGE_Y)
+        fy = 0.5 if fy is None else fy
+    return fx, fy
 
 
 def _rund_pfad(x, y, w, h, r) -> QPainterPath:
@@ -193,6 +244,10 @@ class Maler:
             g = self._verlauf(bild, x, y, w, h)
             if g is not None:
                 p.fillPath(pfad, QBrush(g))
+        elif "radial-gradient(" in bild:
+            pinsel = self._kreisverlauf(bild, x, y, w, h)
+            if pinsel is not None:
+                p.fillPath(pfad, pinsel)
         breiten = k.rand
         if any(breiten):
             fl = [qfarbe(s.get(f"border-{seite}-color", "currentcolor"), _farbe_tupel(s)) for seite in
@@ -261,21 +316,51 @@ class Maler:
         halb = abs(w / 2 * math.sin(rad)) + abs(h / 2 * math.cos(rad))
         g = QLinearGradient(QPointF(cx - math.sin(rad) * halb, cy + math.cos(rad) * halb),
                             QPointF(cx + math.sin(rad) * halb, cy - math.cos(rad) * halb))
-        stops = []
-        for i, t in enumerate(teile):
-            w_ = nemicss.werte(t)
-            f = qfarbe(w_[0])
-            pos = float(w_[1][:-1]) / 100 if len(w_) > 1 and w_[1].endswith("%") else None
-            stops.append([f, pos])
-        if not stops:
+        return g if _farbstopps(g, teile) else None
+
+    def _kreisverlauf(self, text, x, y, w, h) -> QBrush | None:
+        """radial-gradient([circle|ellipse] [Größen-Wort] [at Lage], Farben …) – Ellipsen über eine gestauchte
+        Kreis-Füllung; feste Längen als Größe gelten wie farthest-corner."""
+        m = re.search(r"radial-gradient\((.*)\)", text)
+        if not m:
             return None
-        for i, st in enumerate(stops):
-            if st[1] is None:
-                st[1] = i / max(1, len(stops) - 1)
-        for f, pos in stops:
-            if f is not None:
-                g.setColorAt(max(0.0, min(1.0, pos)), f)
-        return g
+        teile = [t.strip() for t in nemicss._teilen(m.group(1), ",")]
+        if not teile:
+            return None
+        form, groesse, fx, fy = "ellipse", "farthest-corner", 0.5, 0.5
+        kopf = nemicss.werte(teile[0])
+        if kopf and not nemicss.ist_farbe(kopf[0]):
+            teile.pop(0)
+            lage = kopf[kopf.index("at") + 1:] if "at" in kopf else []
+            for t in kopf[:kopf.index("at")] if "at" in kopf else kopf:
+                if t in ("circle", "ellipse"):
+                    form = t
+                elif t in ("closest-side", "farthest-side", "closest-corner", "farthest-corner"):
+                    groesse = t
+            fx, fy = _lage(lage, w, h)
+        cx, cy = x + w * fx, y + h * fy
+        nah_x, fern_x = sorted((cx - x, x + w - cx))
+        nah_y, fern_y = sorted((cy - y, y + h - cy))
+        dx, dy = (nah_x, nah_y) if groesse.startswith("closest") else (fern_x, fern_y)
+        if form == "circle":
+            r = min(dx, dy) if groesse == "closest-side" else max(dx, dy) if groesse == "farthest-side" \
+                else math.hypot(dx, dy)
+            rx = ry = r
+        else:
+            faktor = 1.0 if groesse.endswith("side") else math.sqrt(2)
+            rx, ry = dx * faktor, dy * faktor
+        rx, ry = max(rx, 0.5), max(ry, 0.5)
+        g = QRadialGradient(QPointF(cx, cy), rx)
+        if not _farbstopps(g, teile):
+            return None
+        pinsel = QBrush(g)
+        if abs(ry - rx) > 0.01:
+            t = QTransform()
+            t.translate(cx, cy)
+            t.scale(1.0, ry / rx)
+            t.translate(-cx, -cy)
+            pinsel.setTransform(t)
+        return pinsel
 
     # -- Texte ------------------------------------------------------------------------
     def _texte(self, p: QPainter, k: Kasten):

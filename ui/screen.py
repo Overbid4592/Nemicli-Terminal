@@ -265,7 +265,7 @@ class Screen:
         return max(40, cols - 1)        # 1 Spalte gehört dem Scrollbalken
 
     def _make_console(self) -> Console:
-        return Console(file=self._sink, force_terminal=True,
+        return ui.NemiConsole(file=self._sink, force_terminal=True,
                        color_system="truecolor", width=self._text_width(),
                        theme=ui._build_theme(ui.current_theme()),
                        soft_wrap=False)

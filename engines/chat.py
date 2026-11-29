@@ -136,6 +136,19 @@ class Chat:
         )
         return "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
 
+    async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
+        """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` so viel wie der
+        Haupt-Agent; abgeschnitten ergibt (Text, True) statt stillschweigend halber Aktionen."""
+        r = await self.client.messages.create(
+            model=self.model,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=32000 if mehr else 16000,
+            extra_body={"output_config": {"effort": "low"}},
+        )
+        text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
+        return text, getattr(r, "stop_reason", "") == "max_tokens"
+
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         """Eine Antwort auf einen EIGENEN Verlauf (Helfer-Agent mit mehreren
         Schritten) – der Hauptverlauf bleibt unberührt."""
@@ -150,6 +163,7 @@ class Chat:
 
     async def stream(self, user_text: str, images: list[str] | None = None) -> AsyncIterator[dict]:
         self.messages.append({"role": "user", "content": _claude_content(user_text, images)})
+        self.abgeschnitten = False                     # für /staerke auto: die Hauptschleife schaltet dann höher
 
         # Verlauf kürzen – sonst wächst er hier (anders als bei cloud/local)
         # unbegrenzt weiter und kostet mit jedem Zug mehr.
@@ -220,6 +234,7 @@ class Chat:
         # (z.B. wenn das Modell nur "thinking" lieferte). Platzhalter sichert die
         # gültige user/assistant-Abwechslung im Verlauf.
         aufrufe = [b for b in final.content if getattr(b, "type", "") == "tool_use"]
+        self.abgeschnitten = getattr(final, "stop_reason", "") == "max_tokens"
         if aufrufe and getattr(final, "stop_reason", "") == "max_tokens":
             # Am Längenlimit abgerissen: der letzte Aufruf hat womöglich nur halbe Felder (z. B. eine
             # halbe Datei als Inhalt) – nichts davon ausführen.

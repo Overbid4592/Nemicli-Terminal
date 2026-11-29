@@ -3,6 +3,19 @@
  "beschreibung": "Chat-Formate: Erkennung aus der Vorlage (nur Teilstücke, nie ausgeführt) und der Bauart – der erste passende Eintrag gilt; eine Regel passt bei passender Bauart ODER wenn alle Teilstücke aus 'alle', eines aus 'eins' und keines aus 'keins' in der Vorlage stehen. 'rollen_formate': Formate aus Rollen-Kopf + Inhalt + Ende-Marke (Stücke: Sonder-Token, sonst Text; {role} = Rolle).",
  "erkennung": [
   {
+   "format": "llmon",
+   "wenn": [
+    {
+     "alle": [
+      "<|open|>",
+      "<|open_end|>",
+      "exec<|.|>instruction"
+     ]
+    }
+   ],
+   "hinweis": "LLMON"
+  },
+  {
    "format": "k2",
    "wenn": [
     {

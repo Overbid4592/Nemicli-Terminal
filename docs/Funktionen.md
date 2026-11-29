@@ -17,7 +17,8 @@
   Modell-Listen kommen live vom Anbieter.
 - **37 Cloud-Anbieter**, OpenAI über die Responses API, dazu „Sign in with ChatGPT“ (`/model chatgpt`).
 - **Denken sichtbar:** Denk-Modelle zeigen ihr Nachdenken kompakt, **F2** öffnet den ganzen Text, `/staerke`
-  regelt die Denkstufe. Das **Denkwerk** gibt jedem Modell je nach Schwierigkeit eine Vorgehensweise mit, nach
+  regelt die Denkstufe (auto, schnell, low, normal, stark, max – auto geht von selbst höher, wenn eine Antwort
+  abgeschnitten wird). Das **Denkwerk** gibt jedem Modell je nach Schwierigkeit eine Vorgehensweise mit, nach
   schweren Antworten prüft eine zweite Anfrage nach.
 - **Ersatzbank** (`/model ersatz`): bis zu zwei Cloud-Modelle springen ein, wenn das aktive Modell wiederholt an
   Schutzsperren scheitert.
@@ -76,7 +77,12 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
 - **Krea 2** im eigenen Motor, ohne ComfyUI – liest die üblichen Dateien direkt (NVFP4, FP8, bf16, GGUF).
 - **Weitere Bild-Modelle:** Z-Image, FLUX.2 klein, Qwen-Image, FLUX.1, Chroma, Stable Diffusion
   (`/bildmodel`); optional auch über eine laufende Forge- oder ComfyUI-Instanz auf 127.0.0.1.
-- **Krea-Atelier** (`/atelier`): alle Einstellungen, Galerie, A/B-Vergleich mit gleichem Seed, Vorlagen.
+- **Krea-Atelier** (`/atelier`): alle Einstellungen in Klappgruppen, Prompt mit LoRA-Chips, Galerie mit
+  Raster (mehrere Bilder zu einem), A/B-Vergleich mit gleichem Seed, Vorlagen.
+- **LoRAs von außen** (Civitai, Hugging Face …) für alle eigenen Bild-Motoren: Ablage je Bauart, Freigabe
+  nur durch den Nutzer im Controllcenter (an die SHA-256 gebunden, 🔍 Prüfung bei Civitai), klassische LoRAs,
+  LyCORIS LoHa/LoKr und LoCon, Tempo-LoRAs mit eigenen Schritten und CFG; im Prompt `<lora:name:0.8>`.
+- **Raster-Bilder:** eine Bilder-Serie zusätzlich als ein Bild (2×2, 3×3), z. B. als Charakterblatt.
 - **Gleiche Figur in jedem Bild:** die [Charakterdatei](Charakterdatei.md) hält Aussehen und Seed fest;
   Gesichter werden auf Wunsch nachgemalt.
 - **LoRA-Werkstatt** (`/lora`): eine Bild-LoRA aus eigenen Bildern trainieren, lokal.
@@ -99,8 +105,8 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
 |---|---|
 | Terminal-Fenster (`NemiCLI.exe`) | selbst gezeichnet, Reiter, Reiter „🤖 KI“ mit jedem Befehl der KI live, Suche, Cockpit (`F3`) |
 | Desktop-Fenster (`/gui`) | ruhige Chat-Oberfläche mit Galerie, Skills, Persönlichkeiten und Vorlesen |
-| Controllcenter (`/control`) | alle Einstellungen als Baum, Favoriten, Gesundheit, Tresor für API-Schlüssel |
-| Nemi Office (`/office`) | Schreiben (.md .docx .odt …), Tabelle (.ods .xlsx .csv …), Malen; die KI arbeitet sichtbar im Dokument |
+| Controllcenter (`/control`) | alle Befehle und Einstellungen nach Bereichen, als Karten mit Schaltern, Suche über alles, Favoriten, Gesundheit, Tresor für API-Schlüssel |
+| Nemi Office (`/office`) | Schreiben (.md .docx .odt …) mit Beschriftungen, Fußnoten, Inhaltsverzeichnis, Kopf-/Fußzeile, Rechtschreibung und Vorlesen; Tabelle (.ods .xlsx .csv …) mit Zahlenformaten, Rahmen, SVERWEIS und Diagrammen; Malen; Datenbank (eigene Felder, Liste, Formular, Import/Export); Planer (Termine mit Erinnerung, Aufgaben); hell, dunkel oder wie Windows, automatisch gesichert; die KI arbeitet sichtbar im Dokument |
 | Krea-Atelier (`/atelier`) | Bilder malen mit allen Einstellungen |
 | WebUI (`/webui`) | lesefreundlich im Browser, nur 127.0.0.1 mit Token |
 | Chrome-Erweiterung | Seitenleisten-Chat und Rechtsklick „Antworten“ / „Erklären“ ([Anleitung](../chrome-erweiterung/LIESMICH.md)) |
@@ -126,7 +132,8 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
 - Sensoren für Prozesse, Netz und Dateien, Systeminventar, Regeln (MITRE ATT&CK), Sigma-Regeln und lernende
   Modelle; ein Vollscan auf Wunsch oder nach Zeitplan.
 - Alarme bewertet die aktive Persönlichkeit mit einem Cloud-Modell; das Wache-Fenster (`/wache fenster`) zeigt
-  jeden Alarm mit Steckbrief.
+  ein Status-Schild mit 14 Tagen Verlauf, die Alarme nach Programm gruppiert und jeden Alarm in einem Satz; den
+  lokalen Vorprüfer richtet ein Knopf ein.
 - Ohne Administratorrechte und ohne Eingriff in andere Schutzsoftware – **sie ergänzt den Virenschutz, sie
   ersetzt ihn nicht.**
 

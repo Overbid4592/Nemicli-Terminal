@@ -15,10 +15,11 @@ BEHALTEN = 20                 # so viele erledigte Aufgaben bleiben in der Über
 
 def starten(tool: str, titel: str, arbeit, wer: str) -> int:
     """Startet `arbeit()` (liefert eine Coroutine, z. B. actions.run(act)) als Aufgabe; gibt die Nummer."""
+    import threading
     nr = _NAECHSTE[0]
     _NAECHSTE[0] += 1
     e = {"nr": nr, "tool": tool, "titel": titel, "start": time.time(), "ende": None,
-         "ergebnis": None, "ok": None, "wer": wer}
+         "ergebnis": None, "ok": None, "wer": wer, "halt": threading.Event()}
     _AUFGABEN[nr] = e
     for alt in sorted(_AUFGABEN)[:-BEHALTEN]:
         if _AUFGABEN[alt]["ende"] is not None:
@@ -35,12 +36,15 @@ def starten(tool: str, titel: str, arbeit, wer: str) -> int:
         except Exception as exc:
             e["ergebnis"], e["ok"] = f"{type(exc).__name__}: {exc}", False
         finally:
+            if e["halt"].is_set() and not e["ok"]:         # kam sie vor dem Halt noch ins Ziel, zählt das Ergebnis
+                e["ergebnis"] = "angehalten auf Wunsch des Nutzers – Fertiges bleibt. " + str(e["ergebnis"] or "")
             e["ende"] = time.time()
             _melden(e)
     import contextvars
     import notstopp
     kontext = contextvars.copy_context()
     kontext.run(notstopp.vordergrund, False)          # ESC im Vordergrund hält Hintergrund-Aufgaben nicht an
+    kontext.run(notstopp.halt_setzen, e["halt"])      # … nur anhalten(nr): der Motor hört beim nächsten Schritt auf
     e["task"] = asyncio.get_running_loop().create_task(lauf(), context=kontext)
     return nr
 
@@ -64,8 +68,8 @@ FUER_KI_MAX = 3000                 # so viel vom Ergebnis bekommt die Persönlic
 def _melden(e: dict) -> None:
     """Fertig/gescheitert: Hinweis an die Persönlichkeit (ganzes Ergebnis) und kurze Zeile im Terminal."""
     voll = " ".join(str(e["ergebnis"] or "").split())
-    kopf = (f"Hintergrund-Aufgabe #{e['nr']} ({e['titel']}) ist nach {_dauer(e)} "
-            f"{'fertig' if e['ok'] else 'gescheitert'}: ")
+    wie = "fertig" if e["ok"] else ("angehalten" if _haelt(e) else "gescheitert")
+    kopf = f"Hintergrund-Aufgabe #{e['nr']} ({e['titel']}) ist nach {_dauer(e)} {wie}: "
     kurz = voll[:200]
     text = kopf + kurz
     try:
@@ -104,6 +108,28 @@ def _fortschritt() -> str:
 
 def laufend() -> list[dict]:
     return [e for e in _AUFGABEN.values() if e["ende"] is None]
+
+
+def _haelt(e: dict) -> bool:
+    return (h := e.get("halt")) is not None and h.is_set()
+
+
+def anhalten(nr: int | None = None, wer: str | None = None) -> str:
+    """Eine laufende Aufgabe anhalten (ohne `nr`: die zuletzt gestartete). Mit `wer` nur eine eigene. Der Motor
+    hört beim nächsten Rechenschritt auf; schon Fertiges (Bilder einer Serie) bleibt."""
+    kandidaten = [e for e in laufend() if wer is None or e.get("wer") == wer]
+    if nr is not None:
+        kandidaten = [e for e in kandidaten if e["nr"] == nr]
+    if not kandidaten:
+        return (f"Keine laufende Aufgabe #{nr}." if nr is not None else "Gerade läuft keine Hintergrund-Aufgabe.")
+    e = kandidaten[-1]
+    if e.get("halt") is None:
+        return f"Aufgabe #{e['nr']} lässt sich nicht anhalten."
+    if _haelt(e):
+        return f"Aufgabe #{e['nr']} hält schon an."
+    e["halt"].set()
+    return (f"⏹ Aufgabe #{e['nr']} ({e['titel']}) hält beim nächsten Rechenschritt an. "
+            "Fertiges bleibt, gelöscht wird nichts.")
 
 
 # Werkzeuge, die die Grafikkarte belegen: neben einer laufenden Aufgabe starten sie nicht –
@@ -189,7 +215,8 @@ def uebersicht(wer: str | None = None) -> str:
     f = _fortschritt()
     for e in sorted(eigene, key=lambda x: x["nr"]):
         if e["ende"] is None:
-            zeilen.append(f"#{e['nr']} läuft seit {_dauer(e)}: {e['titel']}" + (f" – {f}" if f else ""))
+            zustand = "hält an, lief" if _haelt(e) else "läuft"
+            zeilen.append(f"#{e['nr']} {zustand} seit {_dauer(e)}: {e['titel']}" + (f" – {f}" if f else ""))
         else:
             kurz = " ".join(str(e["ergebnis"] or "").split())[:160]
             zeilen.append(f"#{e['nr']} {'fertig' if e['ok'] else 'gescheitert'} ({_dauer(e)}): {e['titel']} – {kurz}")

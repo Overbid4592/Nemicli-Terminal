@@ -6,6 +6,7 @@ wird nur *untersucht* (Teilstring-Prüfungen), um ein Format zu wählen.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from dataclasses import dataclass, replace
@@ -34,6 +35,8 @@ class Message:
     werkzeug_antwort: bool = False
     # Stücke direkt nach der Schlussmarke des Turns (Mistral: [AVAILABLE_TOOLS] nach dem System-Prompt)
     danach: Optional[List[Tuple[str, bool]]] = None
+    # Material zum Lesen statt Anweisung (Werkzeug-Ergebnis); LLMON stellt es als data-Block dar
+    fremd: bool = False
 
 
 IMAGE_MARKS = {                                   # Anfang, Platzhalter, Ende
@@ -92,6 +95,27 @@ HARMONY_FINAL = "<|end|><|start|>assistant<|channel|>final<|message|>"
 # SmolLM3: „Today Date“ als strftime("%d %B %Y") in der C-Locale
 _MONATE_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
               "October", "November", "December")
+# LLMON: Block-Kennungen aus zwei dieser Zeichen (aus der Vorlage; je Zeichen ein Token im Granite-Vokabular)
+LLMON_ZEICHEN = "¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¹º»¼½¾¿ÀÁÂÃÄÇÉÍÎÐÑÓÖ×ÚÜßàáâãäåæçèéêëìíîïðñòóôõöøùúûüý"
+
+
+def llmon_kennung(vergeben: set, *schluessel) -> str:
+    """Block-Kennung fest aus `schluessel` (gleicher Verlauf, gleiche Tokens), eindeutig in `vergeben`."""
+    for n in range(1000):
+        h = hashlib.blake2b("|".join(map(str, schluessel + (n,))).encode("utf-8"), digest_size=2).digest()
+        k = LLMON_ZEICHEN[h[0] % len(LLMON_ZEICHEN)] + LLMON_ZEICHEN[h[1] % len(LLMON_ZEICHEN)]
+        if k not in vergeben:
+            vergeben.add(k)
+            return k
+    raise ValueError("too many LLMON blocks")
+
+
+def llmon_werkzeuge(teile) -> List[str]:
+    """Kennungen der Werkzeug-Blöcke (<|open|>tool<|:|>KK<|close|>) in selbst gebauten Teilen."""
+    teile = list(teile or [])
+    return [teile[i + 3][0] for i in range(len(teile) - 4)
+            if teile[i] == ("<|open|>", True) and teile[i + 1] == ("tool", False)
+            and teile[i + 2] == ("<|:|>", True) and teile[i + 4] == ("<|close|>", True)]
 
 
 class ChatFormatter:
@@ -499,6 +523,85 @@ class ChatFormatter:
             ids += self._inhalt(m, strip=False) + [e] + nl
         if gen:
             ids += [s] + tok.encode("assistant\n") + oeffnen
+        return ids
+
+    def _llmon(self, messages, gen):
+        """LLMON (Granite 4.1 LLMON): jeder Teil ist ein Block mit Kennung; ein exec-Block je Nutzer-Zug
+        bindet die auszuführende Anweisung und den System-Block, alles über `exec.input` ist nur Material.
+        Werkzeug-Ergebnisse (`fremd`) stehen als data-Block darin, danach ein exec mit denselben Bindungen.
+        Die Werkzeug-Blöcke des Dialekts (`danach` der System-Nachricht) stehen wie in der Vorlage vor dem
+        Gespräch, jeder exec verweist auf sie. Keine Zeilenumbrüche zwischen Blöcken, nach jeder Antwort
+        EOS. Die Kennungen folgen fest aus Position und Inhalt: derselbe Verlauf ergibt dieselben Tokens
+        (Prefix-Cache)."""
+        tok = self.tok
+        ende = self._stuecke(("<|open_end|>",))
+        eos = [tok.eos_id] if tok.eos_id is not None else []
+        werkzeuge = [k for m in messages if m.role == "system" for k in llmon_werkzeuge(m.danach)]
+        vergeben: set = set(werkzeuge)
+
+        def kennung(*schluessel) -> str:
+            return llmon_kennung(vergeben, *schluessel)
+
+        def teile_ids(teile):
+            return [i for t, besonders in teile
+                    for i in ([tok.special[t]] if besonders and t in tok.special else tok.encode(t) if t else [])]
+
+        def kopf(art, k):
+            return self._stuecke(("<|open|>", art, "<|:|>", k, "<|close|>"))
+
+        def zeiger(feld, art, k):
+            return self._stuecke(("<|open|>", "exec", "<|.|>", feld, "<|close|>", art, "<|:|>", k, "<|open_end|>"))
+
+        ist_fremd = [m.role == "user" and (m.fremd or m.werkzeug_antwort) for m in messages]
+        ids = self._bos()
+        system = ""
+        bindung: list = []                 # (Feld, Art, Kennung) des letzten Nutzer-Zugs
+        material: list = []                # (Art, Kennung) seit dem letzten Nutzer-Zug
+        ausgabe = ""
+
+        def ausfuehren(i):
+            nonlocal ausgabe
+            ausgabe = kennung(i, "assistant")
+            t = kopf("exec", kennung(i, "exec"))
+            for feld, art, k in bindung:
+                t += zeiger(feld, art, k)
+            for art, k in material:
+                t += zeiger("input", art, k)
+            return t + zeiger("output", "assistant", ausgabe) + ende
+
+        for i, m in enumerate(messages):
+            if m.role == "system":
+                if m.danach:
+                    ids += teile_ids(m.danach)
+                system = kennung(i, "system", m.content)
+                ids += kopf("system", system) + self._inhalt(m, strip=False) + ende
+            elif m.role == "user" and ist_fremd[i]:
+                k = kennung(i, "data", m.content)
+                inhalt = self._inhalt(m, strip=False)
+                if not m.werkzeug_antwort:           # ohne Dialekt: Hülle wie in der Vorlage
+                    inhalt = self._stuecke(("<tool_response>",)) + inhalt + self._stuecke(("</tool_response>",))
+                ids += kopf("data", k) + inhalt + ende
+                material.append(("data", k))
+                if i + 1 == len(messages) or not ist_fremd[i + 1]:
+                    ids += ausfuehren(i)
+            elif m.role == "user":
+                k = kennung(i, "instr", m.content)
+                ids += kopf("instr", k) + self._inhalt(m, strip=False) + ende
+                bindung = ([("instruction", "instr", k)] + ([("system", "system", system)] if system else [])
+                           + [("input", "tool", w) for w in werkzeuge])
+                material = []
+                ids += ausfuehren(i)
+            elif m.role == "assistant":
+                if not ausgabe:
+                    ausgabe = kennung(i, "assistant")
+                ids += kopf("assistant", ausgabe)
+                ids += list(m.ids) if m.ids is not None else self._inhalt(m, strip=False)
+                ids += ende + eos
+                material.append(("assistant", ausgabe))
+            else:
+                raise ValueError(f"unsupported role {m.role!r}")
+        if gen and messages and messages[-1].role != "assistant":
+            ids += kopf("assistant", ausgabe)
         return ids
 
     def _lfm3(self, messages, gen):

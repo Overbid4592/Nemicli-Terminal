@@ -11,7 +11,7 @@ import datetime as _dt
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QUrl
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -21,15 +21,21 @@ from buero import ablage
 from design import FARBE, farbe, schrift
 from gui_fenster import Logo, _dunkler_rahmen, app_vorbereiten, label
 from office_agent import Ausfuehrer, Geistzeiger
+from office_datenbank import DatenbankSeite
 from office_kugel import OfficeAI
 from office_malen import MalSeite, mal_icon
+from office_planer import PlanerSeite
 from office_schreiben import SchreibSeite
 from office_tabelle import TabellenSeite
-from office_teile import APP_FARBEN, AppKachel, FlussLayout, WERKZEUG_STIL, Werkzeugknopf
+from office_teile import APP_FARBEN, AppKachel, FlussLayout, werkzeug_stil, Werkzeugknopf
+import office_aussehen as OA
+import office_datenbank as DB
+import office_sicherung as SI
 
 ROLLE_EINTRAG = Qt.ItemDataRole.UserRole
-SYMBOL = {"schreiben": "✍️ ", "tabelle": "📊 ", "malen": ""}      # Malen trägt sein eigenes Symbol im Reiter
-SEITEN = {"schreiben": SchreibSeite, "tabelle": TabellenSeite, "malen": MalSeite}
+SYMBOL = {"schreiben": "✍️ ", "tabelle": "📊 ", "malen": "", "datenbank": "🗃 ", "planer": "📅 "}
+SEITEN = {"schreiben": SchreibSeite, "tabelle": TabellenSeite, "malen": MalSeite, "datenbank": DatenbankSeite}
+ERINNERUNG_TAKT_S = 30                 # so oft schaut das Fenster nach fälligen Erinnerungen des Planers
 _MINIATUREN: dict[str, tuple[float, QPixmap]] = {}              # Vorschaubilder der Liste „zuletzt“
 
 
@@ -129,6 +135,7 @@ class _KartenMaler(QStyledItemDelegate):
         # Abzeichen mit Endung
         app = e.get("app") or "schreiben"
         endung = Path(e.get("pfad") or "").suffix.lower().lstrip(".") or "?"
+        endung = {"nemidb": "DB"}.get(endung, endung)
         von, _ = APP_FARBEN.get(app, APP_FARBEN["schreiben"])
         abz = QRectF(seite.left() - 6, seite.bottom() - 24, 46, 20)
         ap = QPainterPath()
@@ -193,7 +200,7 @@ class StartSeite(QWidget):
         self.setStyleSheet(f"QWidget#start {{ background: {FARBE['grund']}; }}"
                            f"QLineEdit {{ background: {FARBE['flaeche']}; color: {FARBE['text']}; border: 1px solid "
                            f"{FARBE['rand']}; border-radius: 9px; padding: 6px 10px; }}"
-                           f"QLineEdit:focus {{ border: 1px solid {FARBE['cyan']}; }}" + WERKZEUG_STIL)
+                           f"QLineEdit:focus {{ border: 1px solid {FARBE['cyan']}; }}" + werkzeug_stil())
         v = QVBoxLayout(self)
         v.setContentsMargins(40, 30, 40, 16)
         v.setSpacing(14)
@@ -211,6 +218,9 @@ class StartSeite(QWidget):
                  lambda: fenster.neu("tabelle")),
                 (mal_icon(108), "Malen", "Zeichnen, malen, Bilder bearbeiten · PNG, JPEG, WebP", "malen",
                  lambda: fenster.neu("malen")),
+                ("🗃", "Datenbank", "Kontakte, Rezepte, Sammlungen · Liste, Formular, Suche, Filter", "datenbank",
+                 lambda: fenster.neu("datenbank")),
+                ("📅", "Planer", "Kalender mit Terminen, Erinnerungen und Aufgaben", "planer", fenster.planer_oeffnen),
                 ("📂", "Öffnen", "Datei vom PC öffnen – alle unterstützten Formate", "oeffnen", fenster.oeffnen_dialog)):
             k = AppKachel(zeichen, titel, unter, APP_FARBEN[app])
             k.clicked.connect(fn)
@@ -230,6 +240,22 @@ class StartSeite(QWidget):
         kopf.addWidget(ordner)
         v.addSpacing(8)
         v.addLayout(kopf)
+        self.rettung = QFrame()                            # 🛟 übrig gebliebene Sicherungen (nach einem Absturz)
+        self.rettung.setObjectName("rettung")
+        self.rettung.setStyleSheet(f"QFrame#rettung {{ background: {FARBE['flaeche_hell']}; border: 1px solid "
+                                   f"{FARBE['warn']}; border-radius: 12px; }}")
+        hr = QHBoxLayout(self.rettung)
+        hr.setContentsMargins(14, 8, 10, 8)
+        self.rettung_text = label("", 10.5, "text")
+        hr.addWidget(self.rettung_text, 1)
+        holen = Werkzeugknopf("🛟 Wiederherstellen", "Die gesicherten Fassungen als neue Reiter öffnen")
+        holen.clicked.connect(lambda: self.fenster.wiederherstellen())
+        weg = Werkzeugknopf("Verwerfen", "Die Sicherungen löschen (die Originale bleiben, wie sie sind)")
+        weg.clicked.connect(self._sicherungen_verwerfen)
+        hr.addWidget(holen)
+        hr.addWidget(weg)
+        self.rettung.hide()
+        v.addWidget(self.rettung)
         self.liste = ZuletztListe()
         self.liste.itemActivated.connect(self._oeffnen)
         self.liste.itemClicked.connect(self._oeffnen)
@@ -249,6 +275,25 @@ class StartSeite(QWidget):
             self.eintraege = []
         self.liste.fuellen(self.eintraege, self.suche.text())
         self.leer.setVisible(not self.eintraege)
+        self.sicherungen_zeigen()
+
+    def sicherungen_zeigen(self) -> None:
+        offen = {getattr(s, "_sicherung_id", None) for s in self.fenster._seiten()} if hasattr(
+            self.fenster, "stapel") else set()
+        try:
+            alle = [e for e in SI.vorhanden(self.fenster.ordner) if Path(e["datei"]).stem not in offen]
+        except OSError:
+            alle = []
+        self.rettung.setVisible(bool(alle))
+        if alle:
+            namen = ", ".join(f"„{e.get('titel') or 'Dokument'}“" for e in alle[:3]) + (" …" if len(alle) > 3 else "")
+            self.rettung_text.setText(f"🛟 Nicht gespeicherte Arbeit vom letzten Mal: {namen} – automatisch gesichert. "
+                                      "Wiederherstellen?")
+
+    def _sicherungen_verwerfen(self) -> None:
+        for e in SI.vorhanden(self.fenster.ordner):
+            SI.verwerfen(e)
+        self.sicherungen_zeigen()
 
     def _oeffnen(self, it: QListWidgetItem) -> None:
         e = it.data(ROLLE_EINTRAG) or {}
@@ -261,7 +306,7 @@ class StartSeite(QWidget):
             return
         e = it.data(ROLLE_EINTRAG) or {}
         menue = QMenu(self)
-        menue.setStyleSheet(WERKZEUG_STIL)
+        menue.setStyleSheet(werkzeug_stil())
         menue.addAction("Öffnen", lambda: self.fenster.oeffnen(e["pfad"], e.get("app")))
         menue.addAction("Im Ordner zeigen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(e["pfad"]).parent))))
         menue.addAction("Aus der Liste nehmen (Datei bleibt)", lambda: self._vergessen(e["pfad"]))
@@ -299,7 +344,7 @@ class OfficeFenster(QWidget):
                            f"QTabBar::tab {{ background: transparent; color: {FARBE['dim']}; padding: 7px 14px;"
                            f" margin: 4px 2px; border-radius: 8px; }}"
                            f"QTabBar::tab:selected {{ background: {FARBE['flaeche_hoch']}; color: {FARBE['text']}; }}"
-                           f"QTabBar::tab:hover {{ background: {FARBE['flaeche_hell']}; }}" + WERKZEUG_STIL)
+                           f"QTabBar::tab:hover {{ background: {FARBE['flaeche_hell']}; }}" + werkzeug_stil())
         ho = QHBoxLayout(oben)
         ho.setContentsMargins(12, 2, 10, 2)
         ho.addWidget(Logo(15))
@@ -314,6 +359,15 @@ class OfficeFenster(QWidget):
         self.reiter.currentChanged.connect(self._reiter_gewechselt)
         self.reiter.tabCloseRequested.connect(self.reiter_schliessen)
         ho.addWidget(self.reiter, 1)
+        self.k_modus: dict[str, Werkzeugknopf] = {}
+        for modus in OA.MODI:
+            k = Werkzeugknopf(OA.MODUS_TEXT[modus], "Office hell, dunkel oder wie Windows (System)")
+            k.setCheckable(True)
+            k.setFont(schrift(9.5))
+            k.clicked.connect(lambda _=False, m=modus: self.aussehen_setzen(modus=m))
+            self.k_modus[modus] = k
+            ho.addWidget(k)
+        ho.addSpacing(8)
         self.k_nemi = Werkzeugknopf("🔮 OfficeAI", "Die OfficeAI-Kugel ein- oder ausblenden")
         self.k_nemi.setCheckable(True)
         self.k_nemi.setChecked(True)
@@ -350,6 +404,32 @@ class OfficeFenster(QWidget):
             leitung.senden({"op": "stand"})
         else:
             self.nemi.stand("Nemi", False)
+        self.modus, self.schema = OA.laden()
+        self.aussehen_setzen(speichern=False)
+        self._sicherungs_uhr = QTimer(self)
+        self._sicherungs_uhr.timeout.connect(self._sichern)
+        self._sicherungs_uhr.start(SI.TAKT_S * 1000)
+        self._erinnerungs_uhr = QTimer(self)
+        self._erinnerungs_uhr.timeout.connect(self.erinnerungen_zeigen)
+        self._erinnerungs_uhr.start(ERINNERUNG_TAKT_S * 1000)
+        self.start.sicherungen_zeigen()
+        try:
+            from PySide6.QtGui import QGuiApplication
+            QGuiApplication.styleHints().colorSchemeChanged.connect(
+                lambda _s: self.modus == "system" and self.aussehen_setzen(speichern=False))
+        except Exception:
+            pass
+
+    # -- Aussehen --------------------------------------------------------------------------
+    def aussehen_setzen(self, modus: str | None = None, schema: str | None = None, speichern: bool = True) -> None:
+        """Hell, Dunkel oder System und das Farbschema – für alle offenen Seiten, gemerkt fürs nächste Mal."""
+        self.modus = modus if modus in OA.MODI else self.modus
+        self.schema = schema if schema in OA.SCHEMAS else self.schema
+        OA.anwenden(self, self.modus, self.schema)
+        for m, k in self.k_modus.items():
+            k.setChecked(m == self.modus)
+        if speichern:
+            OA.speichern(self.modus, self.schema)
 
     # -- Seiten ----------------------------------------------------------------------------
     def _seiten(self) -> list:
@@ -366,9 +446,20 @@ class OfficeFenster(QWidget):
             self.reiter.setTabIcon(nr, QIcon(mal_icon(32)))
         seite.titel_geaendert.connect(lambda t, s=seite: self._titel(s, t))
         seite.gespeichert.connect(lambda pfad, s=seite: self._gemerkt(s, pfad))
+        seite.gespeichert.connect(lambda _p, s=seite: SI.entfernen(s, self.ordner))
         if hasattr(seite, "bild_wunsch"):
             seite.bild_wunsch.connect(lambda text, s=seite: self._bild_wunsch(text, s.app))
+        if hasattr(seite, "vorlesen_wunsch"):
+            seite.vorlesen_wunsch.connect(lambda text, s=seite: self._vorlesen(text, s))
         self.reiter.setCurrentIndex(nr)
+
+    def _vorlesen(self, text: str, seite) -> None:
+        """🔊 an die Sitzung (eigene Stimme); "" hält an. Ohne Sitzung gibt es keine Stimme."""
+        if self.leitung is None:
+            seite.vorlesen_ende("🔇 Vorlesen geht nur mit NemiCLI im Hintergrund (/office im Terminal).")
+            return
+        self._vorleser = seite
+        self._senden({"op": "vorlesen", "text": text} if text else {"op": "vorlesen_stopp"})
 
     def _bild_wunsch(self, text: str, app: str = "schreiben") -> None:
         """„🎨 Bild malen“: die OfficeAI schreibt den Krea-Prompt, malt und setzt das Bild an der Schreibmarke ein.
@@ -389,13 +480,84 @@ class OfficeFenster(QWidget):
             self.reiter.setTabToolTip(i, seite.pfad or text)
 
     def neu(self, app: str) -> None:
+        if app == "datenbank":
+            self.datenbank_neu()
+            return
+        if app == "planer":
+            self.planer_oeffnen()
+            return
         seite = SEITEN.get(app, SchreibSeite)(self.ordner)
         self._dazu(seite, SYMBOL.get(seite.app, "") + seite.name())
         {"schreiben": lambda: seite.feld, "tabelle": lambda: seite.raster,
          "malen": lambda: seite.leinwand}[seite.app]().setFocus()
 
+    def datenbank_neu(self, vorlage: str | None = None, name: str | None = None) -> None:
+        """Neue Datenbank aus einer Vorlage anlegen (ohne Angaben: Auswahl im Dialog) und öffnen."""
+        if vorlage is None:
+            wahl = DB.neu_dialog(self)
+            if wahl is None:
+                return
+            vorlage, name = wahl
+        name = (name or "").strip() or DB.D.VORLAGEN.get(vorlage, DB.D.VORLAGEN["leer"])[1]
+        basis = "".join(c for c in name if c not in '<>:"/\\|?*').strip(" .") or "Datenbank"
+        try:
+            pfad = ablage.neuer_pfad(self.ordner, basis[:80], DB.D.ENDUNG)
+            DB.D.Datenbank.neu(pfad, vorlage, name).schliessen()
+        except Exception as e:
+            self.nemi.hinweis(f"Die Datenbank ließ sich nicht anlegen: {e}")
+            return
+        self.oeffnen(str(pfad), "datenbank")
+
+    def datenbank_aus_tabelle(self, seite) -> None:
+        """Das Blatt einer Tabelle als neue Datenbank (erste Zeile = Feldnamen) anlegen und öffnen."""
+        m, b = seite.modell.mappe, seite.modell.blatt
+        z, s = b.groesse()
+        zeilen = [[m.anzeige(b, i, j) for j in range(s)] for i in range(z)]
+        basis = Path(seite.pfad).stem if seite.pfad else b.name
+        try:
+            pfad = ablage.neuer_pfad(self.ordner, basis[:80], DB.D.ENDUNG)
+            DB.D.aus_zeilen(pfad, zeilen, basis).schliessen()
+        except Exception as e:
+            seite.status.zeigen(f"⚠ Keine Datenbank daraus geworden: {e}", "warn", 10)
+            return
+        self.oeffnen(str(pfad), "datenbank")
+
+    def planer_oeffnen(self) -> None:
+        """Den Planer des Office-Ordners zeigen – es gibt ihn nur einmal, ein offener Reiter wird nach vorn geholt."""
+        for s in self._seiten():
+            if s.app == "planer":
+                self.reiter.setCurrentIndex(self.stapel.indexOf(s))
+                return
+        seite = PlanerSeite(self.ordner)
+        try:
+            seite.im_ordner_oeffnen()
+        except Exception as e:
+            seite.deleteLater()
+            self.nemi.hinweis(f"Der Planer ließ sich nicht öffnen: {e}")
+            return
+        self._dazu(seite, SYMBOL["planer"] + seite.name())
+
+    def erinnerungen_zeigen(self) -> list[str]:
+        """Fällige Erinnerungen des Planers melden (die Sitzung schaut auch – gemeldet wird nur einmal).
+        Während die OfficeAI arbeitet, ist die Blase belegt: dann beim nächsten Takt."""
+        if self.nemi.laufend is not None:
+            return []
+        try:
+            from buero import planer as PL
+            texte = PL.faellige_melden(self.ordner)
+        except Exception:
+            return []
+        if texte:
+            self.nemi.hinweis("🔔 Erinnerung\n" + "\n".join(texte), zeichen="")
+            try:
+                from PySide6.QtWidgets import QApplication
+                QApplication.alert(self, 0)
+            except Exception:
+                pass
+        return texte
+
     def oeffnen_dialog(self) -> None:
-        alle = {**ablage.TEXT_OEFFNEN, **ablage.TABELLE_OEFFNEN, **ablage.BILD_OEFFNEN}
+        alle = {**ablage.TEXT_OEFFNEN, **ablage.TABELLE_OEFFNEN, **ablage.BILD_OEFFNEN, **ablage.DATENBANK_OEFFNEN}
         pfade, _ = QFileDialog.getOpenFileNames(self, "Datei öffnen", self.ordner, ablage.filter_text(alle))
         for p in pfade:
             self.oeffnen(p)
@@ -441,6 +603,10 @@ class OfficeFenster(QWidget):
             return seite.feld.toPlainText()[:600]
         if seite.app == "malen":
             return ""                                  # die Karte zeigt das Bild selbst
+        if seite.app == "datenbank":
+            return seite.db.als_zeilen(seite.db.eintraege()[:7]) if seite.db is not None else ""
+        if seite.app != "tabelle":
+            return ""
         m, b = seite.modell.mappe, seite.modell.blatt
         z, s = b.groesse()
         return [[m.anzeige(b, i, j) for j in range(min(s, 5))] for i in range(min(z, 8))]
@@ -451,6 +617,9 @@ class OfficeFenster(QWidget):
         seite = self.stapel.widget(nr)
         if not seite.schliessen_ok():
             return
+        SI.entfernen(seite, self.ordner)
+        if callable(getattr(seite, "beenden", None)):
+            seite.beenden()
         self.reiter.removeTab(nr)
         self.stapel.removeWidget(seite)
         seite.deleteLater()
@@ -535,6 +704,10 @@ class OfficeFenster(QWidget):
                 for s in self._seiten():
                     s.ordner = ordner
                 self.start.auffrischen()
+        elif t == "vorlesen_ende":
+            seite = getattr(self, "_vorleser", None)
+            if seite is not None and seite in self._seiten():
+                seite.vorlesen_ende(str(ev.get("hinweis") or ""))
         elif t == "aktion":
             self._aktion(ev)
         elif t == "status":
@@ -583,7 +756,40 @@ class OfficeFenster(QWidget):
             if not s.schliessen_ok():
                 e.ignore()
                 return
+        for s in self._seiten():
+            SI.entfernen(s, self.ordner)
+            if callable(getattr(s, "beenden", None)):
+                s.beenden()
         e.accept()
+
+    # -- Automatisch sichern ---------------------------------------------------------------
+    def _sichern(self) -> None:
+        """Alle paar Minuten: ungespeicherte Dokumente als Kopie in den Ordner .sicherung."""
+        for s in self._seiten():
+            try:
+                SI.schreiben(s, self.ordner)
+            except Exception:
+                pass                                       # eine Sicherung darf das Arbeiten nie stören
+
+    def wiederherstellen(self) -> None:
+        """Gesicherte Fassungen als neue, ungespeicherte Reiter öffnen (Speichern fragt nach dem Ort)."""
+        for e in SI.vorhanden(self.ordner):
+            seite = SEITEN.get(e["app"], SchreibSeite)(self.ordner)
+            try:
+                seite.laden(str(e["datei"]))
+            except Exception as fehler:
+                seite.deleteLater()
+                self.nemi.hinweis(f"„{e.get('titel')}“ ließ sich nicht wiederherstellen: {fehler}")
+                continue
+            seite.pfad, seite.vereinfacht = None, None
+            if seite.app == "schreiben":
+                seite.feld.document().setModified(True)
+            else:
+                seite._veraendert = True
+            self._dazu(seite, seite.name())
+            seite._titel()
+            SI.verwerfen(e)
+        self.start.sicherungen_zeigen()
 
 
 def _leitung():

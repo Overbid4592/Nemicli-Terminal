@@ -8,6 +8,8 @@ Gespeichert wird je Persönlichkeit unter Profile/<Name>/LoRA/<ziel>.safetensors
 """
 from __future__ import annotations
 
+import contextlib as _contextlib
+import contextvars as _contextvars
 import math
 import re
 from pathlib import Path
@@ -238,3 +240,369 @@ def flow_verlust(dit, x0, ctx, sigma: float, rauschen, **kw):
     x = (1 - sigma) * x0 + sigma * rauschen
     v = dit(x, sigma * 1000.0, ctx, **kw)
     return F.mse_loss(v.float(), (rauschen - x0).float())
+
+
+# ---------------------------------------------------------------------------------------------------------------
+#  Fremde LoRAs (Civitai, ai-toolkit, kohya, diffusers) zum Malen
+# ---------------------------------------------------------------------------------------------------------------
+
+class LoraFehler(RuntimeError):
+    """Die LoRA lässt sich nicht benutzen (Bauart nicht unterstützt, passt nicht zum Modell)."""
+
+
+class Teil:
+    """Eine Schicht einer LoRA in einer der Bauarten neben der klassischen (A, B, skala):
+    „loha“ (LyCORIS, ΔW = (w1a·w1b) ⊙ (w2a·w2b)), „lokr“ (LyCORIS, ΔW = w1 ⊗ w2, gerechnet ohne die volle Matrix)
+    und „locon“ (Faltung: unten k×k, oben 1×1). Die Matrizen liegen auf der CPU; je Gerät und Datentyp wird eine
+    Kopie gemerkt, solange das Bild läuft."""
+
+    __slots__ = ("art", "t", "skala", "n_out", "n_in", "_auf")
+
+    def __init__(self, art: str, t: dict, skala: float, n_out: int, n_in: int):
+        self.art, self.t, self.skala = art, t, float(skala)
+        self.n_out, self.n_in = int(n_out), int(n_in)
+        self._auf: dict = {}
+
+    def _bei(self, device, dtype) -> dict:
+        k = (str(device), dtype)
+        if k not in self._auf:
+            self._auf[k] = {n: v.to(device, dtype) for n, v in self.t.items()}
+        return self._auf[k]
+
+    def dichte(self, device, dtype):
+        """ΔW (n_out, n_in) samt skala – für LoHa (geht nicht ohne) und zum Einmischen."""
+        t = self._bei(device, dtype)
+        if self.art == "loha":
+            return (t["w1a"] @ t["w1b"]) * (t["w2a"] @ t["w2b"]) * self.skala
+        if self.art == "lokr":
+            import torch
+            return torch.kron(_lokr_faktor(t, "1"), _lokr_faktor(t, "2")) * self.skala
+        return (t["b"] @ t["a"]) * self.skala
+
+    def __call__(self, x):
+        """Beitrag zu y = x·Wᵀ für eine Linear-Schicht."""
+        t = self._bei(x.device, x.dtype)
+        if self.art == "lokr":
+            w1, w2 = _lokr_faktor(t, "1"), _lokr_faktor(t, "2")
+            form = x.shape[:-1]
+            xs = x.reshape(-1, w1.shape[1], w2.shape[1])
+            y = (w1 @ xs @ w2.t()).reshape(*form, self.n_out)
+            return y * self.skala
+        if self.art == "loha":
+            return x @ self.dichte(x.device, x.dtype).t()
+        return ((x @ t["a"].t()) @ t["b"].t()) * self.skala
+
+    def faltung(self, x, schritt: int, pad: int):
+        """Beitrag einer LoCon-Schicht zu conv2d(x, W)."""
+        import torch.nn.functional as F
+        t = self._bei(x.device, x.dtype)
+        return F.conv2d(F.conv2d(x, t["a"], stride=schritt, padding=pad), t["b"]) * self.skala
+
+
+def _lokr_faktor(t: dict, i: str):
+    return t[f"w{i}"] if f"w{i}" in t else t[f"w{i}a"] @ t[f"w{i}b"]
+
+
+def beitrag(teil, x):
+    """Was eine LoRA-Schicht (klassisch (A, B, skala) oder Teil) zu y = x·Wᵀ dazugibt."""
+    if isinstance(teil, Teil):
+        return teil(x)
+    a, b, skala = teil
+    return ((x.to(a.dtype) @ a.t()) @ b.t()) * skala
+
+
+class LoraStapel:
+    """Grundgewicht + Summe mehrerer LoRAs (je skala · B·A oder ein Teil) – nur zum Malen, ohne Gradient. `basis`
+    darf selbst eine Schicht sein (z. B. die LoraLinear der eigenen Figuren-LoRA)."""
+
+    def __init__(self, basis):
+        self.basis = basis
+        self.teile: list = []
+
+    def dazu(self, a, b, skala: float) -> None:
+        self.teile.append((a, b, float(skala)))
+
+    def dazu_teil(self, teil: "Teil", staerke: float) -> None:
+        self.teile.append(Teil(teil.art, teil.t, teil.skala * float(staerke), teil.n_out, teil.n_in))
+
+    def __call__(self, x):
+        y = _basis_rechnen(self.basis, x)
+        roh = getattr(x, "x", x)
+        for teil in self.teile:
+            y = y + beitrag(teil, roh).to(y.dtype)
+        return y
+
+
+# ---------------------------------------------------------------------------------------------------------------
+#  Fremde LoRAs in den Bild-Motoren (bildmotoren, SD-Netz): angemeldet für die Dauer eines Bildes
+# ---------------------------------------------------------------------------------------------------------------
+
+# {Schichtname: [Teil, …]} – nur im Faden, der gerade malt (ein Video im selben Prozess sieht sie nicht)
+_AKTIV: _contextvars.ContextVar = _contextvars.ContextVar("lora_aktiv", default=None)
+
+
+@_contextlib.contextmanager
+def aktiv(schichten: dict[str, list]):
+    """Während des Blocks rechnen die Schichten dieser Namen ihre LoRAs mit (zusatz, zusatz_faltung)."""
+    token = _AKTIV.set(schichten or None)
+    try:
+        yield
+    finally:
+        _AKTIV.reset(token)
+
+
+def angemeldet() -> bool:
+    return bool(_AKTIV.get())
+
+
+def zusatz(name: str | None, x, y):
+    """y einer Linear-Schicht plus die angemeldeten LoRAs dieser Schicht – passt die Form nicht, bleibt y."""
+    schichten = _AKTIV.get()
+    if not schichten or name not in schichten:
+        return y
+    for teil in schichten[name]:
+        if teil.art != "locon" and teil.n_in == x.shape[-1] and teil.n_out == y.shape[-1]:
+            y = y + teil(x.to(y.dtype)).to(y.dtype)
+    return y
+
+
+def zusatz_faltung(name: str | None, x, y, schritt: int = 1, pad: int = 1):
+    """y einer Faltung plus die angemeldeten LoCon-Schichten dieses Namens."""
+    schichten = _AKTIV.get()
+    if not schichten or name not in schichten:
+        return y
+    for teil in schichten[name]:
+        if teil.n_in != x.shape[1] or teil.n_out != y.shape[1]:
+            continue
+        if teil.art == "locon":
+            y = y + teil.faltung(x.to(y.dtype), schritt, pad).to(y.dtype)
+        elif schritt == 1 and pad == 0 and x.shape[2:] == y.shape[2:]:     # Linear-LoRA auf einer 1×1-Faltung
+            y = y + teil(x.to(y.dtype).movedim(1, -1)).movedim(-1, 1).to(y.dtype)
+    return y
+
+
+def als_teil(teil, staerke: float = 1.0) -> Teil:
+    """Klassische Schicht (A, B, skala) oder Teil als Teil mit eingerechneter Stärke."""
+    if isinstance(teil, Teil):
+        return Teil(teil.art, teil.t, teil.skala * float(staerke), teil.n_out, teil.n_in)
+    a, b, skala = teil
+    return Teil("lora", {"a": a, "b": b}, skala * float(staerke), b.shape[0], a.shape[1])
+
+
+# Endungen der Matrizen je Schreibweise: (A/unten, B/oben)
+_PAARE = ((".lora_A.weight", ".lora_B.weight"), (".lora_down.weight", ".lora_up.weight"), (".lora_A", ".lora_B"),
+          (".lora_A.default.weight", ".lora_B.default.weight"))
+# Vorsätze der Programme vor dem Schichtnamen des Modells
+_VORSAETZE = ("model.diffusion_model.", "diffusion_model.", "base_model.model.", "transformer.", "unet.",
+              "lora_unet_", "lycoris_", "lora_transformer_")
+_TEXT_ENCODER = re.compile(r"^(?:lora_te\d?_|text_encoders?[._]|te\d?[._]|conditioner\.|text_model\.)")
+# Bauarten, die (noch) nicht gehen: Merkmal im Schlüssel → Name für die Meldung. LoHa/LoKr gehen mit lycoris=True.
+_LYCORIS = (("hada_w1_a", "LyCORIS LoHa"), ("lokr_w1", "LyCORIS LoKr"))
+_NICHT_UNTERSTUETZT = (*_LYCORIS, ("dora_scale", "DoRA"), ("oft_blocks", "OFT"), ("w_norm", "GLoRA"),
+                       ("hada_t1", "LoHa mit Tucker-Zerlegung"), ("lokr_t2", "LoKr mit Tucker-Zerlegung"))
+_VOLL_DIFFERENZ = (".diff", ".diff_b")         # nur als Endung – „model.diffusion_model.“ ist keine
+SKALA_MAX = 64.0                               # alpha/Rang darüber: kaputte oder präparierte Datei
+RANG_MAX = 1024                                # größerer Rang: keine LoRA mehr, sondern ein halbes Modell
+TENSOR_MAX = 1 << 27                           # Zahlen je Matrix (LoKr-Faktoren dürfen groß sein, aber nicht beliebig)
+_LOHA = (".hada_w1_a", ".hada_w1_b", ".hada_w2_a", ".hada_w2_b")
+_LOKR = (".lokr_w1", ".lokr_w1_a", ".lokr_w1_b", ".lokr_w2", ".lokr_w2_a", ".lokr_w2_b")
+
+
+def _skala(alpha: float, rang: int) -> float:
+    """alpha/Rang – nur endlich und in vernünftiger Größe, sonst LoraFehler."""
+    s = alpha / rang if rang > 0 and math.isfinite(alpha) else math.nan
+    if not math.isfinite(s) or abs(s) > SKALA_MAX:
+        raise LoraFehler(f"ungültige Stärke in der Datei (alpha {alpha:g}, Rang {rang})")
+    return s
+
+
+def _endlich(a, b) -> None:
+    """Die Matrizen dürfen kein NaN/inf enthalten – das Bild würde schwarz oder der Motor stürzt ab."""
+    if not (a.isfinite().all() and b.isfinite().all()):
+        raise LoraFehler("die Datei enthält ungültige Zahlen (NaN/inf)")
+
+
+def kopf_lesen(pfad: Path) -> tuple[list[str], dict]:
+    """(Schlüssel, Metadaten) einer safetensors-Datei – ohne die Matrizen zu laden."""
+    from safetensors import safe_open
+    with safe_open(str(pfad), framework="pt", device="cpu") as f:
+        return list(f.keys()), dict(f.metadata() or {})
+
+
+def bauart_der_matrizen(schluessel, lycoris: bool = False) -> str:
+    """„lora“ oder der Name einer (noch) nicht unterstützten Bauart. `lycoris`: LoHa und LoKr zählen als „lora“
+    (die Motoren rechnen sie, siehe Teil)."""
+    schluessel = list(schluessel)
+    erlaubt = {n for _, n in _LYCORIS} if lycoris else set()
+    for merkmal, name in _NICHT_UNTERSTUETZT:
+        if name not in erlaubt and any(merkmal in k for k in schluessel):
+            return name
+    if any(k.endswith(_VOLL_DIFFERENZ) for k in schluessel):
+        return "Voll-Differenz"
+    return "lora"
+
+
+def _form_von(f, k: str) -> tuple:
+    """Form einer Matrix aus dem Dateikopf, ohne sie zu laden."""
+    return tuple(int(d) for d in f.get_slice(k).get_shape())
+
+
+def _ohne_einsen(form) -> tuple:
+    """Form ohne angehängte 1er – eine 1×1-Faltung (out, in, 1, 1) gleicht einer Linear-Schicht (out, in)."""
+    form = tuple(int(d) for d in form)
+    while len(form) > 2 and form[-1] == 1:
+        form = form[:-1]
+    return form
+
+
+def _zahl_der(form: tuple) -> int:
+    n = 1
+    for d in form:
+        n *= d
+    return n
+
+
+def _schichtname(roh: str, namen: set[str], unterstrich: dict[str, str]) -> str | None:
+    """Schichtname des Modells zu einem Namen aus der LoRA-Datei – Vorsätze weg, kohya-Unterstriche aufgelöst."""
+    for v in _VORSAETZE:
+        if roh.startswith(v):
+            roh = roh[len(v):]
+            break
+    roh = roh.removesuffix(".weight")
+    if roh in namen:
+        return roh
+    return unterstrich.get(roh.replace(".", "_"))
+
+
+def fremd_lesen(pfad: Path, namen, *, formen: dict | None = None, lycoris: bool = False,
+                faltung: bool = False) -> tuple[dict, dict]:
+    """{Schichtname: (A, B, skala) oder Teil} aus einer LoRA-Datei beliebiger Schreibweise (NemiCLI, diffusers/PEFT,
+    ai-toolkit, kohya, LyCORIS) und Angaben {format, schichten, unbekannt, text_encoder}. `namen`: die Schichtnamen
+    des Modells (ohne „.weight“). alpha je Schicht aus „<name>.alpha“, sonst aus den Metadaten, sonst = Rang.
+
+    `formen` {Schichtname: Form des Grundgewichts}: jede Matrix wird am Dateikopf geprüft, BEVOR sie geladen wird –
+    passt eine nicht, LoraFehler (anderes Grundmodell). Rang und Größe sind begrenzt (RANG_MAX, TENSOR_MAX).
+    `lycoris`: LoHa und LoKr (Linear) als Teil · `faltung`: LoCon-Faltungen als Teil, sonst „unbekannt“.
+    Nicht unterstützte Bauarten (DoRA, OFT, Tucker …): LoraFehler."""
+    from safetensors import safe_open
+    namen = set(namen)
+    unterstrich = {n.replace(".", "_"): n for n in namen}
+    with safe_open(str(pfad), framework="pt", device="cpu") as f:
+        meta = dict(f.metadata() or {})
+        keys = list(f.keys())
+        if (art := bauart_der_matrizen(keys, lycoris)) != "lora":
+            raise LoraFehler(f"{art} wird noch nicht unterstützt")
+        keyset = set(keys)
+        try:
+            meta_alpha = float(meta.get("alpha") or meta.get("lora_alpha") or 0)
+            meta_rang = int(float(meta.get("rang") or 0))
+        except (ValueError, OverflowError):
+            raise LoraFehler("ungültige Angaben im Dateikopf (alpha/Rang)") from None
+        if not math.isfinite(meta_alpha):
+            raise LoraFehler("ungültige Angaben im Dateikopf (alpha)")
+
+        def form(k: str) -> tuple:
+            fm = _form_von(f, k)
+            if _zahl_der(fm) > TENSOR_MAX:
+                raise LoraFehler(f"Matrix {k} ist zu groß für eine LoRA")
+            return fm
+
+        def alpha_von(roh: str, rang: int) -> float:
+            if roh + ".alpha" in keyset:
+                if _zahl_der(form(roh + ".alpha")) > 16:
+                    raise LoraFehler("ungültige Angaben in der Datei (alpha)")
+                return float(f.get_tensor(roh + ".alpha").float().reshape(-1)[0])
+            return meta_alpha or float(meta_rang or rang)
+
+        def rang_pruefen(rang: int) -> None:
+            if not 0 < rang <= RANG_MAX:
+                raise LoraFehler(f"Rang {rang} ist für eine LoRA nicht erlaubt (höchstens {RANG_MAX})")
+
+        def soll(name: str, ist: tuple) -> None:
+            if formen is not None and name in formen and _ohne_einsen(formen[name]) != _ohne_einsen(ist):
+                raise LoraFehler(f"{name} hat eine andere Form – die LoRA gehört zu einem anderen Grundmodell")
+
+        teile, unbekannt, text_encoder, fmt, gesehen = {}, 0, 0, "", set()
+        for k in keys:
+            paar = next((p for p in _PAARE if k.endswith(p[0])), None)
+            if paar is not None and k[:-len(paar[0])] + paar[1] in keyset:
+                roh, wie = k[:-len(paar[0])], "lora"
+            elif lycoris and k.endswith(_LOHA[0]):
+                roh, wie = k[:-len(_LOHA[0])], "loha"
+            elif lycoris and k.endswith((".lokr_w1", ".lokr_w1_a")):
+                roh, wie = k.rsplit(".lokr_w1", 1)[0], "lokr"
+            else:
+                continue
+            if roh in gesehen:
+                continue
+            gesehen.add(roh)
+            if _TEXT_ENCODER.match(roh):
+                text_encoder += 1
+                continue
+            name = _schichtname(roh, namen, unterstrich)
+            if name is None:
+                unbekannt += 1
+                continue
+            if wie == "lora":
+                sa, sb = form(k), form(roh + paar[1])
+                if len(sa) == 2 and len(sb) == 2 and sb[1] == sa[0]:
+                    rang_pruefen(sa[0])
+                    soll(name, (sb[0], sa[1]))
+                    a, b = f.get_tensor(k), f.get_tensor(roh + paar[1])
+                    _endlich(a, b)
+                    teile[name] = (a, b, _skala(alpha_von(roh, sa[0]), sa[0]))
+                elif faltung and len(sa) == 4 and len(sb) == 4 and sb[1] == sa[0] and sb[2:] == (1, 1):
+                    rang_pruefen(sa[0])
+                    soll(name, (sb[0], sa[1], sa[2], sa[3]))
+                    a, b = f.get_tensor(k), f.get_tensor(roh + paar[1])
+                    _endlich(a, b)
+                    teile[name] = Teil("locon", {"a": a, "b": b}, _skala(alpha_von(roh, sa[0]), sa[0]), sb[0], sa[1])
+                else:
+                    unbekannt += 1                   # Faltung ohne LoCon-Unterstützung oder unbekannte Form
+                    continue
+                fmt = fmt or {".lora_down.weight": "kohya", ".lora_A": "NemiCLI"}.get(paar[0], "diffusers")
+            elif wie == "loha":
+                if not all(roh + e in keyset for e in _LOHA):
+                    unbekannt += 1
+                    continue
+                f1a, f1b, f2a, f2b = (form(roh + e) for e in _LOHA)
+                if not (all(len(s) == 2 for s in (f1a, f1b, f2a, f2b)) and f1a[1] == f1b[0] and f2a[1] == f2b[0]
+                        and (f1a[0], f1b[1]) == (f2a[0], f2b[1])):
+                    unbekannt += 1                   # LoHa für Faltungen
+                    continue
+                rang_pruefen(f1b[0])
+                soll(name, (f1a[0], f1b[1]))
+                t = {n: f.get_tensor(roh + e) for n, e in zip(("w1a", "w1b", "w2a", "w2b"), _LOHA)}
+                _endlich(t["w1a"], t["w1b"])
+                _endlich(t["w2a"], t["w2b"])
+                teile[name] = Teil("loha", t, _skala(alpha_von(roh, f1b[0]), f1b[0]), f1a[0], f1b[1])
+                fmt = fmt or "LyCORIS"
+            else:
+                t, formen_ = {}, {}
+                for i in ("1", "2"):
+                    if roh + f".lokr_w{i}" in keyset:
+                        formen_[f"w{i}"] = form(roh + f".lokr_w{i}")
+                    elif roh + f".lokr_w{i}_a" in keyset and roh + f".lokr_w{i}_b" in keyset:
+                        formen_[f"w{i}a"], formen_[f"w{i}b"] = form(roh + f".lokr_w{i}_a"), form(roh + f".lokr_w{i}_b")
+                if (len(formen_) not in (2, 3, 4) or not all(len(s) == 2 for s in formen_.values())
+                        or not all(f"w{i}" in formen_ or f"w{i}a" in formen_ for i in ("1", "2"))):
+                    unbekannt += 1
+                    continue
+                if any(f"w{i}a" in formen_ and formen_[f"w{i}a"][1] != formen_[f"w{i}b"][0] for i in ("1", "2")):
+                    unbekannt += 1
+                    continue
+                gross = {i: formen_.get(f"w{i}") or (formen_[f"w{i}a"][0], formen_[f"w{i}b"][1]) for i in ("1", "2")}
+                n_out, n_in = gross["1"][0] * gross["2"][0], gross["1"][1] * gross["2"][1]
+                soll(name, (n_out, n_in))
+                zerlegt = next((formen_[f"w{i}b"][0] for i in ("2", "1") if f"w{i}b" in formen_), 0)
+                if zerlegt:
+                    rang_pruefen(zerlegt)
+                for n in formen_:
+                    endung = f".lokr_{n[:2]}" + (f"_{n[2]}" if len(n) == 3 else "")
+                    t[n] = f.get_tensor(roh + endung)
+                    if not t[n].isfinite().all():
+                        raise LoraFehler("die Datei enthält ungültige Zahlen (NaN/inf)")
+                skala = _skala(alpha_von(roh, zerlegt), zerlegt) if zerlegt else 1.0
+                teile[name] = Teil("lokr", t, skala, n_out, n_in)
+                fmt = fmt or "LyCORIS"
+    return teile, {"format": fmt, "schichten": len(teile), "unbekannt": unbekannt, "text_encoder": text_encoder}

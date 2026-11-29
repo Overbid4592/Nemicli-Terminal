@@ -67,6 +67,7 @@ from rich.console import Group
 
 import ui
 import actions
+import muttersprache
 import vision
 import config
 import chatstore
@@ -79,6 +80,7 @@ import emoji
 import mascot
 import subagents
 import models as M
+import reasoning
 import providers as P
 import llamareserve
 import pricing
@@ -104,6 +106,7 @@ import sicherheit
 import snapshot
 import coding
 import notstopp
+import dazwischen
 import plan
 import modes
 import ersatzbank
@@ -247,6 +250,9 @@ _KREIS_NOTE = ("\n\n[System] 🔁 Du drehst dich im Kreis: dieselbe Aktion bring
                "scheitert Schritt um Schritt. Führe jetzt KEINE weitere Aktion aus. Sag kurz, wo es hakt, was du "
                "versucht hast und welchen anderen Weg du vorschlägst.")
 _KREIS_WARN = "🔁 Sie dreht sich im Kreis – ich halte an. Sag „weiter“ oder gib ihr einen Tipp."
+_AUTO_WEITER_NOTE = ("[System] Deine letzte Antwort wurde am Tokenbudget abgeschnitten. Du hast jetzt mehr Platz "
+                     "(Stärke {stufe}). Mach genau dort weiter, wo sie abbrach – ohne zu wiederholen, was schon "
+                     "dasteht.")
 _FRAGE_HALT_NOTE =("\n\n[System] 🟠 Eine Frage ist offen. Stell sie dem Nutzer jetzt, kurz und "
                     "klar – ohne Aktion. Dann wartest du auf seine Antwort.")
 # Lesende Werkzeuge, die mit identischen Feldern nichts Neues bringen: eine
@@ -341,6 +347,17 @@ TURN_LOCK = asyncio.Lock()
 SESSION = {"model": "—", "strength": None, "chat": 0, "tokens": 0,
            "ctx": 0, "ctx_max": pricing.DEFAULT_CTX, "cost": 0.0,
            "start": time.monotonic()}
+muttersprache.MODELL = lambda: str(SESSION.get("model") or "")    # Erkenner: Format nach der Modellfamilie
+
+
+def _verlauf_einheitlich(backend, antwort: str) -> None:
+    """Aufrufe in der Muttersprache des Modells stehen im Verlauf als ```aktion – nach einem Modellwechsel liest
+    das neue Modell nur NemiCLIs eigene Form."""
+    neu = actions.einheitlich(antwort)
+    msgs = getattr(backend, "messages", None)
+    if (neu != antwort and isinstance(msgs, list) and msgs and isinstance(msgs[-1], dict)
+            and msgs[-1].get("role") == "assistant" and msgs[-1].get("content") == antwort):
+        msgs[-1]["content"] = neu
 
 
 def _esc_pressed() -> bool:
@@ -447,7 +464,8 @@ def _ergebnisse_verbinden(ergebnisse: list[str]) -> str:
     """Ergebnisse zu einer Nachricht. Nur die erste Zeile eines Ergebnisses darf mit „Ergebnis von '“
     beginnen: solche Zeilen in Ausgaben (Webseiten, Dateien, Befehle) werden eingerückt, damit kein
     Inhalt eine Ergebnis-Grenze vortäuschen kann (lokale Modelle bekommen jede Grenze als Marke)."""
-    return "\n\n".join(b[:1] + _KOPF_IN_AUSGABE.sub(" Ergebnis von '", b[1:]) for b in ergebnisse)
+    return "\n\n".join(b[:1] + _KOPF_IN_AUSGABE.sub(" Ergebnis von '", dazwischen.entschaerfen(b[1:]))
+                       for b in ergebnisse)
 
 
 def _result_feedback(tool, result, vorab: str = "") -> str:
@@ -1097,6 +1115,12 @@ _FORTSCHRITT_WERKZEUGE = ("bild_malen", "bild_serie", "kugel_anziehen", "backup_
                           "llamacpp_holen")
 
 
+def _auto_anzeigen(backend) -> None:
+    """Kopfzeile bei /staerke auto: die Stufe, die gerade gilt („auto · normal“)."""
+    if getattr(backend, "strength", None) == reasoning.AUTO and SESSION.get("strength"):
+        SESSION["strength"] = M.anzeige(reasoning.AUTO)
+
+
 async def _antworten_mit_reserve(aus: dict, backend, next_input, imgs):
     """Antwort holen. Kann der eigene Motor das Modell nicht laden und ist die llama.cpp-Reserve
     eingerichtet, wird erst gefragt; mit Ja lädt die Reserve das Modell und antwortet."""
@@ -1132,6 +1156,8 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
     (_terminal_ausgabe / _web_ausgabe) – die Entscheidungen fallen hier, für beide gleich."""
     if (zeile := _denkwerk_start(backend, denk)):
         aus["info"](zeile)
+    reasoning.auto_neu()                     # /staerke auto: jede Nachricht beginnt unten
+    _auto_anzeigen(backend)
     next_input = user_text
     first = True
     naechste_bilder: list = []
@@ -1185,9 +1211,21 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
             aus["abgebrochen"](backend, r)
             notstopp.ausloesen()
             return
+        auto_weiter = None                   # /staerke auto: abgeschnitten → eine Stufe höher und weitermachen
+        if getattr(backend, "abgeschnitten", False) and getattr(backend, "strength", None) == reasoning.AUTO:
+            vorher = reasoning.auto_stufe()
+            if (auto_weiter := reasoning.auto_hoeher()):
+                r["auto_weiter"] = auto_weiter   # die Antwort-Anzeige sagt „macht weiter“ statt „leere Antwort“
+                ui.staerke_wechsel(vorher, auto_weiter)
 
         acts, cleaned = actions.parse_actions(r["antwort"])
+        _verlauf_einheitlich(backend, r["antwort"])
         aus["antwort_zeigen"](r, acts, cleaned)
+        if auto_weiter:                      # nach der abgeschnittenen Antwort melden, nicht davor
+            _auto_anzeigen(backend)
+            aus["info"](f"🧠 Stärke auto: Die Antwort war zu knapp – jetzt {auto_weiter}, es geht weiter.")
+            import debugbericht as _DBG
+            _DBG.ereignis(f"Stärke auto: abgeschnitten, weiter mit {auto_weiter}", speicher=False)
         if acts and notstopp.stop_runde():   # „STOP“-Runde: nur bestätigen, nichts ausführen
             for act in acts:
                 records.append({"tool": act.get("tool", "?"), "status": "not_run"})
@@ -1196,6 +1234,9 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
 
         # 2) Keine Aktion -> fertig
         if not acts:
+            if auto_weiter and not letzter:  # abgeschnitten und jetzt mehr Platz: genau dort weiter
+                next_input = _AUTO_WEITER_NOTE.format(stufe=auto_weiter)
+                continue
             if (hinweis := actions.unparsed_action_note(r["antwort"], acts)):
                 aus["hinweis"](hinweis)      # Zaun da, JSON kaputt: nicht stumm schlucken
                 if not letzter and not block_nachgefragt:
@@ -1337,14 +1378,19 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
             if tool not in modes.READ_TOOLS:
                 nur_gelesen = False
             titel = _HINTERGRUND_TITEL.get(tool, "🎨 male dein Bild")
-            if (getattr(actions, "ACTIONS", {}).get(tool, {}).get("hintergrund") and not act.get("warten")
+            eintrag = getattr(actions, "ACTIONS", {}).get(tool, {})
+            if (eintrag.get("hintergrund") and not act.get("warten")
                     and str(SESSION.get("model") or "").split(":")[0] not in ("", "gguf", "ollama")):
                 # Lange Werkzeuge laufen bei Cloud-Modellen nebenbei: der Nutzer redet weiter, die
                 # Fertigmeldung kommt als Hinweis (hintergrund.py). Ein lokales Modell braucht die
                 # Grafikkarte selbst und bekäme ohnehin erst danach eine Antwort.
-                import hintergrund as HG
-                nr = HG.starten(tool, titel, lambda a=act: actions.run(a), PS.active().key)
-                res = actions.ActionResult(HG.start_text(nr), ok=True)
+                # Vorher die schnelle Prüfung: fehlt etwas, erfährt die KI es sofort statt „läuft“.
+                if (vorab := eintrag.get("vorab")) and (fehler := await asyncio.to_thread(vorab, act)) is not None:
+                    res = fehler
+                else:
+                    import hintergrund as HG
+                    nr = HG.starten(tool, titel, lambda a=act: actions.run(a), PS.active().key)
+                    res = actions.ActionResult(HG.start_text(nr), ok=True)
             else:
                 res = await aus["ausfuehren"](act, tool, titel)
             _finish_record(record, res)
@@ -1378,6 +1424,11 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
         if any(a.get("tool") != "plan" for a in acts) and (stand := plan.kurzstand()):
             ergebnisse.append(stand)
         next_input = _ergebnisse_verbinden(ergebnisse)
+        if (nachricht := dazwischen.fuer_die_ki()):        # während der Arbeit getippt: kommt jetzt mit
+            next_input += "\n\n" + nachricht
+            aus["info"]("📨 Deine Nachricht ist bei der KI angekommen – sie arbeitet weiter.")
+            if aus["mitschrift"]:
+                mitschrift.nutzer(nachricht)
         if (neu := (coding.marke(), plan.marke())) != marke:  # Todo-Fortschritt: Bremse beginnt neu
             marke, basis, nur_gelesen = neu, schritt + 1, True
 
@@ -1522,6 +1573,8 @@ def _terminal_ausgabe() -> dict:
             display = cleaned
         elif acts:
             display = "⚙ (Aktion vorbereitet)"        # nur wenn wirklich eine Aktion folgt
+        elif r.get("auto_weiter"):                     # /staerke auto macht gleich mit mehr Platz weiter
+            display = f"_(zu knapp – macht mit {r['auto_weiter']} weiter …)_"
         else:
             display = "_(leere Antwort – frag ruhig nochmal)_"
         hoeren = bool(cleaned) and not acts and _voice_an()

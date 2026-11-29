@@ -17,7 +17,10 @@ HINTERGRUND = ("--wache", "--vollscan", "--auftrag", "--sag", "--selftest", "--b
 _VOR_GUI = ("--version", "--vorpruefer-lernen", "--malkind", "--bibliothekar", "--entpacken", "--kontext")
 _VOR_CHARAKTERE = ("--nemiview", "--seitenbild", "--musik", "--office", "--lora", "--control", "--wachefenster",
                    "--atelier")
-_VOR_FENSTER = ("--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--vorschau")
+_VOR_FENSTER = ("--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--vorschau", "--cockpit")
+# Fenster an der Sitzung: bekommen den Absturz-Schutz des Debugberichts (Rolle „nebenfenster“)
+NEBENFENSTER = ("--gui", "--charaktere", "--nemiview", "--musik", "--office", "--lora", "--control", "--wachefenster",
+                "--atelier", "--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--cockpit")
 
 
 def ziel(argv: list[str], frozen: bool, ohne_konsole: bool) -> str | None:
@@ -73,6 +76,12 @@ def starten(art: str, haupt_datei: Path) -> int:
         load_dotenv(config._ENV)
     except Exception:
         pass
+    if art in ("gui", "charaktere"):
+        try:
+            import debugbericht
+            debugbericht.fenster_schutz("nebenfenster", "Nebenfenster")
+        except Exception:
+            pass
     if art == "gui":
         import gui_fenster
         return gui_fenster.starten()

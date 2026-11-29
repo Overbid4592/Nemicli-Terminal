@@ -33,6 +33,7 @@ FUNKTIONEN = ("paint", "gesicht_nachbessern")
 _lock = threading.Lock()
 _kind: subprocess.Popen | None = None
 _nr = 0
+_schluss = False                   # Programmende: kein Kind mehr starten
 
 
 def aktiv() -> bool:
@@ -73,6 +74,8 @@ def _melden(text: str) -> None:
 
 def _starten(o: Path) -> None:
     global _kind
+    if _schluss:
+        raise RuntimeError("Das Programm endet – es wird nicht mehr gemalt.")
     if _kind is not None and _kind.poll() is None:
         return
     o.mkdir(parents=True, exist_ok=True)
@@ -97,6 +100,14 @@ def beenden() -> None:
             malsperre.marken_weg(k.pid)
         except Exception:
             pass
+
+
+def schluss() -> None:
+    """Programmende: das Kind sofort beenden und keins mehr starten. Ein laufender Auftrag endet gleich mit
+    einem Fehler – sonst wartete der Prozess beim Beenden auf das ganze Bild."""
+    global _schluss
+    _schluss = True
+    beenden()
 
 
 def _weg(basis: Path) -> None:

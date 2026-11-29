@@ -1,8 +1,8 @@
 """kern_fenster.py – Kern-Fenster (/kern → ändern), eigener Prozess an der laufenden Sitzung.
 
 Zeigt den ganzen Kern-Stand der aktiven Persönlichkeit als JSON (kern, sprechweise, gesperrt, vorher),
-direkt bearbeitbar. „Speichern“ schickt den Text an die Sitzung; dort wird er geprüft und mit Sicherung
-geschrieben. Keine KI dazwischen. Leitung wie gui_fenster.
+direkt bearbeitbar. „Speichern“ schickt den Text an die Sitzung; dort wird er geprüft (auch: keine Kleidung
+im Kern) und mit Sicherung geschrieben. Keine KI dazwischen. Leitung wie gui_fenster.
 """
 from __future__ import annotations
 
@@ -29,8 +29,9 @@ QPlainTextEdit {{
 QPlainTextEdit:focus {{ border: 1px solid {FARBE['cyan']}; }}
 """
 
-HILFE = ("„kern“: das feste Aussehen, englisch – Gesicht, Augen, Haare, Haut, Körperbau, Bleibendes wie Tattoos. "
-         "Keine Kleidung und keine Frisur.  ·  „sprechweise“: wie die Persönlichkeit redet.  ·  "
+HILFE = ("„kern“: alles am Körper, englisch – Gesicht, Augenfarbe, Haarfarbe und -länge, Haut, Körperform (Brust, "
+         "Po, Taille, Statur), Tattoos, Piercings, Narben, Schmuck. Keine Kleidung (wird nicht gespeichert) und keine "
+         "Frisur – die legt die Persönlichkeit je Bild mit dir fest.  ·  „sprechweise“: wie die Persönlichkeit redet.  ·  "
          "„gesperrt“: true = eine KI ändert nur nach deinem Ja.  ·  „vorher“: frühere Kerne für /kern zurueck.")
 
 
@@ -97,12 +98,12 @@ class KernFenster(QWidget):
         self.laden_k.clicked.connect(self.neu_laden)
         self.speichern_k = Knopf("Speichern", "💾")
         self.speichern_k.akzent = True
-        self.speichern_k.clicked.connect(lambda: self.speichern(False))
+        self.speichern_k.clicked.connect(self.speichern)
         h.addWidget(self.laden_k)
         h.addStretch(1)
         h.addWidget(self.speichern_k)
         v.addLayout(h)
-        QShortcut(QKeySequence.StandardKey.Save, self, activated=lambda: self.speichern(False))
+        QShortcut(QKeySequence.StandardKey.Save, self, activated=self.speichern)
 
         leitung.ereignis.connect(self._ereignis)
         leitung.getrennt.connect(self._getrennt)
@@ -119,7 +120,7 @@ class KernFenster(QWidget):
         self._melden("Lade den Kern …", "dim")
         self.leitung.senden({"op": "laden"})
 
-    def speichern(self, trotzdem: bool):
+    def speichern(self):
         if not self.verbunden or self.basis is None:
             return
         roh = self.text.toPlainText()
@@ -130,8 +131,7 @@ class KernFenster(QWidget):
                          "fehler")
             return
         self._melden("💾 speichere …", "dim")
-        self.leitung.senden({"op": "speichern", "json": roh, "basis": self.basis, "name": self.name,
-                             "trotzdem": trotzdem})
+        self.leitung.senden({"op": "speichern", "json": roh, "basis": self.basis, "name": self.name})
 
     # -- Ereignisse der Sitzung ------------------------------------------------------
     def _ereignis(self, ev: dict):
@@ -144,15 +144,13 @@ class KernFenster(QWidget):
             self.kopf.setText(f"🧬 Kern von {self.name}" if self.name else "🧬 Kern")
             self.sperre.setText("🔒 gesperrt – eine KI ändert Kern und Sprechweise nur nach deinem Ja."
                                 if self.basis.get("gesperrt") else "🔓 offen – „gesperrt“: true schützt den Kern.")
-            self._melden("✅ Gespeichert – der alte Stand ist gesichert (/kern zurueck)." if t == "gespeichert"
-                         else "Bearbeiten, dann „Speichern“ (Strg+S).", "ok" if t == "gespeichert" else "dim")
-        elif t == "kleidung":
-            woerter = ", ".join(str(w) for w in ev.get("woerter") or [])
-            if ja_nein(self, f"Kleidung im Kern erkannt ({woerter}) – die gehört eigentlich in die Outfits. "
-                             "Trotzdem so speichern?", "Ja, so speichern", "Nein, nochmal"):
-                self.speichern(True)
+            if (kleidung := [str(w) for w in ev.get("kleidung") or []]):
+                self._melden(f"👗 Im Kern steht noch Kleidung ({', '.join(kleidung)}). Beim Malen fällt sie schon "
+                             "weg – zum Speichern bitte aus dem Kern nehmen.", "warn")
+            elif t == "gespeichert":
+                self._melden("✅ Gespeichert – der alte Stand ist gesichert (/kern zurueck).", "ok")
             else:
-                self._melden("Nichts gespeichert.", "dim")
+                self._melden("Bearbeiten, dann „Speichern“ (Strg+S).", "dim")
         elif t == "fehler":
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler")
         elif t == "vorne":

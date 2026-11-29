@@ -403,7 +403,7 @@ def _person() -> Group:
 
 # Kacheln der Startseite: ein Klick schickt den Befehl ab (screen_tx action_kachel), Text daneben zum Lesen.
 KACHELN = (("⚙", "Einstellungen", "/einstellungen"), ("🎨", "Malen", "/bild"), ("🎵", "Musik", "/musik"),
-           ("🗂", "Office", "/office"), ("🎭", "Charaktere", "/charaktere"), ("🛍", "Apps", "/appstore"), ("🖥", "Fenster", "/gui"),
+           ("🗂", "Office", "/office"), ("🎭", "Charaktere", "/charakter"), ("🛍", "Apps", "/appstore"), ("🖥", "Fenster", "/gui"),
            ("❓", "Hilfe", "/help"))
 KACHEL_BEFEHLE = frozenset(b for _, _, b in KACHELN)
 

@@ -36,6 +36,7 @@ N_MIN, N_OPT, N_MAX = 16, 704, 4096             # Token je Latent-Bild (704×102
 S_MAX = G_MAX * N_MAX                          # Bild-Token insgesamt
 TEXT = 512
 RESERVE = int(1.5 * 2**30)                     # bleibt frei; Arbeitsspeicher zählt extra
+BAU_ARBEITSSPEICHER = 4 * 2**30                # Grenze für den Arbeitsspeicher des Builders
 MESS_RAND = 2.0
 MATRIZEN = ("self_attn.q", "self_attn.k", "self_attn.v", "self_attn.o", "cross_attn.q", "cross_attn.k",
             "cross_attn.v", "cross_attn.o", "ffn.0", "ffn.2")
@@ -231,6 +232,9 @@ def _bauen_fn(cfg: dict, sd: dict, mess: dict, fmt: str):
         bauer.bauen()
         conf = builder.create_builder_config()
         conf.set_flag(trt.BuilderFlag.WEIGHT_STREAMING)
+        pool = getattr(getattr(trt, "MemoryPoolType", None), "WORKSPACE", None)
+        if pool is not None:                       # Vorgabe wäre der ganze Grafikspeicher
+            conf.set_memory_pool_limit(pool, BAU_ARBEITSSPEICHER)
         prof = builder.create_optimization_profile()
         D, h = int(cfg["dim"]), int(cfg["dim"]) // int(cfg["num_heads"]) // 2
         prof.set_shape("x", (G_MIN, N_MIN, D), (G_OPT, N_OPT, D), (G_MAX, N_MAX, D))

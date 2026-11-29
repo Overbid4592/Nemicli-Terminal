@@ -121,6 +121,7 @@ def terminal_safe(text: str) -> str:
 _SCHIRM_BG = "#0c0d14"       # Grundfarbe; das eigene Fenster lässt Zellen in dieser Farbe frei
 _COMPOSER_BG = "#11131d"
 _TOOLBAR_BG = "#15151f"
+_MARKIER_FARBE = "#ff6b7a"   # hellrot: hebt sich von den lila Rahmen und Leisten ab
 _ROLL_SCHRITTE = (0.45, 0.8, 1.0)    # weiches Blättern: Anteile des Wegs, je Schritt ein Bild
 _ROLL_PAUSE_S = 0.03
 _MIN_INPUT_ROWS = 3
@@ -371,23 +372,19 @@ class _ReflowRenderable:
 class _SelectableRich(RichVisual):
     """RichVisual, das die Maus-Markierung (Screen-Auswahl) mit einfärbt."""
 
+    _nemi_gemerkt = None                 # (Schlüssel, Zeilen mit Offsets) – unabhängig von der Markierung
+
     def render_strips(self, width, height, style, options):
-        strips = super().render_strips(width, height, style, options)
-        # Jedes Segment bekommt seine Zeichenposition als Meta-Info ("offset").
-        # Daran erkennt Textual beim Klicken/Ziehen, WO im Text die Maus ist –
-        # ohne das wird immer der ganze Block markiert.
-        annotated = []
-        for y, strip in enumerate(strips):
-            x = 0
-            segs = []
-            for seg in strip:
-                for stueck in _graphem_stuecke(seg.text):
-                    meta = Style.from_meta({"offset": (x, y)})
-                    segs.append(Segment(stueck, (seg.style + meta) if seg.style else meta,
-                                        seg.control))
-                    x += len(stueck)
-            annotated.append(Strip(segs, strip.cell_length))
-        strips = annotated
+        # Beim Ziehen der Maus zeichnet Textual jeden markierten Block bei jeder Bewegung neu. Rich-Render und
+        # Offsets hängen nicht an der Markierung: gemerkt je Breite, Höhe, Stil und Thema – neu gefärbt werden
+        # nur die markierten Zeilen. Ohne das hakelt die Markierung über lange Blöcke und überspringt Stellen.
+        schluessel = (width, height, style, ui.current_theme())
+        gemerkt = self._nemi_gemerkt
+        if gemerkt is not None and gemerkt[0] == schluessel:
+            strips = gemerkt[1]
+        else:
+            strips = self._mit_offsets(super().render_strips(width, height, style, options))
+            self._nemi_gemerkt = (schluessel, strips)
         sel, sel_style = options.selection, options.selection_style
         if sel is None or sel_style is None:
             return strips
@@ -403,9 +400,83 @@ class _SelectableRich(RichVisual):
             x1 = strip.cell_length if x1 == -1 else _zellen(strip, x1)
             x0 = max(0, min(x0, strip.cell_length))
             x1 = max(x0, min(x1, strip.cell_length))
-            mitte = Strip([Segment(s.text, markieren(s.style), s.control) for s in strip.crop(x0, x1)])
-            out.append(Strip.join([strip.crop(0, x0), mitte, strip.crop(x1)]))
+            davor, mitte, danach = _dreiteilen(strip, x0, x1)
+            mitte = [Segment(s.text, markieren(s.style), s.control) for s in mitte]
+            out.append(Strip(davor + mitte + danach, strip.cell_length))
         return out
+
+    @staticmethod
+    def _mit_offsets(strips):
+        """Jedes Segment bekommt seine Zeichenposition als Meta-Info ("offset"). Daran erkennt Textual beim
+        Klicken/Ziehen, WO im Text die Maus ist – ohne das wird immer der ganze Block markiert."""
+        annotated = []
+        for y, strip in enumerate(strips):
+            x = 0
+            segs = []
+            for seg in strip:
+                for stueck in _graphem_stuecke(seg.text):
+                    meta = Style.from_meta({"offset": (x, y)})
+                    segs.append(Segment(stueck, (seg.style + meta) if seg.style else meta,
+                                        seg.control))
+                    x += len(stueck)
+            annotated.append(Strip(segs, strip.cell_length))
+        return annotated
+
+
+def _schneiden(seg: Segment, zellen: int) -> tuple[Segment, Segment]:
+    """Segment nach `zellen` Spalten teilen. Der hintere Teil bekommt seinen eigenen Zeichen-Offset: mit dem des
+    ganzen Segments läse Textual die Maus über ihm um die Länge des vorderen Teils zu weit links."""
+    vorn, hinten = seg.split_cells(zellen)
+    stil = hinten.style
+    if vorn.text and stil is not None and stil._meta is not None:
+        offset = stil.meta.get("offset")
+        if offset is not None and offset[1] is not None:
+            hinten = Segment(hinten.text, stil + Style.from_meta({"offset": (offset[0] + len(vorn.text), offset[1])}),
+                             hinten.control)
+    return vorn, hinten
+
+
+def _dreiteilen(strip, x0: int, x1: int) -> tuple[list, list, list]:
+    """Segmente einer Zeile vor Spalte x0, von x0 bis x1 und ab x1 – Zeichen-Offsets bleiben richtig."""
+    teile: tuple[list, list, list] = ([], [], [])
+    pos = 0
+    for seg in strip:
+        while seg.text:
+            teil, grenze = (0, x0) if pos < x0 else ((1, x1) if pos < x1 else (2, None))
+            breite = seg.cell_length
+            if grenze is None or pos + breite <= grenze:
+                teile[teil].append(seg)
+                pos += breite
+                break
+            vorn, seg = _schneiden(seg, grenze - pos)
+            teile[teil].append(vorn)
+            pos = grenze
+    return teile
+
+
+_REGIONAL = range(0x1F1E6, 0x1F200)       # Regionalbuchstaben: je zwei sind eine Flagge (🇩🇪)
+
+
+def _gruppen(text: str) -> list[tuple[int, int, int]]:
+    """(Anfang, Ende, Zellen) je Graphem-Gruppe, gezählt wie rich – dazu je zwei Regionalbuchstaben als eine
+    Flagge, die rich einzeln zählt. Eine Rechnung für Ziehen, Doppelklick und Umschalt+Klick."""
+    try:
+        from rich.cells import split_graphemes
+        spannen = list(split_graphemes(text)[0])
+    except Exception:
+        return [(i, i + 1, cell_len(c)) for i, c in enumerate(text)]
+    aus, i = [], 0
+    while i < len(spannen):
+        a, e, w = spannen[i]
+        if e - a == 1 and ord(text[a]) in _REGIONAL and i + 1 < len(spannen):
+            a2, e2, w2 = spannen[i + 1]
+            if e2 - a2 == 1 and ord(text[a2]) in _REGIONAL:
+                aus.append((a, e2, w + w2))
+                i += 2
+                continue
+        aus.append((a, e, w))
+        i += 1
+    return aus
 
 
 def _graphem_stuecke(text: str) -> list[str]:
@@ -414,11 +485,7 @@ def _graphem_stuecke(text: str) -> list[str]:
     und Hautton mit ihrer eigenen Breite – innerhalb eines Stücks aus einer Gruppe stimmt dagegen die Spalte."""
     if not text or text.isascii():
         return [text]
-    try:
-        from rich.cells import split_graphemes
-        spannen, _ = split_graphemes(text)
-    except Exception:
-        return [text]
+    spannen = _gruppen(text)
     if all(e - a == 1 for a, e, _w in spannen):
         return [text]
     stuecke, lauf = [], ""
@@ -435,12 +502,64 @@ def _graphem_stuecke(text: str) -> list[str]:
     return stuecke
 
 
+BREIT = 1000                         # so breit wird ein Block zum Kopieren gerendert: ohne Umbrüche der Fensterbreite
+# Rahmen- und Linienzeichen: kein Inhalt, ihre Anzahl hängt von der Breite ab.
+_KASTEN = frozenset("─━│┃╭╮╰╯┌┐└┘├┤┬┴┼┏┓┗┛┣┫┳┻╋┡┩╇┢┪╈┯┷┿┠┨┰┸╂═║╔╗╚╝╞╡╪╟╢╤╧╠╣╦╩╬▎")
+
+
+def _saeubern(roh: str) -> str:
+    """Kopierter Text eines Blocks: nur der geschriebene Text – Panel-Ränder, Leiste links der Antworten und
+    Nachlauf-Leerzeichen weg, Bild-Vorschauen (Zeilen aus ▀) ganz weg."""
+    zeilen = []
+    for zeile in roh.split("\n"):
+        zeile = zeile.rstrip()
+        if zeile.endswith("│"):
+            zeile = zeile[:-1].rstrip()
+        if zeile.startswith("│"):
+            zeile = zeile[1:]
+            zeile = zeile[2:] if zeile.startswith("  ") else zeile.lstrip(" ")
+        elif zeile.startswith("▎"):                 # Leiste links der Antworten (ui.LEISTE)
+            zeile = zeile[2:] if zeile.startswith("▎ ") else zeile[1:]
+        zeile = _UEBERHANG_LUECKE.sub(r"\1", zeile)
+        zeile = _PLATZHALTER.sub("", zeile)
+        if zeile and sum(ch == "▀" for ch in zeile) >= 0.8 * len(zeile):
+            continue
+        zeilen.append(zeile)
+    return "\n".join(zeilen).strip("\n")
+
+
+def _kennung(text: str) -> str:
+    """Die Zeichen, die bei jeder Breite gleich sind: ohne Leerraum und Rahmenzeichen."""
+    return "".join(c for c in text if not c.isspace() and c not in _KASTEN)
+
+
+def umbrueche_entfernen(text: str, breit: str, vorher: int = 0) -> str:
+    """Den markierten Text (`text`, so umbrochen wie auf dem Schirm) in der breiten Fassung desselben Blocks
+    (`breit`, gerendert mit BREIT) wiederfinden und von dort nehmen: Umbrüche der Fensterbreite verschwinden,
+    echte Zeilenumbrüche, Absätze, Listen und Einrückungen bleiben. Abgeglichen wird über die Zeichen ohne
+    Leerraum und Rahmen (_kennung); kommt der Text mehrfach vor, gilt die Stelle nahe `vorher` (so viele solcher
+    Zeichen stehen vor der Markierung). Passt nichts (z. B. Tabellen, deren Zellen anders umbrechen), bleibt der
+    Text, wie er ist. Zeilen nur aus Linienzeichen (Trennlinien) werden leer."""
+    if "\n" not in text:
+        return text
+    gesucht = _kennung(text)
+    stellen = [i for i, c in enumerate(breit) if not c.isspace() and c not in _KASTEN]
+    alle = "".join(breit[i] for i in stellen)
+    treffer, ab = [], alle.find(gesucht) if gesucht else -1
+    while ab >= 0:
+        treffer.append(ab)
+        ab = alle.find(gesucht, ab + 1)
+    if not treffer:
+        return text
+    pos = min(treffer, key=lambda t: abs(t - vorher))
+    stueck = breit[stellen[pos]:stellen[pos + len(gesucht) - 1] + 1]
+    return "\n".join("" if z.strip() and all(c in _KASTEN or c.isspace() for c in z) else z.rstrip()
+                     for z in stueck.split("\n"))
+
+
 def _ganze_gruppen(selection, text: str):
-    """Auswahl auf Graphem-Grenzen erweitern: Anfang und Ende mitten in ❤️ oder 👩‍💻 nehmen die ganze Gruppe."""
-    try:
-        from rich.cells import split_graphemes
-    except Exception:
-        return selection
+    """Auswahl auf Graphem-Grenzen erweitern: Anfang und Ende mitten in ❤️, 👩‍💻 oder 🇩🇪 nehmen die ganze
+    Gruppe."""
     zeilen = text.splitlines()
 
     def grenze(stelle, nach_vorn: bool):
@@ -449,7 +568,7 @@ def _ganze_gruppen(selection, text: str):
         zeile, x = zeilen[stelle.y], stelle.x
         if zeile.isascii() or not 0 < x < len(zeile):
             return stelle
-        for a, e, _w in split_graphemes(zeile)[0]:
+        for a, e, _w in _gruppen(zeile):
             if a < x < e:
                 return Offset(a if nach_vorn else e, stelle.y)
         return stelle
@@ -465,13 +584,28 @@ _RAND = " │▎╭╮╰╯─━┃┌┐└┘═║"
 
 
 def spalte_zu_zeichen(zeile: str, spalte: int) -> int:
-    """Zeichen unter einer Bildschirm-Spalte (ein Emoji ist ein Zeichen, aber zwei Spalten breit)."""
+    """Erstes Zeichen der Graphem-Gruppe unter einer Bildschirm-Spalte. Gezählt wird je Gruppe, nicht je Zeichen:
+    ❤️ (Herz + U+FE0F), 👩‍💻 oder 1️⃣ sind mehrere Zeichen, aber eine Gruppe von zwei Spalten – Zeichen für Zeichen
+    gezählt rutschte die Spalte hinter jedem solchen Emoji weiter nach rechts."""
     pos = 0
-    for i, ch in enumerate(zeile):
-        pos += cell_len(ch)
+    for a, _e, w in _gruppen(zeile):
+        pos += w
         if spalte < pos:
-            return i
+            return a
     return max(0, len(zeile) - 1)
+
+
+def _zeichen_an(block, stelle) -> int:
+    """Zeichen-Offset (wie die Offsets der Markierung) unter der Spalte `stelle.x` in Zeile `stelle.y` eines Blocks;
+    rechts vom Text zählt jede weitere Spalte ein Zeichen weiter."""
+    zeilen = block.klartext().split("\n")
+    if not 0 <= stelle.y < len(zeilen):
+        return stelle.x
+    zeile = zeilen[stelle.y]
+    breite = cell_len(zeile)
+    if stelle.x >= breite:
+        return len(zeile) + stelle.x - breite
+    return spalte_zu_zeichen(zeile, stelle.x)
 
 
 def wort_spanne(zeile: str, i: int) -> tuple[int, int] | None:
@@ -552,9 +686,9 @@ class _Block(Static):
             self._sel_visual = _SelectableRich(self, self.nemi_renderable)
         return self._sel_visual
 
-    def _plain_lines(self) -> str:
-        """Klartext-Render in der aktuellen Breite (so, wie es auf dem Schirm liegt)."""
-        w = max(1, self.content_size.width)
+    def _plain_lines(self, breite: int | None = None) -> str:
+        """Klartext-Render in der aktuellen Breite (so, wie es auf dem Schirm liegt) oder in `breite`."""
+        w = breite or max(1, self.content_size.width)
         sio = io.StringIO()
         con = Console(file=sio, width=w, color_system=None, force_terminal=False,
                       legacy_windows=False, theme=ui._build_theme(ui.current_theme()),
@@ -575,7 +709,7 @@ class _Block(Static):
         return gewaehlt[0] if gewaehlt else ""
 
     async def on_click(self, event: events.Click) -> None:
-        if event.button == 3:                    # Rechtsklick: ganzen Block kopieren
+        if event.button == 3:                    # Rechtsklick ohne Markierung: ganzen Block kopieren
             event.stop()
             self.app.block_kopieren(self)
             return
@@ -609,27 +743,17 @@ class _Block(Static):
     def get_selection(self, selection):
         try:
             plain = self._plain_lines()
-            raw = _ganze_gruppen(selection, plain).extract(plain)
+            auswahl = _ganze_gruppen(selection, plain)
+            text = _saeubern(auswahl.extract(plain))
         except Exception:
             return None
-        # Kopiert wird nur der geschriebene Text: Panel-Ränder und Nachlauf-
-        # Leerzeichen weg, Bild-Vorschauen (Zeilen aus ▀) ganz weg.
-        lines = []
-        for line in raw.split("\n"):
-            line = line.rstrip()
-            if line.endswith("│"):
-                line = line[:-1].rstrip()
-            if line.startswith("│"):
-                line = line[1:]
-                line = line[2:] if line.startswith("  ") else line.lstrip(" ")
-            elif line.startswith("▎"):                 # Leiste links der Antworten (ui.LEISTE)
-                line = line[2:] if line.startswith("▎ ") else line[1:]
-            line = _UEBERHANG_LUECKE.sub(r"\1", line)
-            line = _PLATZHALTER.sub("", line)
-            if line and sum(ch == "▀" for ch in line) >= 0.8 * len(line):
-                continue
-            lines.append(line)
-        return "\n".join(lines).strip("\n"), "\n"
+        try:                                     # ohne die Umbrüche der Fensterbreite
+            vorher = (_kennung(_saeubern(Selection(None, auswahl.start).extract(plain)))
+                      if auswahl.start is not None else "")
+            text = umbrueche_entfernen(text, _saeubern(self._plain_lines(BREIT)), len(vorher))
+        except Exception:
+            pass
+        return text, "\n"
 
 
 class _KlappBlock(_Block):
@@ -757,6 +881,7 @@ class _CaptureConsole(Console):
     def print(self, *objects, sep=" ", end="\n", style=None, justify=None, overflow=None,
               no_wrap=None, emoji=None, markup=None, highlight=None, width=None, height=None,
               crop=True, soft_wrap=None, new_line_start=False):
+        ui.mitschreiben(*objects)
         if not objects:
             self._screen.append_block(Text(""))
             return
@@ -782,18 +907,6 @@ class _CaptureConsole(Console):
 # ---------------------------------------------------------------------------
 # Modale Bildschirme
 # ---------------------------------------------------------------------------
-_COCKPIT_SPALTEN = cockpit.BREITE + 3          # Inhalt + Rand links + Abstand
-
-
-def _cockpit_gewuenscht() -> bool:
-    """Cockpit beim Start offen? (Config „cockpit“, Vorgabe zu)."""
-    try:
-        import config
-        return bool(config.load().get("cockpit", False))
-    except Exception:
-        return False
-
-
 def _weich_gewuenscht() -> bool:
     """Weiches Blättern im Verlauf? (Config „terminal_weich“, Vorgabe an)."""
     try:
@@ -1377,8 +1490,23 @@ class _NemiScreen(_TxScreen):
     Ende der Markierung mit, auch wenn die Maus stillsteht (Textual setzt es nur bei Bewegung)."""
 
     _nemi_maus: tuple[int, int] | None = None
+    _rechts_kopiert = False
 
     def _forward_event(self, event: events.Event) -> None:
+        # Rechtsklick bei einer Markierung: genau sie kopieren. Schon beim Drücken – Textual leert die Markierung
+        # beim Loslassen eines Klicks ohne Bewegung; Drücken, Loslassen und der Klick danach gehen dann an niemanden
+        # weiter (sonst kopierte der Block zusätzlich sich selbst ganz).
+        if (isinstance(event, (events.MouseDown, events.MouseUp, events.Click)) and event.button == 3
+                and not event.is_forwarded):
+            if isinstance(event, events.MouseDown):
+                kopieren = getattr(self.app, "_auswahl_kopieren", None)
+                self._rechts_kopiert = bool(self._auswahl_da() and kopieren is not None and kopieren(False))
+                if self._rechts_kopiert:
+                    return
+            elif self._rechts_kopiert:
+                if isinstance(event, events.Click):
+                    self._rechts_kopiert = False
+                return
         if (isinstance(event, events.MouseMove) and not event.is_forwarded
                 and self._selecting and self._select_state is not None):
             try:
@@ -1395,6 +1523,12 @@ class _NemiScreen(_TxScreen):
                     and self._umschalt_erweitern(event.screen_x, event.screen_y)):
                 return                                            # keine neue Markierung beginnen
         super()._forward_event(event)
+
+    def _auswahl_da(self) -> bool:
+        try:
+            return bool((self.get_selected_text() or "").strip())
+        except Exception:
+            return False
 
     def _umschalt_erweitern(self, x: int, y: int) -> bool:
         """Umschalt+Klick: die Markierung vom festen Ende bis zur Klickstelle ziehen (auch über mehrere Blöcke)
@@ -1432,35 +1566,62 @@ class _NemiScreen(_TxScreen):
         return True
 
     def _watch__select_state(self, select_state) -> None:
-        """Wie Textual, aber die Blöcke zwischen den beiden Endpunkten kommen aus ihrer Lage im
-        Verlauf: Textual ordnet sie nach der Bildschirmkarte, die beim Mitrollen einen Schritt
-        hinterher ist – ein gerade hereingerollter Block landete vorn und fehlte in der Markierung.
-        Und ohne Überhang: Liegt ein Ende außerhalb des Sichtbaren, nahm Textual alles bis zum
-        Anfang bzw. Ende des Verlaufs dazu."""
+        """Markierung über mehrere Blöcke selbst bestimmen, sonst wie Textual.
+
+        - Die Blöcke zwischen den Endpunkten kommen aus ihrer Lage im Verlauf: Textual ordnet sie nach der
+          Bildschirmkarte, die beim Mitrollen einen Schritt hinterher ist, und nahm bei einem Ende außerhalb
+          des Sichtbaren alles bis zum Anfang bzw. Ende des Verlaufs dazu.
+        - Beide Endpunkte gehören dazu, in jeder Richtung – wie innerhalb eines Blocks. Textual ließ über
+          Blockgrenzen das Zeichen am unteren Ende weg.
+        - Ohne Textuals Gang über den ganzen Schirm: der kostete je Mausbewegung Zeit proportional zum Verlauf."""
+        st = select_state
+        if st is not None and st.end is not None and st.is_attached_to_dom:
+            a, b = st.start.content_widget, st.end.content_widget
+            oa, ob = st.start.content_offset, st.end.content_offset
+            if (a is not None and b is not None and a is not b and a.parent is not None and a.parent is b.parent
+                    and oa is not None and ob is not None):
+                self._selecting = True
+                erster, letzter = (a, b) if a.virtual_region.y <= b.virtual_region.y else (b, a)
+                ab = {a: oa, b: ob}
+                oben, unten = erster.virtual_region.y, letzter.virtual_region.y
+                alt = self.selections
+                neu = {w: s for w, s in alt.items() if w.parent is not a.parent}
+                for w in a.parent.displayed_children:
+                    y = w.virtual_region.y
+                    if y > unten:
+                        break
+                    if y < oben or not w.allow_select:
+                        continue
+                    if w is erster:
+                        neu[w] = Selection(ab[w], None)
+                    elif w is letzter:
+                        neu[w] = Selection(None, ab[w] + (1, 0))
+                    else:
+                        neu[w] = SELECT_ALL
+                if neu != alt:
+                    self.selections = neu
+                return
         super()._watch__select_state(select_state)
-        st = self._select_state
-        if st is None or st.end is None:
-            return
-        a, b = st.start.content_widget, st.end.content_widget
-        if a is None or b is None or a is b or a.parent is None or a.parent is not b.parent:
-            return
-        erster, letzter = (a, b) if a.virtual_region.y <= b.virtual_region.y else (b, a)
-        ab = {a: st.start.content_offset, b: st.end.content_offset}
-        alt = self.selections
-        neu = {w: s for w, s in alt.items() if w.parent is not a.parent}
-        for w in a.parent.displayed_children:
-            if not (w.allow_select and erster.virtual_region.y <= w.virtual_region.y <= letzter.virtual_region.y):
-                continue
-            if w in alt:
-                neu[w] = alt[w]
-            elif w is erster and ab[w] is not None:
-                neu[w] = Selection(ab[w], None)
-            elif w is letzter and ab[w] is not None:
-                neu[w] = Selection(None, ab[w] + (1, 0))
-            else:
-                neu[w] = SELECT_ALL
-        if neu != alt:
-            self.selections = neu
+
+    def _check_auto_scroll(self, select_widget, mouse_coordinate, delta_y) -> None:
+        """Am Rand nur in Zugrichtung mitrollen: Textual rollte in der oberen Zone auch beim Ziehen nach unten
+        hoch (und unten umgekehrt) – eine oben begonnene Markierung lief so von der Maus weg."""
+        if getattr(self, "_auto_select_scroll_timer", None) is None and delta_y:
+            try:
+                r = self.query_one("#log").content_region
+            except Exception:
+                r = None
+            if r is not None:
+                y, zone = int(mouse_coordinate[1]), self.app.SELECT_AUTO_SCROLL_LINES
+                if (y < r.y + zone and delta_y > 0) or (y >= r.bottom - zone and delta_y < 0):
+                    return
+        super()._check_auto_scroll(select_widget, mouse_coordinate, delta_y)
+
+    async def _watch_selections(self, alt: dict, neu: dict) -> None:
+        """Nur Blöcke neu zeichnen, deren Markierung sich geändert hat (Textual: alle markierten, je Bewegung)."""
+        for w in alt.keys() | neu.keys():
+            if alt.get(w) != neu.get(w):
+                w.selection_updated(neu.get(w))
 
     def _block_unter(self, x: int, y: int):
         """(Block, Offset im Block) unter einem Punkt im Verlauf – aus der Rollposition gerechnet;
@@ -1490,6 +1651,8 @@ class _NemiScreen(_TxScreen):
         stand, maus = self._select_state, self._nemi_maus
         if stand is not None and maus is not None and self._selecting:
             widget, offset = self._block_unter(*maus)
+            if isinstance(widget, _Block) and offset is not None:
+                offset = Offset(_zeichen_an(widget, offset), offset.y)     # Spalte → Zeichen wie die Offsets
             if widget is None:
                 widget, offset = self.get_widget_and_offset_at(*maus)
             if widget is not None:
@@ -1514,8 +1677,6 @@ class _NemiApp(App):
     Screen.nemi-modal {{ background: rgba(0, 0, 0, 0.35); align: center bottom; }}
     _ReaderScreen.nemi-modal {{ align: center middle; }}
     _PaletteScreen.nemi-modal {{ align: center top; }}
-    #cockpit {{ dock: right; width: {_COCKPIT_SPALTEN}; display: none; background: #0f1019;
-               border-left: vkey #2a2a36; padding: 1 1; }}
     #log {{ height: 1fr; align-vertical: bottom; scrollbar-size-vertical: 1; scrollbar-color: #2a2a36;
            scrollbar-color-hover: #3a3a4a; scrollbar-background: {_SCHIRM_BG}; }}
     #log.start {{ align-vertical: top; }}
@@ -1524,7 +1685,7 @@ class _NemiApp(App):
     #verlauf {{ width: 1fr; height: auto; }}
     #verlauf > _Block {{ width: 1fr; }}
     #verlauf > _Block.kopiert {{ background: #1c2540; }}
-    Screen > .screen--selection {{ background: #8b5cf6 62%; }}
+    Screen > .screen--selection {{ background: {_MARKIER_FARBE} 60%; }}
     #suchzeile {{ height: 1; display: none; background: {_COMPOSER_BG}; }}
     #verlaufsuche {{ width: 1fr; height: 1; border: none; padding: 0 1; background: #1c1f30; }}
     #verlaufsuche:focus {{ border: none; }}
@@ -1548,6 +1709,7 @@ class _NemiApp(App):
     BINDINGS = [
         Binding("escape", "esc", show=False),
         Binding("ctrl+c", "ctrl_c", show=False, priority=True),
+        Binding("ctrl+insert", "kopieren", show=False, priority=True),
         Binding("ctrl+d", "quit_app", show=False, priority=True),
         Binding("ctrl+q", "quit_app", show=False, priority=True),
         Binding("f2", "thinking", show=False),
@@ -1574,7 +1736,6 @@ class _NemiApp(App):
         return _NemiScreen(id="_default")
 
     def compose(self) -> ComposeResult:
-        yield Static("", id="cockpit")
         yield Static("", id="leiste")
         with _Log(id="log"):
             # Fertige Blöcke in einem eigenen Behälter: Ändert sich nur die laufende Antwort, bleibt
@@ -1642,6 +1803,11 @@ class _NemiApp(App):
         ist, was erfasst wurde.
         """
         self._auswahl_kopieren(leeren=False)
+
+    def action_kopieren(self) -> None:
+        """Strg+Einfg: die Markierung kopieren – auch das, was das eigene Terminal-Fenster für Strg+C schickt
+        (ein durchgereichtes Strg+C würde Windows als Abbruch-Signal zustellen)."""
+        self._auswahl_kopieren(leeren=True)
 
     def action_ctrl_c(self) -> None:
         # Markierter Text im Verlauf? Dann kopieren – das erwartet jeder von Strg+C.
@@ -1768,6 +1934,7 @@ class Screen:
         self._model_completions_fn = lambda: {}
         self.app: _NemiApp | None = None
         self.busy = False
+        self._zug_aktiv = False          # ein Zug der KI läuft (nicht nur Übung): Eingaben werden nachgereicht
         self._abort = False
         self.thinking_expanded = False
         self._last_thinking = None
@@ -1795,7 +1962,6 @@ class Screen:
         self._blocks = 0
         self._log = self._live = self._verlauf = self._header = self._toolbar = self._hints = None
         self._leiste = None
-        self._cockpit = None
         self._cockpit_takt = 0
         self._input = self._complete = self._frame = self._inline = None
         self._pending: list = []              # Blöcke, die vor dem Start gedruckt wurden
@@ -1852,8 +2018,6 @@ class Screen:
         self._loop_thread = threading.current_thread()
         self._log = app.query_one("#log", _Log)
         self._leiste = app.query_one("#leiste", Static)
-        self._cockpit = app.query_one("#cockpit", Static)
-        self._cockpit.display = _cockpit_gewuenscht()       # angedockt: nimmt dem Rest den Platz selbst weg
         self._live = app.query_one("#live", Static)
         self._verlauf = app.query_one("#verlauf", Vertical)
         self._header = app.query_one("#header", Static)
@@ -1914,12 +2078,9 @@ class Screen:
             pass
 
     def _terminal_width(self) -> int:
-        """Breite für Leisten und Kopfzeile – ohne das Cockpit, wenn es offen ist."""
+        """Breite für Leisten und Kopfzeile."""
         try:
-            breite = self.app.size.width
-            if self._cockpit is not None and self._cockpit.display:
-                breite -= _COCKPIT_SPALTEN
-            return max(1, breite)
+            return max(1, self.app.size.width)
         except Exception:
             return self.width
 
@@ -1938,6 +2099,22 @@ class Screen:
             return
         self._mount_block(renderable)
 
+    def _zeitgeber(self, sekunden: float, fn) -> None:
+        """app.set_timer auch aus Aufgaben, die vor der Oberfläche gestartet wurden (Einlese-Balken, Start-Takte):
+        der Zeitgeber erbt den Kontext seines Aufrufers – ohne die laufende App darin scheitert er bei jedem Tick."""
+        app = getattr(self, "app", None)
+        if app is None:
+            return
+        try:
+            kontext = getattr(app, "_context", None)
+            if kontext is None:
+                app.set_timer(sekunden, fn)
+                return
+            with kontext():
+                app.set_timer(sekunden, fn)
+        except Exception:
+            pass
+
     def _kopie_melden(self, zeichen: int, sekunden: float = 4.0) -> None:
         """Kurz im Eingaberahmen zeigen, dass kopiert wurde – ohne einen Block zu drucken.
 
@@ -1948,10 +2125,7 @@ class Screen:
         self._kopie_bis = time.monotonic() + sekunden
         self._refresh_chrome()
         if self.app is not None:
-            try:
-                self.app.set_timer(sekunden, self._refresh_chrome)
-            except Exception:
-                pass
+            self._zeitgeber(sekunden, self._refresh_chrome)
 
     def _auswahl_offen(self) -> bool:
         """Hält der Nutzer gerade eine Markierung? Dann nichts unter ihm wegscrollen."""
@@ -2194,10 +2368,7 @@ class Screen:
         self.speicher_token = token
         if alt is not None and token is not None and token != alt:
             self._speicher_blitz_bis = time.monotonic() + SPEICHER_BLITZ_S
-            try:
-                self.app.set_timer(SPEICHER_BLITZ_S + 0.1, self._refresh_chrome)
-            except Exception:
-                pass
+            self._zeitgeber(SPEICHER_BLITZ_S + 0.1, self._refresh_chrome)
         self._refresh_chrome()
 
     def set_vollscan(self, text: str) -> None:
@@ -2228,20 +2399,19 @@ class Screen:
 
     # -- Cockpit (F3) und Palette (Strg+K) ---------------------------------------
     def cockpit_umschalten(self) -> None:
-        if self._cockpit is None:
-            return
-        self._cockpit.display = not self._cockpit.display
-        self._chrome_stand = {}                                 # Leisten in der neuen Breite
-        try:
-            import config
-            config.update(cockpit=bool(self._cockpit.display))
-        except Exception:
-            pass
-        self._cockpit_zeichnen()
-        self.app.call_after_refresh(self._sync_width)
+        """F3: Cockpit-Fenster öffnen oder schließen (eigenes Fenster neben dem Terminal)."""
+        wie = cockpit.umschalten(self._cockpit_klick)
+        if wie == "auf":
+            self._cockpit_zeichnen()
+            ui.info("🧭 Cockpit öffnet sich in einem eigenen Fenster – F3 schließt es wieder.")
+
+    def _cockpit_klick(self, ziel: str) -> None:
+        """Klick im Cockpit-Fenster: nur feste Befehle, kein Text von außen."""
+        if ziel == "wache" and self.handler is not None:
+            asyncio.get_running_loop().create_task(self.handler(self.ctx, "/wache fenster"))
 
     def _cockpit_zeichnen(self) -> None:
-        if self._cockpit is None or not self._cockpit.display:
+        if not cockpit.offen():
             return
         stand = dict(self.session_state or {})
         try:
@@ -2267,7 +2437,7 @@ class Screen:
         except Exception:
             pass
         try:
-            self._cockpit.update(cockpit.render(stand, ui.persona_farbe()))
+            cockpit.senden(stand)
         except Exception:
             pass
 
@@ -2625,6 +2795,8 @@ class Screen:
                 self._abort = True
                 if not esc_notstopp("⏹ STOP angekommen – die KI hört sofort auf. Gelöscht wird nichts."):
                     ui.warn("⏹ STOP angekommen – die KI hört auf.")
+            elif self._modal is None and self._zug_aktiv and text.strip():
+                self._nachreichen(text)
             return
         self._input.load_text("")
         self._comp_base = None
@@ -2636,10 +2808,45 @@ class Screen:
         self._echo_user(text)
         self._zug_starten(text, nutzer=True)
 
+    def _nachreichen(self, text: str) -> None:
+        """Während die KI arbeitet getippt: ablegen (dazwischen.py) statt in der Eingabe warten."""
+        import dazwischen
+        if not dazwischen.ablegen(text):
+            ui.warn(f"📨 Es warten schon {dazwischen.MAX_WARTEND} Nachrichten – die nächste geht, wenn die KI "
+                    "fertig ist.")
+            return
+        self._input.load_text("")
+        self._follow = True
+        self._echo_user(text)
+        ui.info("📨 Der Befehl läuft, sobald die KI fertig ist." if dazwischen.ist_befehl(text) else
+                "📨 Kommt nach dem laufenden Schritt bei der KI an – nichts bricht ab.")
+
+    def _nachgereichtes_weiter(self) -> None:
+        """Nach dem Zug: Liegt noch etwas, wird es der nächste Zug. Nach ESC kommt alles zurück in die Eingabe
+        (gesendet wird dann nichts)."""
+        import dazwischen
+        if not dazwischen.anzahl():
+            return
+        try:
+            import notstopp
+            abgebrochen = notstopp.ausgeloest()
+        except Exception:
+            abgebrochen = False
+        if abgebrochen:
+            rest = dazwischen.alle_zurueck()
+            self._input.load_text("\n".join(t for t in (rest, self._input.text) if t.strip()))
+            ui.info("⏹ Deine nachgereichte Nachricht steht wieder in der Eingabe – gesendet ist nichts.")
+            return
+        if self.busy or self._modal is not None:
+            return
+        if (text := dazwischen.naechste()):
+            self._zug_starten(text, nutzer=True)
+
     def _zug_starten(self, text: str, nutzer: bool = False) -> None:
         """Eine Nachricht an die KI geben und ihren Zug laufen lassen (getippt oder vom Wecker).
         `nutzer`: getippt – zählt für den Befehlsverlauf (/ablauf)."""
         self.busy = True
+        self._zug_aktiv = True
         self._refresh_chrome()
         self.app.call_after_refresh(self._scroll_bottom)
         _figur(lambda F: F.nutzer(text))
@@ -2656,11 +2863,17 @@ class Screen:
             finally:
                 _taetig(None)
                 _figur(lambda F: F.fertig())
+                self._zug_aktiv = False
                 self.busy = self._practicing
                 self._last_input = time.monotonic()
                 self.force_repaint()
             if result == "exit" and self.app is not None:
                 self.app.exit()
+                return
+            try:
+                self._nachgereichtes_weiter()
+            except Exception as e:
+                ui.error(f"Nachgereichte Nachricht: {e}")
 
         asyncio.get_running_loop().create_task(_runner())
 

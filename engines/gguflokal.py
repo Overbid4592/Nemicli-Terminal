@@ -342,7 +342,7 @@ def denken() -> bool:
 
 VORGABE_DENK_BUDGET = 8192
 # Denk-Budget je Stärke (/staerke); 0 = ohne Grenze
-STAERKE_BUDGET = {"schnell": 1024, "normal": VORGABE_DENK_BUDGET, "stark": 16384, "max": 0}
+STAERKE_BUDGET = {"schnell": 1024, "low": 3072, "normal": VORGABE_DENK_BUDGET, "stark": 16384, "max": 0}
 
 
 def denk_budget(staerke: str | None = None) -> int | None:
@@ -1645,9 +1645,9 @@ class GgufChat:
                 if dialekt is not None and _ist_ergebnis(inhalt):
                     teile = dialekt.ergebnisse_teile(text)
                     raus.append(Message("user", werkzeugsprache.als_text(teile), images=self._zusatz.get(m, "bilder"),
-                                        teile=teile, werkzeug_antwort=True))
+                                        teile=teile, werkzeug_antwort=True, fremd=True))
                     continue
-                raus.append(Message("user", text, images=self._zusatz.get(m, "bilder")))
+                raus.append(Message("user", text, images=self._zusatz.get(m, "bilder"), fremd=_ist_ergebnis(inhalt)))
         return raus
 
     def sichtbar(self) -> list[dict]:

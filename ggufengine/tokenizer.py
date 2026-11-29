@@ -372,7 +372,7 @@ class Tokenizer:
         for name in ("<|im_end|>", "<|ifm|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|eom_id|>", "<|end|>",
                      "<|eot|>", "<|END_OF_TURN_TOKEN|>", "[|endofturn|]", "<|end_of_text|>", "<end_of_turn>",
                      "<turn|>", "<eos>", "<|return|>", "<|call|>", "<|end_of_sentence|>", "<|user|>",
-                     "<|observation|>", "<|role_end|>", "<|message_user|>"):
+                     "<|observation|>", "<|role_end|>", "<|message_user|>", "<|open_end|>"):
             if name in self.special:
                 self.stop_ids.add(self.special[name])
             elif name == "<eos>" and name in self.vocab:            # gemma4 speichert <eos> als normales Token

@@ -8,6 +8,8 @@ eingeklappt.
 
 from __future__ import annotations
 
+import contextvars
+
 from prompt_toolkit import Application, PromptSession
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.document import Document
@@ -19,6 +21,11 @@ from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.styles import Style as PTStyle
 
 import ui
+
+# Fragen an ein Fenster umleiten (Controllcenter): async fn(art, frage, optionen, passwort) -> Antwort. Gilt für
+# ask, ask_text und ask_suche im Kontext eines Befehls, den das Fenster gestartet hat – nicht für review_action
+# (die Freigabe einer Aktion bleibt bei F8 im Terminal).
+UMLEITUNG: contextvars.ContextVar = contextvars.ContextVar("frage_umleitung", default=None)
 
 
 def _tui_active():
@@ -90,6 +97,8 @@ async def review_action(question: str, preview: str) -> bool:
 async def ask_text(question: str, password: bool = False) -> str:
     """Fragt eine einzelne Texteingabe ab (z.B. einen API-Key).
     password=True zeigt nur Sternchen. Leer/Esc -> ''. """
+    if (umleitung := UMLEITUNG.get()) is not None:
+        return str(await umleitung("text", question, [], password) or "").strip()
     tui = _tui_active()
     if tui is not None:
         return (await tui.text_input(question, password)).strip()
@@ -111,6 +120,9 @@ async def ask(question: str, options: list[tuple[str, str]]) -> str:
     options: Liste von (rückgabewert, anzeigetext). Gibt den gewählten Wert zurück.
     Esc/Ctrl-C wählt die letzte Option (sollte die sichere "Nein"-Variante sein).
     """
+    if (umleitung := UMLEITUNG.get()) is not None and options:
+        wahl = await umleitung("wahl", question, list(options), False)
+        return wahl if wahl in {o[0] for o in options} else options[-1][0]
     tui = _tui_active()
     if tui is not None:
         return await tui.select(question, options)

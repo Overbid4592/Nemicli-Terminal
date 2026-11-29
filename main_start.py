@@ -364,7 +364,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                 ui.console.clear()
             ui.banner(animate=False)
             ui.welcome(model=ctx.model or "—", mode="Chat",
-                       strength=ctx.strength if ctx.strength_active() else None)
+                       strength=M.anzeige(ctx.strength) if ctx.strength_active() else None)
             import design
             fenster = design.palette_name()
             ui.info(f"🎨 Die Fenster (Desktop-Fenster, Kugel, Charakter, Musik, Store) nehmen „{fenster}“ – "
@@ -553,6 +553,8 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
         modell, hinweis = imagegen.modell_aufloesen(opts.get("model"))
         if hinweis:
             ui.info(hinweis.strip(" ()") + ".")
+        notstopp.runde_beginnt()                     # ESC bricht das Malen ab wie in einer Runde
+        notstopp.runde_aktiv(True)
         try:
             path = await _run_with_status(
                 "🎨 male dein Bild",
@@ -561,7 +563,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                     steps=opts.get("steps"), cfg=opts.get("cfg"),
                     size=opts.get("size"), seed=opts.get("seed"),
                     sampler=opts.get("sampler"), on_status=on_status,
-                    figur=bool(opts.get("figur")), lora=lora))
+                    figur=bool(opts.get("figur")), lora=lora, von_ki=False), esc=True)
             ui.success(f"🖼 Fertig: {path}")
             if lora_hinweis.strip():
                 ui.info(lora_hinweis.strip())
@@ -574,10 +576,12 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                 try:
                     besser = await _run_with_status(
                         "✨ male das Gesicht nach",
-                        lambda on_status: imagegen.gesicht_nachbessern(path, on_status=on_status))
+                        lambda on_status: imagegen.gesicht_nachbessern(path, on_status=on_status), esc=True)
                     if besser:
                         path = besser
                         ui.success(f"✨ Gesicht nachgebessert: {besser}")
+                except notstopp.Abgebrochen:
+                    ui.warn("⏹ Gesicht nachbessern abgebrochen – das Bild bleibt, wie es ist.")
                 except Exception as e:
                     ui.warn(f"Gesicht nachbessern übersprungen ({e}).")
             import actions
@@ -587,8 +591,12 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                 os.startfile(path)            # fertiges Bild anzeigen (Windows)
             except Exception:
                 pass
+        except notstopp.Abgebrochen:
+            ui.warn("⏹ Bild abgebrochen – gelöscht wurde nichts.")
         except Exception as e:
             ui.error(f"Bild fehlgeschlagen: {e}")
+        finally:
+            notstopp.runde_aktiv(False)
     elif cmd == "/video":
         import video
         import videobildcloud as VC
@@ -761,18 +769,20 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             notstopp.runde_aktiv(False)
     elif cmd == "/bildmodel":
         import imagegen, sdwebui, comfyui
-        akt_backend = imagegen.backend()
-        webui_da = sdwebui.available()
-        webui_models = sdwebui.models() if webui_da else {}
-        webui_aktiv = sdwebui.chosen_model() if akt_backend == "webui" else None
-        comfy_da = comfyui.available()
-        comfy_models = comfyui.models() if comfy_da else {}
-        comfy_aktiv = comfyui.chosen_model() if akt_backend == "comfy" else None
         import krea
-        krea_models = krea.discover()
-        krea_aktiv = krea.chosen_model() if akt_backend == "krea" else None
         import bildmotoren
-        motor_models = bildmotoren.modelle()
+        akt_backend = imagegen.backend()
+
+        def _dienst(modul) -> tuple[bool, dict]:
+            da = modul.available()
+            return da, (modul.models() if da else {})
+        # Im Faden und gleichzeitig: ein nicht laufender Dienst lehnt die Verbindung erst nach ~2 s ab.
+        (webui_da, webui_models), (comfy_da, comfy_models), krea_models, motor_models = await asyncio.gather(
+            asyncio.to_thread(_dienst, sdwebui), asyncio.to_thread(_dienst, comfyui),
+            asyncio.to_thread(krea.discover), asyncio.to_thread(bildmotoren.modelle))
+        webui_aktiv = sdwebui.chosen_model() if akt_backend == "webui" else None
+        comfy_aktiv = comfyui.chosen_model() if akt_backend == "comfy" else None
+        krea_aktiv = krea.chosen_model() if akt_backend == "krea" else None
         motor_aktiv = bildmotoren.gewaehlt() if akt_backend == "motor" else None
         if arg:                                  # direkt gesetzt: /bildmodel <name>
             teile = arg.strip().lower().split()
@@ -796,14 +806,14 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                 if neu_adr:
                     comfyui.set_host(neu_adr)
                     ui.success(f"🧩 ComfyUI-Adresse: {comfyui.host()}  "
-                               f"({'erreichbar' if comfyui.available() else 'nicht erreichbar'})")
+                               f"({'erreichbar' if await asyncio.to_thread(comfyui.available) else 'nicht erreichbar'})")
                 return None
             if arg.strip().lower() in ("webui-adresse", "host", "url"):
                 neu = await ask_text(f"WebUI-Adresse (jetzt: {sdwebui.host()}):")
                 if neu:
                     sdwebui.set_host(neu)
                     ui.success(f"🌐 WebUI-Adresse: {sdwebui.host()}  "
-                               f"({'erreichbar' if sdwebui.available() else 'nicht erreichbar'})")
+                               f"({'erreichbar' if await asyncio.to_thread(sdwebui.available) else 'nicht erreichbar'})")
                 return None
             treffer = [n for n in krea_models if arg.strip().lower() in n.lower()]
             if len(treffer) == 1:
@@ -861,7 +871,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                                   + ("" if comfy_da else "  – nicht erreichbar")))
         opts.append(("__cancel__", "Abbrechen"))
         if comfy_da and not comfy_models:
-            i = comfyui.info()
+            i = await asyncio.to_thread(comfyui.info)
             ui.warn(f"🧩 ComfyUI {i['version']} läuft ({i['gpu']}, {i['vram_gb']} GB), "
                     "kennt aber keinen Checkpoint – leg eins in ComfyUIs models/checkpoints.")
         if not krea_models and not motor_models and not webui_models and not comfy_models:
@@ -899,14 +909,14 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             if neu:
                 sdwebui.set_host(neu)
                 ui.success(f"🌐 WebUI-Adresse: {sdwebui.host()}  "
-                           f"({'erreichbar' if sdwebui.available() else 'nicht erreichbar'})")
+                           f"({'erreichbar' if await asyncio.to_thread(sdwebui.available) else 'nicht erreichbar'})")
             return None
         if wahl == "__chost__":
             neu = await ask_text(f"ComfyUI-Adresse (jetzt: {comfyui.host()}):")
             if neu:
                 comfyui.set_host(neu)
                 ui.success(f"🧩 ComfyUI-Adresse: {comfyui.host()}  "
-                           f"({'erreichbar' if comfyui.available() else 'nicht erreichbar'})")
+                           f"({'erreichbar' if await asyncio.to_thread(comfyui.available) else 'nicht erreichbar'})")
             return None
         art, _, name = wahl.partition("::")
         if art == "cloud":
@@ -924,7 +934,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
         elif art == "comfy":
             comfyui.set_chosen_model(name)
             config.update(bild_backend="comfy")
-            i = comfyui.info()
+            i = await asyncio.to_thread(comfyui.info)
             ui.success(f"🧩 Bild-Modell (ComfyUI): {name}")
             ui.info(f"ComfyUI {i['version']} · {i['gpu']} · "
                     f"{comfyui.DEFAULTS['steps']} Schritte, CFG "
@@ -946,6 +956,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             ui.strength_menu(options, current=ctx.strength)
             ui.info(M.strength_note(ctx.model, ctx.strength))
         elif arg in options:
+            ui.staerke_wechsel(ctx.strength, arg)          # Statusleiste: kurz animiert „alt ››› neu“
             ctx.strength = arg
             config.update(strength=arg)
             ctx.backend.strength = arg
@@ -1311,7 +1322,8 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
         ui.info("Ändern in nemicli.config.json unter wache.grenzen (nur du).")
     elif sub == "training":
         if Z.motor is not None:
-            ui.info(str(Z.motor.trainieren("Nutzer")))
+            ui.info("🛡 Training läuft …")
+            ui.info(str(await asyncio.to_thread(Z.motor.trainieren, "Nutzer")))   # Wald-Bau hält sonst die Oberfläche an
         else:
             ui.info("Training läuft im Hintergrund-Prozess: Tray-Menü → „Modell jetzt trainieren“. "
                     "Ohne laufende Wache trainiert der Selbsttest (/wache selbsttest).")
@@ -1342,7 +1354,20 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
             ui.info("📅 Das Termin-Fenster geht auf. " + TE.status_text())
     elif sub == "selbsttest":
         from wache import selbsttest as ST
-        ui.text_panel("🛡 Selbsttest", ST.laufen())
+        ui.info("🛡 Selbsttest läuft (trainiert Testmodelle, etwa 15 s) … ESC bricht ab.")
+        notstopp.runde_beginnt()
+        notstopp.runde_aktiv(True)
+        try:
+            lauf = asyncio.ensure_future(asyncio.to_thread(ST.laufen))      # im Faden: Oberfläche bleibt bedienbar
+            while not lauf.done() and not notstopp.ausgeloest():
+                await asyncio.wait({lauf}, timeout=0.2)
+            if lauf.done():
+                ui.text_panel("🛡 Selbsttest", lauf.result())
+            else:                   # der Faden rechnet nur Testmodelle in einem Temp-Ordner fertig, ohne Folgen
+                lauf.add_done_callback(lambda t: t.cancelled() or t.exception())
+                ui.warn("⏹ Selbsttest abgebrochen – er rechnet im Hintergrund kurz zu Ende, das Ergebnis verfällt.")
+        finally:
+            notstopp.runde_aktiv(False)
     elif sub == "reset":
         sicher = await ask_confirm("Wirklich Modell, Profile und Inventar der Wache löschen? "
                                    "Ereignisse und Alarme bleiben.", [("ja", "Ja, von null lernen"), ("nein", "Nein")])
@@ -2072,7 +2097,7 @@ async def main():
     with start.schritt("Begrüßung"):
         startseite.setzen(status="bereit" if ctx.backend is not None else "ohne")
         ui.welcome(model=ctx.model or "—", mode="Chat",
-                   strength=ctx.strength if ctx.strength_active() else None)
+                   strength=M.anzeige(ctx.strength) if ctx.strength_active() else None)
     if tui is None and _weiter:
         ui.info(f"📒 Euer Gespräch geht weiter: „{_weiter['title']}“")
     # Berichte aus dem Zeitplan, die seit dem letzten Start dazukamen: erste Zeile zeigen
@@ -2181,6 +2206,7 @@ async def main():
     asyncio.get_running_loop().create_task(von_sich_aus_abholen())   # Nachrichten aus dem freien Moment
     asyncio.get_running_loop().create_task(lernen_takt(ctx))         # Lern-LoRA: nachts im Leerlauf
     asyncio.get_running_loop().create_task(tresor_waechter(ctx))     # Siegel des Tresors im Takt prüfen
+    asyncio.get_running_loop().create_task(planer_erinnerungen(ctx))  # 📅 Erinnerungen aus dem Office-Planer
     asyncio.get_running_loop().create_task(selbstentwurf_takt(ctx))  # Selbstentwurf: dreimal am Tag im Leerlauf
     with start.schritt("Sprüche"):
         _sprueche_im_hintergrund(ctx)
@@ -2350,7 +2376,7 @@ if __name__ == "__main__":
         pass
     # Eigenes Terminal-Fenster: mit --fenster, oder NemiCLI.exe (Fenster-App) ohne Hintergrund-Auftrag.
     # Das Fenster startet NemiCLI selbst in einer Pseudokonsole – ohne Windows Terminal.
-    from fensterstart import HINTERGRUND as _HINTERGRUND
+    from fensterstart import HINTERGRUND as _HINTERGRUND, NEBENFENSTER as _NEBENFENSTER
     if "--vorpruefer-lernen" in sys.argv:    # LoRA des Wache-Vorprüfers lernen (eigener Prozess, nur auf Wunsch)
         from wache import vorpruefer_lernen as _VPL
         raise SystemExit(_VPL.hauptprogramm(sys.argv[sys.argv.index("--vorpruefer-lernen") + 1:]))
@@ -2369,6 +2395,9 @@ if __name__ == "__main__":
     if "--kontext" in sys.argv:          # Rechtsklick-Menü: Screenshot / Bild / Antwort an NemiCLI
         import kontextmenue
         raise SystemExit(kontextmenue.main(sys.argv[sys.argv.index("--kontext") + 1:]))
+    if any(a in sys.argv for a in _NEBENFENSTER):     # Absturz-Schutz wie beim Terminal-Fenster (Debugbericht an)
+        import debugbericht as _DBG_F
+        _DBG_F.fenster_schutz("nebenfenster", "Nebenfenster")
     if "--gui" in sys.argv:              # GUI-Fenster (verbindet sich mit einer laufenden Sitzung)
         import gui_fenster
         raise SystemExit(gui_fenster.starten())
@@ -2411,6 +2440,9 @@ if __name__ == "__main__":
     if "--kern" in sys.argv:             # Kern-Fenster (/kern → ändern, verbindet sich mit einer laufenden Sitzung)
         import kern_fenster
         raise SystemExit(kern_fenster.starten())
+    if "--cockpit" in sys.argv:          # Cockpit-Fenster (F3, verbindet sich mit einer laufenden Sitzung)
+        import cockpit_fenster
+        raise SystemExit(cockpit_fenster.starten())
     if "--kopf" in sys.argv:             # Kopf-Editor (/charakter kopf, verbindet sich mit einer laufenden Sitzung)
         import kopf_fenster
         raise SystemExit(kopf_fenster.starten())
@@ -2439,7 +2471,7 @@ if __name__ == "__main__":
         _text = _opts.pop("prompt", _prompt)
         print(f"male: {_text}  ({imagegen.device_info()})")
         _erlaubt = ("model", "neg", "steps", "cfg", "size", "seed", "sampler")
-        _res = imagegen.paint(_text, on_status=lambda m: print("  ", m),
+        _res = imagegen.paint(_text, on_status=lambda m: print("  ", m), von_ki=False,
                               **{k: v for k, v in _opts.items() if k in _erlaubt})
         print("fertig:", _res)
         raise SystemExit(0)

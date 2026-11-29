@@ -69,6 +69,7 @@ class MusikFenster(QWidget):
         self.setStyleSheet(STIL)
         self.resize(760, 860)
         self.laeuft = False
+        self._haelt = False                    # Stopp gedrückt, der Motor hält beim nächsten Schritt an
 
         v = QVBoxLayout(self)
         v.setContentsMargins(22, 18, 22, 18)
@@ -118,8 +119,12 @@ class MusikFenster(QWidget):
         self.komponieren_k = Knopf("Komponieren", "🎵")
         self.komponieren_k.akzent = True
         self.komponieren_k.clicked.connect(self.komponieren)
+        self.stopp_k = Knopf("Stopp", "⏹")
+        self.stopp_k.setToolTip("Hält Ausarbeiten, Komponieren oder Cover an – gespeichert wird dann nichts")
+        self.stopp_k.clicked.connect(self.stoppen)
+        self.stopp_k.setEnabled(False)
         v.addLayout(_zeile("Tempo", self.bpm, "Tonart", self.tonart, "Sprache", self.sprache,
-                           "Seed", self.seed, None, self.komponieren_k))
+                           "Seed", self.seed, None, self.stopp_k, self.komponieren_k))
         self.status = label("", 10, "dim")
         v.addWidget(self.status)
 
@@ -207,6 +212,14 @@ class MusikFenster(QWidget):
                              "naehe": self.naehe.value() / 100, "seed": seed,
                              "text": None if self.gesang.isChecked() else "[Instrumental]"})
 
+    def stoppen(self):
+        if not self.laeuft:
+            return
+        self._haelt = True
+        self.stopp_k.setEnabled(False)
+        self.status.setText("⏹ halte an …")
+        self.leitung.senden({"op": "stopp"})
+
     def _cover_datei(self):
         from PySide6.QtWidgets import QFileDialog
         pfad, _ = QFileDialog.getOpenFileName(self, "Vorlage für das Cover", "",
@@ -221,6 +234,8 @@ class MusikFenster(QWidget):
             self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
         elif t == "fehler":
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
+        elif t == "angehalten":
+            self._melden(str(ev.get("text") or "⏹ Angehalten."), "warn", False)
         elif t == "entwurf":
             self.titel.setText(str(ev.get("titel") or ""))
             self.stil.setPlainText(str(ev.get("stil") or ""))
@@ -260,6 +275,11 @@ class MusikFenster(QWidget):
         self.status.setPalette(pal)
         for k in (self.ausarbeiten_k, self.komponieren_k, self.cover_k, self.cover_datei_k):
             k.setEnabled(not laeuft)
+        if not laeuft:
+            self._haelt = False
+        self.stopp_k.setEnabled(laeuft and not self._haelt)
+        if self._haelt:
+            self.status.setText("⏹ halte an …")
 
     def _eintrag(self, pfad: str, oben: bool = False):
         it = QListWidgetItem("🎵  " + Path(pfad).stem)

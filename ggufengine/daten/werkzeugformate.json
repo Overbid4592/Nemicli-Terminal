@@ -3,6 +3,48 @@
  "beschreibung": "Werkzeug-Formate der Modelle (aus ihren Chat-Vorlagen abgeschrieben). Platzhalter %{…}; die Reihenfolge zählt: der erste Eintrag, dessen Regeln zur Vorlage passen, gilt.",
  "formate": [
   {
+   "name": "llmon_json",
+   "modelle": "Granite 4.1 LLMON",
+   "wenn": [
+    {
+     "alle": [
+      "<tool_call>{\"name\": ",
+      "<|open|>tool<|:|>"
+     ]
+    }
+   ],
+   "marken": [
+    "<|open|>",
+    "<|close|>",
+    "<|open_end|>",
+    "<|.|>",
+    "<|:|>",
+    "<tool_call>",
+    "</tool_call>",
+    "<tool_response>",
+    "</tool_response>"
+   ],
+   "anfang": "<tool_call>",
+   "ende": "</tool_call>",
+   "liste": {
+    "art": "llmon",
+    "vorlage": "%{liste}",
+    "ort": "danach"
+   },
+   "aufruf": {
+    "vorlage": "<tool_call>%{felder}</tool_call>",
+    "werte": "json_objekt"
+   },
+   "lesen": {
+    "art": "json_objekt",
+    "kopf": "<tool_call>"
+   },
+   "antwort": {
+    "vorlage": "<tool_response>%{ergebnis}</tool_response>",
+    "zwischen": ""
+   }
+  },
+  {
    "name": "lfm3_xml",
    "modelle": "LFM3",
    "wenn": [

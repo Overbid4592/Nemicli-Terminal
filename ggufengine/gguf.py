@@ -49,6 +49,29 @@ TOKENIZER_ARRAYS = frozenset({"tokenizer.ggml.tokens", "tokenizer.ggml.merges", 
 MIN_ALIGNMENT, MAX_ALIGNMENT = 8, 1 << 16
 DEFAULT_ALIGNMENT = 32
 
+# Hyperparameter aus dem Kopf (Endung des Schlüssels, z. B. "<arch>.block_count", "clip.vision.block_count"):
+# Die Modelle rechnen damit Schleifen, Listen und Speicher aus. Jeder Wert – auch je Schicht als Liste – muss eine
+# ganze Zahl in diesem Bereich sein, sonst ließe ein präparierter Kopf Milliarden Schichten oder Köpfe anlegen.
+# Die Grenzen liegen weit über echten Modellen (größte bekannte Werte: 128 Schichten, 16384 breit, 10M Kontext).
+_HYPER_GRENZEN = {
+    "block_count": (0, 1024), "leading_dense_block_count": (0, 1024), "nextn_predict_layers": (0, 1024),
+    "n_deepstack_layers": (0, 1024), "attention.shared_kv_layers": (0, 1024),
+    "embedding_length": (0, 1 << 17), "embedding_length_out": (0, 1 << 17),
+    "embedding_length_per_layer_input": (0, 1 << 17), "feed_forward_length": (0, 1 << 20),
+    "expert_feed_forward_length": (0, 1 << 20), "expert_shared_feed_forward_length": (0, 1 << 20),
+    "attention.head_count": (0, 4096), "attention.head_count_kv": (0, 4096),
+    "attention.key_length": (0, 4096), "attention.value_length": (0, 4096),
+    "attention.key_length_swa": (0, 4096), "attention.value_length_swa": (0, 4096),
+    "rope.dimension_count": (0, 4096), "rope.dimension_count_swa": (0, 4096),
+    "context_length": (0, 1 << 26), "rope.scaling.original_context_length": (0, 1 << 26),
+    "attention.sliding_window": (0, 1 << 26),
+    "expert_count": (0, 1 << 14), "expert_used_count": (0, 1 << 14), "expert_shared_count": (0, 1 << 14),
+    "expert_group_count": (0, 1 << 14), "expert_group_used_count": (0, 1 << 14),
+    "ssm.inner_size": (0, 1 << 20), "ssm.state_size": (0, 1 << 16), "ssm.group_count": (0, 4096),
+    "ssm.time_step_rank": (0, 1 << 16), "ssm.conv_kernel": (0, 1024), "vocab_size": (0, 1 << 22),
+}
+MAX_JE_SCHICHT = 4096                   # Länge einer Liste mit einem Wert je Schicht
+
 
 class GGUFError(ValueError):
     """Wird bei jedem fehlerhaften / feindseligen Dateiinhalt ausgelöst."""
@@ -239,6 +262,7 @@ class GGUFFile:
                 raise GGUFError(f"duplicate metadata key {key!r}")
             self.metadata[key] = val
 
+        self._hyper_pruefen()
         align = self.metadata.get("general.alignment", DEFAULT_ALIGNMENT)
         if (not isinstance(align, int) or isinstance(align, bool)
                 or align < MIN_ALIGNMENT or align > MAX_ALIGNMENT or align & (align - 1)):
@@ -286,6 +310,22 @@ class GGUFFile:
             if ti.offset < ende:
                 raise GGUFError(f"tensor {ti.name!r} overlaps the previous tensor")
             ende = ti.offset + ti.n_bytes
+
+    def _hyper_pruefen(self) -> None:
+        """Hyperparameter des Kopfs gegen _HYPER_GRENZEN – für jede Bauart, bevor ein Modell sie benutzt."""
+        for key, val in self.metadata.items():
+            grenze = next((g for name, g in _HYPER_GRENZEN.items() if key.endswith("." + name)), None)
+            if grenze is None:
+                continue
+            werte = val if isinstance(val, list) else [val]
+            if isinstance(val, list) and len(val) > MAX_JE_SCHICHT:
+                raise GGUFError(f"{key}: list of {len(val)} values exceeds {MAX_JE_SCHICHT}")
+            lo, hi = grenze
+            for w in werte:
+                if isinstance(w, float) and w.is_integer():
+                    w = int(w)
+                if not isinstance(w, int) or not lo <= w <= hi:
+                    raise GGUFError(f"{key}: implausible value {w!r} (allowed {lo}..{hi})")
 
     @classmethod
     def _q2_0_gruppe(cls, infos: List[TensorInfo], data_size: int) -> List[TensorInfo]:

@@ -873,6 +873,10 @@ _TILDE = {"insert": 2, "delete": 3, "pageup": 5, "pagedown": 6,
 _SS3 = {"f1": "P", "f2": "Q", "f3": "R", "f4": "S"}
 
 
+# Strg+Einfg: im NemiCLI-Reiter steht es für Strg+C (Markierung kopieren), das nie als Signal durchgehen darf.
+STRG_EINFG = "\x1b[2;5~"
+
+
 def taste_zu_folge(taste: str, text: str = "", *, shift=False, strg=False, alt=False,
                    anwendungs_cursor=False) -> str:
     """Eine Taste (Name wie „up“, „enter“, „f5“ oder leer) mit Text → was ins Terminal geht."""
@@ -1040,6 +1044,7 @@ def platzhalter_kaesten(zeilen: list) -> dict[int, tuple[int, int, int, int, int
 # Bildschirm: pyte + gemerkte Modi + Antworten ans Programm
 # ---------------------------------------------------------------------------
 
+MARKIER_FARBE = "#ff6b7a"           # Umschalt+Ziehen im Fenster: hellrot wie die Markierung in NemiCLI
 STEUER_TITEL = "nemicli-steuer:"   # Titel „nemicli-steuer:<befehl>:<zähler>“ steuert das Fenster
 STEUER_KEY = secrets.token_hex(8)    # je Fenster neu
 NEUSTART_CODE = 75                   # Exit-Code von NemiCLI für /restart: das Fenster startet es neu
@@ -2070,8 +2075,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self._treffer_malen(p, y_von, versatz, oben + zeilen)
             if self.auswahl:
                 (x1, n1), (x2, n2) = geordnet(*self.auswahl)
-                farbe_a = QColor(akzent)
-                farbe_a.setAlpha(110)
+                farbe_a = QColor(MARKIER_FARBE)
+                farbe_a.setAlpha(140)
                 for v, _schluessel, _gemerkt in sichtbar:
                     if n1 <= v + versatz <= n2:
                         von = x1 if v + versatz == n1 else 0
@@ -2627,9 +2632,13 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             if strg and not alt and ev.key() == Qt.Key_C:
                 # Wie unter Windows gewohnt: Strg+C kopiert und beendet nie – als Signal
                 # durchgereicht würde es NemiCLI sofort schließen. Abbrechen geht mit Esc.
-                self._kopieren()
-                self.auswahl = None
-                self.update()
+                # Ohne eigene Markierung (Umschalt+Ziehen) kopiert NemiCLI seine: dafür Strg+Einfg.
+                if self.auswahl:
+                    self._kopieren()
+                    self.auswahl = None
+                    self.update()
+                elif self.haupt:
+                    self._senden(STRG_EINFG)
                 return
             if strg and not alt and not shift and ev.key() == Qt.Key_F and not self.haupt:
                 self.fenster.suche_oeffnen(self)         # im Chat sucht NemiCLI selbst (Strg+F geht durch)

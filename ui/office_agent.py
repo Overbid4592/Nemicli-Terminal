@@ -85,12 +85,15 @@ def _kurz(aktion: dict) -> str:
     if name == "faerben":
         return f"färbt {aktion.get('bereich', '')}"
     if name == "eintragen":
-        return f"schreibt in {aktion.get('zelle', '')}"
+        return f"schreibt in {aktion['zelle']}" if aktion.get("zelle") else "trägt ein"
     return {"ansehen": "schaut", "ersetzen": "ersetzt", "einfuegen": "schreibt", "neu_schreiben": "schreibt neu",
             "formatieren": "formatiert", "papier": "Papier", "leeren": "leert", "zeilen": "Zeilen", "spalten": "Spalten",
             "sortieren": "sortiert", "blatt": "Blatt", "bild_einfuegen": "setzt das Bild ein",
             "zeichnen": "zeichnet", "fuellen": "füllt", "hintergrund": "Hintergrund", "groesse": "Größe",
-            "bild_setzen": "setzt das Bild ein", "leinwand_export": "schaut hin"}.get(name, name)
+            "bild_setzen": "setzt das Bild ein", "leinwand_export": "schaut hin", "suchen": "sucht",
+            "aendern": "ändert", "loeschen": "löscht", "feld": "Feld", "termin": "trägt ein",
+            "termin_loeschen": "löscht", "aufgabe": "Aufgabe", "abhaken": "hakt ab", "aufgabe_loeschen": "löscht",
+            "zeigen": "blättert"}.get(name, name)
 
 
 class Ausfuehrer:
@@ -110,6 +113,9 @@ class Ausfuehrer:
             return
         if app == "malen":
             self._malen(seite, aktion, fertig)
+            return
+        if app in ("datenbank", "planer"):
+            self._direkt(seite, aktion, fertig)
             return
         try:
             ziel = self._ziel(seite, aktion)
@@ -150,6 +156,21 @@ class Ausfuehrer:
             except Exception as e:                       # ein Werkzeugfehler beendet nie das Fenster
                 fertig(False, f"Fehler: {type(e).__name__}: {e}", seite.kontext())
         QTimer.singleShot((FLUG_MS + PAUSE_MS) if ziel is not None else 0, self.fenster, jetzt)
+
+    def _direkt(self, seite, aktion: dict, fertig) -> None:
+        """Datenbank und Planer: die Seite führt das Werkzeug selbst aus (ki_aktion), der Zeiger zeigt auf sie."""
+        self.zeiger.fliegen(self._mitte(seite), _kurz(aktion))
+
+        def jetzt():
+            if self.angehalten:
+                fertig(False, "angehalten", None)
+                return
+            try:
+                ok, text = seite.ki_aktion(aktion)
+            except Exception as e:                       # ein Werkzeugfehler beendet nie das Fenster
+                ok, text = False, f"Fehler: {type(e).__name__}: {e}"
+            fertig(ok, text, seite.kontext())
+        QTimer.singleShot(FLUG_MS + PAUSE_MS, self.fenster, jetzt)
 
     # -- Ziel des Zeigers ------------------------------------------------------------------
     def _ziel(self, seite, aktion: dict) -> QPoint | None:
@@ -199,7 +220,12 @@ class Ausfuehrer:
             seite.papier(WZ.farbe(a.get("farbe")) or "")
             return True, "Papierfarbe gesetzt." if a.get("farbe") else "Papier wieder weiß."
         if name == "neu_schreiben":
-            from office_schreiben import papier_setzen, papier_von
+            import office_markdown as MD
+            from office_schreiben import GEKUERZT, KONTEXT_GRENZE, papier_setzen, papier_von
+            neu = str(a.get("text") or "")
+            if len(MD.markdown(doc)) > KONTEXT_GRENZE or GEKUERZT in neu:
+                return False, ("Das Dokument ist zu lang, um es ganz neu zu schreiben – du siehst davon nur Anfang und "
+                               "Ende, die Mitte ginge verloren. Ändere es Stück für Stück mit ersetzen oder einfuegen.")
             papier = papier_von(doc)
             c = QTextCursor(doc)
             c.beginEditBlock()
@@ -372,8 +398,12 @@ class Ausfuehrer:
                 aenderung["fg"] = WZ.farbe(a["fg"], schrift=True) or ""
             if "fett" in a:
                 aenderung["fett"] = WZ.wahr(a["fett"])
+            if "rahmen" in a:
+                aenderung["rahmen"] = WZ.wahr(a["rahmen"])
+            if "zahl" in a:
+                aenderung["zahl"] = str(a["zahl"] or "").lower()
             if not aenderung:
-                return False, "Keine Farbe und kein fett angegeben."
+                return False, "Keine Farbe, kein fett, kein rahmen und kein zahl angegeben."
             seite.modell.formatieren(zellen, aenderung)
             return True, f"{a['bereich']} formatiert."
         if name in ("zeilen", "spalten"):

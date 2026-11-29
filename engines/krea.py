@@ -1073,13 +1073,83 @@ def lora_einsetzen(dit: _DiT, pfad: Path, staerke: float, device, dtype) -> int:
 
 
 def lora_abnehmen(dit: _DiT) -> None:
+    """Alle LoRAs ab: eigene (LoraLinear) und fremde (LoraStapel), auch übereinander."""
     import lora as L
-    for blk in dit.blocks:
-        for ziel in LORA_SCHICHTEN:
-            teil, attr = ziel.split(".")
+    for halter, attr in _linear_orte(dit).values():
+        while isinstance(getattr(halter, attr), (L.LoraLinear, L.LoraStapel)):
+            setattr(halter, attr, getattr(halter, attr).basis)
+
+
+def _linear_orte(dit) -> dict[str, tuple[object, str]]:
+    """{Schichtname der Modelldatei (ohne „.weight“): (Halter, Attribut)} der Linear-Schichten, an die eine LoRA
+    darf: Attention und MLP der Blöcke und der Text-Fusion, dazu Eingang, Zeit-Projektion und Ausgang."""
+    orte: dict[str, tuple[object, str]] = {}
+
+    def block(vorsatz: str, blk) -> None:
+        for teil, namen in (("attn", ("wq", "wk", "wv", "gate", "wo")), ("mlp", ("gate", "up", "down"))):
             halter = getattr(blk, teil)
-            if isinstance(getattr(halter, attr), L.LoraLinear):
-                setattr(halter, attr, getattr(halter, attr).basis)
+            for n in namen:
+                orte[f"{vorsatz}{teil}.{n}"] = (halter, n)
+
+    for i, blk in enumerate(getattr(dit, "blocks", [])):
+        block(f"blocks.{i}.", blk)
+    for i, blk in enumerate(getattr(dit, "txt_layer", [])):
+        block(f"txtfusion.layerwise_blocks.{i}.", blk)
+    for i, blk in enumerate(getattr(dit, "txt_ref", [])):
+        block(f"txtfusion.refiner_blocks.{i}.", blk)
+    for name, attr in (("first", "first"), ("tproj.1", "tproj"), ("last.linear", "last")):
+        if hasattr(dit, attr):
+            orte[name] = (dit, attr)
+    return orte
+
+
+LORAS_MAX = 3                                          # LoRAs je Bild, die Figuren-LoRA zählt mit
+MINDESTANTEIL = 0.5                                    # so viele Schichten einer LoRA muss das Modell kennen
+
+
+def loras_einsetzen(dit: _DiT, loras: list[tuple[Path, float]], device, dtype) -> list[str]:
+    """Fremde LoRAs (beliebige Schreibweise, lora.fremd_lesen) neben die Gewichte, übereinander gestapelt.
+    Gibt Hinweise zurück (z. B. übersprungene Text-Encoder-Teile). Passt eine LoRA nicht zu Krea 2: RuntimeError,
+    alle LoRAs sind dann wieder ab."""
+    import lora as L
+
+    def kern_von(schicht):
+        while isinstance(schicht, (L.LoraLinear, L.LoraStapel)):
+            schicht = schicht.basis
+        return schicht
+
+    orte = _linear_orte(dit)
+    formen = {name: L._form(kern_von(getattr(h, a))) for name, (h, a) in orte.items()}
+    hinweise: list[str] = []
+    try:
+        for pfad, staerke in loras:
+            try:                                             # Formen am Dateikopf geprüft, bevor etwas lädt
+                teile_, info = L.fremd_lesen(pfad, orte, formen=formen, lycoris=True)
+            except L.LoraFehler as e:
+                raise RuntimeError(f"LoRA {pfad.stem}: {e}") from None
+            gesamt = info["schichten"] + info["unbekannt"]
+            if not teile_ or info["schichten"] < MINDESTANTEIL * gesamt:
+                raise RuntimeError(f"LoRA {pfad.stem} passt nicht zu Krea 2 ({info['schichten']} von {gesamt} "
+                                   "Schichten bekannt) – sie gehört zu einem anderen Grundmodell")
+            for name, teil in teile_.items():
+                halter, attr = orte[name]
+                schicht = getattr(halter, attr)
+                if not isinstance(schicht, L.LoraStapel):
+                    schicht = L.LoraStapel(schicht)
+                    setattr(halter, attr, schicht)
+                if isinstance(teil, L.Teil):                 # LoHa / LoKr
+                    schicht.dazu_teil(teil, staerke)
+                else:
+                    a, b, skala = teil
+                    schicht.dazu(a.to(device, dtype), b.to(device, dtype), skala * float(staerke))
+            if info["unbekannt"]:
+                hinweise.append(f"{pfad.stem}: {info['unbekannt']} Schichten gibt es in Krea 2 nicht, übersprungen")
+            if info["text_encoder"]:
+                hinweise.append(f"{pfad.stem}: Teil für den Text-Encoder übersprungen")
+    except Exception:
+        lora_abnehmen(dit)
+        raise
+    return hinweise
 
 
 def lora_fuer_figur() -> Path | None:
@@ -1614,11 +1684,12 @@ def _male_mit_ersatz(*a, **kw):
 
 def _male(prompt, ref, pfad, t, steps, sampler, shift, W, H, seed, device, dtype, on_status,
           bild=None, staerke: float = 1.0, lora: Path | None = None, lora_staerke: float = 1.0, cfg: float = 0.0,
-          gegen: str = "", trt: bool = True, zeitplan: str = "simple"):
+          gegen: str = "", trt: bool = True, zeitplan: str = "simple", loras: list | None = None):
     """Die eigentliche Rechnung. Gibt das Bild als uint8-Array zurück. `zeitplan` (simple · beta) gilt beim
     Neumalen; beim Nachmalen eines Bildes bleibt der gleichmäßige Abschnitt ab `staerke`.
     Mit `bild` (uint8, H×W×3) wird es ab Rauschstärke `staerke` nachgemalt statt neu.
-    Mit `lora` rechnet sie neben den Blöcken mit (ohne TensorRT – dessen Netz kennt sie nicht).
+    Mit `lora` rechnet sie neben den Blöcken mit (ohne TensorRT – dessen Netz kennt sie nicht), `loras`: weitere
+    LoRAs aus der Ablage als [(Pfad, Stärke)], über die eigene gestapelt.
     `cfg` > 0: je Schritt ein zweiter Durchlauf mit dem Gegen-Prompt `gegen` (leer = ohne Text, wie Krea 2 Raw).
     `trt=False`: ohne TensorRT, nur die eigenen Blöcke."""
     import numpy as np
@@ -1644,13 +1715,18 @@ def _male(prompt, ref, pfad, t, steps, sampler, shift, W, H, seed, device, dtype
 
     if on_status:
         on_status("Krea 2: Modell in den VRAM …")
-    trt = trt and lora is None
+    trt = trt and lora is None and not loras
     try:
         dit = _dit_holen(pfad, device, dtype, on_status, trt=trt)
         if lora is not None:
             if on_status:
                 on_status("Krea 2: LoRA dazu …")
             lora_einsetzen(dit, lora, lora_staerke, device, dtype)    # nur in der Arbeitskopie auf der Karte
+        if loras:
+            if on_status:
+                on_status("Krea 2: LoRAs dazu …")
+            for h in loras_einsetzen(dit, loras, device, dtype):
+                _DBG.ereignis(f"Bildmotor: {h}")
         with torch.no_grad():
             txt = dit.text(ctx)
             ohne = dit.text(ctx_ohne) if ctx_ohne is not None else None
@@ -1715,11 +1791,14 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
              size: tuple[int, int] | None = None, seed: int | None = None,
              sampler: str | None = None, shift: float | None = None,
              on_status=None, vorlage: str | None = None, staerke: float = 0.6, lora: str | Path | None = None,
-             lora_staerke: float | None = None, neg: str | None = None, ueber: dict | None = None) -> str:
+             lora_staerke: float | None = None, neg: str | None = None, ueber: dict | None = None,
+             loras: list | None = None) -> str:
     """Malt EIN Bild mit Krea 2 und gibt den Pfad zurück. Blockiert.
     Mit `vorlage` (Bildpfad) wird dieses Bild ab Rauschstärke `staerke` umgezeichnet statt neu gemalt:
     Figur, Kleidung und Licht bleiben, der Prompt ändert Pose und Handlung (z. B. Schlüsselbilder fürs Video).
     `lora`: Charakter-LoRA (z. B. lora_fuer_figur()), Stärke aus `bild_lora_staerke` (Vorgabe 1.0).
+    `loras`: freigegebene LoRAs aus der Ablage als [(Pfad, Stärke)] (loraablage.aufloesen), höchstens LORAS_MAX
+    zusammen mit `lora`.
     `neg`: Gegen-Prompt dieses Bildes, kommt vor den der Schaltzentrale; wirkt nur mit CFG > 1 (und bei Raw).
     `ueber`: Einstellungen nur für dieses Bild statt der gespeicherten (Atelier, A/B-Vergleich) – cfg, negativ,
     zeitplan, detail (an/aus), detail_satz, text und vae (Dateiname im jeweiligen Ordner)."""
@@ -1747,6 +1826,8 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         prompt = mit_detail(prompt, satz)
     else:
         prompt = mit_detail(prompt)
+    prompt, _ = bildsperre.pruefen(prompt)            # auch der Detail-Satz (Einstellung oder Atelier) ist Prompt
+    bildsperre.vorlage_pruefen(prompt, vorlage)       # Vorlage zu freizügigem Prompt: Seh-Modell muss bestätigen
 
     from PIL import Image, PngImagePlugin
 
@@ -1781,6 +1862,12 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     if lora is not None and not lora.is_file():
         raise RuntimeError(f"LoRA-Datei nicht gefunden: {lora}")
     lora_staerke = float(_cfg("bild_lora_staerke", 1.0) if lora_staerke is None else lora_staerke)
+    loras = [(Path(pf), float(st)) for pf, st in (loras or [])]
+    for pf, _st in loras:
+        if not _lora_erlaubt(pf):
+            raise RuntimeError(f"LoRA nicht aus der Ablage: {pf}")
+    if len(loras) + (lora is not None) > LORAS_MAX:
+        raise RuntimeError(f"Höchstens {LORAS_MAX} LoRAs je Bild (die Figuren-LoRA zählt mit)")
 
     fehler, abbruch = None, False
     with _LOCK:
@@ -1795,7 +1882,8 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
                     bild = np.asarray(ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS))
             arr = _male_mit_ersatz(prompt, ref, modelle[ref], t, steps, sampler, shift, W, H, seed,
                                    device, dtype, on_status, bild=bild, staerke=float(staerke), lora=lora,
-                                   lora_staerke=lora_staerke, cfg=cfg, gegen=gegen, zeitplan=ein["zeitplan"])
+                                   lora_staerke=lora_staerke, cfg=cfg, gegen=gegen, zeitplan=ein["zeitplan"],
+                                   loras=loras)
         except Exception as e:
             # Nur den Text behalten: der Traceback hielte sonst alle Tensoren fest.
             fehler = f"{type(e).__name__}: {e}"
@@ -1822,6 +1910,8 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         meta.add_text("negative_prompt", gegen)
     if lora:
         meta.add_text("lora_datei", str(lora))       # das Gesicht-Nachmalen nimmt dieselbe LoRA
+    if loras:
+        meta.add_text("loras", ", ".join(f"{pf.stem}:{st:g}" for pf, st in loras))
     Image.fromarray(arr).save(out, pnginfo=meta)
     return str(out)
 
@@ -1871,7 +1961,8 @@ GESICHTSZUEGE = "Gesichtszuege"      # Unterordner neben dem Original für nachg
 
 
 def _lora_orte() -> list[Path]:
-    """Ordner, aus denen eine LoRA laut Bild-Angaben geladen werden darf: Profile/<Name>/LoRA/ und LoRA/Bild/."""
+    """Ordner, aus denen eine LoRA geladen werden darf: Profile/<Name>/LoRA/, LoRA/Bild/ und die Ablage
+    KI-Modelle/KI-Bild/LoRA/."""
     orte: list[Path] = []
     try:
         import profilordner
@@ -1881,6 +1972,11 @@ def _lora_orte() -> list[Path]:
     try:
         import lorabild
         orte.append(lorabild.wurzel())
+    except Exception:
+        pass
+    try:
+        import loraablage
+        orte.append(loraablage.wurzel())
     except Exception:
         pass
     return orte

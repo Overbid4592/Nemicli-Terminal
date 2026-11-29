@@ -159,8 +159,10 @@ NemiCLI erkennt die Bauart an der Datei, nicht am Namen. Waehlen: /bildmodel.
 """,
     "video": """=== Videomodelle (/video) ===
 
-Ein Ordner je Modell, Ordnername = Modellname. Darin das Modell (.safetensors oder .gguf)
-und sein Zubehoer: text_encoders/, vae/, bewegung/ (Motion-Modul).
+Ein Ordner je Modell, Ordnername = Modellname. Alles darf einfach hinein: das Modell
+(.safetensors oder .gguf), VAE, Text-Encoder (.gguf) und tokenizer.json. NemiCLI erkennt
+am Dateikopf, welche Datei was ist. Unterordner wie text_encoders/, vae/, bewegung/
+(Motion-Modul) gehen weiter.
 
 Zubehoer, das mehrere Modelle teilen, darf auch direkt hier liegen:
   Videomodell/text_encoders/   Videomodell/vae/   Videomodell/bewegung/

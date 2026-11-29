@@ -22,6 +22,7 @@ import json
 import math
 import re
 import struct
+import sys
 from pathlib import Path
 
 
@@ -154,12 +155,14 @@ class Lin:
     """y = x @ W^T (+ b) für eine Matrix in ihrem gespeicherten Format.
     `gruppe`: Gruppengröße der Hadamard-Drehung (int8 „convrot“), sonst 0."""
 
-    __slots__ = ("art", "w", "skala", "skala2", "bias", "n_out", "n_in", "ggml", "gruppe", "_pl")
+    __slots__ = ("art", "w", "skala", "skala2", "bias", "n_out", "n_in", "ggml", "gruppe", "_pl", "name")
 
-    def __init__(self, art: str, w, *, skala=None, skala2=None, bias=None, n_out=0, n_in=0, ggml=0, gruppe=0):
+    def __init__(self, art: str, w, *, skala=None, skala2=None, bias=None, n_out=0, n_in=0, ggml=0, gruppe=0,
+                 name: str | None = None):
         self.art, self.w, self.skala, self.skala2, self.bias = art, w, skala, skala2, bias
         self.n_out, self.n_in, self.ggml, self.gruppe = int(n_out), int(n_in), int(ggml), int(gruppe)
         self._pl = None
+        self.name = name                        # Schichtname in der Modelldatei – daran hängen LoRAs (lora.zusatz)
 
     # --- Speicher -----------------------------------------------------------
 
@@ -178,7 +181,8 @@ class Lin:
                 return t.pin_memory() if pin else t
             return t.to(geraet, non_blocking=True)
         return Lin(self.art, bewegen(self.w), skala=bewegen(self.skala), skala2=bewegen(self.skala2),
-                   bias=bewegen(self.bias), n_out=self.n_out, n_in=self.n_in, ggml=self.ggml, gruppe=self.gruppe)
+                   bias=bewegen(self.bias), n_out=self.n_out, n_in=self.n_in, ggml=self.ggml, gruppe=self.gruppe,
+                   name=self.name)
 
     # --- Rechnen ------------------------------------------------------------
 
@@ -205,6 +209,13 @@ class Lin:
         return dequantize(self.w.reshape(-1), self.ggml, self.n_out * self.n_in, dtype).view(self.n_out, self.n_in)
 
     def __call__(self, x):
+        y = self._rechnen(x)
+        if self.name is not None and _lora_angemeldet():
+            import lora
+            return lora.zusatz(self.name, x, y)
+        return y
+
+    def _rechnen(self, x):
         import torch.nn.functional as F
         if self.art == "gguf" and x.is_cuda:
             from ggufengine.models.common import PackedLinear
@@ -233,6 +244,12 @@ class Lin:
             swizzle_a=[W.SWIZZLE_32_4_4, W.NO_SWIZZLE], swizzle_b=[W.SWIZZLE_32_4_4, W.NO_SWIZZLE],
             bias=None if self.bias is None else self.bias.to(x.dtype), output_dtype=x.dtype)
         return y.view(*x.shape[:-1], self.n_out)
+
+
+def _lora_angemeldet() -> bool:
+    """Rechnen gerade LoRAs mit (lora.aktiv)? Ohne das Modul (Selbsttest) nie."""
+    mod = sys.modules.get("lora")
+    return bool(mod is not None and mod.angemeldet())
 
 
 def _fp4_mm_moeglich(geraet) -> bool:
@@ -330,7 +347,13 @@ class Quelle:
         return t.to(dtype) if dtype is not None and t.is_floating_point() else t
 
     def lin(self, name: str, dtype=None) -> Lin:
-        """Matrix `name.weight` (+ `name.bias`) in ihrem Format. Dichte Matrizen werden in `dtype` gespeichert."""
+        """Matrix `name.weight` (+ `name.bias`) in ihrem Format. Dichte Matrizen werden in `dtype` gespeichert.
+        Die Matrix kennt ihren Namen (ohne Vorsatz): daran finden sie angemeldete LoRAs."""
+        lin = self._lin(name, dtype)
+        lin.name = name
+        return lin
+
+    def _lin(self, name: str, dtype=None) -> Lin:
         import torch
         w, ti = self._roh(name + ".weight")
         bias = self.tensor(name + ".bias", torch.float32) if self.hat(name + ".bias") else None

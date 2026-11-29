@@ -1180,17 +1180,41 @@ async def _ps_profil(p: "PS.Persoenlichkeit") -> None:
                 ui.info(f"📁 Chats, Bilder und Eigenes liegen weiter unter {beiseite}.")
 
 
+async def charakter_zentrale(ctx: "Ctx") -> None:
+    """/charakter (auch /charaktere, /galerie, /persönlichkeiten ohne Zusatz): das Fenster mit allen Charakteren und
+    ihren Funktionen; ist es schon offen, kommt es nach vorn und frischt die Liste auf."""
+    global CHARAKTER_BRUECKE  # noqa: PLW0603
+    if CHARAKTER_BRUECKE is None:
+        CHARAKTER_BRUECKE = await start_charaktere(ctx)
+    if CHARAKTER_BRUECKE.verbunden():
+        CHARAKTER_BRUECKE.senden({"t": "vorne"})
+        ui.info("🎭 Das Charakter-Fenster ist schon offen.")
+    else:
+        gui_oeffnen(CHARAKTER_BRUECKE, "--charaktere")
+        ui.success("🎭 Das Charakter-Fenster öffnet sich: oben deine Charaktere, darunter Kern, Aussehen und mehr.")
+
+
 async def persoenlichkeiten_menu(arg: str) -> None:
-    """/persönlichkeiten [name | neu] – Menü, direkt setzen oder neue anlegen."""
+    """/persönlichkeiten <name | neu | bearbeiten | liste> – direkt setzen, neue anlegen, die aktive im
+    Terminal bearbeiten oder das Menü im Terminal; ohne Zusatz öffnet der Aufrufer das Fenster /charakter."""
     arg = arg.strip()
     if arg.lower() in ("neu", "new", "anlegen", "+"):
         await neue_persoenlichkeit()
         return
+    if arg.lower() == "bearbeiten":
+        p = PS.active()
+        if p.eingebaut:
+            ui.warn(f"{p.name} ist eingebaut und lässt sich nicht bearbeiten – als Kopie anlegen geht.")
+            return
+        await _ps_bearbeiten(p)
+        return
+    if arg.lower() in ("liste", "menue", "menü"):
+        arg = ""
     if arg:                                      # direkt gesetzt: /persönlichkeiten <name>
         p = PS.resolve(arg)
         if p is None:
             ui.warn(f"Keine Persönlichkeit gefunden, die zu '{arg}' passt. "
-                    "/persönlichkeiten zeigt die Liste.")
+                    "/charakter zeigt alle.")
             return
         wechsel = p.key != PS.active().key
         PS.set_active(p.key)
@@ -1308,7 +1332,7 @@ class Ctx:
         except Exception:
             pass
         SESSION.update(model=self.model or "—",
-                       strength=self.strength if self.strength_active() else None,
+                       strength=M.anzeige(self.strength) if self.strength_active() else None,
                        chat=self.current_chat,
                        ctx_max=ctx_max)
 
@@ -1326,6 +1350,13 @@ def _untermenue_eintraege(ctx: Ctx, cmd: str) -> list[tuple[str, str, str | None
         thema = str(config.load().get("terminal_thema") or "auto").lower()
         return [(z, f"{haken(z == 'thema ' + thema)}{t}" if z.startswith("thema ") else t, f)
                 for z, t, f in C.UNTERMENUES[cmd]]
+    if cmd == "/bild":                               # beim Prompt-Schmied der Haken am aktiven Modus
+        try:
+            import promptschmied
+            schmied = f"schmied {promptschmied.modus()}"
+        except Exception:
+            schmied = ""
+        return [(z, f"✓ {t}" if z == schmied else t, f) for z, t, f in C.UNTERMENUES[cmd]]
     if cmd in C.UNTERMENUES:
         return C.UNTERMENUES[cmd]
     if cmd == "/ablauf":
@@ -1348,7 +1379,9 @@ def _untermenue_eintraege(ctx: Ctx, cmd: str) -> list[tuple[str, str, str | None
     if cmd == "/denken":
         import denkweise
         jetzt = denkweise.stufe()
-        return [(k, f"{haken(k == jetzt)}{denkweise.TEXT[k]}", None) for k in denkweise.STUFEN]
+        return ([(k, f"{haken(k == jetzt)}{denkweise.TEXT[k]}", None) for k in denkweise.STUFEN]
+                + [("staerke", "   💪 Denkstärke oder Budget", None),
+                   ("autostark", "   🧠 Auto-Stark: bei schweren Fragen aufs große Gemma", None)])
     if cmd == "/theme":
         return [(k, f"{haken(k == ui.current_theme())}{k}  · {p.get('label', k)}"
                  + ("  ✨ eigenes" if k not in ui.EINGEBAUT else ""), None) for k, p in ui.THEMES.items()]
@@ -1612,12 +1645,19 @@ def _figur_hinweis() -> None:
         ui.info(f"🐾 Für die Figur braucht {name} Bilder: erst /kugel malen, dann /kugel malen figur.")
 
 
+_KUGEL_SCHALTER = {"impuls": False, "ankommen": True, "leben": True, "musik": True, "zuschauen": False}  # Vorgaben
+
+
 def _schalter_an(cmd: str, basis: str) -> bool | None:
     """Stand eines An/Aus-Schalters im Menü – None, wenn es keiner ist (dann bleiben beide Einträge)."""
     try:
+        if cmd == "/kugel" and basis in _KUGEL_SCHALTER:
+            return bool(config.load().get(f"kugel_{basis}", _KUGEL_SCHALTER[basis]))
         if cmd == "/kugel":
             from wache import lebendig as LB
             return {"auto": lambda: LB.auto_stand() is True, "vorne": LB.vorne_an}[basis]()
+        if (cmd, basis) == ("/bewegung", ""):
+            return bool(config.load().get("figur_strich", True))
         if cmd == "/debug":
             import debugbericht as _DBG
             return {"": _DBG.an, "motor": _DBG.motor_log_an}[basis]()
@@ -1671,7 +1711,13 @@ _SCHALTER_NAME = {("/kugel", "auto"): "✨ AUTO", ("/kugel", "vorne"): "📌 Imm
                   ("/web", "schutz"): "⛔ Schutzliste (Schad- und Phishing-Adressen)",
                   ("/terminal", "leuchten"): "✨ Leuchten im Hintergrund",
                   ("/terminal", "weich"): "🌊 Weiches Rollen", ("/terminal", "geteilt"): "🪟 Reiter „KI“ neben dem Chat",
-                  ("/terminal", "figur"): "🐾 Figur der Persönlichkeit rechts"}
+                  ("/terminal", "figur"): "🐾 Figur der Persönlichkeit rechts",
+                  ("/kugel", "impuls"): "🌈 Freier Moment – sie entscheidet selbst: sagen, malen oder nichts",
+                  ("/kugel", "ankommen"): "👋 Begrüßung nach längerer Pause",
+                  ("/kugel", "leben"): "🐾 Desktop-Leben – schläft, gähnt, geht ein paar Schritte",
+                  ("/kugel", "musik"): "🎵 Musik spüren – sagt ab und zu etwas dazu",
+                  ("/kugel", "zuschauen"): "🎮 Beim Spielen zuschauen",
+                  ("/bewegung", ""): "🕺 Strichmännchen-Figur"}
 _SCHALTER_ZEICHEN = {}   # sonst ✔️ / 🛑
 
 
@@ -1869,6 +1915,9 @@ import contextvars as _contextvars
 # Ist die laufende Zeile von Hand getippt? Je asyncio-Aufgabe getrennt: ein Aufruf aus einem Werkzeug der KI,
 # einem Ablauf oder einer anderen Aufgabe gilt nie als Eingabe des Nutzers.
 VOM_NUTZER: _contextvars.ContextVar[bool] = _contextvars.ContextVar("vom_nutzer", default=False)
+# Befehl ohne Zusatz ohne das Auswahl-Menü davor ausführen (Controllcenter: „Stand“ zeigt den Stand; die Auswahl
+# steht dort schon als Knöpfe).
+OHNE_MENUE: _contextvars.ContextVar[bool] = _contextvars.ContextVar("ohne_menue", default=False)
 
 
 async def _prompt_vektoren_nachrechnen() -> None:
@@ -1974,14 +2023,23 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
             stats.record_command(cmd)
         except Exception:
             pass
-        if not arg.strip():
+        cmd, arg = _C.weiterleiten(cmd, arg)                 # Sammelbefehl + Stichwort → Befehl dahinter
+        for _ in range(2):                                   # Menü des Sammelbefehls, dann das des Ziels
+            if arg.strip() or OHNE_MENUE.get():
+                break
             zusatz = await _untermenue(ctx, cmd)
             if zusatz is None:
                 return None
             if zusatz:                                       # gewählter Punkt bleibt im Verlauf sichtbar
                 from rich.markup import escape
                 ui.console.print(f"[muted]  ↳ {cmd} {escape(zusatz)}[/muted]")
-            arg = zusatz
+            ziel, arg = _C.weiterleiten(cmd, zusatz)
+            if ziel == cmd:
+                break
+            cmd = ziel
+        if cmd in _C.SAMMEL_OHNE_EIGENES:                    # nur Menü und Stichwörter, kein eigener Befehl
+            ui.warn(f"{cmd}: unbekannter Zusatz „{arg}“ – möglich: " + " · ".join(_C.SAMMEL[cmd]))
+            return None
         hinweise = _ablauf_merken(f"{cmd} {arg}", True) if von_nutzer else []
         try:
             weiter = await _befehl_ausfuehren(ctx, cmd, arg, text)
@@ -2055,7 +2113,7 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
             WEB_BRIDGE.broadcast({"t": "info", "text": "(im Terminal beantwortet)"})
             WEB_BRIDGE.broadcast({"t": "state", "model": ctx.model or "—",
                                   "chat": ctx.current_chat, "tokens": SESSION["tokens"],
-                                  "strength": ctx.strength if ctx.strength_active() else None})
+                                  "strength": M.anzeige(ctx.strength) if ctx.strength_active() else None})
         mascot.maybe()
     except Exception as e:
         ui.error(f"Fehler bei der Antwort: {e}")
@@ -2633,16 +2691,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             gui_oeffnen(LORA_BRUECKE, "--lora")
             ui.success("🧬 Die LoRA-Werkstatt öffnet sich: Bilder hineinziehen, prüfen, auswählen, trainieren.")
     elif cmd in ("/charaktere", "/galerie"):
-        global CHARAKTER_BRUECKE  # noqa: PLW0603
-        if CHARAKTER_BRUECKE is None:
-            CHARAKTER_BRUECKE = await start_charaktere(ctx)
-        if CHARAKTER_BRUECKE.verbunden():
-            CHARAKTER_BRUECKE.senden({"t": "vorne"})
-            ui.info("🎭 Die Charakter-Galerie ist schon offen.")
-        else:
-            gui_oeffnen(CHARAKTER_BRUECKE, "--charaktere")
-            ui.success("🎭 Die Charakter-Galerie öffnet sich: Charaktere von der KI erfinden lassen oder eine eigene "
-                       "erschaffen.")
+        await charakter_zentrale(ctx)
     elif cmd == "/web":
         import webfetch
         if arg.strip().lower() == "key":      # /web key -> Ollama-API-Key: nur im Controllcenter (🔐 Tresor)
@@ -3071,6 +3120,8 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             zusatz = f" · aktiv → {ctx.backend.auto_ziel}" if aktiv else ""
             ui.info(f"🧠 Auto-Stark ist {'an' if an else 'aus'}{zusatz}.  "
                     "Schwere Frage → automatisch großes Gemma.  /auto an · aus")
+    elif cmd in PERSONA_CMDS and not arg.strip():
+        await charakter_zentrale(ctx)
     elif cmd in PERSONA_CMDS:
         await persoenlichkeiten_menu(arg)
     elif cmd == "/modus":
@@ -3186,6 +3237,8 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             ui.info(doku.status_text())
     elif cmd == "/charakter" and arg.strip().lower() in ("kopf", "gesicht"):
         await kopf_oeffnen(ctx)
+    elif cmd == "/charakter" and not arg.strip():
+        await charakter_zentrale(ctx)
     elif cmd == "/charakter":
         import charakter
         pfad = charakter.datei()

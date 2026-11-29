@@ -229,18 +229,42 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
           steps: int | None = None, cfg: float | None = None,
           size: tuple[int, int] | None = None, seed: int | None = None,
           sampler: str | None = None, on_status=None, vorlage: str | None = None,
-          staerke: float | None = None, figur: bool = False, lora: str | None = None) -> str:
+          staerke: float | None = None, figur: bool = False, lora: str | None = None, von_ki: bool = True) -> str:
     """Malt EIN Bild mit dem aktiven Motor und gibt den Pfad zurück. `cfg` gilt nur für die externen Stellen (Krea 2
     und die Bild-Motoren nehmen ihre eigene Einstellung). `neg` nehmen die externen Stellen, Stable Diffusion und
     Krea 2 – dort vor dem Gegen-Prompt der Schaltzentrale, wirksam erst ab CFG > 1. `vorlage`/`staerke`
     (Bild umzeichnen) nur mit Krea 2 – ist ein Bild-Motor gewählt, zeichnet Krea 2 um, wenn es da ist.
     `figur`: die Persönlichkeit selbst ist im Bild – Krea nimmt dann ihre Charakter-LoRA dazu, falls es eine gibt.
     `lora`: eine bestimmte Bild-LoRA (lorabild) – geht vor; nur Krea 2 kann sie (lora_moeglich).
+    `<lora:name:0.8>` im Prompt: freigegebene LoRA aus der Ablage (loraablage); `von_ki=False` nur für Wege des
+    Nutzers (/bild, Atelier) – dann ist bei einem Slider auch eine negative Stärke erlaubt.
     Ein geladenes lokales Sprachmodell wartet solange im RAM (gguflokal) – nicht bei der Cloud; dort gilt
     auch kein Modellname (er gehört zu Krea/WebUI/ComfyUI), der Anbieter nimmt sein Modell."""
     import bildsperre
+    import loraablage
+    roh = prompt
+    loraablage.neues_bild()
+    prompt, wuensche = loraablage.prompt_lesen(prompt)
+    if neg:
+        neg = loraablage.prompt_lesen(neg)[0]              # Netz-Tags auch nicht im Gegen-Prompt (WebUI lädt sie)
     prompt, neg = bildsperre.pruefen(prompt, neg)          # feste Grenzen, vor jedem Motor
     art = backend()
+    bauart = ablage_bauart(model, vorlage) if wuensche else None
+    if wuensche and bauart is None:
+        grund = ("LoRAs aus der Ablage malen Krea 2 und die eigenen Bild-Motoren – nicht WebUI, ComfyUI oder die "
+                 "Cloud (/bildmodel)")
+        if not von_ki:
+            raise loraablage.AblageFehler(grund)
+        loraablage.weglassen(f"{grund}; gemalt ohne LoRA")      # die KI bekommt das Bild trotzdem
+        wuensche = []
+    loras, tempo = [], {}
+    if wuensche:
+        kern = loraablage.aus_gesperrtem_kern() if (von_ki and figur) else None    # malt sich die Figur selbst
+        loras, ausloeser = loraablage.aufloesen(wuensche, bauart, von_ki=von_ki, vom_nutzer=kern)
+        prompt = loraablage.mit_ausloesern(prompt, ausloeser)    # die Motoren prüfen die Bildsperre erneut
+        tempo = loraablage.tempo(loras)
+        if tempo.get("schritte") and not (steps and not von_ki):  # Tempo-LoRA: ihre Schritte, außer der Nutzer
+            steps = tempo["schritte"]                             # nennt selbst welche
     if art == CLOUD:
         return _extern_modul(art).generate(prompt, neg=neg, size=size, on_status=on_status)
     if art in _EXTERN:
@@ -249,7 +273,7 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
             size=size, seed=seed, sampler=sampler, on_status=on_status)
     import malkind
     if malkind.aktiv():                        # Wache: im kurzen Kindprozess, ihr CUDA-Kontext endet mit ihm
-        return malkind.auftrag("paint", {"prompt": prompt, "model": model, "neg": neg, "steps": steps,
+        return malkind.auftrag("paint", {"prompt": roh, "model": model, "neg": neg, "steps": steps,
                                          "size": list(size) if size else None, "seed": seed,
                                          "sampler": sampler, "vorlage": vorlage, "staerke": staerke,
                                          "figur": figur, "lora": str(lora) if lora else None}, on_status)
@@ -259,14 +283,18 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
         if krea.im_ram():
             krea.entladen()                    # zwei Bildnetze zugleich im Arbeitsspeicher wären zu viel
         return bildmotoren.generate(prompt, model=model, steps=steps, size=size, seed=seed, on_status=on_status,
-                                    neg=neg)
+                                    neg=neg, loras=loras, cfg=tempo.get("cfg"))
     _motoren_entladen()
-    extra ={"vorlage": vorlage, "staerke": staerke} if vorlage and staerke is not None else (
+    extra = {"vorlage": vorlage, "staerke": staerke} if vorlage and staerke is not None else (
         {"vorlage": vorlage} if vorlage else {})
     if lora:
         extra["lora"] = lora
     elif figur and (eigene := krea.lora_fuer_figur()):
         extra["lora"] = eigene
+    if loras:
+        extra["loras"] = loras
+    if tempo.get("cfg"):
+        extra["ueber"] = {"cfg": tempo["cfg"]}
     return krea.generate(prompt, model=model, steps=steps, size=size, seed=seed,
                          sampler=sampler if sampler in ("euler", "euler_ancestral") else None,
                          on_status=on_status, neg=neg, **extra)
@@ -275,13 +303,33 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
 @_gpu_fuer_bild
 def atelier(prompt: str, *, model: str | None = None, steps: int | None = None, size: tuple[int, int] | None = None,
             seed: int | None = None, sampler: str | None = None, shift: float | None = None, lora: str | None = None,
-            ueber: dict | None = None, on_status=None) -> str:
+            ueber: dict | None = None, on_status=None, von_ki: bool = True, figur: bool = False) -> str:
     """Ein Bild aus dem Krea-Atelier: immer Krea 2, mit den Einstellungen des Ateliers (`ueber`, siehe krea.generate).
-    Bildsperre, Mal-Sperre und das Teilen der Grafikkarte gelten wie bei paint."""
+    Bildsperre, Mal-Sperre und das Teilen der Grafikkarte gelten wie bei paint; `<lora:name:0.8>` wie dort.
+    `von_ki=False` nur für den Klick des Nutzers; malt die KI (`figur`: die eigene Figur), gelten ihre Grenzen."""
     import krea
+    import loraablage
+    prompt, wuensche = loraablage.prompt_lesen(prompt)
+    kern = loraablage.aus_gesperrtem_kern() if (von_ki and figur) else None
+    loras, ausloeser = loraablage.aufloesen(wuensche, "krea2", von_ki=von_ki, vom_nutzer=kern)
     _motoren_entladen()
-    return krea.generate(prompt, model=model, steps=steps, size=size, seed=seed, sampler=sampler, shift=shift,
-                         lora=lora, ueber=ueber, on_status=on_status)
+    return krea.generate(loraablage.mit_ausloesern(prompt, ausloeser), model=model, steps=steps, size=size,
+                         seed=seed, sampler=sampler, shift=shift, lora=lora, ueber=ueber, on_status=on_status,
+                         loras=loras)
+
+
+def ablage_bauart(model: str | None = None, vorlage: str | None = None) -> str | None:
+    """Ordner der LoRA-Ablage für den Motor, der jetzt malt (krea2, sdxl, flux1 …) – None bei WebUI, ComfyUI und
+    der Cloud (die laden keine LoRAs aus der Ablage)."""
+    if lora_moeglich(vorlage):
+        return "krea2"
+    if backend() == MOTOR:
+        try:
+            import bildmotoren
+            return bildmotoren.lora_bauart(model)
+        except Exception:
+            return None
+    return None
 
 
 def lora_moeglich(vorlage: str | None = None) -> bool:

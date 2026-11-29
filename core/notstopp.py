@@ -47,6 +47,8 @@ _zustand = {"ausgeloest": False, "nachwirken": False, "stop_runde": False, "geae
 # Läuft dieser Code für die Runde im Vordergrund? Werkzeug-Fäden erben den Wert (asyncio.to_thread kopiert den
 # Kontext); Hintergrund-Aufgaben starten mit False und rechnen nach ESC weiter.
 _VORDERGRUND: contextvars.ContextVar[bool] = contextvars.ContextVar("notstopp_vordergrund", default=False)
+# Halt einer einzelnen Hintergrund-Aufgabe (hintergrund.anhalten): ein threading.Event, sonst None.
+_HALT: contextvars.ContextVar = contextvars.ContextVar("notstopp_halt", default=None)
 
 
 class Abgebrochen(BaseException):
@@ -65,9 +67,18 @@ def vordergrund_ende(token: contextvars.Token) -> None:
         pass
 
 
+def halt_setzen(ereignis) -> contextvars.Token:
+    """Halt einer Hintergrund-Aufgabe (threading.Event) in ihren Kontext legen – ihre Fäden erben ihn."""
+    return _HALT.set(ereignis)
+
+
 def abbrechen() -> bool:
-    """Soll die Arbeit an dieser Stelle aufhören? Nur im Vordergrund, nur nach ESC/STOP."""
-    return _zustand["ausgeloest"] and _VORDERGRUND.get()
+    """Soll die Arbeit an dieser Stelle aufhören? Im Vordergrund nach ESC/STOP, in einer Hintergrund-Aufgabe,
+    sobald sie angehalten wird."""
+    if _zustand["ausgeloest"] and _VORDERGRUND.get():
+        return True
+    halt = _HALT.get()
+    return halt is not None and halt.is_set()
 
 
 def pruefen() -> None:

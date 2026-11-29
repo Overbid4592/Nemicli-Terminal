@@ -25,6 +25,7 @@ from design import FARBE, schrift
 from office_teile import Leiste, Statuszeile, frage_speichern
 
 MAX_RUECK = 40                    # Rückgängig-Schritte (ganze Bilder im Speicher)
+MAX_RUECK_BYTES = 400 << 20       # zusammen höchstens so viel Arbeitsspeicher (ein 4K-Bild hat rund 33 MB)
 ZOOM_STUFEN = (0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
 TOLERANZ = 40                     # Farbeimer: so weit darf ein Farbkanal abweichen (Kantenglättung)
 FORM_MS = 90                      # KI zeichnet: Pause je Form
@@ -473,6 +474,8 @@ class Leinwand(QWidget):
         self.schwebend_ablegen()
         self.rueck.append((self.bild.copy(), list(self.elemente)))
         del self.rueck[:-MAX_RUECK]
+        while len(self.rueck) > 2 and sum(b.sizeInBytes() for b, _ in self.rueck) > MAX_RUECK_BYTES:
+            del self.rueck[0]                    # große Bilder: weniger Schritte statt Gigabytes im Arbeitsspeicher
         self.vor.clear()
 
     def rueckgaengig(self) -> bool:

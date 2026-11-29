@@ -13,17 +13,21 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHB
                                QLineEdit, QMenu, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from buero import ablage, formel as F
-from buero.tabelle import Mappe, aus_markdown, format_sauber, ist_formel
+from buero.tabelle import ZAHLFORMATE, Mappe, aus_markdown, format_sauber, ist_formel
 from design import FARBE, schrift
 import office_seiten as S
-from office_teile import Leiste, Werkzeugknopf, WERKZEUG_STIL, frage_speichern, ja_nein, melden
+from office_teile import Band, Werkzeugknopf, werkzeug_stil, frage_speichern, fremd_speichern, ja_nein, melden
 
 MIN_ZEILEN, MIN_SPALTEN = 200, 26
 RESERVE_ZEILEN, RESERVE_SPALTEN = 100, 8
 
 
+MAX_SCHNAPPSCHUSS = 300_000              # Zellen: darüber gibt es für Strukturänderungen kein Rückgängig
+
+
 class MappenModell(QAbstractTableModel):
     geaendert = Signal()
+    struktur_geaendert = Signal()        # Blätter oder Spalten anders (Rückgängig einer Strukturänderung)
 
     def __init__(self, mappe: Mappe):
         super().__init__()
@@ -152,7 +156,42 @@ class MappenModell(QAbstractTableModel):
             self.dataChanged.emit(self.index(0, 0), self.index(self._zeilen - 1, self._spalten - 1))
         self.geaendert.emit()
 
+    def schnappschuss(self) -> tuple | None:
+        """Die ganze Mappe (für das Rückgängig von Einfügen/Löschen von Zeilen, Spalten, Blättern) – None, wenn
+        sie dafür zu groß ist."""
+        if self.mappe.anzahl() > MAX_SCHNAPPSCHUSS:
+            return None
+        return self.blatt_nr, [(b.name, dict(b.zellen), dict(b.breiten), {k: dict(v) for k, v in b.formate.items()})
+                               for b in self.mappe.blaetter]
+
+    def _schnappschuss_setzen(self, stand: tuple) -> None:
+        from buero.tabelle import Blatt
+        nr, blaetter = stand
+        self.mappe.blaetter = [Blatt(n, dict(z), dict(br), {k: dict(v) for k, v in f.items()})
+                               for n, z, br, f in blaetter]
+        self.blatt_nr = max(0, min(nr, len(self.mappe.blaetter) - 1))
+        self.mappe.berechnen()
+        self.neu_aufbauen()
+        self.struktur_geaendert.emit()
+
+    def struktur_schritt(self, vorher: tuple | None) -> bool:
+        """Nach einer Strukturänderung: ein Rückgängig-Schritt mit dem Stand davor und danach. False, wenn die
+        Mappe zu groß war (dann gibt es keinen)."""
+        if vorher is None:
+            self.rueck.clear()
+            self.vor.clear()
+            return False
+        self.rueck.append([("mappe", "", 0, 0, vorher, self.schnappschuss())])
+        self.rueck = self.rueck[-500:]
+        self.vor.clear()
+        return True
+
     def _anwenden(self, schritt: list[tuple], rueckwaerts: bool) -> None:
+        if schritt and schritt[0][0] == "mappe":
+            _a, _n, _z, _s, alt, neu = schritt[0]
+            self._schnappschuss_setzen(alt if rueckwaerts else neu)
+            self.geaendert.emit()
+            return
         for art, name, z, s, alt, neu in schritt:
             b = self.mappe.blatt(name)
             if b is None:
@@ -190,11 +229,27 @@ class Raster(QTableView):
 
     def paintEvent(self, e):
         super().paintEvent(e)
+        from PySide6.QtGui import QPainter, QPen
+        p = QPainter(self.viewport())
+        self._rahmen_malen(p, QPen)
         if self.seiten:
-            from PySide6.QtGui import QPainter
-            p = QPainter(self.viewport())
             S.grenzen_malen(self, p)
-            p.end()
+        p.end()
+
+    def _rahmen_malen(self, p, QPen) -> None:
+        """Zellen mit Rahmen: dünne dunkle Linie rundum (nur die sichtbaren)."""
+        m = self.model()
+        if m is None:
+            return
+        vp = self.viewport().rect()
+        z1, z2 = self.rowAt(vp.top()), self.rowAt(vp.bottom())
+        s1, s2 = self.columnAt(vp.left()), self.columnAt(vp.right())
+        z2 = z2 if z2 >= 0 else m.rowCount() - 1
+        s2 = s2 if s2 >= 0 else m.columnCount() - 1
+        p.setPen(QPen(QColor("#3f3b4a"), 1))
+        for (z, s), f in m.blatt.formate.items():
+            if f.get("rahmen") and z1 <= z <= z2 and s1 <= s <= s2:
+                p.drawRect(self.visualRect(m.index(z, s)).adjusted(0, 0, -1, -1))
 
     def keyPressEvent(self, e):
         m = self.model()
@@ -236,14 +291,16 @@ class TabellenSeite(QWidget):
         super().__init__(parent)
         self.ordner = ordner
         self.pfad: str | None = None
+        self.vereinfacht: str | None = None      # was beim Überschreiben einer fremden Datei verloren ginge
         self.modell = MappenModell(Mappe())
         self._veraendert = False
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        self.leiste = Leiste()
-        v.addWidget(self.leiste)
+        self.band = Band()
+        v.addWidget(self.band)
+        self.leiste = self.band.leiste("Start")
         self._knoepfe()
 
         # Formelzeile
@@ -262,7 +319,7 @@ class TabellenSeite(QWidget):
         h.addWidget(self.namensfeld)
         fx = QToolButton()
         fx.setText("ƒx")
-        fx.setStyleSheet(WERKZEUG_STIL)
+        fx.setStyleSheet(werkzeug_stil())
         fx.setToolTip("Formel: mit = anfangen, z. B. =SUMME(B2:B9)")
         h.addWidget(fx)
         self.formelfeld = QLineEdit()
@@ -300,7 +357,7 @@ class TabellenSeite(QWidget):
                             f"QTabBar::tab {{ background: transparent; color: {FARBE['dim']}; padding: 5px 14px;"
                             f" border-radius: 7px; margin: 3px 2px; }}"
                             f"QTabBar::tab:selected {{ background: {FARBE['flaeche_hoch']}; color: {FARBE['text']}; }}"
-                            f"QTabBar::tab:hover {{ background: {FARBE['flaeche_hell']}; }}" + WERKZEUG_STIL)
+                            f"QTabBar::tab:hover {{ background: {FARBE['flaeche_hell']}; }}" + werkzeug_stil())
         hu = QHBoxLayout(unten)
         hu.setContentsMargins(8, 0, 8, 0)
         self.reiter = QTabBar()
@@ -320,6 +377,7 @@ class TabellenSeite(QWidget):
         self.status = melden(self)
         v.addWidget(self.status)
         self.modell.geaendert.connect(self._geaendert)
+        self.modell.struktur_geaendert.connect(self._nach_struktur)
         self._reiter_fuellen()
         self.raster.setCurrentIndex(self.modell.index(0, 0))
         for kurz, fn in (("Ctrl+S", self.speichern), ("Ctrl+Z", self.rueckgaengig), ("Ctrl+Y", self.wiederholen),
@@ -327,25 +385,39 @@ class TabellenSeite(QWidget):
             QShortcut(QKeySequence(kurz), self, fn, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
     def _knoepfe(self) -> None:
+        """Band: Start (Datei, Format, Zahlen), Einfügen (Zeilen, Spalten, Diagramm), Daten (Sortieren), Ansicht."""
+        from office_teile import mit_wort
         L = self.leiste
-        L.knopf("💾", "Speichern (Strg+S)", self.speichern)
-        L.knopf("📥", "Speichern unter …", lambda: self.speichern(unter=True))
-        L.knopf("📄", "Als PDF speichern", self.als_pdf)
+        L.knopf("💾", "Speichern (Strg+S)", self.speichern, wort="Speichern")
+        L.knopf("📥", "Speichern unter …", lambda: self.speichern(unter=True), wort="Unter")
+        L.knopf("📄", "Als PDF speichern", self.als_pdf, wort="PDF")
         L.trenner()
-        L.knopf("↶", "Rückgängig (Strg+Z)", self.rueckgaengig)
-        L.knopf("↷", "Wiederholen (Strg+Y)", self.wiederholen)
+        L.knopf("↶", "Rückgängig (Strg+Z) – auch nach Zeilen, Spalten und Blättern", self.rueckgaengig, wort="Zurück")
+        L.knopf("↷", "Wiederholen (Strg+Y)", self.wiederholen, wort="Wieder")
         L.trenner()
-        L.knopf("Σ", "Summe der Zahlen darüber (oder links) in die Zelle", self.summe)
+        L.knopf("Σ", "Summe der Zahlen darüber (oder links) in die Zelle", self.summe, wort="Summe")
         L.trenner()
-        L.farbknopf("🎨 Füllung ▾", "Markierte Zellen einfärben (z. B. grau hinterlegen)",
-                    lambda c: self.formatieren({"hg": c}), "Füllfarbe", "Keine Füllung")
-        L.farbknopf("A ▾", "Schriftfarbe der markierten Zellen", lambda c: self.formatieren({"fg": c}), "Schriftfarbe",
-                    "Standardfarbe")
-        L.knopf("B", "Fett an/aus für die markierten Zellen", self.fett_umschalten, fett=True)
-        L.knopf("⌫", "Farben und Fett der markierten Zellen entfernen (Inhalt bleibt)",
-                lambda: self.formatieren({"hg": "", "fg": "", "fett": False}))
-        L.trenner()
+        L.farbknopf("🎨", "Markierte Zellen einfärben (z. B. grau hinterlegen)",
+                    lambda c: self.formatieren({"hg": c}), "Füllfarbe", "Keine Füllung", wort="Füllung")
+        L.farbknopf("A", "Schriftfarbe der markierten Zellen", lambda c: self.formatieren({"fg": c}), "Schriftfarbe",
+                    "Standardfarbe", wort="Farbe")
+        L.knopf("B", "Fett an/aus für die markierten Zellen", self.fett_umschalten, wort="Fett")
+        L.knopf("▢", "Rahmen um die markierten Zellen an/aus", self.rahmen_umschalten, wort="Rahmen")
+        k_zahl = Werkzeugknopf("123", "Zahlenformat der markierten Zellen")
+        mit_wort(k_zahl, "123", "Zahl")
+        mz_ = QMenu(k_zahl)
+        mz_.addAction("Standard", lambda: self.formatieren({"zahl": ""}))
+        for art, text in ZAHLFORMATE.items():
+            mz_.addAction(text, lambda a=art: self.formatieren({"zahl": a}))
+        k_zahl.setMenu(mz_)
+        k_zahl.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        L.dazu(k_zahl)
+        L.knopf("⌫", "Farben, Fett, Rahmen und Zahlenformat der markierten Zellen entfernen (Inhalt bleibt)",
+                lambda: self.formatieren({"hg": "", "fg": "", "fett": False, "zahl": "", "rahmen": False}),
+                wort="Leeren")
+        L = self.band.leiste("Einfügen")
         k_zeile = Werkzeugknopf("Zeile ▾", "Zeilen einfügen oder löschen")
+        mit_wort(k_zeile, "⇕", "Zeile")
         mz = QMenu(k_zeile)
         mz.addAction("Zeile darüber einfügen", lambda: self._achse("zeile", 0, True))
         mz.addAction("Zeile darunter einfügen", lambda: self._achse("zeile", 1, True))
@@ -354,6 +426,7 @@ class TabellenSeite(QWidget):
         k_zeile.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         L.dazu(k_zeile)
         k_spalte = Werkzeugknopf("Spalte ▾", "Spalten einfügen oder löschen")
+        mit_wort(k_spalte, "⇔", "Spalte")
         ms = QMenu(k_spalte)
         ms.addAction("Spalte links einfügen", lambda: self._achse("spalte", 0, True))
         ms.addAction("Spalte rechts einfügen", lambda: self._achse("spalte", 1, True))
@@ -362,13 +435,58 @@ class TabellenSeite(QWidget):
         k_spalte.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         L.dazu(k_spalte)
         L.trenner()
-        L.knopf("⇅ A–Z", "Markierte Zeilen nach der aktuellen Spalte sortieren (aufsteigend)",
-                lambda: self.sortieren(False), breit=True)
-        L.knopf("⇅ Z–A", "Absteigend sortieren", lambda: self.sortieren(True), breit=True)
-        L.dehnen()
-        self.k_seiten = L.knopf("📄 Seiten", "Gestrichelt: wo eine gedruckte A4-Seite endet (wie im PDF)",
-                                self.seiten_umschalten, umschalt=True, breit=True)
+        for art, zeichen, wort in (("balken", "📊", "Balken"), ("linie", "📈", "Linie"), ("torte", "🥧", "Torte")):
+            L.knopf(zeichen, f"Diagramm ({wort}) aus der Markierung – erste Spalte Namen, weitere Spalten Zahlen",
+                    lambda a=art: self.diagramm(a), wort=wort)
+        L = self.band.leiste("Daten")
+        L.knopf("⇅", "Markierte Zeilen nach der aktuellen Spalte sortieren (aufsteigend)",
+                lambda: self.sortieren(False), wort="A–Z")
+        L.knopf("⇅", "Absteigend sortieren", lambda: self.sortieren(True), wort="Z–A")
+        L.knopf("ƒx", "SVERWEIS: in der ersten Spalte suchen, Wert einer anderen Spalte holen – z. B. "
+                      '=SVERWEIS("Birne";A2:C20;3;FALSCH)', self._sverweis_hilfe, wort="SVERWEIS")
+        L.trenner()
+        L.knopf("🗃", "Dieses Blatt als neue Datenbank öffnen – erste Zeile = Feldnamen (die Tabelle bleibt)",
+                self._als_datenbank, wort="Datenbank")
+        L = self.band.leiste("Ansicht")
+        self.k_seiten = L.knopf("📄", "Gestrichelt: wo eine gedruckte A4-Seite endet (wie im PDF)",
+                                self.seiten_umschalten, umschalt=True, wort="Seiten")
         self.k_seiten.setChecked(True)
+        L.trenner()
+        for modus in ("hell", "dunkel", "system"):
+            zeichen, wort = {"hell": ("☀", "Hell"), "dunkel": ("🌙", "Dunkel"), "system": ("🖥", "System")}[modus]
+            L.knopf(zeichen, f"Office in {wort}", lambda m=modus: self._aussehen(modus=m), wort=wort)
+
+    def _aussehen(self, **wahl) -> None:
+        fenster = self.window()
+        if hasattr(fenster, "aussehen_setzen"):
+            fenster.aussehen_setzen(**wahl)
+
+    def _als_datenbank(self) -> None:
+        fenster = self.window()
+        if hasattr(fenster, "datenbank_aus_tabelle"):
+            fenster.datenbank_aus_tabelle(self)
+
+    def _sverweis_hilfe(self) -> None:
+        i = self.raster.currentIndex()
+        if i.isValid() and not self.modell.mappe.roh(self.modell.blatt, i.row(), i.column()):
+            self.formelfeld.setText('=SVERWEIS("Suchwert";A2:C20;2;FALSCH)')
+            self.formelfeld.setFocus()
+            self.formelfeld.setSelection(11, 9)
+        self.status.zeigen("SVERWEIS(Suchwert; Bereich; Spalte; FALSCH = genau) – sucht in der ersten Spalte des "
+                           "Bereichs und holt den Wert aus der genannten Spalte.", "dim", 14)
+
+    def rahmen_umschalten(self) -> None:
+        zellen = self._markiert()
+        if not zellen:
+            return
+        alle = all(self.modell.mappe.format(self.modell.blatt, z, s).get("rahmen") for z, s in zellen)
+        self.formatieren({"rahmen": not alle})
+
+    def _nach_struktur(self) -> None:
+        """Nach einem Rückgängig über Zeilen, Spalten oder Blätter: Reiter und Breiten neu."""
+        self._reiter_fuellen()
+        self._breiten_setzen()
+        self._geaendert()
 
     def seiten_umschalten(self, an: bool):
         if not hasattr(self, "raster"):         # beim Aufbau der Leiste gibt es das Raster noch nicht
@@ -473,6 +591,25 @@ class TabellenSeite(QWidget):
             alle_fett = all(self.modell.mappe.format(self.modell.blatt, z, s).get("fett") for z, s in zellen)
             self.modell.formatieren(zellen, {"fett": not alle_fett})
 
+    def diagramm(self, art: str = "balken") -> None:
+        """📊 Diagramm aus der Markierung (erste Spalte Namen, weitere Spalten Zahlen) in einem eigenen Fenster."""
+        import office_diagramm as DG
+        zellen = self._markiert()
+        if len(zellen) < 2:
+            self.status.zeigen("Erst einen Bereich markieren: erste Spalte Namen, daneben die Zahlen.", "warn")
+            return
+        z1, z2 = min(z for z, _ in zellen), max(z for z, _ in zellen)
+        s1, s2 = min(s for _, s in zellen), max(s for _, s in zellen)
+        m, b = self.modell.mappe, self.modell.blatt
+        zeilen = [[m.wert(b, z, s) for s in range(s1, min(s2, s1 + DG.MAX_REIHEN) + 1)]
+                  for z in range(z1, min(z2, z1 + DG.MAX_PUNKTE) + 1)]
+        namen, reihen = DG.daten_aus(zeilen)
+        if not reihen:
+            self.status.zeigen("In der Markierung stehen keine Zahlen für ein Diagramm.", "warn")
+            return
+        self._diagramm = DG.DiagrammFenster(self, art, namen, reihen, self.ordner)
+        self._diagramm.oeffnen()
+
     def _achse(self, achse: str, versatz: int, einfuegen: bool) -> None:
         i = self.raster.currentIndex()
         if not i.isValid():
@@ -482,13 +619,14 @@ class TabellenSeite(QWidget):
         self.raster.setCurrentIndex(self.modell.index(i.row(), i.column()))
 
     def struktur(self, achse: str, ab: int, anzahl: int, einfuegen: bool) -> None:
-        """Zeilen/Spalten einfügen oder löschen; Formeln und Farben wandern mit."""
+        """Zeilen/Spalten einfügen oder löschen; Formeln und Farben wandern mit – mit Rückgängig."""
+        vorher = self.modell.schnappschuss()
         if einfuegen:
             self.modell.mappe.einfuegen(self.modell.blatt, achse, ab, anzahl)
         else:
             self.modell.mappe.loeschen(self.modell.blatt, achse, ab, anzahl)
-        self.modell.rueck.clear()                        # Struktur geändert: alte Schritte passen nicht mehr
-        self.modell.vor.clear()
+        if not self.modell.struktur_schritt(vorher):
+            self.status.zeigen("Die Mappe ist sehr groß – dieser Schritt lässt sich nicht rückgängig machen.", "warn")
         self.modell.mappe.berechnen()
         self.modell.neu_aufbauen()
         self._breiten_setzen()
@@ -615,7 +753,7 @@ class TabellenSeite(QWidget):
         if nr < 0:
             return
         menue = QMenu(self)
-        menue.setStyleSheet(WERKZEUG_STIL)
+        menue.setStyleSheet(werkzeug_stil())
         menue.addAction("Umbenennen …", lambda: self._blatt_umbenennen(nr))
         if len(self.modell.mappe.blaetter) > 1:
             menue.addAction("Blatt löschen", lambda: self._blatt_loeschen(nr))
@@ -625,10 +763,10 @@ class TabellenSeite(QWidget):
         b = self.modell.mappe.blaetter[nr]
         if b.zellen and not ja_nein(self, f"Blatt „{b.name}“ mit {len(b.zellen)} Zellen löschen?", "Löschen", "Behalten"):
             return
+        vorher = self.modell.schnappschuss()
         del self.modell.mappe.blaetter[nr]
         self.modell.blatt_nr = max(0, min(self.modell.blatt_nr, len(self.modell.mappe.blaetter) - 1))
-        self.modell.rueck.clear()
-        self.modell.vor.clear()
+        self.modell.struktur_schritt(vorher)
         self.modell.mappe.berechnen()
         self._reiter_fuellen()
         self.modell.neu_aufbauen()
@@ -658,6 +796,7 @@ class TabellenSeite(QWidget):
         self.pfad = pfad if end in ablage.TABELLE_SPEICHERN and end not in (".pdf", ".html") else None
         if end == ".xlsm":
             self.pfad = None                                 # Makro-Mappen nicht ohne Makros überschreiben
+        self.vereinfacht = ablage.VEREINFACHT_TABELLE.get(end) if self.pfad else None
         self._veraendert = False
         self.raster.setCurrentIndex(self.modell.index(0, 0))
         self._zelle_zeigen()
@@ -670,6 +809,14 @@ class TabellenSeite(QWidget):
         if self.raster.state() == QAbstractItemView.State.EditingState:
             self.raster.setFocus()
         pfad = self.pfad
+        if pfad and not unter and (verlust := getattr(self, "vereinfacht", None)):
+            wahl = fremd_speichern(self, Path(pfad).name, verlust)        # nie still das Original vereinfachen
+            if wahl == "abbrechen":
+                return False
+            if wahl == "kopie":
+                pfad, unter = str(ablage.kopie_vorschlag(pfad)), True
+            else:
+                ablage.sicherung_vor_ueberschreiben(pfad)
         if unter or not pfad:
             vorschlag = pfad or str(ablage.neuer_pfad(self.ordner, "Tabelle", ".ods"))
             pfad, _ = QFileDialog.getSaveFileName(self, "Speichern unter", vorschlag,
@@ -690,6 +837,7 @@ class TabellenSeite(QWidget):
             return False
         if end in (".ods", ".xlsx", ".csv", ".tsv", ".md"):
             self.pfad = pfad
+            self.vereinfacht = None                          # die Kopie oder das gesicherte Original
             self._veraendert = False
         self._titel()
         self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name}", "ok")

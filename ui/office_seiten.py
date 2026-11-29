@@ -108,6 +108,27 @@ def blatt_malen(feld, p: QPainter, seiten: bool) -> None:
         if seiten:
             _eckwinkel(p, links, u, -1, 1)
             _eckwinkel(p, rechts, u, 1, 1)
+            doc = feld.document()
+            kopf, fuss, zahl = (str(doc.property("nemi_kopf") or ""), str(doc.property("nemi_fuss") or ""),
+                                bool(doc.property("nemi_seitenzahl")))
+            if kopf or fuss or zahl:
+                kopf_fuss_malen(p, -dx, oben, kopf, fuss, zahl, k + 1, n)
+
+
+def kopf_fuss_malen(p: QPainter, x0: float, oben: float, kopf: str, fuss: str, seitenzahl: bool, nr: int,
+                    gesamt: int) -> None:
+    """Kopfzeile oben, Fußzeile und „Seite x von y“ unten in den Rand einer Seite (Bildschirm und PDF)."""
+    p.save()
+    p.setPen(QColor("#7a7488"))
+    p.setFont(schrift(8.5))
+    breite = SEITE_W - 2 * RAND
+    if kopf:
+        p.drawText(QRectF(x0 + RAND, oben + RAND / 2 - 10, breite, 20), int(Qt.AlignmentFlag.AlignCenter), kopf)
+    unten = [t for t in (fuss, f"Seite {nr} von {gesamt}" if seitenzahl else "") if t]
+    for i, t in enumerate(unten):
+        y = oben + SEITE_H - RAND / 2 - 10 * len(unten) + 18 * i
+        p.drawText(QRectF(x0 + RAND, y, breite, 20), int(Qt.AlignmentFlag.AlignCenter), t)
+    p.restore()
 
 
 # ---------------------------------------------------------------------------

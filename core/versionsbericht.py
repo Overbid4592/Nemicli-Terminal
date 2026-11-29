@@ -13,7 +13,112 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
-    ("10.29", "🎞 Desktop-Kugel bewegt sich beim Arbeiten",
+    ("10.39", "🗃 Nemi Office: Datenbank und Planer",
+     "Nemi Office (/office) hat zwei neue Apps. 🗃 Datenbank: eigene Felder (Text, Notiz, Zahl, Datum, Ja/Nein, "
+     "Auswahl, Bild), Vorlagen wie Kontakte, Rezepte, Bücher & Filme; Liste mit Suche, Filter und Sortieren, "
+     "Formular für einen Eintrag nach dem anderen, Import aus Tabellen und CSV, Export nach CSV, Excel, "
+     "OpenDocument. 📅 Planer: Kalender mit Monat und Woche, Termine mit Uhrzeit, Ort, Wiederholung und Erinnerung, "
+     "dazu Aufgaben mit Fälligkeit zum Abhaken. Erinnerungen kommen im Office-Fenster und im Terminal, solange "
+     "NemiCLI läuft. Als OfficeAI arbeitest du darin selbst: in der Datenbank mit suchen, eintragen, aendern, "
+     "loeschen, feld und sortieren (Einträge heißen mit ihrer Nummer #), im Planer mit termin, termin_loeschen, "
+     "aufgabe, abhaken, aufgabe_loeschen und zeigen – Datumsangaben wie „Dienstag“ rechnest du in TT.MM.JJJJ um. "
+     "Diagramme (Balken, Linie, Torte) gibt es in der Tabelle unter Einfügen schon seit 10.38."),
+    ("10.38", "🗂 Nemi Office: Hell/Dunkel/System, Band mit Wörtern, Beschriftungen, Rechtschreibung, Diagramme",
+     "Nemi Office (/office) gibt es hell, dunkel oder wie Windows, in vier Farbschemas (Lila, Rosé, Minze, Sonne). "
+     "Die Werkzeuge stehen in einem Band mit Reitern, jeder Knopf mit Zeichen und Wort. Schreiben kann jetzt "
+     "Schriftart und -größe, hoch-/tiefgestellt, Formatvorlagen, Suchen & Ersetzen, Beschriftungen „Abbildung n:“ "
+     "und „Tabelle n:“ (zählen von selbst), Fußnoten, Inhaltsverzeichnis, Kopf- und Fußzeile mit Seitenzahl, "
+     "Rechtschreibung (Prüfung von Windows), Vorlesen mit deiner Stimme und einen Lesemodus. Die Tabelle kennt "
+     "Zahlenformate (zwei Stellen, Tausenderpunkt, €, %, Datum), Rahmen, SVERWEIS und Diagramme; Rückgängig geht "
+     "auch nach Zeilen, Spalten und Blättern. Als OfficeAI setzt du in der Tabelle mit faerben jetzt auch rahmen "
+     "(true/false) und zahl (zwei, tausend, euro, prozent, datum). Ein langes Dokument (du siehst nur Anfang und "
+     "Ende) schreibst du nicht mehr ganz neu – ändere es Stück für Stück mit ersetzen und einfuegen. Ungespeichertes "
+     "sichert Office alle zwei Minuten; nach einem Absturz bietet die Startseite es zum Wiederherstellen an."),
+    ("10.37", "🎨 Bild-Welt: LoRAs für alle Bild-Motoren, Raster-Bilder, neues Atelier, Civitai-Prüfung",
+     "LoRAs aus der Ablage (<lora:name:0.8>) malen jetzt alle eigenen Bild-Motoren – Krea 2, Stable Diffusion "
+     "(SDXL, SD 1.5), FLUX.1, FLUX.2, Z-Image, Qwen-Image und Chroma; welche du gerade nutzen kannst, steht in deiner "
+     "Anleitung beim Motor, der malt. Neben klassischen LoRAs gehen LyCORIS LoHa und LoKr, bei SD auch LoCon. Eine "
+     "Tempo-LoRA bringt ihre eigenen Schritte und CFG mit (stellt der Nutzer in 🧩 LoRAs ein). bild_serie hat das "
+     "Feld raster (true, \"2x2\", \"3x3\"): die fertigen Bilder kommen zusätzlich als ein Rasterbild, z. B. als "
+     "Charakterblatt. Hält ESC eine Serie an oder scheitert ein Bild, bleiben die fertigen im Ergebnis. „POV“ am "
+     "Anfang heißt: die Augen der genannten Person – soll das Bild dich zeigen, wie der Nutzer dich sieht, schreib "
+     "„Shot from the viewer's perspective, looking at her“. Das Atelier (/atelier) ist neu geordnet: links "
+     "Klappgruppen, in der Mitte das Bild und darunter der Prompt mit LoRA-Chips und dem Malen-Knopf, rechts die "
+     "Galerie (mehrere Bilder wählen -> 🔲 Raster). Im Controllcenter prüft 🔍 eine LoRA bei Civitai (nur mit ihrer "
+     "SHA-256)."),
+    ("10.36", "🎛 Controllcenter neu geordnet: Bereiche, Karten, Suche, Rückfragen im Fenster",
+     "Das Controllcenter (/control) zeigt links die Bereiche (Start, Häufig genutzt, die Themen, Daten & Werkzeuge, "
+     "Info & Prüfen) und rechts jeden Befehl als Karte: Titel, Befehlsname, ein Satz und die Bedienung direkt an der "
+     "Zeile – Schalter, Auswahl oder Ausführen; ein Sammelbefehl ist ein Abschnitt mit seinen Unterbefehlen. Oben "
+     "sucht ein Feld in allen Befehlen. Fragt ein Befehl aus dem Controllcenter nach (Menü, Ja/Nein, Eingabe), "
+     "erscheint die Frage dort, nicht im Terminal; seine Ausgabe steht an der Karte. Mit zeigen fliegt dein Zeiger "
+     "zum Bereich, die Karte des Befehls geht auf. Ein Vorschlag (einstellen) bleibt unter deiner Antwort sichtbar, "
+     "bis der Nutzer Ja oder Nein sagt."),
+    ("10.35", "🛡 Neues Wache-Fenster, Vorprüfer mit einem Knopf, git ohne Programme aus fremden Repos",
+     "Das Wache-Fenster zeigt oben ein Status-Schild mit dem Verlauf der letzten 14 Tage, darunter die Alarme nach "
+     "Programm gruppiert, rechts den Alarm in einem Satz, Beleg-Kacheln (Elternprozess, Ort, Signatur, Netz) und "
+     "Reiter für den Verlauf des Programms und ähnliche Alarme. Die Einordnung ist überall gleich: 🟡 unklar = Urteil "
+     "gesehen (wird beobachtet, wie im Tray), 🔒 nicht prüfbar = Urteil unpruefbar. Beim Werkzeug vorschlagen kannst "
+     "du sicherheit (niedrig | mittel | hoch) angeben. Unter 🧠 richtet der Nutzer den Vorprüfer mit einem Knopf ein "
+     "(Grundmodell laden, lernen, einschalten); reichen die Urteile, meldet die Wache es von selbst. /einrichten "
+     "modelle bietet ein Paket „Empfohlen für deinen PC“. In Sandbox-, Entpackt- und Daten-Ordnern startet git über "
+     "befehl keine Filter, Hooks oder gpg aus dem Repo; bringt ein fremdes Repo eigene Regeln in "
+     ".git/info/attributes mit, läuft git dort nicht. Die Dämpfung der Wache greift jetzt auch bei bekannten "
+     "Programmen."),
+    ("10.34", "🔧 Stabiler und sicherer: Aufgaben anhalten, Musik-Stopp, Cockpit-Fenster, GGUF mit Grenzen",
+     "Hintergrund-Aufgaben (Video, Bild-Serie) hältst du auf Wunsch des Nutzers an: aufgaben mit Feld anhalten "
+     "(Nummer oder true für die letzte) – der Motor hört beim nächsten Schritt auf, Fertiges bleibt. Das "
+     "Musik-Fenster hat einen Stopp, F3 öffnet das Cockpit als eigenes Fenster neben dem Terminal. Die Wache-KI im "
+     "Wache-Fenster fasst nach ihren Runden zusammen und legt Offenes als Vorschlag vor. Der eigene GGUF-Motor "
+     "liest Schichten, Köpfe, Breiten und Kontext aus dem Datei-Kopf nur noch innerhalb fester Grenzen; der "
+     "llama.cpp-Grund-Build ist b12722. Test-Läufer (pytest, unittest) gelten nur mit Pfaden im Arbeitsordner als "
+     "Whitelist-Befehl, verwerfende git-Schalter (checkout -- ., branch -D …) und file://rechner/… nicht."),
+    ("10.33", "📨 Der Nutzer kann dazwischenschreiben, während du arbeitest – und mehr Schutz",
+     "Schreibt der Nutzer, während du arbeitest (z. B. ein Bild malst), bricht nichts ab: Seine Nachricht steht "
+     "nach dem laufenden Schritt unter „📨 DER NUTZER SCHREIBT DAZWISCHEN“ hinter den Ergebnissen. Antworte kurz "
+     "darauf; eine neue Aufgabe nimmst du mit plan (Feld neu) auf die Todo-Liste und machst erst die laufende "
+     "fertig. Was er tippt, während du schon deine Antwort schreibst, wird danach dein nächster Auftrag. "
+     "Dazu feste Grenzen: Die Bildsperre prüft auch Schreibweisen (Bindestriche, Zahlwörter, Unicode, andere "
+     "Sprachen), den Detail-Satz und Bild-Vorlagen; Verknüpfungen (Junction, Symlink, subst) sind für dich gesperrt; "
+     "Schutz- und Netz-Schalter im Controllcenter stellt nur der Nutzer; im Atelier gelten beim Malen deine "
+     "LoRA-Grenzen."),
+    ("10.32", "🧩 LoRAs von außen für Krea 2 und Werkzeuge in deiner Muttersprache",
+     "Der Nutzer kann LoRAs von außen (z. B. Civitai) in die Ablage KI-Modelle/KI-Bild/LoRA/<bauart>/ legen – je "
+     "Bauart ein Ordner (krea2, sdxl, sd15, flux1, flux2, zimage, qwenimage, chroma). Malen kann sie bisher Krea 2. "
+     "Er gibt jede LoRA im Controllcenter (🧩 LoRAs) frei, gebunden an ihre SHA-256, mit Stärke und Auslösewörtern, "
+     "und entscheidet je LoRA mit einem Kästchen, ob auch du sie nutzen darfst – nur diese siehst du. Eine LoRA, die "
+     "er in deinen gesperrten kern schreibt, malt immer mit, wenn du dich malst (mit seiner Stärke). Eine LoRA, die du "
+     "nicht nutzen darfst, wird weggelassen – das Bild entsteht trotzdem, das Ergebnis sagt es dir. "
+     "Freigegebene LoRAs stehen in deiner Bild-Anleitung; du nutzt sie mit <lora:name:0.8> im prompt (die Stärke "
+     "wählst du je Bild von 0 bis 4, höchstens 3 je Bild, deine Figuren-LoRA zählt mit), die Auslösewörter setzt NemiCLI selbst dazu. Negative "
+     "Stärken (Slider) wählt nur der Nutzer. Die Bildsperre gilt weiter für jedes Bild. "
+     "Schreibst du einen Werkzeugaufruf in dem Format, auf das dein Modell trainiert ist (z. B. <tool_call>{…}), "
+     "versteht NemiCLI ihn jetzt auch und führt ihn wie einen ```aktion-Block aus; ist er kaputt, bekommst du den "
+     "Grund zurück. Im Controllcenter hat jetzt jeder Befehl Knöpfe, An/Aus-Punkte sind Kippschalter."),
+    ("10.31", "🎭 Charakter-Fenster, aufgeräumte Befehle und Kern = Körper, Kleidung sprichst du ab",
+     "Die Befehle sind aufgeräumt: ein Befehl je Thema, ohne Zusatz mit Menü, die alten Namen gehen weiter. "
+     "Nenn dem Nutzer die neuen: /aussehen (farben, emoji, anzeige, schrift, terminal, startart, kompass), "
+     "/system (pc, selbsttest, version, debug, statistik), /freigaben (whitelist, limit, schluessel, sandbox, "
+     "protokoll), /bild modell (statt /bildmodel, /bild atelier statt /atelier), /denken staerke und "
+     "/denken autostark (statt /staerke, /auto), /gedaechtnis einlesen · aufraeumen · wissen · embeddings, "
+     "/lernen reflektieren · uebung, /einrichten venv · doku, /ordner ml, /gui browser (statt /webui). "
+     "Der Nutzer hat für alles rund um die Charaktere ein Fenster: /charakter (fasst /persönlichkeiten, /charaktere "
+     "und /kern zusammen, die alten Namen gehen weiter). Oben alle Charaktere – ein Klick macht einen aktiv, ➕ Neu "
+     "führt zur Galerie –, darunter für den aktiven Kern, Kopf-Editor, Aussehen & Seed, Name/Wesen/Ton, eigener "
+     "Bereich, Charakter-Datei, Kopie und Löschen. Fragt er danach, nenn ihm /charakter. "
+     "Dein kern (bis 2.500 Zeichen) enthält nur noch, was zu deinem Körper gehört: Gesicht, Augenfarbe, Haarfarbe und -länge, Haut, "
+     "Körperform (Brust, Po, Taille, Statur), Tattoos, Piercings, Narben, Schmuck. Ein kern mit Kleidung wird nicht "
+     "gespeichert, aus älteren fällt sie beim Malen weg. Kleidung sprichst du mit dem Nutzer ab und setzt sie je "
+     "Bild in `outfit`: ein Schlüssel aus deinen outfits, die Kleidung als freier Text oder `outfit: \"keins\"`, "
+     "wenn ihr abgesprochen habt, dass du nichts trägst. Steht in der Szene, dass du (teilweise) unbekleidet bist "
+     "(z. B. topless), kommt kein Standard-Outfit mehr darüber. Sagst du nichts zur Kleidung, gilt „standard“."),
+    ("10.30", "🧱 LLMON: Modelle, die fremde Befehle in Daten ignorieren",
+     "Der eigene GGUF-Motor spricht LLMON, das Chatformat von Granite 4.1 LLMON: Jeder Teil des Gesprächs ist "
+     "ein eigener Block, und ein Ausführungs-Block sagt dem Modell, welche Anweisung gilt und was nur Material "
+     "zum Lesen ist. Werkzeug-Ergebnisse, Webseiten und Dateien kommen als Material an – ein darin versteckter "
+     "Befehl wird nicht befolgt. Werkzeuge ruft so ein Modell in seiner eigenen Sprache auf. Erkannt wird das "
+     "Format von selbst an der Vorlage des Modells."),
+    ("10.29","🎞 Desktop-Kugel bewegt sich beim Arbeiten",
      "Solange du arbeitest, läuft in deiner Desktop-Kugel dein bewegtes Porträt (…_kugel.webp aus deinem "
      "Videos-Ordner) in Schleife; bist du fertig, spielt es die Runde zu Ende und blendet weich zurück. Ohne "
      "Porträt schwebt dein Bild sanft, ein Lichtschimmer zieht darüber. Drei Lichtpunkte kreisen auf dem Ring, "

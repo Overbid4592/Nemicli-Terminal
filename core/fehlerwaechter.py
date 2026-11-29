@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import debugbericht as D
@@ -32,6 +32,7 @@ WIEDERHOLT = 3                # gleicher Fehler so oft in 10 Minuten = Befund
 BEFUNDE_MAX = 60              # Einträge in befunde.json
 PAUSE_S = 5.0                 # kam der Prüf-Faden selbst so spät dran, stand der ganze PC (Standby): kein Hänger
 BEFUNDE_DATEI = "befunde.json"
+UNTERORDNER = ("Fenster", "Nebenfenster")    # Berichte der Fenster-Prozesse (debugbericht.fenster_schutz)
 
 _sperre = threading.Lock()
 _puls: float | None = None
@@ -53,7 +54,10 @@ def _ordner() -> Path:
 
 
 def befunde_pfad() -> Path:
-    return _ordner() / BEFUNDE_DATEI
+    """Eine Liste für alle Prozesse: Fenster berichten in Unterordner, ihre Befunde stehen oben bei der Sitzung –
+    dort liest sie die KI (fuer_ki) und die Gesundheit im Controllcenter."""
+    o = _ordner()
+    return (o.parent if o.name in UNTERORDNER else o) / BEFUNDE_DATEI
 
 
 def befunde() -> list[dict]:
@@ -223,6 +227,10 @@ def _pruefen() -> None:
         selbst_spaet = luecke > 1.0                         # dieser Faden kam selbst nicht dran
         zuletzt = jetzt
         if _puls is None:
+            continue
+        schleife = _schlag_schleife
+        if schleife is not None and not schleife.is_running():
+            blockiert = False                               # gewollt gestoppt (Programmende): kein Hänger
             continue
         if luecke > PAUSE_S:                                # Standby / Ruhezustand: zählt nicht
             blockiert = False
@@ -533,6 +541,22 @@ def kurz_text(b: dict) -> str:
         zeit = "?"
     eigen = " (dieser Start)" if b.get("pid") == os.getpid() else ""
     return f"{zeit} {b.get('rolle', '?')}{eigen} – {b.get('art', '?')}: {b.get('text', '')}"
+
+
+def fuer_ki(stunden: float = 24.0, hoechstens: int = 10) -> str:
+    """Befunde der letzten `stunden` über alle Starts (wie „Gesundheit“ im Controllcenter). Der laufende Bericht
+    zeigt nur den aktuellen Start – ohne diesen Block hielte die KI frühere Hänger für nicht vorhanden."""
+    seit = (datetime.now() - timedelta(hours=stunden)).isoformat(timespec="seconds")
+    neu = [b for b in befunde() if str(b.get("zeit") or "") >= seit]
+    kopf = f"=== Fehler-Wächter: Auffälligkeiten der letzten {stunden:g} h über alle Starts ==="
+    if not neu:
+        return kopf + "\nkeine"
+    zeilen = [kopf, f"{len(neu)} Auffälligkeit(en). „(dieser Start)“ = im laufenden Bericht; ohne Vermerk aus einem "
+                    "anderen Prozess oder früheren Start – im Bericht unten dann nicht enthalten."]
+    if len(neu) > hoechstens:
+        zeilen.append(f"(die {hoechstens} neuesten)")
+    zeilen += ["- " + kurz_text(b) for b in neu[-hoechstens:]]
+    return "\n".join(zeilen)
 
 
 def hinweis_beim_start() -> str:

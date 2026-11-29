@@ -337,6 +337,7 @@ def generate(prompt: str, *, sekunden: float = 5.0, size: tuple[int, int] | None
     # feste Grenzen (auch bei direktem Aufruf); der Gegen-Prompt verliert Wörter, die „erwachsen“ abwählen –
     # den festen Teil hängen die Motoren mit CFG selbst an (bildsperre.gegenprompt)
     prompt, negativ = bildsperre.pruefen(prompt, (extra or {}).get("negativ") or None)
+    bildsperre.vorlage_pruefen(prompt, (extra or {}).get("start"))     # Startbild zu freizügigem Prompt
     from bildmotoren import gemeinsam
     name = modell if modell in modelle() else gewaehlt()
     grund = missing_reason(name)

@@ -56,6 +56,20 @@ AUFTRAEGE = {
         ("🖼", "Als Gemälde", "Mach mit umzeichnen aus der Leinwand ein schönes Gemälde – schau sie dir vorher an "
                              "und wähle einen Stil, der zum Motiv passt."),
     ],
+    "datenbank": [
+        ("🔍", "Doppelte finden", "Finde doppelte oder fast gleiche Einträge und liste sie mit Nummer auf. Ändere nichts."),
+        ("🧹", "Aufräumen", "Vereinheitliche die Schreibweise (Namen, Telefonnummern, Groß/Klein) direkt in den "
+                           "Einträgen. Inhalt nicht erfinden."),
+        ("💡", "Zusammenfassen", "Fasse kurz zusammen, was in dieser Datenbank steht und was auffällt. Ändere nichts."),
+    ],
+    "planer": [
+        ("🗓", "Meine Woche", "Was steht diese Woche an? Termine und fällige Aufgaben kurz und übersichtlich. "
+                             "Ändere nichts."),
+        ("⏰", "Überfällig", "Welche Aufgaben sind überfällig oder bald fällig? Kurz mit Vorschlag, was zuerst. "
+                            "Ändere nichts."),
+        ("✨", "Tag planen", "Hilf mir, den gewählten Tag zu planen: schau Termine und Aufgaben an und schlag eine "
+                           "sinnvolle Reihenfolge vor. Trag nichts ein, bevor ich ja sage."),
+    ],
 }
 
 
@@ -457,7 +471,9 @@ class OfficeAI(QWidget):
         self.feld.eingabe.setPlaceholderText({
             "schreiben": "z. B. „Mach die Überschrift blau und den Brief freundlicher“",
             "tabelle": "z. B. „Kopfzeile grau und fett, darunter eine Summe“",
-            "malen": "z. B. „Zeichne ein Haus mit Garten, Sonne und Regenbogen“"}.get(
+            "malen": "z. B. „Zeichne ein Haus mit Garten, Sonne und Regenbogen“",
+            "datenbank": "z. B. „Trag einen Kontakt ein: Telefon 0123 45678, Geburtstag 3.5.1950“",
+            "planer": "z. B. „Zahnarzt Dienstag 15 Uhr, erinner mich eine Stunde vorher“"}.get(
             app, "Frag mich oder sag, was ich machen soll …"))
 
     # -- Lage ------------------------------------------------------------------------------
@@ -603,11 +619,11 @@ class OfficeAI(QWidget):
         self._blase_uhr.start(BLASE_ZU_S * 1000)
         self.anordnen()
 
-    def hinweis(self, text: str) -> None:
+    def hinweis(self, text: str, zeichen: str = "⚠ ") -> None:
         """Meldung des Fensters (z. B. Datei nicht lesbar) – ein laufender Auftrag bleibt davon unberührt."""
         if self.laufend is not None:
             return
-        self.blase.zeigen(status="", text="⚠ " + text)
+        self.blase.zeigen(status="", text=zeichen + text)
         self.blase.show()
         self._blase_uhr.start(BLASE_ZU_S * 1000)
         self.anordnen()

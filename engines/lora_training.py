@@ -113,8 +113,8 @@ def daten(bilder: list[Path], text: str, t: dict, device, dtype, on_status=None)
     V._frei()
     if on_status:
         on_status("LoRA: Beschreibung lesen (umT5) …")
-    tok = V._tokenizer()
-    enc = V.UmT5(V._kopie(V._lade_gguf(t["text"], dtype), device))
+    tok = V._tokenizer(t)
+    enc = V.UmT5(V._kopie(V._lade_text(t["text"], dtype), device))
     with torch.no_grad():
         ctx = enc(tok(text), dtype).float().cpu()
     del enc
@@ -165,6 +165,15 @@ def _bilder_kennung(bilder: list[Path]) -> str:
     return h.hexdigest()[:16]
 
 
+def texte_pruefen(text: str | None, ausloeser: str = "", texte: list | None = None, vorschau: str | None = None):
+    """Alle Sätze, mit denen eine LoRA lernt oder Probebilder malt, gehen durch die Bildsperre – eine LoRA soll
+    nichts lernen, was der Motor nicht malen darf. Schlägt sie an: RuntimeError."""
+    import bildsperre
+    for satz in [text, ausloeser, vorschau, *(texte or [])]:
+        if satz and (grund := bildsperre.grund(str(satz))):
+            raise RuntimeError(f"🔒 Bildsperre: {grund} – mit diesem Text wird keine LoRA trainiert.")
+
+
 def trainieren(name: str | None = None, *, bilder: list[Path] | None = None, schritte: int | None = None,
                rang: int | None = None, lr: float | None = None, modell: str | None = None, ziel: Path | None = None,
                text: str | None = None, on_status=None, abbruch=None, motor: str = "video",
@@ -178,6 +187,7 @@ def trainieren(name: str | None = None, *, bilder: list[Path] | None = None, sch
     Satz, gleiche Reihenfolge wie `bilder`) kommt hinter `text` – dann lernt der Auslöser nur, was alle Bilder
     teilen, statt Kleidung und Hintergrund mit."""
     arbeit = _trainieren_krea if motor_ziel(motor) == KREA_ZIEL else _trainieren
+    texte_pruefen(text, ausloeser, texte, (vorschau or {}).get("text"))
     extra = ({"fortschritt": fortschritt, "vorschau": vorschau, "ausloeser": ausloeser, "texte": texte}
              if arbeit is _trainieren_krea else {})
     if not _LAEUFT.acquire(blocking=False):

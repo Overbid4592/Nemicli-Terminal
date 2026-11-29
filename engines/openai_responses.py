@@ -210,6 +210,10 @@ class ResponsesChat(CloudChat):
             raise RuntimeError("Tokenbudget erreicht: Die Helferantwort ist unvollständig.")
         return antwort
 
+    async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
+        """Einzel-Antwort für Arbeits-Agenten (Office): abgeschnitten ergibt (Text, True) statt eines Fehlers."""
+        return await self._einmal([{"role": "system", "content": system}, {"role": "user", "content": prompt}])
+
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         antwort, abgeschnitten = await self._einmal([{"role": "system", "content": system}] + messages)
         if abgeschnitten:

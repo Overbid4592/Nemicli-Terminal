@@ -19,7 +19,7 @@ class Eintrag(NamedTuple):
     suche: str = ""                      # zusätzlich durchsucht, nicht angezeigt (z. B. Text des Befehls)
 
 
-VORNE = ("/model", "/musik", "/bild", "/gui", "/voice", "/theme", "/persönlichkeiten", "/kontext", "/backup",
+VORNE = ("/model", "/musik", "/bild", "/gui", "/voice", "/aussehen", "/charakter", "/kontext", "/backup",
          "/help")
 
 

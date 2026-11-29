@@ -3,12 +3,153 @@
 Kurzfassung je Version, neueste zuerst. Die ausführlichen Einträge stehen in der Git-Historie dieses
 Repositorys. Überblick: [README](README.md) · Beschreibung: [Handbuch](docs/Handbuch.md).
 
+### 10.39 – 29.11.2026
+
+- **🗃 Nemi Office: Datenbank**
+  - Eigene Felder (Text, Notiz, Zahl, Datum, Ja/Nein, Auswahl, Bild), Vorlagen Kontakte, Rezepte, Bücher & Filme
+  - Liste mit Suche, Filter und Sortieren, Formular für einen Eintrag nach dem anderen
+  - Jede Änderung sofort gespeichert und trotzdem mit Rückgängig; Import aus Tabelle/CSV, Export nach CSV, xlsx,
+    ods, md und html (.nemidb)
+- **📅 Nemi Office: Planer**
+  - Monat und Woche mit Terminen, Ort, Wiederholung und 🔔 Erinnerung im Office-Fenster und im Terminal
+  - Aufgaben mit Fälligkeit und Wichtigkeit zum Abhaken
+  - Die OfficeAI trägt in Datenbank und Planer selbst ein, sucht und ändert
+- **🧠 /staerke**
+  - Neue Stufen: auto (beginnt bei low, geht eine Stufe höher, wenn eine Antwort abgeschnitten wird) und low
+  - Ollama-Cloud-Modelle mit Denken an/aus: jede Stufe mit eigenem Deckel (4.096 · 6.144 · 8.192 · 16.384 · 65.536)
+- **🔧 Nachbesserung: OfficeAI, NemiView, Coding-Assistent**
+  - OfficeAI bricht bei langen Antworten nicht mehr ab: eigenes Arbeits-Budget, abgeschnittene Antworten laufen weiter
+  - Aktionen ohne Code-Zaun (hinter `<aktion>` oder `<tool_call>`) werden gelesen; Unlesbares wird ehrlich gemeldet
+  - NemiView: Skripte einer Seite teilen sich den globalen Bereich; `radial-gradient`
+  - Coding-Assistent: eine Prüfung nur nach Dateigröße gilt als schwach
+  - Atelier: bewertete Bilder zeigen 👍/👎 in der Galerie
+  - /staerke: ein Wechsel erscheint kurz animiert in der Statusleiste („✦ low ››› normal“)
+  - Wache endet sofort, auch mitten im Bild; Markieren folgt der Maus bei jeder Bewegung
+
+### 10.38 – 28.11.2026
+
+- **🗂 Nemi Office: hell, dunkel, System**
+  - Umschalter ☀ Hell · 🌙 Dunkel · 🖥 System (folgt Windows), vier Farbschemas (Lila, Rosé, Minze, Sonne)
+  - Werkzeuge in einem Band mit Reitern, jeder Knopf mit Zeichen und Wort
+- **✍️ Schreiben**
+  - Schriftart und -größe, hoch-/tiefgestellt, Formatvorlagen, Suchen & Ersetzen (Strg+H)
+  - Beschriftungen „Abbildung n:“ und „Tabelle n:“ zählen von selbst; Fußnoten; Inhaltsverzeichnis mit Seitenzahlen
+  - Kopf- und Fußzeile mit „Seite x von y“ – am Bildschirm, im PDF und in .docx, .odt und .rtf
+  - Rechtschreibung über die Prüfung von Windows (ohne Download), Vorschläge per Rechtsklick
+  - Vorlesen mit der eigenen Stimme, Lesemodus, Gliederung und Eigenschaften an der Seite
+- **📊 Tabelle**
+  - Zahlenformate (zwei Stellen, Tausenderpunkt, €, %, Datum) und Rahmen, auch in .xlsx und .ods
+  - `=SVERWEIS` / `=VLOOKUP`; Diagramme (Balken, Linie, Torte) aus der Markierung
+  - Rückgängig auch nach dem Einfügen und Löschen von Zeilen, Spalten und Blättern
+- **🛟 Automatisch gesichert**
+  - Ungespeicherte Dokumente alle zwei Minuten als Kopie; nach einem Absturz bietet die Startseite sie an
+  - Lange Dokumente schreibt die OfficeAI nicht mehr ganz neu (sie sieht nur Anfang und Ende); Malen-Rückgängig
+    braucht höchstens 400 MB
+- **🔧 Nachbesserung: Markieren und Konsole**
+  - Markieren trifft über Blockgrenzen und hinter Emoji genau, rollt am Rand nur in Zugrichtung, weniger Arbeit je
+    Mausbewegung; Markierfarbe hellrot
+  - Die Ansicht rollt bei Emoji mit U+FE0F (☕️, ✨️) nicht mehr hoch – die Konsole zählt sie breiter
+
+### 10.37 – 28.11.2026
+
+- **🧩 LoRAs für alle Bild-Motoren**
+  - Stable Diffusion (SDXL, SD 1.5), FLUX.1, FLUX.2, Z-Image, Qwen-Image und Chroma, nicht nur Krea 2
+  - Neben klassischen LoRAs auch LyCORIS LoHa und LoKr, bei SD auch LoCon; DoRA bleibt gesperrt
+  - Form, Rang und Größe werden am Dateikopf geprüft, bevor etwas geladen wird
+  - Tempo-LoRAs (Lightning, Turbo …) mit eigenen Schritten und CFG
+  - 🔍 Bei Civitai prüfen: Abfrage nur mit der SHA-256, zeigt Modell, Grundmodell, Scans und Auslösewörter
+  - Die Bildsperre prüft alle Trainings-Tags; die Freigabe gilt nur, wenn die Prüfsumme seit dem Anzeigen gleich ist
+- **🔲 Raster-Bilder**
+  - `bild_serie` mit `raster` („2x2“, „3x3“) setzt die fertigen Bilder zu einem Bild zusammen
+  - Fertige Bilder einer Serie bleiben, auch wenn ESC sie anhält oder ein späteres Bild scheitert
+- **🎨 Atelier neu geordnet**
+  - Regler in Klappgruppen, Formate als Kacheln, Prompt mit LoRA-Chips unter dem Bild, Galerie mit Raster
+- **🧬 LoRA-Training**: Beschreibung und Sätze je Bild gehen durch die Bildsperre
+
+### 10.36 – 27.11.2026
+
+- **🎛 Controllcenter neu geordnet**
+  - Links die Bereiche, rechts jeder Befehl als Karte mit der Bedienung an der Zeile
+  - Suche über alle Befehle; Rückfragen eines Befehls erscheinen im Fenster, die Ausgabe steht an der Karte
+
+### 10.35 – 27.11.2026
+
+- **🛡 Neues Wache-Fenster**
+  - Status-Schild mit 14 Tagen Verlauf, Alarme nach Programm gruppiert, jeder Alarm in einem Satz
+  - „Unklar“ und „nicht prüfbar“ zählen überall gleich; alte offene Alarme fehlen nicht mehr
+  - Vorprüfer mit einem Knopf einrichten; „⭐ Empfohlen für deinen PC“ in `/einrichten modelle`
+- **🔒 git in fremden Ordnern** ohne Filter, Hooks und gpg aus dem Repo
+
+### 10.34 – 27.11.2026
+
+- **🔧 GGUF-Motor**
+  - Grenzen für alle Werte aus dem Datei-Kopf; llama.cpp-Grund-Build b12722; RoPE-Tabellen stückweise
+
+### 10.33 – 27.11.2026
+
+- **📨 Dazwischenschreiben**, während die KI arbeitet – sie nimmt es als Nebenaufgabe mit
+- **🧭 Cockpit (F3)** als eigenes Fenster
+- **🔧 Stabilität im Terminal**
+  - `/bildmodel` friert nicht mehr ein; Hintergrund-Aufgaben und das Musik-Studio lassen sich anhalten
+  - ESC auch bei `/bild` und `/wache selbsttest`; Absturz-Schutz für alle Fenster
+- **🎬 Video**: alle Teile in einem Modellordner, umT5 auch als safetensors/int8, gepinnter RAM begrenzt
+- **🔒 Sicherheit**: Pfad-Sperren gegen Junctions und Symlinks, Freigaben hinter `file://`, Test-Läufer nur im
+  Arbeitsordner, git verwirft nichts ohne doppelte Frage, Bildsperre und LoRAs strenger, Office überschreibt
+  vereinfacht geöffnete Dateien nie still
+
+### 10.32 – 26.11.2026
+
+- **🧩 LoRAs von außen für Krea 2**
+  - Ablage je Bauart unter `KI-Modelle/KI-Bild/LoRA/<bauart>/`; die Bauart wird am Dateikopf erkannt
+  - Freigabe im Controllcenter (🧩 LoRAs), gebunden an die SHA-256; die Bildsperre prüft Name, Auslösewörter und Tags
+  - Im Prompt `<lora:name:0.8>`, bis zu 3 LoRAs je Bild; Schreibweisen von kohya, diffusers und ai-toolkit
+  - Stärke 0 bis 4, die KI wählt sie je Bild selbst; Slider −4 bis 4 nur durch den Nutzer
+  - Je LoRA ein Kästchen „KI darf sie nutzen“ – leer heißt: nur der Nutzer
+  - Eine LoRA, die die KI nicht nutzen darf, wird weggelassen – das Bild entsteht trotzdem
+  - Eine LoRA im gesperrten Kern malt mit, wenn sich die Figur selbst malt (mit der Stärke aus dem Kern)
+  - Die KI sieht freigegebene LoRAs samt Trainings-Tags und weist auf noch nicht freigegebene hin; „welche LoRAs haben wir?“ bringt die Liste
+  - Weitere Bild-Motoren folgen
+- **🔧 Werkzeugaufrufe in der Muttersprache jedes Modells**
+  - Aufrufe im trainierten Format eines Modells (z. B. `<tool_call>{…}`) werden erkannt und wie ```aktion ausgeführt
+  - Kaputte Aufrufe melden sich bei der KI statt still zu verschwinden
+- **🎛 Controllcenter vollständig**
+  - Jeder Befehl hat Knöpfe; An/Aus-Punkte als Kippschalter, freie Eingabe, Suche mit Strg+K
+
+### 10.31 – 26.11.2026
+
+- **🗂 Ein Befehl je Thema**
+  - Ohne Zusatz ein Menü, mit Stichwort direkt; neu `/aussehen`, `/system`, `/freigaben`
+  - Erweitert: `/bild`, `/denken`, `/gedaechtnis`, `/lernen`, `/einrichten`, `/ordner`, `/gui`
+  - Frühere Namen funktionieren weiter; 81 → 51 sichtbare Befehle
+- **🎭 Charakter-Fenster als Zentrale**
+  - `/charakter`: alle Charaktere, ein Klick macht einen aktiv; darunter Kern, Kopf-Editor, Aussehen, Kopie, Löschen
+  - Fasst `/persönlichkeiten`, `/charaktere` und `/kern` zusammen
+- **🧬 Kern enthält nur den Körper, Kleidung je Bild**
+  - Kern = Gesicht, Augen, Haare, Haut, Körperform, Tattoos, Piercings, Schmuck; Kleidung wird beim Speichern abgewiesen
+  - Ältere Kerne mit Kleidung: beim Malen fällt sie weg, das Kern-Fenster zeigt sie an
+  - `outfit: "keins"` und (teilweise) unbekleidete Szenen ohne Standard-Outfit; ohne Angabe gilt „standard“
+  - Kern bis 2.500 Zeichen; ein längerer wird gemeldet statt still gekürzt
+- **🔧 Nachbesserung: Markierung per Rechtsklick und Strg+C kopieren**
+  - Rechtsklick kopiert die Markierung, ohne Markierung den ganzen Block
+  - Strg+C kopiert auch im eigenen Terminal-Fenster
+  - Kopierter Text ohne die Umbrüche der Fensterbreite
+
+### 10.30 – 26.11.2026
+
+- **🧱 LLMON-Chatformat im eigenen GGUF-Motor**
+  - Modelle mit LLMON-Vorlage (Granite 4.1 LLMON) werden automatisch erkannt
+  - Werkzeug-Ergebnisse, Webseiten und Dateien kommen als Material an, nicht als Anweisung
+  - Werkzeuge in der eigenen Sprache des Modells (`<tool_call>` mit JSON)
+
 ### 10.29 – 26.11.2026
 
 - **🎞 Desktop-Kugel bewegt sich beim Arbeiten**
   - Bewegtes Porträt läuft beim Arbeiten in Schleife und blendet danach weich zurück
   - Ohne Porträt: sanftes Schweben und Lichtschimmer; drei Lichtpunkte auf dem Ring
   - Ring beschleunigt und bremst weich
+- **🔧 Nachbesserung: Debugbericht mit allen Befunden, Wache-Selbsttest ohne Hänger**
+  - Das Werkzeug `debugbericht` zeigt auch Befunde des Fehler-Wächters aus früheren Starts
+  - `/wache selbsttest` und `/wache training` halten die Oberfläche nicht mehr an
 
 ### 10.28 – 25.11.2026
 
