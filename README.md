@@ -36,7 +36,7 @@ Alle Einzelheiten: [Funktionen](docs/Funktionen.md).
 ## Schnellstart
 
 1. `NemiCLI-Setup-<Build>.exe` und `.sha256` von den
-   [Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases) laden und vergleichen:
+   [Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases/latest) laden und vergleichen:
 
    ```powershell
    Get-FileHash .\NemiCLI-Setup-<Build>.exe -Algorithm SHA256
