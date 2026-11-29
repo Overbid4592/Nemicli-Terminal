@@ -444,6 +444,11 @@ class SeitenPruefung(CodingBasis):
         self.assertFalse(coding.nur_vorhanden(WEB["punkte"][2]["befehl"]))
         self.assertFalse(coding.nur_vorhanden("venv\\Scripts\\python.exe -m pytest"))
         self.assertFalse(coding.nur_vorhanden(""))
+        # Dateigröße ist genauso schwach wie „vorhanden“
+        self.assertTrue(coding.nur_vorhanden("if ((Test-Path 'style.css') -and ((Get-Item 'style.css').Length -gt "
+                                             "1024)) { 'OK' } else { 'FEHLT'; exit 1 }"))
+        self.assertTrue(coding.nur_vorhanden("if ((Get-Item galerie.js).Length -ge 2KB) { 'OK' }"))
+        self.assertFalse(coding.nur_vorhanden("if ((Get-Content 'start.bat' -Raw) -match 'server') { 'OK' }"))
         self.assertIn("⚠ Punkt 1:", self.anlegen_text)
         self.assertIn("(prüft nur: Datei vorhanden)", coding.text_fuer_modell(coding.laden()))
 

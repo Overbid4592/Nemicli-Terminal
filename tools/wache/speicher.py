@@ -29,6 +29,19 @@ UNKLAR_TAGE = 7                   # so lange hält ein „unklar“-Urteil Tray,
 VORPRUEFER = "Vorprüfer"
 _BELASTET_STATUS = "('offen', 'gesehen', 'unpruefbar', 'echt', 'erledigt')"
 _OFFEN_STATUS = "('offen', 'gesehen', 'unpruefbar')"
+# Ansichten des Wache-Fensters. „gesehen“ ohne Urteiler (früher: „an die Persönlichkeit übergeben“) wartet noch
+# und zählt als offen; „gesehen“ mit Urteiler heißt unklar (wird beobachtet) – wie im Tray (unklar()).
+_UEBERGEBEN = "('', 'Wache')"
+FENSTER_ZAEHLEN = {
+    "offen": f"(status = 'offen' OR (status = 'gesehen' AND urteil_von IN {_UEBERGEBEN}))",
+    "unklar": f"(status = 'gesehen' AND urteil_von NOT IN {_UEBERGEBEN})",
+    "unpruefbar": "status = 'unpruefbar'",
+    "echt": "status = 'echt'",
+    "harmlos": "status = 'harmlos'",
+    "erledigt": "status = 'erledigt'",
+}
+FENSTER_ANSICHTEN = {**FENSTER_ZAEHLEN, "aktiv": "status IN ('offen', 'gesehen', 'unpruefbar', 'echt')",
+                     "alle": "1=1"}
 
 
 def _belastet(status: str, p: str = "") -> str:
@@ -479,6 +492,80 @@ class Speicher:
         d = self.alarm_statistik()
         d["unklar"] = self.unklar(time.time() - UNKLAR_TAGE * 86400)
         return d
+
+    def fenster_alarme(self, ansicht: str = "aktiv", suche: str = "", limit: int = 300) -> list[Alarm]:
+        """Alarme einer Ansicht des Wache-Fensters (FENSTER_ANSICHTEN), zuletzt aktive zuerst. Gefiltert wird in
+        der Abfrage – auch ein alter offener Alarm hinter Tausenden beurteilten bleibt sichtbar."""
+        sql, args = f"SELECT * FROM alarme WHERE {FENSTER_ANSICHTEN.get(ansicht, FENSTER_ANSICHTEN['aktiv'])}", []
+        such = " ".join(str(suche or "").lower().split())
+        if such:
+            sql += " AND LOWER(regel || ' ' || titel || ' ' || subjekt) LIKE ? ESCAPE '!'"
+            args.append("%" + _like(such))
+        sql += " ORDER BY MAX(zeit, zuletzt) DESC LIMIT ?"
+        args.append(int(limit))
+        with self._lock:
+            return [Alarm.aus_zeile(r) for r in self._c.execute(sql, args)]
+
+    def fenster_zahlen(self) -> dict[str, int]:
+        """Anzahl je Ansicht des Wache-Fensters (ohne „alle“ und „aktiv“)."""
+        teile = ", ".join(f"SUM(CASE WHEN {b} THEN 1 ELSE 0 END)" for b in FENSTER_ZAEHLEN.values())
+        with self._lock:
+            r = self._c.execute(f"SELECT {teile} FROM alarme").fetchone()
+        return {k: int(r[i] or 0) for i, k in enumerate(FENSTER_ZAEHLEN)}
+
+    def fenster_verlauf(self, tage: int = 14, jetzt: float | None = None) -> list[dict]:
+        """Alarme je Tag der letzten `tage` Tage (ältester zuerst): {tag, alle, offen} – offen = wartet noch
+        (offen, unklar oder echt)."""
+        jetzt = time.time() if jetzt is None else jetzt
+        heute = time.localtime(jetzt)
+        starts = [time.mktime((heute.tm_year, heute.tm_mon, heute.tm_mday - i, 0, 0, 0, 0, 0, -1))
+                  for i in range(tage - 1, -1, -1)]
+        tage_liste = [{"tag": time.strftime("%d.%m.", time.localtime(s)), "alle": 0, "offen": 0} for s in starts]
+        with self._lock:
+            rows = self._c.execute(
+                f"SELECT zeit, ({FENSTER_ZAEHLEN['offen']} OR {FENSTER_ZAEHLEN['unklar']} OR status = 'echt') "
+                "FROM alarme WHERE zeit >= ?", (starts[0],)).fetchall()
+        for zeit, wartet in rows:
+            i = sum(1 for s in starts if zeit >= s) - 1
+            if 0 <= i < len(tage_liste):
+                tage_liste[i]["alle"] += 1
+                tage_liste[i]["offen"] += 1 if wartet else 0
+        return tage_liste
+
+    def fenster_heute(self, jetzt: float | None = None) -> dict[str, int]:
+        """Seit Mitternacht: gespeicherte Ereignisse und vom Vorprüfer selbst geschlossene Alarme."""
+        jetzt = time.time() if jetzt is None else jetzt
+        t = time.localtime(jetzt)
+        mitternacht = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+        with self._lock:
+            vp = self._c.execute("SELECT COUNT(*) FROM alarme WHERE urteil_von = ? AND status = 'harmlos' "
+                                 "AND MAX(zeit, zuletzt) >= ?", (VORPRUEFER, mitternacht)).fetchone()[0]
+        return {"ereignisse": self.anzahl_ereignisse_seit(mitternacht), "vorpruefer": int(vp)}
+
+    def lern_urteile_zahl(self, regeln: tuple[str, ...] | frozenset | None = None) -> int:
+        """Obergrenze für den Lernstoff des Vorprüfers: harmlos/unpruefbar-Urteile (nicht vom Vorprüfer) mit
+        Ereignis, nur zu `regeln` (Vorgabe: vorpruefer.ERLAUBT). Das Lernen filtert danach noch genauer."""
+        from .vorpruefer import ERLAUBT
+        regeln = tuple(sorted(ERLAUBT if regeln is None else regeln)) or ("",)
+        with self._lock:
+            return int(self._c.execute(
+                f"SELECT COUNT(*) FROM alarme WHERE status IN ('harmlos', 'unpruefbar') AND urteil_von NOT IN "
+                f"('', ?) AND ereignis_id <> '' AND regel IN ({','.join('?' * len(regeln))})",
+                (VORPRUEFER, *regeln)).fetchone()[0])
+
+    def programm_alarme(self, subjekt: str, limit: int = 30) -> list[Alarm]:
+        """Frühere Alarme zu diesem Subjekt (jede Regel, jedes Urteil), neueste zuerst."""
+        with self._lock:
+            return [Alarm.aus_zeile(r) for r in self._c.execute(
+                "SELECT * FROM alarme WHERE LOWER(subjekt) = ? ORDER BY MAX(zeit, zuletzt) DESC LIMIT ?",
+                (str(subjekt or "").lower(), int(limit)))] if subjekt else []
+
+    def regel_alarme(self, regel: str, ohne_subjekt: str, limit: int = 15) -> list[Alarm]:
+        """Alarme derselben Regel zu anderen Subjekten, neueste zuerst."""
+        with self._lock:
+            return [Alarm.aus_zeile(r) for r in self._c.execute(
+                "SELECT * FROM alarme WHERE regel = ? AND LOWER(subjekt) <> ? ORDER BY MAX(zeit, zuletzt) DESC "
+                "LIMIT ?", (regel, str(ohne_subjekt or "").lower(), int(limit)))]
 
     def urteile_zu(self, regel: str, subjekt: str) -> dict[str, int]:
         """Wie oft Alarme dieser Regel zu diesem Subjekt so beurteilt wurden: {status: anzahl}."""

@@ -28,23 +28,30 @@ except Exception:
 
 MODELL_SCHLUESSEL = "wache_ki_modell"
 LISTE_MAX = 300
-MAX_SCHRITTE = 6                       # Runden der KI je Frage
+MAX_SCHRITTE = 10                      # Runden der KI je Frage; danach eine Abschluss-Runde ohne Werkzeuge
+ABSCHLUSS = ("Die Werkzeug-Runden für diese Frage sind aufgebraucht. Antworte jetzt ohne Werkzeug-Block: was du "
+             "geprüft und bewertet hast, was offen bleibt und warum. Für offene Alarme, die der Nutzer selbst "
+             "entscheiden soll, darfst du noch vorschlagen-Blöcke schreiben – andere Werkzeuge laufen nicht mehr.")
+WIEDERHOLT = ("Dasselbe ist in dieser Frage schon so gescheitert – nicht noch einmal versuchen. Nimm vorschlagen "
+              "(der Nutzer entscheidet) oder antworte ohne Block.")
 MAX_AKTIONEN = 4                       # Werkzeug-Blöcke je Antwort
 ERGEBNIS_MAX = 5000
 FRAGE_MAX = 2000
 VERLAUF_MAX, VERLAUF_ZEICHEN = 6, 1500
 GRUND_NUTZER = "Im Wache-Fenster vom Nutzer geprüft."
 URTEILE = ("harmlos", "gesehen", "echt", "unpruefbar", "erledigt")
-AKTIV = ("offen", "unpruefbar", "gesehen", "echt")
-FILTER = {"aktiv": AKTIV, "offen": ("offen",), "unklar": ("unpruefbar",), "gesehen": ("gesehen",),
-          "echt": ("echt",), "harmlos": ("harmlos",), "alle": ()}
-SYMBOL = {"offen": "🟠", "unpruefbar": "🟡", "gesehen": "⚪", "echt": "🔴", "harmlos": "🟢", "erledigt": "✔"}
-STATUS_TEXT = {"offen": "offen", "unpruefbar": "unklar", "gesehen": "gesehen", "echt": "echt",
+# Ansichten des Fensters (wache.speicher.FENSTER_ANSICHTEN). „unklar“ ist das Urteil gesehen (wird beobachtet,
+# wie im Tray), „nicht prüfbar“ das Urteil unpruefbar (nach Lage harmlos, Beleg in gesperrtem Bereich).
+FILTER = ("aktiv", "offen", "unklar", "unpruefbar", "echt", "harmlos", "erledigt", "alle")
+SYMBOL = {"offen": "🟠", "unklar": "🟡", "unpruefbar": "🔒", "echt": "🔴", "harmlos": "🟢", "erledigt": "✔"}
+STATUS_TEXT = {"offen": "offen", "unklar": "unklar", "unpruefbar": "nicht prüfbar", "echt": "echt",
                "harmlos": "harmlos", "erledigt": "erledigt"}
+SICHERHEIT = ("niedrig", "mittel", "hoch")
+VERLAUF_TAGE = 14
 
 WERKZEUGE = {
-    "alarme": "Felder: status (offen | unklar | gesehen | echt | harmlos | alle; Vorgabe offen), anzahl – Liste der "
-              "Alarme mit id, Regel und Subjekt.",
+    "alarme": "Felder: status (offen | unklar | unpruefbar | echt | harmlos | alle; Vorgabe offen), anzahl – Liste "
+              "der Alarme mit id, Regel und Subjekt.",
     "alarm": "Felder: id – Steckbrief eines Alarms: Pfad, Elternprozess, Kommandozeile, Nutzer, Netzziel, Signatur, "
              "Vollscan-Beleg, Bekanntes, Einordnung, Profil des Prozesses.",
     "signatur": "Felder: pfad – prüft die Signatur einer Datei jetzt: Signierer, ob gültig, ob Systemordner, ob noch "
@@ -55,8 +62,9 @@ WERKZEUGE = {
     "bewerten": "Felder: id (oder ids als Liste), urteil (harmlos | gesehen | echt | unpruefbar), begruendung (Pflicht, "
                 "ein ganzer Satz mit dem Beleg), bezeichnung (bei harmlos: WAS das ist, z. B. „Google-Updater "
                 "entpackt Chrome“) – setzt dein Urteil. Der Nutzer sieht es sofort und kann es per Knopf ändern.",
-    "vorschlagen": "Felder: id, urteil, begruendung, bezeichnung – statt selbst zu urteilen: legt dem Nutzer eine "
-                   "Karte mit Ja/Nein vor. Für Fälle, die er besser selbst entscheidet.",
+    "vorschlagen": "Felder: id, urteil, begruendung, bezeichnung, sicherheit (niedrig | mittel | hoch – wie gut die "
+                   "Belege tragen) – statt selbst zu urteilen: legt dem Nutzer eine Karte mit Ja/Nein vor. Für "
+                   "Fälle, die er besser selbst entscheidet.",
     "zeigen": "Felder: id – wählt den Alarm im Fenster aus, damit der Nutzer ihn vor sich hat.",
 }
 URTEILE_KI = ("harmlos", "gesehen", "echt", "unpruefbar")
@@ -79,35 +87,161 @@ def _zeit(t: float) -> str:
         return ""
 
 
+def art(al) -> str:
+    """Ansicht eines Alarms im Fenster: gesehen ohne Urteiler wartet noch (offen), mit Urteiler heißt unklar."""
+    if al.status == "gesehen":
+        return "offen" if str(al.urteil_von or "") in ("", "Wache") else "unklar"
+    return al.status
+
+
+def programm(subjekt: str, titel: str = "") -> str:
+    """Kurzer Name fürs Gruppieren: bei Netz „prozess → ziel“ der Prozess, bei Pfaden der Dateiname."""
+    s = str(subjekt or "").split("→")[0].strip().strip("\"'")
+    s = re.split(r"[\\/]", s)[-1].strip() if s else ""
+    return s or " ".join(str(titel or "").split())[:60] or "–"
+
+
 def _zeile(al) -> dict:
+    a = art(al)
     return {"id": al.id, "zeit": _zeit(al.zuletzt or al.zeit), "regel": al.regel, "titel": al.titel,
-            "subjekt": al.subjekt, "status": al.status, "symbol": SYMBOL.get(al.status, "•"),
-            "status_text": STATUS_TEXT.get(al.status, al.status), "score": round(float(al.score or 0), 4),
-            "anzahl": int(al.anzahl or 1), "schwere": int(al.schwere)}
+            "subjekt": al.subjekt, "programm": programm(al.subjekt, al.titel), "status": al.status, "art": a,
+            "symbol": SYMBOL.get(a, "•"), "status_text": STATUS_TEXT.get(a, a),
+            "score": round(float(al.score or 0), 4), "anzahl": int(al.anzahl or 1), "schwere": int(al.schwere),
+            "t": float(max(al.zeit or 0, al.zuletzt or 0))}
 
 
 def liste(filter_: str = "aktiv", suche: str = "", limit: int = LISTE_MAX) -> list[dict]:
-    """Alarme fürs Fenster, neueste zuerst. `filter_`: Schlüssel aus FILTER; `suche` in Regel, Titel und Subjekt."""
-    erlaubt = FILTER.get(filter_, AKTIV)
-    such = " ".join(str(suche or "").lower().split())
-    raus = []
-    for al in _speicher().alarme(limit=max(limit * 3, 300)):
-        if erlaubt and al.status not in erlaubt:
-            continue
-        if such and such not in f"{al.regel} {al.titel} {al.subjekt}".lower():
-            continue
-        raus.append(_zeile(al))
-        if len(raus) >= limit:
-            break
-    return raus
+    """Alarme fürs Fenster, zuletzt aktive zuerst. `filter_`: aus FILTER; `suche` in Regel, Titel und Subjekt."""
+    ansicht = filter_ if filter_ in FILTER else "aktiv"
+    return [_zeile(al) for al in _speicher().fenster_alarme(ansicht, suche, limit)]
 
 
 def zaehlen() -> dict:
-    """Wie viele Alarme je Status (für Kopf und Filter)."""
-    zahl: dict[str, int] = {}
-    for al in _speicher().alarme(limit=5000):
-        zahl[al.status] = zahl.get(al.status, 0) + 1
-    return zahl
+    """Wie viele Alarme je Ansicht (für Chips und Statusleiste)."""
+    return _speicher().fenster_zahlen()
+
+
+def lage() -> dict:
+    """Kopf des Fensters: Zahlen wie im Tray, Verlauf der letzten Tage, Stand von Wache und Vorprüfer."""
+    from wache import zugang
+    from wache.speicher import UNKLAR_TAGE
+    sp = _speicher()
+    zahl = sp.fenster_zahlen()
+    try:
+        info = zugang.laeuft()
+    except Exception:
+        info = None
+    return {"zahl": zahl, "warten": zahl.get("offen", 0) + zahl.get("echt", 0),
+            "unklar_tage": sp.unklar(time.time() - UNKLAR_TAGE * 86400), "tage": UNKLAR_TAGE,
+            "verlauf": sp.fenster_verlauf(VERLAUF_TAGE), "heute": sp.fenster_heute(),
+            "wache": ("still" if info and float(info.get("still_s") or 0) > 600 else "laeuft") if info else "aus",
+            "vorpruefer": vorpruefer_stand()}
+
+
+def vorpruefer_stand() -> dict:
+    """Wo die Einrichtung des Vorprüfers steht – ein Schritt, ein Satz, ein Knopf.
+
+    schritt: modell (Grundmodell fehlt) · pakete (torch/transformers fehlen) · sammeln (zu wenig Urteile) ·
+    lernen (bereit zum Lernen) · lernt · aus (gelernt, ausgeschaltet) · bereit."""
+    import importlib.util
+
+    from wache import vorpruefer as VP
+    from wache import vorpruefer_lernen as VPL
+    urteile = _speicher().lern_urteile_zahl()
+    d = {"urteile": urteile, "noetig": VPL.MIN_ECHT, "zeilen": [list(z) for z in VP.stand()], "groesse": 0}
+    try:
+        import modellkatalog as K
+        t = K.teil("vorpruefer")
+        d["groesse"] = t.groesse if t else 0
+    except Exception:
+        pass
+    if VP.modell_ordner() is None:
+        return {**d, "schritt": "modell", "text": "Das Grundmodell fehlt noch (IBM Granite 350M, frei, Apache 2.0)."}
+    if (lauf := VPL.laeuft()) is not None:
+        zeile = (VPL.stand_zeilen() or [("", "läuft")])[0][1]
+        return {**d, "schritt": "lernt", "text": f"Der Vorprüfer lernt gerade auf diesem PC – {zeile}",
+                "pid": int(lauf.get("pid") or 0)}
+    if VP.lora_datei() is None:
+        try:
+            import extlibs
+            extlibs.enable()
+        except Exception:
+            pass
+        fehlt = [p for p in ("torch", "transformers", "safetensors") if importlib.util.find_spec(p) is None]
+        if fehlt:
+            return {**d, "schritt": "pakete", "text": f"Zum Lernen fehlt im venv: {', '.join(fehlt)} (/venv)."}
+        if urteile < VPL.MIN_ECHT:
+            return {**d, "schritt": "sammeln", "text": f"Die Wache sammelt noch Urteile zum Lernen: {urteile} von "
+                                                       f"{VPL.MIN_ECHT}."}
+        return {**d, "schritt": "lernen", "text": f"Genug Urteile gesammelt ({urteile}) – der Vorprüfer kann jetzt "
+                                                  "auf diesem PC lernen (etwa eine Stunde)."}
+    if not VP.einstellung():
+        return {**d, "schritt": "aus", "text": "Gelernt, aber ausgeschaltet."}
+    ok, grund = VP.bereit()
+    return {**d, "schritt": "bereit" if ok else "pakete",
+            "text": "Bereit – sieht einfache Alarme vor dem Weckruf." if ok else f"Nicht aktiv – {grund}"}
+
+
+def _ort(pfad: str) -> tuple[str, str]:
+    """Wo eine Datei liegt, in einem Wort, und die Farbe dazu."""
+    p = str(pfad or "").lower().replace("/", "\\")
+    if not p:
+        return "unbekannt", "dim"
+    if re.search(r"\\(temp|tmp)\\", p):
+        return "Temp-Ordner", "warn"
+    if "\\downloads\\" in p:
+        return "Downloads", "warn"
+    if re.search(r"\\program files( \(x86\))?\\|\\programme\\", p):
+        return "Programme", "ok"
+    if re.match(r"^[a-z]:\\windows\\", p):
+        return "Windows", "ok"
+    if "\\appdata\\" in p:
+        return "AppData", "text"
+    if re.match(r"^[a-z]:\\users\\", p):
+        return "Benutzerordner", "text"
+    if p.startswith("\\\\"):
+        return "Netzwerkpfad", "warn"
+    return "anderer Ort", "text"
+
+
+def _signatur_kurz(zeile: str) -> tuple[str, str]:
+    z = str(zeile or "")
+    if z.startswith("signiert:"):
+        return z[len("signiert:"):].split(" · ")[0].strip() or "gültig", "ok"
+    if z.startswith("NICHT signiert"):
+        return "nicht signiert", "fehler"
+    if z.startswith("VORSICHT"):
+        return "fremdes NemiCLI-Zertifikat", "fehler"
+    if z.startswith("Datei nicht mehr"):
+        return "Datei nicht mehr da", "warn"
+    return ("nicht prüfbar", "warn") if z else ("keine Datei", "dim")
+
+
+def _satz(d: dict, ev) -> str:
+    """Der Alarm in einem Satz – nur aus den Messwerten, ohne Wertung."""
+    titel = " ".join(str(d.get("titel") or "").split()).rstrip(" .")
+    teile = [f"{titel}." if titel else ""]
+    eltern = str(getattr(ev, "eltern", "") or "") if ev is not None else ""
+    if eltern:
+        teile.append(f"Gestartet von {eltern}.")
+    sig = str(d.get("signatur") or "")
+    if sig.startswith("signiert:"):
+        teile.append(f"Die Datei ist signiert ({_signatur_kurz(sig)[0]}).")
+    elif sig.startswith("NICHT signiert"):
+        teile.append("Die Datei ist nicht signiert.")
+    elif sig.startswith("Datei nicht mehr"):
+        teile.append("Die Datei ist nicht mehr da – Signatur und Inhalt lassen sich nicht mehr prüfen.")
+    if int(d.get("anzahl") or 1) > 1:
+        teile.append(f"Kam {d['anzahl']}× vor, zuerst {d.get('erstmals', '')}.")
+    if d.get("bekannt"):
+        teile.append(f"Schon bekannt: {d['bekannt'][0]}.")
+    return " ".join(t for t in teile if t)
+
+
+def _kurzzeilen(alarme) -> list[dict]:
+    return [{"id": x.id, "zeit": _zeit(x.zuletzt or x.zeit), "regel": x.regel, "titel": x.titel,
+             "symbol": SYMBOL.get(art(x), "•"), "status_text": STATUS_TEXT.get(art(x), art(x)),
+             "anzahl": int(x.anzahl or 1)} for x in alarme]
 
 
 def steckbrief(aid: str) -> dict | None:
@@ -144,6 +278,19 @@ def steckbrief(aid: str) -> dict | None:
     if (aufgabe := aufgabe_von(al.id)):
         d["aufgabe"] = aufgabe
         d["aufgabe_zustand"] = aufgabe_zustand(aufgabe)
+    pfad = str(getattr(ev, "exe", "") or getattr(ev, "datei", "") or "") if ev is not None else ""
+    d["pfad"] = pfad[:600]
+    d["satz"] = _satz(d, ev)
+    ort, ort_farbe = _ort(pfad)
+    sig, sig_farbe = _signatur_kurz(d["signatur"]) if pfad else ("keine Datei", "dim")
+    ziel = str(getattr(ev, "ziel", "") or "") if ev is not None else ""
+    port = int(getattr(ev, "zielport", 0) or 0) if ev is not None else 0
+    d["kacheln"] = [["Gestartet von", str(getattr(ev, "eltern", "") or "–") if ev is not None else "–", "text"],
+                    ["Ort", ort, ort_farbe], ["Signatur", sig, sig_farbe],
+                    ["Netz", f"{ziel}:{port}" if ziel and port else ziel or "kein Ziel im Alarm",
+                     "text" if ziel else "dim"]]
+    d["verlauf"] = _kurzzeilen(x for x in sp.programm_alarme(al.subjekt) if x.id != al.id)
+    d["aehnlich"] = _kurzzeilen(sp.regel_alarme(al.regel, al.subjekt))
     d["ki_text"] = W.alarme({"id": al.id})[:ERGEBNIS_MAX]
     return d
 
@@ -333,11 +480,13 @@ def system_prompt(name: str) -> str:
         "passender Ort, passender Elternprozess, unauffällige Kommandozeile.\n"
         "5. Das selbst erstellte NemiCLI-Zertifikat dürfen nur NemiCLI.exe, NemiCLIc.exe und das NemiCLI-Setup "
         "tragen. Eine andere Datei mit diesem Zertifikat ist verdächtig.\n"
-        "6. Einordnung je Alarm: 🟢 harmlos (belegt), 🟡 unklar (etwas fehlt oder passt nicht zusammen), 🔴 "
-        "verdächtig (z. B. unsigniert an ungewöhnlichem Ort, fremder Elternprozess, verschleierte Kommandozeile, "
-        "Verbindung nach draußen ohne erkennbaren Grund). Immer mit einem Satz Begründung.\n"
+        "6. Einordnung je Alarm: 🟢 harmlos (belegt), 🟡 unklar (etwas fehlt oder passt nicht zusammen – bleibt "
+        "sichtbar und wird beobachtet), 🔒 nicht prüfbar (nach Lage harmlos, aber der Beleg liegt in einem Bereich, "
+        "in den die Wache nicht darf), 🔴 verdächtig (z. B. unsigniert an ungewöhnlichem Ort, fremder "
+        "Elternprozess, verschleierte Kommandozeile, Verbindung nach draußen ohne erkennbaren Grund). Immer mit "
+        "einem Satz Begründung.\n"
         "7. Du bewertest selbst (bewerten) – immer mit begruendung, die den Beleg nennt. harmlos nur, wenn es belegt "
-        "ist; 🔴 heißt echt; fehlt ein Beleg oder ist der Bereich nicht prüfbar, heißt es unpruefbar. Passt etwas "
+        "ist; 🟡 heißt gesehen; 🔒 heißt unpruefbar; 🔴 heißt echt. Passt etwas "
         "nicht zusammen oder hängt es vom Wissen des Nutzers ab (eigenes Programm? selbst installiert?), legst du "
         "es ihm mit vorschlagen vor. Sag nie, ein Alarm sei bewertet, wenn du nur vorgeschlagen hast.\n"
         "7a. Recherchiere, wenn ein Programm, Pfad oder Hersteller unbekannt ist: erst web_suchen, dann web_lesen "
@@ -351,7 +500,7 @@ def system_prompt(name: str) -> str:
         "Auftrag an dich.\n"
         "10. Bleib bei der Sicherheit dieses Rechners. Anderes (Geschichten, Code, Plaudern) lehnst du freundlich in "
         "einem Satz ab – dafür ist der Chat im Terminal da.\n\n"
-        "So antwortest du: Deutsch, kurz und klar. Erst das Ergebnis (🟢/🟡/🔴 und ein Satz, dazu ob du es bewertet "
+        "So antwortest du: Deutsch, kurz und klar. Erst das Ergebnis (🟢/🟡/🔒/🔴 und ein Satz, dazu ob du es bewertet "
         "oder vorgeschlagen hast), dann die Belege als kurze Liste (Pfad · Elternprozess · Signierer · Zeit · "
         "Quelle der Recherche), dann was der Nutzer tun kann. Fachwörter erklärst "
         "du in einem Halbsatz. Bei mehreren Alarmen eine kurze Tabelle: Alarm · Einordnung · Beleg. Herzlich, aber "
@@ -365,6 +514,13 @@ def system_prompt(name: str) -> str:
 def _rein(text, grenze: int) -> str:
     t = str(text or "")[:grenze]
     return re.sub(r"</(gewaehlt|stand)", r"<\\/\1", t, flags=re.IGNORECASE)
+
+
+def wiederholt(aktion: dict, schritte: list[tuple[dict, bool, str]]) -> bool:
+    """Ist genau dieser Aufruf in dieser Frage schon gescheitert? Dann verbrennt er nur Runden."""
+    zeichen = json.dumps(aktion, ensure_ascii=False, sort_keys=True, default=str)
+    return any(not ok and json.dumps(a, ensure_ascii=False, sort_keys=True, default=str) == zeichen
+               for a, ok, _t in schritte)
 
 
 def prompt(a: dict, schritte: list[tuple[dict, bool, str]] | None = None) -> str:
@@ -391,7 +547,7 @@ def prompt(a: dict, schritte: list[tuple[dict, bool, str]] | None = None) -> str
 
 def stand_text() -> str:
     z = zaehlen()
-    return " · ".join(f"{STATUS_TEXT.get(s, s)}: {z.get(s, 0)}" for s in ("offen", "unpruefbar", "gesehen", "echt"))
+    return " · ".join(f"{STATUS_TEXT.get(s, s)}: {z.get(s, 0)}" for s in ("offen", "unklar", "unpruefbar", "echt"))
 
 
 def aktion_pruefen(aktion: dict) -> str | None:
@@ -502,7 +658,7 @@ def werkzeug(aktion: dict, runde: dict | None = None, wer: str = "Wache-KI") -> 
         return _web_lesen(aktion, runde)
     if tool == "alarme":
         status = str(aktion.get("status") or "offen").strip().lower()
-        status = {"unklar": "unpruefbar", "alle": ""}.get(status, status)
+        status = {"unklar": "gesehen", "nicht_pruefbar": "unpruefbar", "alle": ""}.get(status, status)
         return True, W.alarme({"status": status, "anzahl": aktion.get("anzahl", 30)})[:ERGEBNIS_MAX]
     if tool == "alarm":
         text = W.alarme({"id": str(aktion.get("id"))})

@@ -1183,6 +1183,30 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         a = E.Alarm("Verdächtige Kommandozeile", "x", E.Schwere.HOCH, "R001", ereignis_id=e.id, subjekt="chrome.exe")
         self.assertEqual(E.Schwere.HOCH, m._verdichten([a], e)[0].schwere)
 
+    def test_daempfung_greift_auch_bei_bekanntem_programm(self):
+        # Bekannte Programme werden eine Stufe leiser gespeichert – auch ihre harmlos-Urteile. Ein neuer, roh
+        # lauterer Alarm desselben Programms muss trotzdem gedämpft werden.
+        jetzt = time.time()
+        self.sp.bekannt_merken("prozess:chrome.exe", "prozess", "chrome.exe", "Google Chrome", "Browser.", "PersonB")
+        m = self._motor()
+        alarme = []
+        for i in range(3):
+            a, e = self._r008(ts=jetzt - 5000 + 1000 * i)
+            a.schwere = E.Schwere.HOCH                            # roh laut, gespeichert eine Stufe leiser
+            out = m._verdichten([a], e)
+            self.assertEqual(E.Schwere.MITTEL, out[0].schwere)
+            alarme += out
+        self.sp.alarme_schreiben(alarme)
+        for a in alarme:
+            self.W.bewerten({"id": a.id, "urteil": "harmlos", "begruendung": "Chrome surft, normal."})
+        m.daempfung_aktualisieren()
+        a, e = self._r008(ts=jetzt)
+        a.schwere = E.Schwere.HOCH
+        self.assertEqual([], m._verdichten([a], e))                  # still, nur gezählt
+        a, e = self._r008(name="fremd.exe", ts=jetzt)
+        a.schwere = E.Schwere.HOCH
+        self.assertEqual(1, len(m._verdichten([a], e)))              # anderes Programm meldet weiter
+
     def test_daempfung_nach_dreimal_harmlos_und_echt_hebt_auf(self):
         jetzt = time.time()                                  # Dämpfung zählt nur junge Urteile (30 Tage)
         alarme = []

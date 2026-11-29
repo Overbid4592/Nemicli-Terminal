@@ -1,6 +1,11 @@
-"""charakter_fenster.py – Charakter-Galerie (/charaktere), eigener Prozess an der laufenden Sitzung.
+"""charakter_fenster.py – Charakter-Fenster (/charakter, auch /charaktere und /persönlichkeiten), eigener Prozess an
+der laufenden Sitzung.
 
-Seiten: Start (🎲 Zufall: wer, wie viele, Alter, Wünsche – die KI erfindet die Charaktere) ·
+Erste Seite: Übersicht – alle angelegten Charaktere (ein Klick macht einen aktiv, ➕ Neu führt zur Galerie), darunter
+die Funktionen für den aktiven: Kern (ändern, sperren, zurückholen), Kopf-Editor, Aussehen & Seed, Name/Wesen/Ton,
+eigener Bereich, Charakter-Datei, Kopie, Löschen. Diese Knöpfe schickt die Sitzung als Befehl wie im Terminal
+ab (charaktergalerie.ZENTRALE_BEFEHLE).
+Galerie-Seiten: Start (🎲 Zufall: wer, wie viele, Alter, Wünsche – die KI erfindet die Charaktere) ·
 Person (Geschlecht, Alter ab 18) · Aussehen (Haare, Augen, Körper, Körperform) ·
 Wesen (bis zu 8 Eigenschaften, eigene Wünsche) · Varianten der KI mit Porträt · Ansehen & Verbessern (✨ = die KI
 hilft beim Feld, 🎨 = Krea malt neu) · Name (6 Vorschläge der KI oder eigener) · Übernehmen.
@@ -14,10 +19,10 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QColor, QIntValidator, QPixmap
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 import charaktergalerie as CG
@@ -28,6 +33,7 @@ STIL = f"""
 QWidget#charaktere {{ background: {FARBE['grund']}; }}
 QFrame#karte {{ background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; border-radius: 12px; }}
 QFrame#karte:hover {{ border: 1px solid {FARBE['lila']}; }}
+QFrame#karte_aktiv {{ background: {FARBE['flaeche']}; border: 2px solid {FARBE['cyan']}; border-radius: 12px; }}
 QFrame#tafel {{ background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; border-radius: 14px; }}
 QPlainTextEdit, QLineEdit, QComboBox {{
     background: {FARBE['flaeche']}; color: {FARBE['text']}; border: 1px solid {FARBE['rand']};
@@ -37,6 +43,9 @@ QComboBox QAbstractItemView {{ background: {FARBE['flaeche']}; color: {FARBE['te
     selection-background-color: {FARBE['lila']}; }}
 """
 BILD = 190                                  # Kantenlänge der Porträts in den Karten
+KLEIN = 120                                 # Porträts in der Übersicht
+FIGUREN_SPALTEN = 6
+KERN_ANZEIGE = 420                          # so viel vom Kern steht in der Übersicht, der Rest im Tooltip
 GROSS = 340                                 # Porträt auf der Seite „Ansehen“
 TUPFER = 26                                 # Farbtupfer auf der Seite „Aussehen“
 RECHTS = 330                                # Breite von Steckbrief und Gespräch
@@ -130,6 +139,50 @@ class Karte(QFrame):
     def bild_setzen(self, pfad: str) -> None:
         self.bild = pfad
         _bild_setzen(self.flaeche, pfad, BILD)
+
+
+class FigurKarte(QFrame):
+    """Ein angelegter Charakter in der Übersicht: Porträt, Name, Kurzbeschreibung. Der aktive hat einen Rahmen,
+    ein Klick auf einen anderen macht ihn aktiv (`bei_klick(eintrag)`); ohne Eintrag ist es die Karte „➕ Neu“."""
+
+    def __init__(self, eintrag: dict | None, bei_klick):
+        super().__init__()
+        self.eintrag, self.bei_klick = dict(eintrag or {}), bei_klick
+        aktiv = bool(self.eintrag.get("aktiv"))
+        self.setObjectName("karte_aktiv" if aktiv else "karte")
+        self.setFixedWidth(KLEIN + 20)
+        self.setCursor(Qt.CursorShape.ArrowCursor if aktiv else Qt.CursorShape.PointingHandCursor)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(4)
+        if eintrag is None:
+            neu = QLabel("➕")
+            neu.setFixedSize(KLEIN, KLEIN)
+            neu.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            neu.setStyleSheet(f"background: {FARBE['flaeche_hell']}; border-radius: 10px; font-size: 40px;")
+            v.addWidget(neu, 0, Qt.AlignmentFlag.AlignHCenter)
+            titel, kurz = "Neu", "erfinden lassen oder selbst erschaffen"
+            self.setToolTip("Einen neuen Charakter anlegen")
+        else:
+            flaeche = _bildflaeche(KLEIN)
+            bild = str(self.eintrag.get("bild") or "")
+            _bild_setzen(flaeche, bild if bild and Path(bild).is_file() else "-", KLEIN)
+            v.addWidget(flaeche, 0, Qt.AlignmentFlag.AlignHCenter)
+            titel = ("✔ " if aktiv else "") + str(self.eintrag.get("name") or "?")
+            kurz = str(self.eintrag.get("kurz") or "")
+            self.setToolTip("Aktiv – spricht gerade" if aktiv else "Klick: aktiv machen")
+        kopf = label(titel, 11, "cyan" if aktiv else "text", fett=True)
+        kopf.setFixedWidth(KLEIN)
+        v.addWidget(kopf)
+        unter = label(kurz, 9, "dim")
+        unter.setFixedWidth(KLEIN)
+        v.addWidget(unter)
+        v.addStretch(1)
+
+    def mouseReleaseEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton and not self.eintrag.get("aktiv"):
+            self.bei_klick(self.eintrag or None)
+        super().mouseReleaseEvent(ev)
 
 
 class Farbwahl(QWidget):
@@ -226,7 +279,7 @@ class CharakterFenster(QWidget):
         super().__init__()
         self.leitung = leitung
         self.setObjectName("charaktere")
-        self.setWindowTitle("NemiCLI – Charakter-Galerie")
+        self.setWindowTitle("NemiCLI – Charakter")
         self.setStyleSheet(STIL)
         self.resize(1220, 940)
         self.vorschlag_karten: list[Karte] = []
@@ -252,11 +305,14 @@ class CharakterFenster(QWidget):
         self.frei_verlauf: list[dict] = []
         self.frei_nr = 0
         self.frei_vor: dict | None = None
+        self.aktiv: dict = {}                    # der aktive Charakter laut Sitzung (Übersicht)
+        self.figuren: list[dict] = []
+        self._zuletzt_geholt = 0.0
 
         v = QVBoxLayout(self)
         v.setContentsMargins(22, 18, 22, 18)
         v.setSpacing(10)
-        self.kopf = label("🎭 Charakter-Galerie", 17, "text", fett=True)
+        self.kopf = label("🎭 Charakter", 17, "text", fett=True)
         v.addWidget(self.kopf)
         self.leiste = self._schritt_leiste()
         v.addWidget(self.leiste)
@@ -269,6 +325,7 @@ class CharakterFenster(QWidget):
         self.rechts = self._spalte_rechts()
         mitte.addWidget(self.rechts)
         v.addLayout(mitte, 1)
+        self.seite_zentrale = self._seite_zentrale()
         self.seite_start = self._seite_start()
         self.seite_person = self._seite_person()
         self.seite_aussehen = self._seite_aussehen()
@@ -277,15 +334,16 @@ class CharakterFenster(QWidget):
         self.seite_ansehen = self._seite_ansehen()
         self.seite_namen = self._seite_namen()
         self.seite_frei = self._seite_frei()
-        for s in (self.seite_start, self.seite_person, self.seite_aussehen, self.seite_eig,
+        for s in (self.seite_zentrale, self.seite_start, self.seite_person, self.seite_aussehen, self.seite_eig,
                   self.seite_vorschlaege, self.seite_ansehen, self.seite_namen, self.seite_frei):
             self.stapel.addWidget(s)
         self._rahmen_auffrischen()
 
         leitung.ereignis.connect(self._ereignis)
-        leitung.getrennt.connect(lambda: self._melden("Verbindung zur Sitzung getrennt – /charaktere neu öffnen.",
+        leitung.getrennt.connect(lambda: self._melden("Verbindung zur Sitzung getrennt – /charakter neu öffnen.",
                                                       "fehler", False))
         leitung.senden({"op": "start"})
+        self._liste_holen()
 
     # -- Rahmen: Schritt-Leiste, Steckbrief, Gespräch, Übergänge -----------------------
     def _schritt_leiste(self) -> QWidget:
@@ -354,7 +412,7 @@ class CharakterFenster(QWidget):
         return w
 
     def _zeigen(self, seite: QWidget) -> None:
-        if seite is self.seite_start:
+        if seite in (self.seite_start, self.seite_zentrale):
             self.im_ablauf = False
         if self.stapel.currentWidget() is not seite:
             self.stapel.setCurrentWidget(seite)
@@ -563,11 +621,151 @@ class CharakterFenster(QWidget):
             self.frei_rueck_k.setEnabled(False)
             self._melden("↺ Letzte Änderung der KI zurückgenommen.", "dim", False)
 
+    # -- Übersicht: angelegte Charaktere und die Funktionen für den aktiven --------------------
+    def _seite_zentrale(self) -> QWidget:
+        s = QWidget()
+        v = QVBoxLayout(s)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        v.addWidget(label("Deine Charaktere", 14, "text", fett=True))
+        v.addWidget(label("Ein Klick macht einen Charakter aktiv – er spricht ab der nächsten Nachricht. "
+                          "➕ Neu: von der KI erfinden lassen oder selbst erschaffen.", 10, "dim"))
+        self.figuren_inhalt, self.figuren_raster = _raster()
+        self.figuren_rolle = rollbereich(self.figuren_inhalt)
+        self.figuren_rolle.setMinimumHeight(KLEIN + 110)
+        self.figuren_rolle.setMaximumHeight(2 * (KLEIN + 96))
+        v.addWidget(self.figuren_rolle)
+
+        tafel, tv = _tafel()
+        self.fuer_titel = label("🎭 –", 14, "text", fett=True)
+        tv.addWidget(self.fuer_titel)
+        tv.addWidget(label("🧬 Kern – alles am Körper, ohne Kleidung", 11, "text", fett=True))
+        self.kern_text = label("", 10, "dim")
+        self.kern_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        tv.addWidget(self.kern_text)
+        self.kern_info = label("", 9.5, "dim")
+        tv.addWidget(self.kern_info)
+        self.z_knoepfe: dict[str, Knopf] = {}
+
+        def reihe(*knoepfe: tuple[str, str, str, str]) -> QHBoxLayout:
+            h = QHBoxLayout()
+            h.setSpacing(8)
+            for was, symbol, text, hilfe in knoepfe:
+                k = Knopf(text, symbol, klein=True)
+                k.setToolTip(hilfe)
+                k.setProperty("hilfe", hilfe)
+                k.clicked.connect(lambda _=False, w=was: self._z_knopf(w))
+                h.addWidget(k)
+                self.z_knoepfe[was] = k
+            h.addStretch(1)
+            return h
+
+        tv.addLayout(reihe(("kern_aendern", "✏️", "Kern & Sprechweise ändern", "Kern-Fenster: alles direkt bearbeiten"),
+                           ("sperre", "🔒", "Sperren", "Gesperrt ändert eine KI den Kern nur nach deinem Ja"),
+                           ("kern_zurueck", "⏪", "Früheren zurückholen", "Den vorigen Kern wiederherstellen")))
+        tv.addSpacing(6)
+        tv.addWidget(label("🎨 Aussehen & Wesen", 11, "text", fett=True))
+        tv.addLayout(reihe(("kopf", "🙂", "Kopf-Editor", "Neue Gesichts-Varianten – ein Klick übernimmt Kern und Seed"),
+                           ("aussehen", "🎨", "Aussehen, Stil & Seed", "Mit Vorschau, erst 💾 Speichern übernimmt"),
+                           ("bearbeiten", "📝", "Name, Wesen & Ton", "Im Terminal: Name, Kurzbeschreibung, Geschlecht, "
+                                                                      "Tonfall und Zeilen")))
+        tv.addSpacing(6)
+        tv.addWidget(label("📁 Mehr", 11, "text", fett=True))
+        tv.addLayout(reihe(("eigenes", "🗝️", "Eigener Bereich", "Wo die KI ihre Notizen und Ideen ablegt"),
+                           ("datei", "📄", "Charakter-Datei", "Seed, Stil, Outfits, Posen, Regeln im Editor"),
+                           ("kopie", "📋", "Kopie", "Als Kopie anlegen"),
+                           ("loeschen", "🗑", "Löschen", "Mit Rückfrage – Chats und Bilder werden beiseitegelegt")))
+        v.addWidget(tafel)
+        v.addStretch(1)
+        return s
+
+    def _liste_holen(self) -> None:
+        import time
+        self._zuletzt_geholt = time.monotonic()
+        self.leitung.senden({"op": "liste"})
+
+    def _liste_zeigen(self, ev: dict) -> None:
+        self.figuren = [e for e in ev.get("liste") or [] if isinstance(e, dict)]
+        self.aktiv = ev.get("aktiv") if isinstance(ev.get("aktiv"), dict) else {}
+        self._leeren(self.figuren_raster)
+        for i, e in enumerate(self.figuren + [None]):
+            self.figuren_raster.addWidget(FigurKarte(e, self._figur_klick), i // FIGUREN_SPALTEN, i % FIGUREN_SPALTEN,
+                                          Qt.AlignmentFlag.AlignTop)
+        self.figuren_raster.setColumnStretch(FIGUREN_SPALTEN, 1)          # Karten links, Rest bleibt frei
+        a = self.aktiv
+        name = str(a.get("name") or "")
+        self.kopf.setText(f"🎭 Charakter · aktiv: {name}" if name else "🎭 Charakter")
+        self.fuer_titel.setText(f"🎭 Für {name}" if name else "🎭 –")
+        kern = str(a.get("kern") or "")
+        self.kern_text.setText((kern[:KERN_ANZEIGE].rstrip() + " …") if len(kern) > KERN_ANZEIGE else
+                               kern or "– noch kein Kern – „Kern & Sprechweise ändern“ legt einen an.")
+        self.kern_text.setToolTip(kern if len(kern) > KERN_ANZEIGE else "")
+        info = ["🔒 gesperrt – eine KI ändert Kern und Sprechweise nur nach deinem Ja" if a.get("gesperrt")
+                else "🔓 offen"]
+        if a.get("sprechweise"):
+            info.append(f"🗣 {a['sprechweise']}")
+        if a.get("kleidung"):
+            info.append(f"👗 Im Kern steht noch Kleidung ({', '.join(map(str, a['kleidung']))}) – beim Malen fällt sie "
+                        "weg, bitte aus dem Kern nehmen")
+        self.kern_info.setText("  ·  ".join(info))
+        k = self.z_knoepfe
+        k["sperre"].setText("Entsperren" if a.get("gesperrt") else "Sperren")
+        k["sperre"].symbol = "🔓" if a.get("gesperrt") else "🔒"
+        k["sperre"].setEnabled(bool(a.get("kern") or a.get("sprechweise")))
+        k["kern_zurueck"].setEnabled(int(a.get("vorher") or 0) > 0)
+        k["kern_zurueck"].setText(f"Früheren zurückholen ({int(a.get('vorher') or 0)})")
+        for was in ("bearbeiten", "loeschen"):
+            k[was].setEnabled(not a.get("eingebaut"))
+            k[was].setToolTip("Die eingebaute Persönlichkeit ist schreibgeschützt – als Kopie anlegen geht."
+                              if a.get("eingebaut") else str(k[was].property("hilfe") or ""))
+        k["datei"].setEnabled(bool(a.get("datei")))
+        k["aussehen"].setEnabled(bool(a.get("datei")))
+        for w in k.values():
+            w.update()
+
+    def _figur_klick(self, eintrag: dict | None) -> None:
+        if eintrag is None:
+            self._zeigen(self.seite_start)
+            return
+        self.leitung.senden({"op": "aktion", "was": "aktivieren", "key": eintrag.get("key")})
+        self._melden(f"🎭 {eintrag.get('name')} wird aktiv …", "dim", False)
+
+    def _z_knopf(self, was: str) -> None:
+        a, name = self.aktiv, str(self.aktiv.get("name") or "")
+        if not name:
+            return
+        if was == "aussehen":
+            self.leitung.senden({"op": "laden", "name": name})
+        elif was == "kopie":
+            neu, ok = QInputDialog.getText(self, "Kopie anlegen", f"Name der Kopie (leer = „{name} Kopie“):")
+            if ok:
+                self.leitung.senden({"op": "kopie", "key": a.get("key"), "name": neu.strip()})
+        elif was == "loeschen":
+            from kern_fenster import ja_nein
+            if ja_nein(self, f"{name} wirklich löschen? Chats, Bilder und Eigenes werden beiseitegelegt, nicht "
+                             "gelöscht.", "Ja, löschen", "Nein"):
+                self.leitung.senden({"op": "loeschen", "key": a.get("key")})
+        else:
+            if was == "sperre":
+                was = "kern_entsperren" if a.get("gesperrt") else "kern_sperren"
+            self.leitung.senden({"op": "aktion", "was": was})
+            if was == "bearbeiten":
+                self._melden("📝 Im Terminal geht's weiter: Name, Wesen und Ton bearbeiten.", "dim", False)
+
+    def changeEvent(self, ev):
+        """Kommt das Fenster nach vorn, die Übersicht auffrischen (der aktive kann im Terminal gewechselt haben)."""
+        import time
+        super().changeEvent(ev)
+        if (ev.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
+                and self.stapel.currentWidget() is self.seite_zentrale and time.monotonic() - self._zuletzt_geholt > 2):
+            self._liste_holen()
+
     # -- Seiten ------------------------------------------------------------------------
     def _seite_start(self) -> QWidget:
         s = QWidget()
         v = QVBoxLayout(s)
         v.setContentsMargins(0, 0, 0, 0)
+        v.addWidget(self._zurueck(lambda: self.seite_zentrale), 0, Qt.AlignmentFlag.AlignLeft)
         v.addWidget(label("🎲 Die KI erfindet Charaktere für dich – jeder mit eigenem Namen, Wesen, eigener Geschichte "
                           "und eigenem Aussehen. Oder erschaffe deinen eigenen.", 10, "dim"))
         v.addSpacing(6)
@@ -615,14 +813,6 @@ class CharakterFenster(QWidget):
         v.addWidget(self.wuensche)
         v.addStretch(1)
         unten = QHBoxLayout()
-        self.wen = QComboBox()                   # welche Persönlichkeit bearbeitet wird (Vorgabe: die aktive)
-        self.wen.setToolTip("Welche Persönlichkeit du bearbeiten willst")
-        self.wen.setMinimumWidth(180)
-        self.bearbeiten_k = Knopf("Charakter bearbeiten", "✏")
-        self.bearbeiten_k.setToolTip("Aussehen, Bildstil und Seed der gewählten Persönlichkeit – mit Vorschau")
-        self.bearbeiten_k.clicked.connect(
-            lambda: self.leitung.senden({"op": "laden", "name": self.wen.currentText()}))
-        unten.addWidget(self.wen)
         schnell = Knopf("Selbst zusammenklicken", "⚡")
         schnell.setToolTip("Aussehen und Eigenschaften selbst wählen")
         schnell.clicked.connect(self._erschaffen)
@@ -632,7 +822,6 @@ class CharakterFenster(QWidget):
         self.zufall_k = Knopf("Erfinden", "🎲")
         self.zufall_k.akzent = True
         self.zufall_k.clicked.connect(self._zufall_senden)
-        unten.addWidget(self.bearbeiten_k)
         unten.addStretch(1)
         for k in (schnell, frei, self.zufall_k):
             unten.addWidget(k)
@@ -1293,12 +1482,9 @@ class CharakterFenster(QWidget):
             self.alter_max = int(ev.get("alter_max") or CG.ALTER_MAX)
             self._chips_bauen()
             if ev.get("aktiv"):
-                self.kopf.setText(f"🎭 Charakter-Galerie · aktiv: {ev['aktiv']}")
-            self.wen.clear()
-            for name in ev.get("persoenlichkeiten") or [ev.get("aktiv") or ""]:
-                self.wen.addItem(str(name))
-            if ev.get("aktiv"):
-                self.wen.setCurrentText(str(ev["aktiv"]))
+                self.kopf.setText(f"🎭 Charakter · aktiv: {ev['aktiv']}")
+        elif t == "liste":
+            self._liste_zeigen(ev)
         elif t == "vorschlaege":
             self.vorschlag_nr = int(ev.get("nr") or 0)
             self._leeren(self.vorschlag_raster)
@@ -1337,8 +1523,8 @@ class CharakterFenster(QWidget):
         elif t == "uebernommen":
             self._melden(f"🎭 {ev.get('name')} ist angelegt und jetzt aktiv – Profil, Charakter-Datei und "
                          "Profilbild sind gespeichert.", "ok", False)
-            self.kopf.setText(f"🎭 Charakter-Galerie · aktiv: {ev.get('name')}")
-            self._zeigen(self.seite_start)
+            self._zeigen(self.seite_zentrale)
+            self._liste_holen()
         elif t == "bearbeiten":
             daten = ev.get("daten")
             if not daten:
@@ -1346,11 +1532,12 @@ class CharakterFenster(QWidget):
                              "(✨ Eigene erschaffen) oder lass die KI im Chat eine anlegen.", "warn", False)
                 return
             self._ansehen({**daten, "bestehend": True, "name": ev.get("name") or daten.get("name")},
-                          str(ev.get("bild") or ""), self.seite_start)
+                          str(ev.get("bild") or ""), self.seite_zentrale)
             self._melden(f"✏ Du bearbeitest {ev.get('name')}. Seed eintippen → 🎨 Vorschau → 💾 Speichern.", "dim",
                          False)
         elif t == "gespeichert":
             self._melden(f"💾 Charakter von {ev.get('name')} gespeichert (alter Stand im Papierkorb).", "ok", False)
+            self._liste_holen()
         elif t == "status":
             self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
         elif t == "fehler":
@@ -1361,6 +1548,7 @@ class CharakterFenster(QWidget):
             self.showNormal()
             self.raise_()
             self.activateWindow()
+            self._liste_holen()
 
     def _melden(self, text: str, farbname: str, laeuft: bool) -> None:
         self.laeuft = laeuft
@@ -1375,7 +1563,7 @@ class CharakterFenster(QWidget):
 
 def starten() -> int:
     app = app_vorbereiten("NemiCLI.Charaktere")
-    leitung = leitung_oeffnen("/charaktere")
+    leitung = leitung_oeffnen("/charakter")
     if leitung is None:
         return 1
     fenster = CharakterFenster(leitung)

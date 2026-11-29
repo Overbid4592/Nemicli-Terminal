@@ -1,22 +1,24 @@
-"""cockpit.py – Live-Werte fürs Cockpit rechts im Vollbild (F3) und kleine Kurven für Antworten und Songs.
+"""cockpit.py – Live-Werte fürs Cockpit-Fenster (F3) und kleine Kurven für Antworten und Songs.
 
 Grafikkarte über NVML (nvml.dll vom NVIDIA-Treiber, ctypes, keine Zusatzpakete), Tempo aus den Antworten,
 Kontext aus dem Sitzungsstand, Hintergrund-Aufgaben, gelbe Todo-Liste und Wache. Ohne NVIDIA-Karte fehlt
-nur der GPU-Teil.
+nur der GPU-Teil. Angezeigt wird alles in einem eigenen Fenster (ui/cockpit_fenster.py, Prozess an der Sitzung
+über gui_bruecke) – das Terminal behält seine volle Breite.
 """
 from __future__ import annotations
 
+import asyncio
 import ctypes
+import os
+import re
+import sys
 import time
 from collections import deque
-
-from rich.console import Group
-from rich.text import Text
+from pathlib import Path
 
 FUNKEN = "▁▂▃▄▅▆▇█"
 TEMPO: deque = deque(maxlen=40)          # tok/s der letzten Antworten
 LIVE = {"tps": None, "bis": 0.0}         # Tempo der gerade strömenden Antwort
-BREITE = 34                              # Spalten des Cockpits
 
 _NVML = {"dll": None, "griff": None, "fehler": False, "stand": None, "zeit": 0.0}
 
@@ -117,107 +119,124 @@ def gpu(alter_s: float = 1.0) -> dict | None:
     return stand
 
 
-def _balken(anteil: float, zellen: int, farbe: str) -> Text:
-    anteil = max(0.0, min(1.0, anteil))
-    voll = round(anteil * zellen)
-    t = Text("█" * voll, style=farbe)
-    t.append("░" * (zellen - voll), style="#3a3a4a")
-    return t
-
-
-def _ampel(anteil: float) -> str:
-    return "#5fd38d" if anteil < 0.6 else "#ffb454" if anteil < 0.85 else "#ff6b6b"
-
-
-def _kopf(titel: str, farbe: str) -> Text:
-    return Text(titel, style=f"bold {farbe}")
-
-
-def _leise() -> str:
-    """Leiser Text im aktuellen Theme (mindestens 4,5 : 1)."""
-    try:
-        import ui
-        return ui.leise()
-    except Exception:
-        return "#9ea4ac"
-
-
-def render(stand: dict, farbe: str, breite: int = BREITE) -> Group:
-    """Das Cockpit als Rich-Gruppe. stand: Sitzungsstand (model, ctx, ctx_max) und optional
+def daten(stand: dict) -> dict:
+    """Werte fürs Fenster (nur JSON-Typen). stand: Sitzungsstand (model, ctx, ctx_max) und optional
     "plan" (plan.daten()), "aufgaben" (hintergrund.laufend()), "fortschritt", "wache"."""
-    innen = max(12, breite - 2)
-    zeilen: list = []
-
-    g = gpu()
-    zeilen.append(_kopf("🎮 Grafikkarte", farbe))
-    if g is None:
-        zeilen.append(Text("  keine NVIDIA-Karte erkannt", style=_leise()))
-    else:
-        anteil = g["belegt"] / max(1, g["gesamt"])
-        z = Text("  VRAM ", style=_leise())
-        z.append_text(_balken(anteil, innen - 17, _ampel(anteil)))
-        z.append(f" {g['belegt'] / 2**30:4.1f}/{g['gesamt'] / 2**30:.0f}G", style="#e4e7f2")
-        zeilen.append(z)
-        z = Text("  Last ", style=_leise())
-        z.append_text(_balken(g["last"] / 100, innen - 17, farbe))
-        z.append(f" {g['last']:3d}% {g['temp']:>3}°", style="#e4e7f2")
-        zeilen.append(z)
-        zeilen.append(Text(f"  {g['name']}", style=_leise()))
-
-    zeilen.append(Text(""))
-    zeilen.append(_kopf("⚡ Tempo", farbe))
     live = LIVE["tps"] if time.monotonic() < LIVE["bis"] else None
-    if live:
-        zeilen.append(Text(f"  jetzt {live:5.1f} tok/s", style="#e4e7f2"))
-    if TEMPO:
-        zeilen.append(Text(f"  zuletzt {TEMPO[-1]:.0f} · Mittel {sum(TEMPO) / len(TEMPO):.0f} tok/s", style="#e4e7f2"))
-        zeilen.append(Text("  " + funke(TEMPO, innen - 2), style=farbe))
-    elif not live:
-        zeilen.append(Text("  noch keine Antwort", style=_leise()))
+    fortschritt = str(stand.get("fortschritt") or "")
+    m = re.search(r"(\d+)\s*/\s*(\d+)", fortschritt)
+    anteil = (min(1.0, int(m.group(1)) / int(m.group(2))) if m and int(m.group(2)) > 0 else None)
+    plan = stand.get("plan") or {}
+    punkte = [{"zeichen": p.get("zeichen") or {"erledigt": "✓", "gestrichen": "–"}.get(p.get("status"), "○"),
+               "text": str(p.get("text") or ""), "fertig": p.get("status") in ("erledigt", "gestrichen")}
+              for p in (plan.get("punkte") or [])]
+    return {
+        "gpu": gpu(),
+        "tempo": {"jetzt": live, "zuletzt": TEMPO[-1] if TEMPO else None,
+                  "mittel": sum(TEMPO) / len(TEMPO) if TEMPO else None, "verlauf": list(TEMPO)},
+        "kontext": {"voll": int(stand.get("ctx") or 0), "gesamt": int(stand.get("ctx_max") or 0),
+                    "modell": str(stand.get("model") or "")},
+        "aufgaben": [{"nr": e.get("nr"), "titel": str(e.get("titel") or e.get("tool") or "")}
+                     for e in (stand.get("aufgaben") or [])[-4:]],
+        "fortschritt": fortschritt, "anteil": anteil,
+        "todo": {"erledigt": sum(p["fertig"] for p in punkte), "punkte": punkte[:8], "gesamt": len(punkte)},
+        "wache": str(stand.get("wache") or ""),
+    }
 
-    zeilen.append(Text(""))
-    zeilen.append(_kopf("🧠 Kontext", farbe))
-    voll, gesamt = int(stand.get("ctx") or 0), int(stand.get("ctx_max") or 0)
-    if gesamt > 0:
-        anteil = voll / gesamt
-        z = Text("  ")
-        z.append_text(_balken(anteil, innen - 14, _ampel(anteil)))
-        import ui
-        fenster = ui.fmt_tokens(gesamt) if gesamt >= 1_000_000 else f"{gesamt / 1000:.0f}k"
-        z.append(f" {voll / 1000:.1f}k/{fenster}", style="#e4e7f2")
-        zeilen.append(z)
-    else:
-        zeilen.append(Text("  –", style=_leise()))
-    modell = str(stand.get("model") or "–")
-    zeilen.append(Text("  " + (modell if len(modell) <= innen - 2 else "…" + modell[-(innen - 3):]),
-                       style=_leise()))
 
-    aufgaben = stand.get("aufgaben") or []
-    if aufgaben:
-        zeilen.append(Text(""))
-        zeilen.append(_kopf("⏳ Im Hintergrund", farbe))
-        for e in aufgaben[-4:]:
-            titel = str(e.get("titel") or e.get("tool") or "")
-            zeilen.append(Text(f"  #{e.get('nr')} {titel[:innen - 6]}", style="#e4e7f2"))
-        if stand.get("fortschritt"):
-            zeilen.append(Text(f"  {str(stand['fortschritt'])[:innen - 2]}", style=_leise()))
+# ----------------------------------------------------------------------------- Fenster (Sitzungsseite)
 
-    plan = stand.get("plan")
-    if plan and plan.get("punkte"):
-        punkte = plan["punkte"]
-        erledigt = sum(p.get("status") == "erledigt" for p in punkte)
-        zeilen.append(Text(""))
-        zeilen.append(_kopf(f"📋 Todo  {erledigt}/{len(punkte)}", farbe))
-        for p in punkte[:8]:
-            zeichen = p.get("zeichen") or {"erledigt": "✓", "gestrichen": "–"}.get(p.get("status"), "○")
-            stil = "#7d8590" if p.get("status") in ("erledigt", "gestrichen") else "#e4e7f2"
-            zeilen.append(Text(f"  {zeichen} {str(p.get('text') or '')[:innen - 6]}", style=stil))
+LAGE = "cockpit_lage"                    # Config: [x, y, breite, höhe] des Fensters
+OBEN = "cockpit_oben"                    # Config: immer im Vordergrund (Vorgabe an)
+NEUSTART_S = 5.0                         # so lange nach einem Start kein zweiter (Fenster startet noch)
+_fenster = {"bruecke": None, "gestartet": 0.0, "aktion": None}
 
-    if stand.get("wache"):
-        zeilen.append(Text(""))
-        zeilen.append(_kopf("🛡 Wache", farbe))
-        zeilen.append(Text(f"  {str(stand['wache'])[:innen - 2]}", style="#e4e7f2"))
 
-    zeilen.append(Text(""))
-    zeilen.append(Text("  F3 schließt · Strg+K Suche", style="#5b5f73"))
-    return Group(*zeilen)
+def offen() -> bool:
+    b = _fenster["bruecke"]
+    return b is not None and b.verbunden()
+
+
+def umschalten(aktion=None) -> str:
+    """F3: Fenster öffnen oder schließen – "auf", "zu" oder "startet" (gerade erst gestartet).
+    `aktion(name)` bekommt Klicks aus dem Fenster (z. B. "wache")."""
+    if aktion is not None:
+        _fenster["aktion"] = aktion
+    if offen():
+        _fenster["bruecke"].senden({"t": "schliessen"})
+        return "zu"
+    if time.monotonic() - _fenster["gestartet"] < NEUSTART_S:
+        return "startet"
+    if _fenster["bruecke"] is None:
+        _fenster["bruecke"] = _neue_bruecke()
+    _fenster["gestartet"] = time.monotonic()
+    _starten(_fenster["bruecke"])
+    return "auf"
+
+
+def senden(stand: dict) -> None:
+    """Aus dem Takt der Oberfläche (einmal je Sekunde): neue Werte, nur wenn das Fenster offen ist."""
+    if offen():
+        _fenster["bruecke"].senden({"t": "stand", **daten(stand)})
+
+
+def _lage() -> dict:
+    import config
+    c = config.load()
+    lage = c.get(LAGE)
+    gueltig = isinstance(lage, list) and len(lage) == 4 and all(isinstance(v, int) for v in lage)
+    return {"lage": lage if gueltig else None, "oben": bool(c.get(OBEN, True))}
+
+
+def _laden(_a: dict) -> None:
+    try:
+        _fenster["bruecke"].senden({"t": "lage", **_lage()})
+    except Exception:
+        pass
+
+
+def _lage_merken(a: dict) -> None:
+    """Position, Größe und „immer im Vordergrund“ aus dem Fenster – nur ganze Zahlen in vernünftigen Grenzen."""
+    try:
+        import config
+        werte = [int(a.get(k)) for k in ("x", "y", "breite", "hoehe")]
+        if not (-20000 < werte[0] < 20000 and -20000 < werte[1] < 20000 and 200 <= werte[2] <= 4000
+                and 200 <= werte[3] <= 4000):
+            return
+        config.update(**{LAGE: werte, OBEN: bool(a.get("oben", True))})
+    except Exception:
+        pass
+
+
+def _klick(a: dict) -> None:
+    ziel = str(a.get("ziel") or "")
+    if ziel in ("wache",) and callable(_fenster["aktion"]):
+        _fenster["aktion"](ziel)
+
+
+def _neue_bruecke():
+    import gui_bruecke
+    loop = asyncio.get_event_loop()
+    return gui_bruecke.GuiBruecke(loop, {
+        "laden": lambda a: loop.call_soon_threadsafe(_laden, a),
+        "lage": lambda a: loop.call_soon_threadsafe(_lage_merken, a),
+        "klick": lambda a: loop.call_soon_threadsafe(_klick, a),
+    })
+
+
+def fenster_befehl() -> list[str]:
+    import paths
+    if getattr(sys, "frozen", False):
+        return [str(paths.exe_ohne_fenster()), "--cockpit"]
+    py = Path(sys.executable)
+    fensterlos = py.with_name("pythonw.exe")
+    return [str(fensterlos if fensterlos.is_file() else py), str(Path(paths.INSTALL) / "main.py"), "--cockpit"]
+
+
+def _starten(bruecke) -> None:
+    import subprocess
+
+    import config
+    env = config.umgebung_ohne_geheimnisse(NEMICLI_GUI_PIPE=bruecke.adresse,
+                                           NEMICLI_GUI_KEY=bruecke.schluessel.hex())
+    subprocess.Popen(fenster_befehl(), env=env, cwd=os.getcwd())

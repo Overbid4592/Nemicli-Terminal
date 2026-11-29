@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -161,6 +162,54 @@ class MalKind(Basis):
     def test_unbekannte_funktion_wird_abgelehnt(self):
         with self.assertRaises(ValueError):
             malkind.auftrag("os.system", {})
+
+    def test_schluss_bricht_laufendes_bild_sofort_ab(self):
+        # Programmende mitten im Bild: der Auftrag endet gleich, kein neues Kind – sonst wartete der Prozess auf
+        # das ganze Bild, während seine Sperre schon weg war.
+        gestartet = []
+
+        class Haengt:
+            pid, returncode = 0, None
+
+            def __init__(self, *a, **kw):
+                self._tot = threading.Event()
+                gestartet.append(self)
+
+            def poll(self):
+                return -9 if self._tot.is_set() else None
+
+            def kill(self):
+                self._tot.set()
+
+            def wait(self, timeout=None):
+                return -9
+        ergebnis = {}
+
+        def malen():
+            try:
+                malkind.auftrag("paint", {"prompt": "x"})
+            except BaseException as e:
+                ergebnis["fehler"] = e
+        with mock.patch.object(malkind, "ordner", return_value=self.t / "mk"), \
+                mock.patch.object(malkind.subprocess, "Popen", Haengt):
+            try:
+                faden = threading.Thread(target=malen, daemon=True)
+                faden.start()
+                time.sleep(0.5)
+                self.assertTrue(faden.is_alive())                       # malt noch
+                t0 = time.monotonic()
+                malkind.schluss()
+                faden.join(3)
+                self.assertFalse(faden.is_alive())
+                self.assertLess(time.monotonic() - t0, 2)
+                self.assertIsInstance(ergebnis.get("fehler"), RuntimeError)
+                self.assertEqual(1, len(gestartet))                     # kein neues Kind nach dem Schluss
+                with self.assertRaises(RuntimeError):
+                    malkind.auftrag("paint", {"prompt": "y"})
+                self.assertEqual(1, len(gestartet))
+            finally:
+                malkind._schluss = False
+                malkind._kind = None
 
     def test_imagegen_gibt_in_der_wache_an_das_kind(self):
         import imagegen

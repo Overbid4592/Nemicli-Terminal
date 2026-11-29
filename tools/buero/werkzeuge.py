@@ -1,7 +1,7 @@
 """werkzeuge.py – was die KI in Nemi Office selbst tun darf: nur im geöffneten Dokument.
 
-Keine Datei öffnen, speichern oder löschen, kein Netz, kein Befehl – nur Text und Zellen des Dokuments ändern
-und sich orientieren („ansehen“: was gerade sichtbar ist). Ausgeführt wird im Office-Fenster (ui/office_agent.py),
+Keine Datei öffnen, speichern oder löschen, kein Netz, kein Befehl – nur den Inhalt des Dokuments ändern (Text,
+Zellen, Leinwand, Einträge einer Datenbank, Termine und Aufgaben des Planers) und sich orientieren („ansehen“: was gerade sichtbar ist). Ausgeführt wird im Office-Fenster (ui/office_agent.py),
 hier stehen die Beschreibung für die KI und die Prüfung der Felder.
 """
 from __future__ import annotations
@@ -88,7 +88,8 @@ WERKZEUGE = {
                    "Markierung, Blätter.",
         "eintragen": "Felder: zelle (z. B. B2, Startzelle), text (ein Wert, eine Formel wie =SUMME(B2:B9) oder eine "
                      "Markdown-Tabelle – die füllt ab der Startzelle nach rechts und unten).",
-        "faerben": "Felder: bereich (z. B. A1:C1), hg (Füllfarbe), fg (Schriftfarbe), fett (true/false). "
+        "faerben": "Felder: bereich (z. B. A1:C1), hg (Füllfarbe), fg (Schriftfarbe), fett (true/false), rahmen "
+                   "(true/false), zahl (\"zwei\" | \"tausend\" | \"euro\" | \"prozent\" | \"datum\" | \"\" = Standard). "
                    "\"\" entfernt eine Farbe.",
         "leeren": "Felder: bereich – Inhalte löschen (Farben bleiben).",
         "zeilen": "Felder: aktion (\"einfuegen\" | \"loeschen\"), ab (Zeilennummer, z. B. 5), anzahl (Standard 1). "
@@ -139,7 +140,35 @@ WERKZEUGE = {
                       "(0,3–0,9; Standard 0,6 – höher = mehr Veränderung). Der Bild-Motor (nur Krea 2) malt die "
                       "Leinwand neu, Aufbau und Farben bleiben ungefähr.",
     },
+    "datenbank": {
+        "ansehen": "Selbstblick: Felder mit Art und Auswahl-Werten, gezeigte Einträge mit Nummer (#), Suche, Filter.",
+        "suchen": "Felder: suche (Text in allen Feldern, \"\" = alle), optional feld, bedingung (enthaelt | gleich | "
+                  "nicht | groesser | kleiner | leer | nicht_leer), wert – zeigt die Treffer in der Liste und meldet "
+                  "sie mit Nummer.",
+        "eintragen": "Felder: werte ({Feldname: Wert}) für einen Eintrag ODER eintraege (Liste solcher Objekte, "
+                     "höchstens 500). Zahl als Zahl, Datum TT.MM.JJJJ, Ja/Nein als true/false, Auswahl nur mit "
+                     "vorhandenen Werten.",
+        "aendern": "Felder: nr (Nummer #), werte ({Feldname: neuer Wert}; \"\" leert ein Feld). Andere Felder bleiben.",
+        "loeschen": "Felder: nr (Nummer oder Liste von Nummern). Nur, wenn der Nutzer es will.",
+        "feld": "Felder: name, art (text | notiz | zahl | datum | janein | auswahl), optionen (Liste, bei auswahl) – "
+                "legt ein Feld an; gibt es das Feld schon: neu_name benennt um, optionen ersetzt die Auswahl-Werte.",
+        "sortieren": "Felder: feld, absteigend (true/false).",
+    },
+    "planer": {
+        "ansehen": "Selbstblick: Termine der Ansicht und der nächsten 30 Tage mit Nummer (#), offene Aufgaben, "
+                   "gewählter Tag.",
+        "termin": "Felder: titel, datum (TT.MM.JJJJ), von (HH:MM; ohne = ganztägig), bis, ort, notiz, wiederholung "
+                  "(keine | taeglich | woechentlich | monatlich | jaehrlich), erinnern (Minuten vorher, z. B. 15 oder "
+                  "60; -1 = keine) – legt einen Termin an; mit nr: ändert diesen Termin (nur die genannten Felder).",
+        "termin_loeschen": "Felder: nr. Bei Wiederholung verschwinden alle Vorkommen.",
+        "aufgabe": "Felder: titel, faellig (TT.MM.JJJJ, \"\" = ohne), wichtig (0 normal, 1 wichtig, 2 sehr wichtig), "
+                   "notiz – legt eine Aufgabe an; mit nr: ändert sie.",
+        "abhaken": "Felder: nr, erledigt (true = erledigt, false = wieder offen; Standard true).",
+        "aufgabe_loeschen": "Felder: nr.",
+        "zeigen": "Felder: datum (TT.MM.JJJJ), optional ansicht (monat | woche) – blättert zu dem Tag.",
+    },
 }
+MAX_DB_EINTRAEGE = 500       # Einträge, die die KI auf einmal anlegen darf
 # Pflicht- und Zusatzfelder je Werkzeug: Schreibt die KI ein JSON ohne "tool", wird es dem einen Werkzeug
 # zugeordnet, dessen Pflichtfelder es hat und dessen Felder alle seine Schlüssel abdecken – sonst keinem.
 FELDER: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
@@ -147,7 +176,7 @@ FELDER: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
                   "neu_schreiben": (("text",), ()),
                   "formatieren": (("suchen",), ("alle", "fett", "kursiv", "unter", "farbe", "marker", "stufe")),
                   "papier": (("farbe",), ()), "bild": (("prompt",), ("wo",))},
-    "tabelle": {"eintragen": (("zelle", "text"), ()), "faerben": (("bereich",), ("hg", "fg", "fett")),
+    "tabelle": {"eintragen": (("zelle", "text"), ()), "faerben": (("bereich",), ("hg", "fg", "fett", "rahmen", "zahl")),
                 "leeren": (("bereich",), ()), "zeilen": (("aktion", "ab"), ("anzahl",)),
                 "spalten": (("aktion", "ab"), ("anzahl",)), "sortieren": (("bereich", "nach"), ("absteigend",)),
                 "blatt": (("name",), ("neu",))},
@@ -160,7 +189,13 @@ FELDER: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
               "skalieren": (("x", "y", "b", "h", "neu_b", "neu_h"), ()),
               "umfaerben": (("von", "nach"), ("toleranz", "x", "y", "b", "h")),
               "zuschneiden": (("x", "y", "b", "h"), ()), "farbe_lesen": (("x", "y"), ())},
+    "datenbank": {"suchen": (("suche",), ("feld", "bedingung", "wert")), "eintragen": (("werte",), ()),
+                  "aendern": (("nr", "werte"), ()), "feld": (("name", "art"), ("optionen",)),
+                  "sortieren": (("feld",), ("absteigend",))},
+    "planer": {"termin": (("titel", "datum"), ("von", "bis", "ort", "notiz", "wiederholung", "erinnern")),
+               "aufgabe": (("titel",), ("faellig", "wichtig", "notiz")), "zeigen": (("datum",), ("ansicht",))},
 }
+# Löschen und Abhaken (nur "nr") nie aus bloßen Feldern erraten – dafür muss die KI das Werkzeug nennen.
 
 
 def werkzeug_aus_feldern(app: str, obj: dict) -> str | None:
@@ -178,7 +213,8 @@ _ZAUN = re.compile(r"```([\w-]*)[^\n]*\n.*?(?:```|\Z)", re.DOTALL)
 
 def namen_ergaenzen(app: str, text: str) -> str:
     """JSON-Objekte ohne "tool" bekommen das Werkzeug, zu dem ihre Felder eindeutig passen: frei im Text werden sie zu
-    einem ```aktion-Block, in einem Zaun ohne Werkzeugnamen bekommen sie "tool" dazu. So liest parse_actions sie in
+    einem ```aktion-Block, in einem Zaun ohne Werkzeugnamen bekommen sie "tool" dazu. Ein freies Objekt MIT einem
+    Werkzeug dieser App (auch hinter <aktion> oder <tool_call>) wird ebenso zum Block. So liest parse_actions sie in
     der Reihenfolge der Antwort. Ein Zaun mit Werkzeugnamen (```zeichnen) und unklare Objekte bleiben unverändert."""
     import json
     zaeune = [(m.start(), m.end(), m.group(1)) for m in _ZAUN.finditer(text)]
@@ -197,6 +233,8 @@ def namen_ergaenzen(app: str, text: str) -> str:
         if name:
             neu = json.dumps({"tool": name, **obj}, ensure_ascii=False)
             raus.append(neu if zaun else f"\n```aktion\n{neu}\n```\n")
+        elif not zaun and isinstance(obj, dict) and obj.get("tool") in WERKZEUGE.get(app, {}):
+            raus.append(f"\n```aktion\n{text[start:ende]}\n```\n")
         else:
             raus.append(text[start:ende])
         pos = ende
@@ -204,14 +242,23 @@ def namen_ergaenzen(app: str, text: str) -> str:
     return "".join(raus)
 
 
+_AUFRUF_MARKE = re.compile(r"</?(?:tool_call|aktion|tool_calls|function_calls)>[ \t]*(?:aktion|json)?", re.I)
+
+
 def sieht_nach_aktion_aus(text: str) -> bool:
-    """Stehen JSON-Felder im Text (z. B. ein Aufruf ohne Werkzeugnamen), obwohl nichts erkannt wurde?"""
-    return bool(re.search(r'\{\s*"\w+"\s*:', text or ""))
+    """Stehen JSON-Felder oder Aufruf-Marken (<tool_call>, <aktion>) im Text, obwohl nichts erkannt wurde?"""
+    return bool(re.search(r'\{\s*"\w+"\s*:', text or "") or _AUFRUF_MARKE.search(text or ""))
+
+
+def aufruf_gemeint(text: str) -> bool:
+    """Wollte die KI sicher eine Aktion aufrufen (Aufruf-Marke oder ein "tool"-Feld), auch wenn nichts lesbar war?"""
+    return bool(_AUFRUF_MARKE.search(text or "") or re.search(r'"tool"\s*:', text or ""))
 
 
 def anzeige_sauber(text: str) -> str:
-    """Antwort für das Fenster: ohne Code-Blöcke und ohne Zeilen, die nur JSON sind."""
+    """Antwort für das Fenster: ohne Code-Blöcke, ohne Zeilen, die nur JSON sind, und ohne Aufruf-Marken."""
     t = re.sub(r"```.*?(```|\Z)", "", text or "", flags=re.DOTALL)
+    t = _AUFRUF_MARKE.sub("", t)
     zeilen = [z for z in t.splitlines() if not re.match(r'\s*[\[{\]}]|\s*"\w+"\s*:', z)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(zeilen)).strip()
 
@@ -221,7 +268,8 @@ SYMBOLE = {"zeichnen": "✏️", "hintergrund": "🎨", "fuellen": "🪣", "groe
            "drehen": "⟳", "skalieren": "⤢", "umfaerben": "🎨", "zuschneiden": "✂️", "farbe_lesen": "💧",
            "ersetzen": "🔁", "einfuegen": "➕", "neu_schreiben": "📝", "formatieren": "🖋", "papier": "📄",
            "eintragen": "✍️", "faerben": "🎨", "leeren": "🧹", "zeilen": "↕️", "spalten": "↔️", "sortieren": "🔃",
-           "blatt": "📑"}
+           "blatt": "📑", "suchen": "🔍", "aendern": "✏️", "loeschen": "🗑", "feld": "🧩", "termin": "📅",
+           "termin_loeschen": "🗑", "aufgabe": "✅", "abhaken": "☑", "aufgabe_loeschen": "🗑", "zeigen": "🗓"}
 NAMEN = {"zeichnen": "gezeichnet", "hintergrund": "Hintergrund", "fuellen": "Farbeimer", "groesse": "Größe",
          "anschauen": "angeschaut", "ansehen": "nachgesehen", "bild": "Bild", "umzeichnen": "umgezeichnet",
          "radieren": "radiert", "verschieben": "verschoben", "spiegeln": "gespiegelt", "drehen": "gedreht",
@@ -229,7 +277,10 @@ NAMEN = {"zeichnen": "gezeichnet", "hintergrund": "Hintergrund", "fuellen": "Far
          "farbe_lesen": "Farbe gelesen", "ersetzen": "ersetzt", "einfuegen": "eingefügt",
          "neu_schreiben": "neu geschrieben", "formatieren": "formatiert",
          "papier": "Papierfarbe", "eintragen": "eingetragen", "faerben": "gefärbt", "leeren": "geleert",
-         "zeilen": "Zeilen", "spalten": "Spalten", "sortieren": "sortiert", "blatt": "Blatt"}
+         "zeilen": "Zeilen", "spalten": "Spalten", "sortieren": "sortiert", "blatt": "Blatt", "suchen": "gesucht",
+         "aendern": "geändert", "loeschen": "gelöscht", "feld": "Feld", "termin": "Termin",
+         "termin_loeschen": "Termin gelöscht", "aufgabe": "Aufgabe", "abhaken": "abgehakt",
+         "aufgabe_loeschen": "Aufgabe gelöscht", "zeigen": "geblättert"}
 
 
 def zusammenfassung(schritte: list[tuple[dict, bool, str]]) -> str:
@@ -290,6 +341,9 @@ def pruefen(app: str, aktion: dict) -> str | None:
             for feld, schrift in (("hg", False), ("fg", True)):
                 if feld in aktion and farbe(aktion[feld], schrift) is None:
                     return f"{feld}: unbekannte Farbe '{aktion[feld]}'. {FARB_HILFE}"
+            from buero.tabelle import ZAHLFORMATE
+            if "zahl" in aktion and str(aktion["zahl"] or "").lower() not in ("", *ZAHLFORMATE):
+                return f"zahl: eins von {', '.join(ZAHLFORMATE)} oder \"\"."
         if name == "zeilen" and zeile(aktion.get("ab")) is None:
             return "ab: Zeilennummer ab 1 angeben."
         if name == "spalten" and spalte(aktion.get("ab")) is None:
@@ -298,6 +352,10 @@ def pruefen(app: str, aktion: dict) -> str | None:
             return "nach: Spalte angeben (z. B. B)."
     elif app == "malen":
         return _malen_pruefen(name, aktion)
+    elif app == "datenbank":
+        return _datenbank_pruefen(name, aktion)
+    elif app == "planer":
+        return _planer_pruefen(name, aktion)
     else:
         if name in ("ersetzen", "formatieren") and not str(aktion.get("suchen") or ""):
             return "suchen fehlt."
@@ -348,6 +406,60 @@ def _malen_pruefen(name: str, aktion: dict) -> str | None:
             return f"prompt ist länger als {MAX_PROMPT} Zeichen."
     elif name == "anschauen" and len(str(aktion.get("frage") or "")) > 1000:
         return "frage ist zu lang (höchstens 1000 Zeichen)."
+    return None
+
+
+def _nr_ok(wert, liste: bool = False) -> bool:
+    werte = wert if liste and isinstance(wert, list) else [wert]
+    return bool(werte) and len(werte) <= MAX_DB_EINTRAEGE and all(
+        (isinstance(w, int) and not isinstance(w, bool) and w > 0) or (isinstance(w, str) and w.strip().isdigit())
+        for w in werte)
+
+
+def _datenbank_pruefen(name: str, aktion: dict) -> str | None:
+    """Form der Felder; ob Feldnamen und Werte passen, prüft die Datenbank selbst (buero.datenbank)."""
+    if name == "eintragen":
+        liste = aktion.get("eintraege")
+        if liste is None:
+            if not isinstance(aktion.get("werte"), dict) or not aktion["werte"]:
+                return "werte: Objekt {Feldname: Wert} (oder eintraege: Liste solcher Objekte)."
+        elif not isinstance(liste, list) or not liste or not all(isinstance(w, dict) for w in liste):
+            return "eintraege: Liste von Objekten {Feldname: Wert}."
+        elif len(liste) > MAX_DB_EINTRAEGE:
+            return f"Höchstens {MAX_DB_EINTRAEGE} Einträge auf einmal."
+    elif name == "aendern":
+        if not _nr_ok(aktion.get("nr")):
+            return "nr: Nummer des Eintrags (Spalte #)."
+        if not isinstance(aktion.get("werte"), dict) or not aktion["werte"]:
+            return "werte: Objekt {Feldname: neuer Wert}."
+    elif name == "loeschen" and not _nr_ok(aktion.get("nr"), liste=True):
+        return "nr: Nummer oder Liste von Nummern (Spalte #)."
+    elif name == "feld" and not str(aktion.get("name") or "").strip():
+        return "name fehlt."
+    elif name == "sortieren" and not str(aktion.get("feld") or "").strip():
+        return "feld fehlt."
+    for feld in ("suche", "wert", "name", "neu_name"):
+        if len(str(aktion.get(feld) or "")) > MAX_TEXT:
+            return f"Feld {feld} ist zu lang."
+    return None
+
+
+def _planer_pruefen(name: str, aktion: dict) -> str | None:
+    if name in ("termin_loeschen", "abhaken", "aufgabe_loeschen") and not _nr_ok(aktion.get("nr")):
+        return "nr: Nummer des Termins bzw. der Aufgabe (siehe #)."
+    if name in ("termin", "aufgabe"):
+        if aktion.get("nr") not in (None, "") and not _nr_ok(aktion.get("nr")):
+            return "nr: Nummer des Termins bzw. der Aufgabe (siehe #)."
+        if aktion.get("nr") in (None, "") and not str(aktion.get("titel") or "").strip():
+            return "titel fehlt."
+        if name == "termin" and aktion.get("nr") in (None, "") and not str(aktion.get("datum") or "").strip():
+            return "datum fehlt (TT.MM.JJJJ)."
+    if name == "zeigen" and not str(aktion.get("datum") or "").strip() and aktion.get("ansicht") not in (
+            "monat", "woche"):
+        return "datum (TT.MM.JJJJ) oder ansicht (monat | woche) angeben."
+    for feld in ("titel", "ort", "notiz"):
+        if len(str(aktion.get(feld) or "")) > MAX_TEXT:
+            return f"Feld {feld} ist zu lang."
     return None
 
 

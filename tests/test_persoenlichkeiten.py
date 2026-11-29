@@ -110,6 +110,19 @@ class PersoenlichkeitenTests(unittest.TestCase):
         self.assertIsNone(PS.resolve("gibtsnicht"))
         self.assertIsNone(PS.resolve(""))
 
+    def test_resolve_dateiname_mit_grossbuchstaben_und_emoji(self):
+        # Dateiname (Key) und Überschrift (Name) weichen ab; so schickt das Fenster /charakter den Key.
+        herz = "♥️"
+        (PS.DIR / f"{herz}Mira{herz}.md").write_text("# \U0001f5a4 Mira \U0001f42f\n", encoding="utf-8")
+        (PS.DIR / "\U0001f49cTessa\U0001f49c.md").write_text("# \U0001f49c Tessa \U0001f49c\n", encoding="utf-8")
+        (PS.DIR / "Ella.md").write_text("# Ella\n", encoding="utf-8")
+        for key in (f"{herz}Mira{herz}", "\U0001f49cTessa\U0001f49c", "Ella"):
+            with self.subTest(key=key):
+                self.assertIsNotNone(PS.resolve(key))
+                self.assertEqual(key, PS.resolve(key).key)
+                self.assertEqual(key, PS.resolve(key.lower()).key)
+        self.assertEqual(f"{herz}Mira{herz}", PS.resolve("mira").key)
+
     def test_missing_file_falls_back_to_nemi(self):
         PS.set_active("weg")
         self.assertIs(PS.active(), PS.NEMI)

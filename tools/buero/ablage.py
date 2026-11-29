@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from buero import docx, odt, rtf, tabformate
+from buero.datenbank import OEFFNEN as DATENBANK_OEFFNEN  # noqa: F401 – auch für die Oberfläche
 from buero.malen import BILD_OEFFNEN, BILD_SPEICHERN  # noqa: F401 – auch für die Oberfläche
 from buero.sicher import MAX_DATEI, FormatFehler, datei_lesen
 from buero.tabelle import Mappe
@@ -25,11 +26,38 @@ TABELLE_SPEICHERN = {".ods": "OpenDocument-Tabelle", ".xlsx": "Excel", ".csv": "
                      ".md": "Markdown-Tabelle", ".html": "HTML", ".pdf": "PDF"}
 MAX_ZULETZT = 30
 ZULETZT_DATEI = "zuletzt.json"
+# Fremde Formate, die beim Öffnen vereinfacht werden: Überschreiben verliert im Original, was das Modell nicht kennt.
+_TEXT_VERLUST = "Kopf- und Fußzeilen, Fußnoten, Schriftarten und -größen, Inhaltsverzeichnis, Kommentare"
+VEREINFACHT_TEXT = {".docx": _TEXT_VERLUST, ".odt": _TEXT_VERLUST, ".rtf": _TEXT_VERLUST,
+                    ".html": "Stile (CSS), Skripte und Seitenaufbau", ".htm": "Stile (CSS), Skripte und Seitenaufbau"}
+_TABELLE_VERLUST = "Zahlenformate, Rahmen, verbundene Zellen, Spaltenbreiten, Diagramme"
+VEREINFACHT_TABELLE = {".xlsx": _TABELLE_VERLUST, ".ods": _TABELLE_VERLUST}
+
+
+def kopie_vorschlag(pfad: str | Path) -> Path:
+    """„Name (Nemi).endung“ neben dem Original – Vorschlag, wenn eine vereinfacht geöffnete Datei gespeichert wird."""
+    p = Path(pfad)
+    return p.with_name(f"{p.stem} (Nemi){p.suffix}")
+
+
+def sicherung_vor_ueberschreiben(pfad: str | Path) -> Path | None:
+    """Unveränderte Kopie des Originals daneben („Name (Original vor Nemi).endung“), bevor eine vereinfacht
+    geöffnete Datei überschrieben wird. Eine vorhandene Sicherung bleibt. None, wenn es kein Original gibt."""
+    p = Path(pfad)
+    if not p.is_file():
+        return None
+    ziel = p.with_name(f"{p.stem} (Original vor Nemi){p.suffix}")
+    if not ziel.exists():
+        import shutil
+        shutil.copy2(p, ziel)
+    return ziel
 
 
 def app_fuer(pfad: str | Path) -> str | None:
-    """"schreiben", "tabelle" oder "malen" nach der Endung (Markdown öffnet im Schreiben)."""
+    """"schreiben", "tabelle", "malen" oder "datenbank" nach der Endung (Markdown öffnet im Schreiben)."""
     end = Path(pfad).suffix.lower()
+    if end in DATENBANK_OEFFNEN:
+        return "datenbank"
     if end in TEXT_OEFFNEN:
         return "schreiben"
     if end in TABELLE_OEFFNEN:
@@ -205,7 +233,7 @@ def merken(ordner: str | Path, pfad: str | Path, vorschau=None, app: str | None 
     alt = [e for e in atomar.json_lesen(o / ZULETZT_DATEI, [], list)
            if isinstance(e, dict) and isinstance(e.get("pfad"), str) and e["pfad"].lower() != p.lower()]
     eintrag = {"pfad": p, "zeit": time.time(), "vorschau": _vorschau_sauber(vorschau)}
-    if app in ("schreiben", "tabelle", "malen"):
+    if app in ("schreiben", "tabelle", "malen", "datenbank"):
         eintrag["app"] = app
     neu = [eintrag] + alt[: MAX_ZULETZT - 1]
     atomar.text_schreiben(o / ZULETZT_DATEI, json.dumps(neu, ensure_ascii=False, indent=1))

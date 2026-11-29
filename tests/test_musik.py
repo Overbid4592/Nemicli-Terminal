@@ -419,6 +419,26 @@ class Fenster(unittest.TestCase):
         self.assertEqual(lt.gesendet[-1]["text"], "[Instrumental]")
         f.deleteLater()
 
+    def test_stopp_nur_waehrend_der_arbeit(self):
+        import musik_fenster
+        lt = self.Leitung()
+        f = musik_fenster.MusikFenster(lt)
+        self.addCleanup(f.deleteLater)
+        self.assertFalse(f.stopp_k.isEnabled())
+        f.stoppen()                                                            # nichts läuft: nichts senden
+        self.assertEqual(lt.gesendet, [{"op": "songs"}])
+        f.stil.setPlainText("pop")
+        f.komponieren()
+        self.assertTrue(f.stopp_k.isEnabled())
+        f.stoppen()
+        self.assertEqual(lt.gesendet[-1], {"op": "stopp"})
+        lt.ereignis.emit({"t": "status", "text": "🎵 Schritt 3/8", "laeuft": True})
+        self.assertFalse(f.stopp_k.isEnabled())                                # einmal gedrückt reicht
+        lt.ereignis.emit({"t": "angehalten", "text": "⏹ Angehalten – es wurde nichts gespeichert."})
+        self.assertTrue(f.komponieren_k.isEnabled())
+        self.assertFalse(f.stopp_k.isEnabled())
+        self.assertIn("Angehalten", f.status.text())
+
 
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")

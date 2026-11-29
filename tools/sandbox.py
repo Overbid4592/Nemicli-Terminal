@@ -393,7 +393,10 @@ def projekte() -> list[Path]:
 
 
 def schreibbar(projekt: Path) -> bool:
-    return any(p == Path(projekt) and rw for p, rw in _projekt_eintraege())
+    """Ist das Projekt zum Schreiben freigegeben? Der Pfad wird aufgelöst wie beim Freigeben (8.3-Kurznamen,
+    ~, relative Angaben)."""
+    ziel = Path(projekt).expanduser().resolve()
+    return any(p == ziel and rw for p, rw in _projekt_eintraege())
 
 
 def _projekt_verboten(pfad: Path) -> str | None:

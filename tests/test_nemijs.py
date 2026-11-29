@@ -75,6 +75,14 @@ class SpracheTests(unittest.TestCase):
                      ("Array.from({length: 3}, (_, i) => i * i).join()", "0,1,4"), ("new Date(2026, 9, 25).getMonth()", "9"),
                      ("'Würfel'.length", "6"), ("Number('12px')", "NaN"), ("parseInt('12px')", "12")])
 
+    def test_oberste_namen_gelten_fuer_das_naechste_skript(self):
+        js = NemiJS()
+        js.ausfuehren("'use strict'; const LISTE = [1, 2]; let zahl = 3; function doppelt(x) { return 2 * x }")
+        js.ausfuehren("var __e = typeof LISTE + ',' + LISTE.length + ',' + doppelt(zahl);")
+        self.assertEqual("object,2,6", zu_text(js.global_scope.vars["__e"]))
+        js.ausfuehren("{ const innen = 1 } var __e = typeof innen;")              # Blöcke bleiben eigene Bereiche
+        self.assertEqual("undefined", zu_text(js.global_scope.vars["__e"]))
+
     def test_async_und_zeitgeber(self):
         js = NemiJS()
         js.ausfuehren("var v; (async () => { v = await new Promise(r => setTimeout(() => r(42), 100)) })();")

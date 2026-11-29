@@ -1,11 +1,14 @@
 """rtf.py – Rich Text Format lesen und schreiben: Absätze, Fett/Kursiv/Unterstrichen/Durchgestrichen,
-Ausrichtung, einfache Tabellen und Umlaute (\\'hh, \\uN). Bilder, Felder und Schriftwechsel werden übergangen."""
+Ausrichtung, Schriftgröße, Hoch-/Tiefstellen, einfache Tabellen und Umlaute (\\'hh, \\uN). Geschrieben werden auch
+Schriftart, Kopf- und Fußzeile und die Seitenzahl; beim Lesen werden Bilder, Felder, Schriftwechsel sowie Kopf- und
+Fußzeilen übergangen."""
 from __future__ import annotations
 
 import re
 
 from buero.sicher import FormatFehler
-from buero.textmodell import AUFGABE_ZEICHEN, Absatz, Dokument, Lauf, Linie, Tabelle, aufgabe_aus_text, farbe_sauber
+from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Dokument, Lauf, Linie, Tabelle, aufgabe_aus_text, farbe_sauber,
+                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
 
 MAX_TIEFE = 200
 # Ziele, deren Inhalt kein Fließtext ist
@@ -49,7 +52,7 @@ def aus_bytes(roh: bytes) -> Dokument:
     tabelle: Tabelle | None = None
     stapel: list[dict] = []
     zustand = {"fett": False, "kursiv": False, "unter": False, "durch": False, "weg": False, "uc": 1,
-               "ausr": "", "intbl": False, "farbtab": False, "farbe": "", "marker": ""}
+               "ausr": "", "intbl": False, "farbtab": False, "farbe": "", "marker": "", "groesse": 0.0, "lage": ""}
     ueberspringen = 0                           # Zeichen nach \uN, die als Ersatz dastehen
     puffer: list[bytes] = []
     farben: list[str] = []                      # \colortbl: Index -> "#rrggbb" ("" = automatisch)
@@ -58,7 +61,8 @@ def aus_bytes(roh: bytes) -> Dokument:
     def text_rein(t: str) -> None:
         if t and not zustand["weg"]:
             absatz.laeufe.append(Lauf(t, zustand["fett"], zustand["kursiv"], zustand["unter"], zustand["durch"],
-                                      farbe=zustand["farbe"], marker=zustand["marker"]))
+                                      farbe=zustand["farbe"], marker=zustand["marker"], groesse=zustand["groesse"],
+                                      lage=zustand["lage"]))
 
     def farbe_nr(n: int | None) -> str:
         return farben[n] if n is not None and 0 < n < len(farben) else ""
@@ -73,6 +77,8 @@ def aus_bytes(roh: bytes) -> Dokument:
         puffer_leeren()
         absatz.ausrichtung = zustand["ausr"]
         aufgabe_aus_text(_ersatzpaare(absatz.zusammenfassen()))
+        if ist_beschriftung(absatz.text):
+            absatz.vorlage = "beschriftung"
         if zustand["intbl"]:
             zelle.append(absatz)
         else:
@@ -167,7 +173,14 @@ def aus_bytes(roh: bytes) -> Dokument:
             zustand["unter"] = False
         elif w == "plain":
             puffer_leeren()
-            zustand.update(fett=False, kursiv=False, unter=False, durch=False, farbe="", marker="")
+            zustand.update(fett=False, kursiv=False, unter=False, durch=False, farbe="", marker="", groesse=0.0,
+                           lage="")
+        elif w == "fs" and n is not None:
+            puffer_leeren()
+            zustand["groesse"] = groesse_sauber(n / 2) if n != 22 else 0.0       # 11 pt ist der Standard
+        elif w in ("super", "sub", "nosupersub"):
+            puffer_leeren()
+            zustand["lage"] = {"super": "hoch", "sub": "tief"}.get(w, "")
         elif w == "cf":
             puffer_leeren()
             zustand["farbe"] = farbe_nr(n)
@@ -182,7 +195,8 @@ def aus_bytes(roh: bytes) -> Dokument:
         elif w == "intbl":
             zustand["intbl"] = True
         elif w in ("par", "sect", "page"):
-            absatz_ende()
+            if not zustand["weg"]:                       # Absatzende in Kopf-/Fußzeile, Fußnote …: kein Absatz
+                absatz_ende()
         elif w == "line":
             puffer.append(b"\n")
         elif w == "tab":
@@ -242,11 +256,17 @@ def _esc(text: str) -> str:
     return "".join(raus)
 
 
-def _laeufe(a: Absatz, farben: dict[str, int]) -> str:
+def _laeufe(a: Absatz, farben: dict[str, int], schriften: dict[str, int] | None = None) -> str:
     raus = []
     for l in a.laeufe:
         an = ("\\b" if l.fett else "") + ("\\i" if l.kursiv else "") + ("\\ul" if l.unter else "") + \
              ("\\strike" if l.durch else "")
+        if (g := groesse_sauber(l.groesse)):
+            an += f"\\fs{round(g * 2)}"
+        if l.lage in ("hoch", "tief"):
+            an += "\\super" if l.lage == "hoch" else "\\sub"
+        if schriften and (name := schrift_sauber(l.schrift)) in schriften and not l.code:
+            an += f"\\f{schriften[name]}"
         if (f := farbe_sauber(l.farbe)) in farben:
             an += f"\\cf{farben[f]}"
         if (m := farbe_sauber(l.marker)) in farben:
@@ -260,9 +280,11 @@ def _laeufe(a: Absatz, farben: dict[str, int]) -> str:
 _GROESSE = {1: 36, 2: 30, 3: 26, 4: 24, 5: 22, 6: 22}
 
 
-def _absatz(a: Absatz, farben: dict[str, int]) -> str:
+def _absatz(a: Absatz, farben: dict[str, int], schriften: dict[str, int] | None = None) -> str:
     kopf = "\\pard" + {"mitte": "\\qc", "rechts": "\\qr", "block": "\\qj"}.get(a.ausrichtung, "")
-    inhalt = _laeufe(a, farben)
+    inhalt = _laeufe(a, farben, schriften)
+    if a.vorlage == "beschriftung" and not a.stufe:
+        inhalt = "{\\i\\fs18\\cf2 " + inhalt + "}"
     if a.stufe:
         inhalt = f"{{\\b\\fs{_GROESSE.get(a.stufe, 24)} {inhalt}}}"
     elif a.aufgabe in AUFGABE_ZEICHEN:                 # Checkbox: ☐/☑ vor dem Text
@@ -290,23 +312,37 @@ def _alle_laeufe(dok: Dokument):
 
 
 def nach_bytes(dok: Dokument) -> bytes:
-    farben: dict[str, int] = {"#8b5cf6": 1}           # Farbe -> Index in \\colortbl (0 = automatisch, 1 = Zitat-Balken)
+    # Farbe -> Index in \\colortbl (0 = automatisch, 1 = Zitat-Balken, 2 = Beschriftung)
+    farben: dict[str, int] = {"#8b5cf6": 1, "#5b5570": 2}
+    schriften: dict[str, int] = {}                    # Schriftart -> \\fN (0 = Calibri, 1 = Consolas)
     for l in _alle_laeufe(dok):
         for f in (farbe_sauber(l.farbe), farbe_sauber(l.marker)):
             if f and f not in farben:
                 farben[f] = len(farben) + 1
+        if (name := schrift_sauber(l.schrift)) and name not in schriften:
+            schriften[name] = len(schriften) + 2
     tabelle = "".join(f"\\red{int(f[1:3], 16)}\\green{int(f[3:5], 16)}\\blue{int(f[5:7], 16)};" for f in farben)
-    teile = ["{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Calibri;}{\\f1\\fmodern Consolas;}}"
-             + (f"{{\\colortbl;{tabelle}}}" if farben else "") + "\\f0\\fs22\n"]
+    eigene = "".join(f"{{\\f{nr}\\fnil {_esc(name)};}}" for name, nr in schriften.items())
+    teile = ["{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Calibri;}{\\f1\\fmodern Consolas;}"
+             + eigene + "}" + (f"{{\\colortbl;{tabelle}}}" if farben else "") + "\\f0\\fs22\n"]
+    if (kopf := kopf_sauber(dok.kopf)):
+        teile.append(f"{{\\header\\pard\\qc\\fs18 {_esc(kopf)}\\par}}\n")
+    fuss = kopf_sauber(dok.fuss)
+    if fuss or dok.seitenzahl:
+        zeilen = f"\\pard\\qc\\fs18 {_esc(fuss)}\\par" if fuss else ""
+        if dok.seitenzahl:
+            zeilen += ("\\pard\\qc\\fs18 Seite {\\field{\\*\\fldinst PAGE}{\\fldrslt 1}} von "
+                       "{\\field{\\*\\fldinst NUMPAGES}{\\fldrslt 1}}\\par")
+        teile.append(f"{{\\footer{zeilen}}}\n")
     zaehler = 0
     for b in dok.bloecke:
         if isinstance(b, Absatz):
             if b.liste == "zahl":
                 zaehler += 1
-                teile.append(_absatz(b, farben).replace("#\\tab ", f"{zaehler}.\\tab ", 1))
+                teile.append(_absatz(b, farben, schriften).replace("#\\tab ", f"{zaehler}.\\tab ", 1))
                 continue
             zaehler = 0
-            teile.append(_absatz(b, farben))
+            teile.append(_absatz(b, farben, schriften))
         elif isinstance(b, Linie):
             zaehler = 0
             teile.append("\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\n")
@@ -320,7 +356,8 @@ def nach_bytes(dok: Dokument) -> bytes:
                 zellen = []
                 for i in range(spalten):
                     absaetze = z[i] if i < len(z) else []
-                    zellen.append("\\pard\\intbl " + "\\line ".join(_laeufe(a, farben) for a in absaetze) + "\\cell")
+                    zellen.append("\\pard\\intbl " + "\\line ".join(_laeufe(a, farben, schriften) for a in absaetze)
+                                  + "\\cell")
                 teile.append(f"\\trowd\\trgaph108{raster}\n" + "\n".join(zellen) + "\\row\n")
     teile.append("}")
     return "".join(teile).encode("ascii")

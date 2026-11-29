@@ -13,7 +13,7 @@ from pathlib import Path
 
 ANZAHL = 6
 MAX_WUNSCH = 400
-MAX_KERN = 700
+MAX_KERN = 2500                     # wie charakter.MAX_KERN: eine Variante darf den ganzen Kern behalten
 NACHGEBESSERT = "Gesichtszuege"      # Unterordner der Gesichts-Korrektur (krea.GESICHTSZUEGE)
 
 SYSTEM = (

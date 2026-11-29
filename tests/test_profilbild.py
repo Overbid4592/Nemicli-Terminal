@@ -23,7 +23,7 @@ import tagebuch       # noqa: E402
 
 class Profilbild(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()     # TEMP kann ein 8.3-Kurzname sein
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         kugel = self.tmp / "Persoenlichkeiten" / "Ada"
         kugel.mkdir(parents=True)

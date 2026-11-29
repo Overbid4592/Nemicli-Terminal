@@ -54,7 +54,7 @@ class Themen(unittest.TestCase):
         gruppen = C.help_gruppen()
         self.assertEqual(len(gruppen), len(C.THEMEN))
         self.assertEqual(gruppen[0][0], "💬 Chat")
-        self.assertIn("/einstellungen", [u.split()[0] for u, _ in gruppen[1][1]])
+        self.assertIn("/aussehen", [u.split()[0] for u, _ in gruppen[1][1]])
 
     def test_help_zusatz_beim_tippen(self):
         from prompt_toolkit.document import Document

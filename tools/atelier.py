@@ -100,7 +100,12 @@ def wert_pruefen(feld: str, wert, wahl: dict | None = None):
     if art is None:
         return None, f"Das Feld '{feld}' gibt es nicht – möglich: {', '.join(FELDER)}."
     if art[0] == "text":
-        return " ".join(str(wert or "").split())[:art[1]], None
+        text = " ".join(str(wert or "").split())[:art[1]]
+        if feld == "detail_satz":                          # wird an jedes Krea-Bild gehängt – nie an der Sperre vorbei
+            import bildsperre
+            if (g := bildsperre.grund(text)):
+                return None, f"Detail-Satz: 🔒 Bildsperre – {g}."
+        return text, None
     if art[0] == "bool":
         if isinstance(wert, str):
             return wert.strip().lower() in ("1", "true", "ja", "an", "ein", "on"), None
@@ -197,8 +202,20 @@ def vorlage_loeschen(name: str) -> bool:
 # Galerie und Angaben im Bild
 # ---------------------------------------------------------------------------
 
+def loras() -> list[dict]:
+    """Krea-LoRAs aus der Ablage, die der Nutzer im Atelier nutzen darf (freigegeben, nicht gesperrt):
+    [{name, staerke}] – für die LoRA-Chips unter dem Prompt."""
+    try:
+        import loraablage
+        return [{"name": e["name"], "staerke": e["staerke"]} for e in loraablage.eintraege()
+                if e["bauart"] == "krea2" and e["freigegeben"] and not e["gesperrt"]]
+    except Exception:
+        return []
+
+
 def galerie(n: int = GALERIE_MAX) -> list[dict]:
-    """Die neuesten Bilder der aktiven Persönlichkeit: [{pfad, zeit}]."""
+    """Die neuesten Bilder der aktiven Persönlichkeit: [{pfad, zeit, urteil}] – urteil aus dem Prompt-Schmied
+    (gut · schlecht · gemischt) oder leer."""
     import profilordner
     try:
         ordner = profilordner.ordner("Bilder", anlegen=False)
@@ -206,8 +223,14 @@ def galerie(n: int = GALERIE_MAX) -> list[dict]:
     except OSError:
         bilder = []
     bilder.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return [{"pfad": str(p), "zeit": time.strftime("%d.%m. %H:%M", time.localtime(p.stat().st_mtime))}
-            for p in bilder[:n]]
+    bilder = bilder[:n]
+    try:
+        import promptschmied
+        urteile = promptschmied.urteile([str(p) for p in bilder])
+    except Exception:                                  # Urteile sind Zierde: ohne sie bleibt die Galerie, wie sie ist
+        urteile = {}
+    return [{"pfad": str(p), "zeit": time.strftime("%d.%m. %H:%M", time.localtime(p.stat().st_mtime)),
+             "urteil": urteile.get(str(p), "")} for p in bilder]
 
 
 _PARAM = re.compile(r"(\w+)=([^,]+)")

@@ -32,6 +32,20 @@ N_CTX, e, C = 48, 32, 8
 GETEILT = 2
 
 
+def _alle_schichten_teilen():
+    """transformers 5.23 lehnt Text-Modelle ab, deren Schichten ALLE fremde KV-Werte lesen – genau das verlangt
+    Gemma4AssistantConfig aber (num_kv_shared_layers == num_hidden_layers). Für den Hilfskopf heißt das: jede
+    Schicht „reuse“, keine erzeugt einen Cache. Ältere Fassungen bauen ihn so ohne Eingriff."""
+    from transformers.models.gemma4 import configuration_gemma4 as K
+    alt = K.Gemma4TextConfig.kv_sharing_modes
+
+    def modi(self):
+        if self.num_kv_shared_layers and self.num_kv_shared_layers >= self.num_hidden_layers:
+            return ["reuse"] * self.num_hidden_layers
+        return alt.fget(self)
+    return mock.patch.object(K.Gemma4TextConfig, "kv_sharing_modes", property(modi))
+
+
 def _hf_hilfe(ordnung: bool):
     cfg = T.Gemma4AssistantConfig(
         backbone_hidden_size=E, num_centroids=C, centroid_intermediate_top_k=2, use_ordered_embeddings=ordnung,
@@ -45,7 +59,8 @@ def _hf_hilfe(ordnung: bool):
                                           "sliding_attention": {"rope_type": "default", "rope_theta": 1e4}},
                          max_position_embeddings=128, tie_word_embeddings=True))
     torch.manual_seed(5)
-    m = T.Gemma4AssistantForCausalLM(cfg).eval().float()
+    with _alle_schichten_teilen():
+        m = T.Gemma4AssistantForCausalLM(cfg).eval().float()
     g = torch.Generator().manual_seed(6)
     with torch.no_grad():
         for name, p in m.named_parameters():

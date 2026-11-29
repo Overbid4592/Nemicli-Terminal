@@ -35,6 +35,14 @@ def baue(tensoren, meta=None, align=32) -> bytes:
             kopf += struct.pack("<II", GG.T_UINT32, wert)
         elif art == "arr_u8":
             kopf += struct.pack("<IIQ", GG.T_ARRAY, GG.T_UINT8, len(wert)) + bytes(wert)
+        elif art == "u64":
+            kopf += struct.pack("<IQ", GG.T_UINT64, wert)
+        elif art == "i32":
+            kopf += struct.pack("<Ii", GG.T_INT32, wert)
+        elif art == "f32":
+            kopf += struct.pack("<If", GG.T_FLOAT32, wert)
+        elif art == "arr_u32":
+            kopf += struct.pack("<IIQ", GG.T_ARRAY, GG.T_UINT32, len(wert)) + b"".join(struct.pack("<I", w) for w in wert)
     for name, dims, typ, off, _ in tensoren:
         kopf += _s(name) + struct.pack("<I", len(dims)) + b"".join(struct.pack("<Q", d) for d in dims)
         kopf += struct.pack("<IQ", typ, off)
@@ -59,6 +67,32 @@ class HaertungTests(unittest.TestCase):
 
     def test_gueltige_datei(self):
         self._lesen(baue([("a", (8,), 0, 0, b"\1" * 32), ("b", (8,), 0, 32, b"\2" * 32)]))
+
+    def test_rope_tabellen_stueckweise_gleich(self):
+        import torch
+        from ggufengine.models import common as C
+        n = C._ROPE_STUECK + 1234                                    # über die Stückgrenze hinweg
+        inv = 1.0 / (10000.0 ** (torch.arange(0, 32, 2, dtype=torch.float32) / 32))
+        freqs = torch.outer(torch.arange(n, dtype=torch.float32), inv)          # alte Rechnung am Stück
+        r = C.RoPE(32, 10000.0, "cpu", n, mscale=1.25)
+        self.assertTrue(torch.equal(r.cos, freqs.cos() * 1.25))
+        self.assertTrue(torch.equal(r.sin, freqs.sin() * 1.25))
+        self.assertEqual((0, 16), tuple(C.RoPE(32, 10000.0, "cpu", 0).cos.shape))
+
+    def test_hyperparameter_mit_grenzen(self):
+        gut = {"test.block_count": ("u32", 48), "test.embedding_length": ("u32", 4096),
+               "test.attention.head_count": ("arr_u32", [16] * 48), "test.context_length": ("u64", 1 << 20),
+               "test.rope.dimension_count": ("f32", 128.0), "clip.vision.block_count": ("u32", 0)}
+        self._lesen(baue([], gut))
+        for schluessel, wert in (("test.block_count", ("u64", 10 ** 9)),            # Milliarden Schichten
+                                 ("test.embedding_length", ("u64", 1 << 40)),
+                                 ("test.attention.head_count_kv", ("i32", -1)),
+                                 ("test.attention.head_count", ("arr_u32", [8] * (GG.MAX_JE_SCHICHT + 1))),
+                                 ("test.feed_forward_length", ("arr_u32", [1, 1 << 30])),
+                                 ("test.rope.dimension_count", ("f32", 64.5)),
+                                 ("test.context_length", ("s", "viel"))):
+            with self.assertRaises(GG.GGUFError, msg=schluessel):
+                self._lesen(baue([], {**gut, schluessel: wert}))
 
     def test_versatz_nicht_ausgerichtet(self):
         with self.assertRaises(GG.GGUFError):

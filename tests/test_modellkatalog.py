@@ -121,9 +121,9 @@ class RevisionTests(unittest.TestCase):
         self.assertIn("/resolve/main/", urls[1])
 
 
-def _ablauf(wahlen, stand=None, frei=10**13):
+def _ablauf(wahlen, stand=None, frei=10**13, vram=0):
     """modelle_einrichten mit gespielter Oberfläche; gibt (geladen, Meldungen) zurück."""
-    namen = {"modelle_einrichten", "_modelle_anbieten", "_modell_teil_laden"}
+    namen = {"modelle_einrichten", "_modelle_anbieten", "_modell_teil_laden", "_empfohlen_laden"}
     knoten = [n for n in ast.parse(main_quelle.text()).body
               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in namen]
     geladen, meldungen, wahlen = [], [], list(wahlen)
@@ -138,7 +138,7 @@ def _ablauf(wahlen, stand=None, frei=10**13):
     ui = NS(info=lambda m: meldungen.append(("info", m)), success=lambda m: meldungen.append(("ok", m)),
             error=lambda m: meldungen.append(("fehler", m)))
     ns = {"ask_confirm": ask_confirm, "_hf_datei_laden": hf_laden, "ui": ui, "asyncio": asyncio,
-          "_einrichtung_melden": lambda t: meldungen.append(("debug", t))}
+          "_einrichtung_melden": lambda t: meldungen.append(("debug", t)), "_vram_mb": lambda: vram}
     exec(compile(ast.Module(body=knoten, type_ignores=[]), "main.py", "exec"), ns)
     with mock.patch.object(K, "stand", lambda: stand or [(t, False) for t in K.KATALOG]), \
             mock.patch.object(H, "frei_auf_platte", lambda o: frei):
@@ -161,7 +161,7 @@ class AblaufTests(unittest.TestCase):
         self.assertIn("Lizenz: MIT", texte)                                    # Lizenz vor dem Laden
         self.assertIn(("debug", "Modell musik geladen"), meldungen)
         liste = next(m[2] for m in meldungen if m[0] == "frage" and m[1].startswith("Modelle für die Motoren"))
-        self.assertEqual([t.id for t in K.KATALOG] + ["__fertig__"], liste)
+        self.assertEqual(["__empfohlen__"] + [t.id for t in K.KATALOG] + ["__fertig__"], liste)
 
     def test_zurueck_laedt_nicht(self):
         geladen, _ = _ablauf(["ja", "musik", "nein", "__fertig__"])
@@ -173,6 +173,24 @@ class AblaufTests(unittest.TestCase):
         texte = [str(m[1]) for m in meldungen if m[0] == "info"]
         self.assertTrue(any(t.startswith("📁 Ordner:") for t in texte))
         self.assertTrue(any("huggingface.co/krea/" in t for t in texte))
+
+    def test_empfohlen_fuer_den_pc(self):
+        self.assertEqual(["gedaechtnis", "reranker", "vorpruefer"], [t.id for t in K.empfohlen(0)])
+        self.assertEqual(["gedaechtnis", "reranker", "vorpruefer", "sehen", "stimme"],
+                         [t.id for t in K.empfohlen(16000)])
+        geladen, meldungen = _ablauf(["ja", "__empfohlen__", "ja", "__fertig__"], vram=16000)
+        erwartet = [d.pfad for t in K.empfohlen(16000) for d in t.dateien]
+        self.assertEqual(erwartet, [g[1] for g in geladen])
+        texte = " ".join(str(m[1]) for m in meldungen)
+        self.assertIn("Empfohlen für deinen PC", texte)
+        self.assertIn("📜", texte)                                               # alle Lizenzen vorab
+        self.assertTrue(any(m[0] == "ok" and "komplett" in m[1] for m in meldungen))
+
+    def test_empfohlen_fehlt_wenn_alles_da(self):
+        stand = [(t, t.id in ("gedaechtnis", "reranker", "vorpruefer")) for t in K.KATALOG]
+        _, meldungen = _ablauf(["ja", "__fertig__"], stand=stand)
+        liste = next(m[2] for m in meldungen if m[0] == "frage" and m[1].startswith("Modelle für die Motoren"))
+        self.assertNotIn("__empfohlen__", liste)
 
     def test_zu_wenig_platz(self):
         geladen, meldungen = _ablauf(["ja", "sehen", "__fertig__"], frei=0)

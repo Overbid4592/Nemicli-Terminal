@@ -289,6 +289,14 @@ def seed_lesen(wert) -> int | None:
     return int(text)
 
 
+# Knöpfe der Übersicht im Fenster /charakter → derselbe Befehl wie im Terminal (für den aktiven Charakter); so
+# gelten dieselben Prüfungen und Sperren. Aktivieren läuft über „/persönlichkeiten <key>“.
+ZENTRALE_BEFEHLE = {"kern_aendern": "/kern aendern", "kern_sperren": "/kern sperren",
+                    "kern_entsperren": "/kern entsperren", "kern_zurueck": "/kern zurueck", "kopf": "/charakter kopf",
+                    "datei": "/charakter oeffnen", "eigenes": "/eigenes oeffnen",
+                    "bearbeiten": "/persönlichkeiten bearbeiten"}
+
+
 def portraet_von(name: str) -> str:
     """Das neueste gespeicherte Porträt einer Persönlichkeit (Profile/<Name>/Bilder/portraet_*.png) oder ""."""
     import profilordner
@@ -306,8 +314,8 @@ VORSCHLAG_SYSTEM = (
     "name (ein Vorname, passend zum Charakter), kurz (deutsch, 4–10 Worte, wie die Person ist), wesen (deutsch, "
     "2–4 Sätze: Art zu reden, Eigenheiten, Vorlieben), geschichte (deutsch, 2–4 Sätze: Herkunft, Werdegang, was "
     "die Person erlebt hat), ton (locker|sachlich|foermlich|verspielt), kern (ENGLISCH, "
-    "ein Satz: festes Aussehen ohne Alter, ohne Geschlechtswort am Anfang und ohne Kleidung – Haare, Augen mit "
-    "Farbe, Gesicht, Haut, Körper), outfit (ENGLISCH, kurz: Kleidung passend zum Charakter, oben und unten), stil "
+    "ein Satz: der Körper ohne Alter, ohne Geschlechtswort am Anfang und ohne Kleidung – Haare, Augen mit "
+    "Farbe, Gesicht, Haut, Körperform, wenn passend Tattoos, Piercings, Schmuck), outfit (ENGLISCH, kurz: Kleidung passend zum Charakter, oben und unten), stil "
     "(ENGLISCH, kurz: Bildart, Licht und Kamera, z. B. portrait photograph, soft window light, 85mm lens). "
     "Jeder Vorschlag deutlich anders. Immer erwachsen. Kein Text außerhalb des JSON.")
 
@@ -379,8 +387,8 @@ ZUFALL_SYSTEM = (
     "verschieden), kurz (deutsch, 4–10 Worte, wie die Person ist), wesen (deutsch, 2–4 Sätze: Art zu reden, "
     "Eigenheiten, Vorlieben), geschichte (deutsch, 2–4 Sätze: Herkunft, Werdegang, was die Person erlebt hat), "
     "eigenschaften (2–4 Wörter aus der vorgegebenen Liste), ton (locker|sachlich|foermlich|verspielt), kern "
-    "(ENGLISCH, ein Satz: festes Aussehen ohne Alter, ohne Geschlechtswort am Anfang und ohne Kleidung – Haare, "
-    "Augen mit Farbe, Gesicht, Haut, Körper), outfit (ENGLISCH, kurz: Kleidung passend zum Charakter, oben und "
+    "(ENGLISCH, ein Satz: der Körper ohne Alter, ohne Geschlechtswort am Anfang und ohne Kleidung – Haare, "
+    "Augen mit Farbe, Gesicht, Haut, Körperform, wenn passend Tattoos, Piercings, Schmuck), outfit (ENGLISCH, kurz: Kleidung passend zum Charakter, oben und "
     "unten), stil (ENGLISCH, kurz: Bildart, Licht und Kamera, z. B. portrait photograph, soft window light, 85mm "
     "lens). Geschlecht und Alter je Platz sind verbindlich. Jeder Charakter deutlich anders in Name, "
     "Aussehen, Wesen und Geschichte. Immer erwachsen. Kein Text außerhalb des JSON.")
@@ -470,7 +478,8 @@ def zufall_lesen(text: str, plaetze: list[dict], vergeben: list[str] | None = No
     return raus
 
 
-FELDER = {"kern": ("Aussehen", "ENGLISCH, ein Satz: Haare, Augen, Gesicht, Körper – ohne Alter, ohne Kleidung"),
+FELDER = {"kern": ("Aussehen", "ENGLISCH, ein Satz: Haare, Augen, Gesicht, Haut, Körperform, Tattoos, Piercings, "
+                              "Schmuck – ohne Alter, ohne Kleidung"),
           "outfit": ("Kleidung", "ENGLISCH, kurz: was die Figur trägt"),
           "stil": ("Bildstil", "ENGLISCH, kurz: Licht, Stimmung, Art des Bildes"),
           "wesen": ("Wesen", "deutsch, 2–4 Sätze: wie die Persönlichkeit redet und was sie ausmacht"),
@@ -652,7 +661,7 @@ def stand_anwenden(stand: dict, aenderungen: dict) -> dict:
 # --- Freier Weg: Steckbrief in eigenen Worten ---------------------------------------------------------------
 # Keine Auswahllisten: drei Abschnitte freier Text, die Person und die KI schreiben beide darin.
 
-STECKBRIEF = {"aussehen": ("💇 Aussehen", "Körper, Gesicht, Haare, Augen, Besonderheiten – ohne Kleidung"),
+STECKBRIEF = {"aussehen": ("💇 Aussehen", "Körper, Gesicht, Haare, Augen, Tattoos, Piercings, Schmuck – ohne Kleidung"),
               "wesen": ("💭 Wesen", "wie der Charakter ist, redet und fühlt"),
               "eigenheiten": ("✨ Eigenheiten & Stil", "Kleidung, Vorlieben, Macken, alles andere")}
 MAX_ABSCHNITT = 1200
@@ -709,9 +718,11 @@ def charakter_daten(entwurf: dict) -> dict:
     g = entwurf.get("geschlecht", "n")
     wort = GESCHLECHTER.get(g, GESCHLECHTER["n"])[1]
     bild_alter = max(int(entwurf.get("alter") or BILD_ALTER_MIN), BILD_ALTER_MIN)
+    import charakter
     outfit = " ".join(str(entwurf.get("outfit") or "").split()).rstrip(".")
+    koerper = charakter.kern_ohne_kleidung(" ".join(str(entwurf["kern"]).split())).rstrip(".")  # KI-Text: nur Körper
     d = {"name": entwurf["name"],
-         "kern": f"an adult {wort} around {bild_alter} years old, {entwurf['kern'].rstrip('.')}",
+         "kern": f"an adult {wort} around {bild_alter} years old, {koerper}",
          "seed_referenz": seed_lesen(entwurf.get("seed")) or neuer_seed(), "stil": entwurf.get("stil") or STIL_STANDARD,
          "outfits": {"standard": outfit} if outfit else {}, "posen": {},
          "regeln": [f"Always one single adult {wort}, never younger than {BILD_ALTER_MIN}."]}
@@ -772,11 +783,13 @@ def bearbeiten_laden(name: str) -> dict | None:
 
 def bearbeitung_speichern(name: str, kern: str, stil: str, seed=None, aussehen: dict | None = None) -> Path:
     """Aussehen und Stil der Charakter-Datei ändern – alles andere (Outfits, Posen, Stimme) bleibt; der alte Stand
-    geht in den Papierkorb."""
+    geht in den Papierkorb. Ein Kern mit Kleidung oder Überlänge wird nicht gespeichert (charakter.kern_fehler)."""
     import charakter
     kern = " ".join(str(kern or "").split())
     if not kern:
         raise ValueError("Das Aussehen darf nicht leer sein.")
+    if kern != charakter.kern(name) and (fehler := charakter.kern_fehler(kern)):
+        raise ValueError(fehler)
     d = charakter.roh(name)
     d.update({"name": d.get("name") or name, "kern": kern, "stil": " ".join(str(stil or "").split())})
     if (wert := seed_lesen(seed)) is not None:

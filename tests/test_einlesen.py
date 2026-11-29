@@ -90,10 +90,10 @@ class Statuszeile(unittest.TestCase):
         with mock.patch("screen_tx.time.monotonic", return_value=100.0):
             screen_tx.Screen.set_speicher(s, 24_000)
         self.assertEqual(100.0 + screen_tx.SPEICHER_BLITZ_S, s._speicher_blitz_bis)
-        s.app.set_timer.assert_called_once()
-        s.app.set_timer.reset_mock()
+        s._zeitgeber.assert_called_once_with(screen_tx.SPEICHER_BLITZ_S + 0.1, s._refresh_chrome)
+        s._zeitgeber.reset_mock()
         screen_tx.Screen.set_speicher(s, 24_000)                     # gleich geblieben: kein Aufleuchten
-        s.app.set_timer.assert_not_called()
+        s._zeitgeber.assert_not_called()
 
     def test_ohne_modell_und_zu_schmal_kein_balken(self):
         self.assertNotIn("100k", self._zeile(None).plain)

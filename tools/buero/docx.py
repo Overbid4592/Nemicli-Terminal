@@ -9,7 +9,8 @@ from xml.sax.saxutils import escape, quoteattr
 
 from buero.sicher import MAX_BILD, FormatFehler, Paket
 from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, BILD_ENDUNGEN,
-                              aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber)
+                              BESCHRIFTUNG_FARBE, aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber,
+                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
 
 MONO = {"consolas", "courier new", "cascadia mono", "cascadia code", "lucida console", "liberation mono",
         "dejavu sans mono", "source code pro", "monospace"}
@@ -51,18 +52,24 @@ class _Leser:
                 self.rels[r.get("Id") or ""] = (r.get("Target") or "", r.get("TargetMode") or "")
         self.stile = self._stile()
         self.zitate = self._zitat_stile()
+        self.beschriftungen = self._stil_ids(("caption", "beschriftung"))
         self.listen = self._nummern()
 
     def _zitat_stile(self) -> set[str]:
         """Stil-IDs für Zitate (Word: Quote / Intense Quote, deutsch: Zitat)."""
+        return self._stil_ids(("quote", "intensequote", "zitat", "intensiveszitat", "blocktext"))
+
+    def _stil_ids(self, namen: tuple[str, ...]) -> set[str]:
+        """Stil-IDs, deren Name (klein, ohne Leerzeichen) oder ID in `namen` steht."""
         raus = set()
         if not self.p.hat("word/styles.xml"):
             return raus
         for s in self.p.xml("word/styles.xml").iter(_W + "style"):
             name_e = s.find(_W + "name")
             name = ((name_e.get(_W + "val") if name_e is not None else "") or "").lower().replace(" ", "")
-            if name in ("quote", "intensequote", "zitat", "intensiveszitat", "blocktext"):
-                raus.add(s.get(_W + "styleId") or "")
+            sid = s.get(_W + "styleId") or ""
+            if name in namen or sid.lower() in namen:
+                raus.add(sid)
         return raus
 
     def _stile(self) -> dict[str, int]:
@@ -121,7 +128,32 @@ class _Leser:
             dok.papier = farbe_sauber(hg.get(_W + "color"))
         if koerper is not None:
             self._bloecke(koerper, dok.bloecke)
+            sect = koerper.find(_W + "sectPr")
+            if sect is not None:
+                self._kopf_fuss(sect, dok)
         return dok
+
+    def _kopf_fuss(self, sect, dok: Dokument) -> None:
+        """Kopf- und Fußzeile (Standard-Variante) als Text; ein Absatz mit Seitenzahl-Feld schaltet sie ein."""
+        for tag, feld in (("headerReference", "kopf"), ("footerReference", "fuss")):
+            ref = next((r for r in sect.findall(_W + tag) if (r.get(_W + "type") or "default") == "default"), None)
+            ziel = self.rels.get(ref.get(_R + "id") or "", ("", ""))[0] if ref is not None else ""
+            if not ziel:
+                continue
+            teil = ziel.lstrip("/") if ziel.startswith("/") else posixpath.normpath(posixpath.join("word", ziel))
+            if not self.p.hat(teil):
+                continue
+            zeilen = []
+            for absatz in self.p.xml(teil).iter(_W + "p"):
+                instr = " ".join([e.get(_W + "instr") or "" for e in absatz.iter(_W + "fldSimple")]
+                                 + [e.text or "" for e in absatz.iter(_W + "instrText")]).upper()
+                if "PAGE" in instr:
+                    dok.seitenzahl = True
+                    continue
+                text = "".join(e.text or "" for e in absatz.iter(_W + "t"))
+                if text.strip():
+                    zeilen.append(text)
+            setattr(dok, feld, kopf_sauber(" ".join(zeilen)))
 
     def _bloecke(self, eltern, ziel: list) -> None:
         for k in eltern:
@@ -160,6 +192,8 @@ class _Leser:
             if st is not None:
                 a.stufe = self.stile.get(st.get(_W + "val") or "", 0)
                 a.zitat = (st.get(_W + "val") or "") in self.zitate
+                if (st.get(_W + "val") or "") in self.beschriftungen:
+                    a.vorlage = "beschriftung"
             gl = ppr.find(_W + "outlineLvl")
             if not a.stufe and gl is not None and (gl.get(_W + "val") or "").isdigit():
                 a.stufe = min(6, int(gl.get(_W + "val")) + 1)
@@ -182,6 +216,8 @@ class _Leser:
         if rand is not None and not a.text.strip() and not bilder:     # leerer Absatz mit Unterkante = Linie
             ziel.append(Linie())
             return
+        if not a.vorlage and not a.stufe and ist_beschriftung(a.text):
+            a.vorlage = "beschriftung"
         if a.laeufe or not bilder:
             ziel.append(aufgabe_aus_text(a.zusammenfassen()))
         ziel.extend(bilder)
@@ -202,11 +238,20 @@ class _Leser:
 
     def _lauf(self, r, a: Absatz, bilder: list, link: str) -> None:
         rpr = r.find(_W + "rPr")
-        f = {"fett": False, "kursiv": False, "unter": False, "durch": False, "farbe": "", "marker": "", "code": False}
+        f = {"fett": False, "kursiv": False, "unter": False, "durch": False, "farbe": "", "marker": "", "code": False,
+             "schrift": "", "groesse": 0.0, "lage": ""}
         if rpr is not None:
             fonts = rpr.find(_W + "rFonts")
             if fonts is not None:
-                f["code"] = (fonts.get(_W + "ascii") or fonts.get(_W + "hAnsi") or "").lower() in MONO
+                name = fonts.get(_W + "ascii") or fonts.get(_W + "hAnsi") or ""
+                f["code"] = name.lower() in MONO
+                f["schrift"] = "" if f["code"] else schrift_sauber(name)
+            sz = rpr.find(_W + "sz")
+            if sz is not None and (sz.get(_W + "val") or "").isdigit():
+                f["groesse"] = groesse_sauber(int(sz.get(_W + "val")) / 2)
+            va = rpr.find(_W + "vertAlign")
+            if va is not None:
+                f["lage"] = {"superscript": "hoch", "subscript": "tief"}.get(va.get(_W + "val") or "", "")
             f["fett"] = _an(rpr.find(_W + "b"))
             f["kursiv"] = _an(rpr.find(_W + "i"))
             u = rpr.find(_W + "u")
@@ -276,7 +321,7 @@ _TYPEN = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
-{bilder}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+{bilder}{extra}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
 <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
@@ -302,7 +347,10 @@ def _stile_xml() -> str:
              '<w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>',
              '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/>'
              '<w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="8B5CF6"/></w:pBdr>'
-             '<w:ind w:left="567"/></w:pPr><w:rPr><w:i/><w:color w:val="595959"/></w:rPr></w:style>']
+             '<w:ind w:left="567"/></w:pPr><w:rPr><w:i/><w:color w:val="595959"/></w:rPr></w:style>',
+             '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/>'
+             '<w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="200"/></w:pPr><w:rPr><w:i/>'
+             f'<w:color w:val="{BESCHRIFTUNG_FARBE[1:].upper()}"/><w:sz w:val="18"/></w:rPr></w:style>']
     groessen = {1: 32, 2: 26, 3: 24, 4: 22, 5: 22, 6: 22}
     for n in range(1, 7):
         teile.append(f'<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/>'
@@ -360,20 +408,26 @@ class _Schreiber:
         self.zahl_listen = 0
         self._zahl_aktiv = 0
         self._id = 3                                  # rId1 = styles, rId2 = numbering, rId3 = settings
+        self.teile: list[tuple[str, str, str]] = []   # Kopf/Fuß: (Pfad, XML, Art)
 
     def _rid(self) -> str:
         self._id += 1
         return f"rId{self._id}"
 
     def lauf(self, l: Lauf) -> str:
-        # Reihenfolge wie im Schema verlangt: rFonts, b, i, strike, color, u, shd
+        # Reihenfolge wie im Schema verlangt: rFonts, b, i, strike, color, sz, u, shd, vertAlign
         farbe = farbe_sauber(l.farbe) or ("#0563c1" if l.link else "")
         marker = farbe_sauber(l.marker) or ("#" + CODE_HG if l.code else "")
-        rpr = ('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' if l.code else "") + \
-              ("<w:b/>" if l.fett else "") + ("<w:i/>" if l.kursiv else "") + ("<w:strike/>" if l.durch else "") + \
-              (f'<w:color w:val="{farbe[1:].upper()}"/>' if farbe else "") + \
-              ('<w:u w:val="single"/>' if l.unter or l.link else "") + \
-              (f'<w:shd w:val="clear" w:color="auto" w:fill="{marker[1:].upper()}"/>' if marker else "")
+        name = "Consolas" if l.code else schrift_sauber(l.schrift)
+        groesse = groesse_sauber(l.groesse)
+        rpr = "".join((
+            f'<w:rFonts w:ascii={quoteattr(name)} w:hAnsi={quoteattr(name)} w:cs={quoteattr(name)}/>' if name else "",
+            "<w:b/>" if l.fett else "", "<w:i/>" if l.kursiv else "", "<w:strike/>" if l.durch else "",
+            f'<w:color w:val="{farbe[1:].upper()}"/>' if farbe else "",
+            f'<w:sz w:val="{round(groesse * 2)}"/><w:szCs w:val="{round(groesse * 2)}"/>' if groesse else "",
+            '<w:u w:val="single"/>' if l.unter or l.link else "",
+            f'<w:shd w:val="clear" w:color="auto" w:fill="{marker[1:].upper()}"/>' if marker else "",
+            {"hoch": '<w:vertAlign w:val="superscript"/>', "tief": '<w:vertAlign w:val="subscript"/>'}.get(l.lage, "")))
         inhalt = f"<w:r>{f'<w:rPr>{rpr}</w:rPr>' if rpr else ''}{_text_xml(l.text)}</w:r>"
         if l.link and l.link.lower().startswith(("https://", "http://", "mailto:")):
             rid = self._rid()
@@ -391,6 +445,8 @@ class _Schreiber:
             ppr += '<w:pStyle w:val="ListParagraph"/>'
         elif a.zitat:
             ppr += '<w:pStyle w:val="Quote"/>'
+        elif a.vorlage == "beschriftung":
+            ppr += '<w:pStyle w:val="Caption"/>'
         if aufgabe:
             ppr += f'<w:ind w:left="{720 * (a.ebene + 1)}"/>'
         elif a.liste:
@@ -461,7 +517,18 @@ class _Schreiber:
                              '</w:pBdr></w:pPr></w:p>')
             else:
                 teile.append(self.tabelle(b) if isinstance(b, Tabelle) else self.bild(b))
-        teile.append('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        refs = ""
+        if (kopf := kopf_sauber(dok.kopf)):
+            rid = self._rid()
+            self.rels.append(f'<Relationship Id="{rid}" Type="{R}/header" Target="header1.xml"/>')
+            self.teile.append(("word/header1.xml", _kopf_fuss_xml("hdr", kopf, False), "header"))
+            refs += f'<w:headerReference w:type="default" r:id="{rid}"/>'
+        if (fuss := kopf_sauber(dok.fuss)) or dok.seitenzahl:
+            rid = self._rid()
+            self.rels.append(f'<Relationship Id="{rid}" Type="{R}/footer" Target="footer1.xml"/>')
+            self.teile.append(("word/footer1.xml", _kopf_fuss_xml("ftr", fuss, dok.seitenzahl), "footer"))
+            refs += f'<w:footerReference w:type="default" r:id="{rid}"/>'
+        teile.append(f'<w:sectPr>{refs}<w:pgSz w:w="11906" w:h="16838"/>'
                      '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" '
                      'w:footer="708" w:gutter="0"/></w:sectPr>')
         papier = farbe_sauber(dok.papier)
@@ -469,6 +536,22 @@ class _Schreiber:
         return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 f'<w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}">{hg}<w:body>{"".join(teile)}</w:body>'
                 f'</w:document>')
+
+
+def _kopf_fuss_xml(tag: str, text: str, seitenzahl: bool) -> str:
+    """Kopf- oder Fußzeile: der Text mittig, darunter auf Wunsch „Seite x von y“ (Felder PAGE und NUMPAGES)."""
+    absaetze = []
+    mitte = '<w:pPr><w:jc w:val="center"/></w:pPr>'
+    stil = '<w:rPr><w:color w:val="7A7488"/><w:sz w:val="18"/></w:rPr>'
+    if text:
+        absaetze.append(f'<w:p>{mitte}<w:r>{stil}{_text_xml(text)}</w:r></w:p>')
+    if seitenzahl:
+        def feld(name: str) -> str:
+            return f'<w:fldSimple w:instr=" {name} "><w:r>{stil}<w:t>1</w:t></w:r></w:fldSimple>'
+        absaetze.append(f'<w:p>{mitte}<w:r>{stil}<w:t xml:space="preserve">Seite </w:t></w:r>{feld("PAGE")}'
+                        f'<w:r>{stil}<w:t xml:space="preserve"> von </w:t></w:r>{feld("NUMPAGES")}</w:p>')
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}" xmlns:r="{R}">'
+            + ("".join(absaetze) or "<w:p/>") + f"</w:{tag}>")
 
 
 def schreiben_bytes(dok: Dokument) -> bytes:
@@ -483,7 +566,9 @@ def schreiben_bytes(dok: Dokument) -> bytes:
     bilder = "".join(f'<Default Extension="{e}" ContentType="{BILD_ENDUNGEN[e]}"/>' for e in endungen)
     puffer = io.BytesIO()
     with zipfile.ZipFile(puffer, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", _TYPEN.format(bilder=bilder))
+        extra = "".join(f'<Override PartName="/{pfad}" ContentType="application/vnd.openxmlformats-officedocument.'
+                        f'wordprocessingml.{art}+xml"/>' for pfad, _x, art in s.teile)
+        z.writestr("[Content_Types].xml", _TYPEN.format(bilder=bilder, extra=extra))
         z.writestr("_rels/.rels", _PAKET_RELS)
         z.writestr("word/document.xml", koerper)
         z.writestr("word/styles.xml", _stile_xml())
@@ -492,4 +577,6 @@ def schreiben_bytes(dok: Dokument) -> bytes:
         z.writestr("word/_rels/document.xml.rels", rels)
         for name, daten in s.medien:
             z.writestr(f"word/media/{name}", daten)
+        for pfad, xml, _art in s.teile:
+            z.writestr(pfad, xml)
     return puffer.getvalue()

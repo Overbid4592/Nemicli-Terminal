@@ -159,7 +159,8 @@ class Anbindung(unittest.TestCase):
         """Die Bedingung aus main.py: Kennzeichen + kein warten + Cloud-Modell."""
         import re
         quelle = main_quelle.text()
-        self.assertEqual(quelle.count(".get(tool, {}).get(\"hintergrund\") and not act.get(\"warten\")"), 1)   # eine Schleife für Terminal + Browser
+        self.assertEqual(quelle.count("eintrag.get(\"hintergrund\") and not act.get(\"warten\")"), 1)   # eine Schleife für Terminal + Browser
+        self.assertIn('eintrag = getattr(actions, "ACTIONS", {}).get(tool, {})', quelle)
         m = re.search(r'str\(SESSION\.get\("model"\) or ""\)\.split\(":"\)\[0\] not in \(([^)]*)\)', quelle)
         self.assertIsNotNone(m)
         self.assertEqual(set(eval("(" + m.group(1) + ")")), {"", "gguf", "ollama"})

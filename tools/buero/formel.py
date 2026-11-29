@@ -272,6 +272,7 @@ _DE_EN = {
     "KLEIN": "LOWER", "GLÄTTEN": "TRIM", "ZÄHLENWENN": "COUNTIF", "SUMMEWENN": "SUMIF",
     "MITTELWERTWENN": "AVERAGEIF", "WENNFEHLER": "IFERROR", "HEUTE": "TODAY", "DATUM": "DATE", "JAHR": "YEAR",
     "MONAT": "MONTH", "TAG": "DAY", "ANZAHLLEEREZELLEN": "COUNTBLANK", "MEDIAN": "MEDIAN", "PI": "PI",
+    "SVERWEIS": "VLOOKUP",
 }
 _EN_DE = {v: k for k, v in _DE_EN.items()}
 _NUR_EN = set(_EN_DE) - set(_DE_EN)
@@ -790,6 +791,40 @@ class Rechner:
             if not treffer:
                 raise _Abbruch(DIV0)
             return math.fsum(treffer) / len(treffer)
+        if name == "SVERWEIS":
+            anzahl(3, 4)
+            if args[1][0] != "bereich":
+                raise _Abbruch(WERT)
+            suche = _einzeln(arg(0))
+            spalte = int(als_zahl(arg(2)))
+            ungefaehr = als_bool(arg(3)) if n > 3 else True
+            (z1, s1), (z2, s2) = args[1][2], args[1][3]
+            breite = abs(s2 - s1) + 1
+            if spalte < 1:
+                raise _Abbruch(WERT)
+            if spalte > breite:
+                raise _Abbruch(BEZUG)
+            werte = self._bereich_voll(args[1])
+            zeilen = [werte[i:i + breite] for i in range(0, len(werte), breite)]
+            treffer = None
+            for z in zeilen:
+                erster = z[0]
+                if erster in (None, ""):
+                    continue
+                if not ungefaehr:
+                    if _vergleich("=", erster, suche):
+                        treffer = z
+                        break
+                    continue
+                if isinstance(erster, str) != isinstance(suche, str):
+                    continue                              # andere Art (Text gegen Zahl): übergehen
+                if _vergleich(">", erster, suche):
+                    break                                 # sortiert: dahinter passt nichts mehr
+                treffer = z                               # die letzte Zeile mit erster ≤ Suche
+            if treffer is None:
+                raise _Abbruch(NV)
+            v = treffer[spalte - 1]
+            return 0.0 if v in (None, "") else v
         if name == "HEUTE":
             anzahl(0, 0)
             return Datum.aus(_dt.date.today())

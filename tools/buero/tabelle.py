@@ -30,7 +30,10 @@ class Blatt:
         return max(z for z, _ in alle) + 1, max(s for _, s in alle) + 1
 
 
-FORMAT_FELDER = ("hg", "fg", "fett")          # Füllfarbe, Schriftfarbe (#rrggbb), fett
+FORMAT_FELDER = ("hg", "fg", "fett", "zahl", "rahmen")   # Füllfarbe, Schriftfarbe, fett, Zahlenformat, Rahmen
+# Zahlenformate: Schlüssel -> Anzeige im Menü
+ZAHLFORMATE = {"zwei": "1.234,50 (zwei Stellen)", "tausend": "1.235 (Tausenderpunkt)", "euro": "1.234,50 €",
+               "prozent": "12,5 %", "datum": "31.12.2026"}
 
 
 def format_sauber(f) -> dict:
@@ -44,7 +47,36 @@ def format_sauber(f) -> dict:
             raus[k] = c
     if f.get("fett") is True:
         raus["fett"] = True
+    if f.get("zahl") in ZAHLFORMATE:
+        raus["zahl"] = f["zahl"]
+    if f.get("rahmen") is True:
+        raus["rahmen"] = True
     return raus
+
+
+def _deutsch_zahl(v: float, stellen: int) -> str:
+    """1234.5 -> „1.234,50“ (Tausenderpunkt, Komma); ,5 rundet auf wie in Excel."""
+    from decimal import ROUND_HALF_UP, Decimal
+    gerundet = Decimal(repr(v)).quantize(Decimal(1).scaleb(-stellen), rounding=ROUND_HALF_UP)
+    return f"{gerundet:,.{stellen}f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+
+
+def zahl_formatieren(v, art: str) -> str | None:
+    """Anzeige einer Zahl im Zahlenformat `art` – None, wenn es nicht passt (Text, Fehler, Wahrheitswert)."""
+    if not isinstance(v, float) or isinstance(v, bool) or v != v or v in (float("inf"), float("-inf")):
+        return None
+    if art == "zwei":
+        return _deutsch_zahl(v, 2)
+    if art == "tausend":
+        return _deutsch_zahl(v, 0)
+    if art == "euro":
+        return _deutsch_zahl(v, 2) + " €"
+    if art == "prozent":
+        t = f"{v * 100:.2f}".rstrip("0").rstrip(".")
+        return t.replace(".", ",") + " %"
+    if art == "datum" and 0 < v < 2_958_466:
+        return F.zahl_text(F.Datum(int(v)))
+    return None
 
 
 def wert_aus_eingabe(roh: str):
@@ -156,6 +188,9 @@ class Mappe:
 
     def anzeige(self, blatt: Blatt, zeile: int, spalte: int) -> str:
         roh = blatt.zellen.get((zeile, spalte), "")
+        if (art := blatt.formate.get((zeile, spalte), {}).get("zahl")) and roh and not roh.startswith("'"):
+            if (t := zahl_formatieren(self.wert(blatt, zeile, spalte), art)) is not None:
+                return t
         if ist_formel(roh):
             return anzeige_wert(self.wert(blatt, zeile, spalte))
         return roh[1:] if roh.startswith("'") else roh

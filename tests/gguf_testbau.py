@@ -605,7 +605,9 @@ def umwandeln(model, arch: str) -> tuple[dict, dict]:
         meta[a("rope.scaling.type")] = "yarn"
         meta[a("rope.scaling.factor")] = float(rs["factor"])
         meta[a("rope.scaling.original_context_length")] = int(rs["original_max_position_embeddings"])
-    rot = int(D * getattr(c, "partial_rotary_factor", 1.0))
+    teil = getattr(c, "partial_rotary_factor", None) or (getattr(c, "rope_parameters", None) or {}).get(
+        "partial_rotary_factor") or 1.0                # transformers 5: in rope_parameters
+    rot = int(D * float(teil))
     meta[a("rope.dimension_count")] = rot
     t = {"token_embd.weight": sd["model.embed_tokens.weight"], "output_norm.weight": plus1(sd["model.norm.weight"])}
     if "lm_head.weight" in sd and not getattr(c, "tie_word_embeddings", False):

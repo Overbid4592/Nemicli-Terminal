@@ -190,7 +190,7 @@ class Werkzeuge(unittest.TestCase):
         import actions
         gelaufen = []
 
-        def powershell(argv, ordner, anzeige=None):
+        def powershell(argv, ordner, anzeige=None, **_kw):
             gelaufen.append(argv[-1])
             return mock.Mock(stdout="", stderr="", returncode=0)
 

@@ -1,6 +1,6 @@
 """kontrollzentrum.py – Daten und KI-Regeln des Nemi Controllcenters (/control), ohne Qt.
 
-Das Fenster (ui/control_fenster.py) zeigt links einen Baum und in der Mitte, was dort gewählt ist; die Sitzung
+Das Fenster (ui/control_fenster.py) zeigt links die Bereiche und rechts ihre Befehle als Karten; die Sitzung
 (main_dienste.start_control) liefert die Daten von hier und führt Befehle aus, die der Nutzer anklickt.
 
   baum()          in Gruppen: Übersicht (⭐ Favoriten, 🩺 Gesundheit, 💻 System) · Einstellungen (die Themen mit
@@ -39,11 +39,75 @@ FRAGE_MAX = 4000
 VERLAUF_MAX = 6
 VERLAUF_ZEICHEN = 1500
 MODELL_DATEIEN_MAX = 2000        # so viele Dateien je Modellordner werden für die Größe gezählt
-# Knöpfe für Befehle ohne eigenes Auswahlmenü (im Fenster und als Vorschlag der KI erlaubt)
+# Knöpfe nur im Controllcenter (im Fenster und als Vorschlag der KI erlaubt): für Befehle ohne Auswahlmenü und
+# Unterpunkte, die im Terminal-Menü fehlen, damit es kurz bleibt. Hinter den Einträgen des Menüs angehängt.
+_AN_AUS = lambda basis, text: [(f"{basis} {w}".strip(), f"{text} {w}", None) for w in ("an", "aus")]  # noqa: E731
+_SCHRIFT = (("fenster", "🪟 Ganze Oberfläche"), ("ki", "🤖 Antworten der KI"), ("du", "💬 Deine Nachrichten"),
+            ("terminal", "🖥 Terminal-Fenster"), ("control", "🎛 Nemi Controllcenter"))
 EXTRA_AUSWAHL = {
     "/update": [("", "📦 Alles prüfen: Programm, venv, Lücken, Updates", None),
                 ("torch", "🔥 Nur PyTorch auf den neuesten passenden Stand", None)],
+    "/help": [("", "📖 Themen-Übersicht", None), ("oft", "⭐ Oft gebraucht", None),
+              ("alle", "📚 Alle Befehle mit Beschreibung", None)],
+    "/model": [("", "🧠 Modell wählen", None),
+               ("huggingface", "🤗 Lokales Modell von Hugging Face holen", None),
+               ("ersatz", "🪑 Ersatzbank: bis zu zwei Ersatz-Modelle", None),
+               ("chatgpt anmelden", "🔐 ChatGPT-Konto anmelden", None),
+               ("chatgpt abmelden", "🔓 ChatGPT-Konto abmelden", None)],
+    "/bildmodel": [("", "🖌 Bild-Modell wählen", None),
+                   ("cloud", "☁ Bilder-Cloud: Stand", None),
+                   ("cloud neu", "☁ Cloud-Anbieter hinzufügen", None),
+                   ("cloud aus", "💻 Zurück auf lokal", None)],
+    "/einrichten": [("", "🧭 Einrichtungs-Helfer starten", None),
+                    ("modelle", "📦 Modelle einrichten", None),
+                    ("venv", "🐍 Python-Umgebung (venv) prüfen", None),
+                    ("doku", "📚 Offline-Doku", None)],
+    "/einlesen": [("", "📦 Jetzt einlesen", None), ("stand", "📊 Stand des Einlese-Speichers", None)],
+    "/charakter": [("", "🎭 Charakter-Zentrale öffnen", None), ("kopf", "🙂 Kopf-Editor: Gesicht finden", None),
+                   ("zeigen", "📄 Charakter-Datei anzeigen", None),
+                   ("oeffnen", "📝 Charakter-Datei im Editor öffnen", None)],
+    "/kugel": [*_AN_AUS("impuls", "🌈 Freier Moment"), *_AN_AUS("ankommen", "👋 Begrüßung nach Pause"),
+               *_AN_AUS("leben", "🐾 Desktop-Leben"), *_AN_AUS("musik", "🎵 Musik spüren"),
+               *_AN_AUS("zuschauen", "🎮 Beim Spielen zuschauen"),
+               ("erinnerungen", "⏰ Offene Erinnerungen", None)],
+    "/bewegung": [("", "🕺 Stand: SprongMotion und Modell", None), ("holen", "📦 SprongMotion holen (geprüft)", None),
+                  ("einrichten", "🔧 Modelldatei einrichten", None), *_AN_AUS("", "🕺 Strichmännchen"),
+                  ("probe {}", "🕺 Probe-Bewegung", "Welche Bewegung? (englischer Satz, z. B. waves with both hands)")],
+    "/appstore": [("", "🛍 Appstore öffnen", None), ("liste", "📋 Apps auflisten", None),
+                  ("ordner", "📂 Apps-Ordner öffnen", None)],
+    "/gui": [("", "🖥 Desktop-Fenster öffnen", None), ("browser", "🌐 Im Browser öffnen", None)],
+    "/gedaechtnis": [("zurueck {}", "↶ Aus dem Archiv zurückholen", "Welche Nummer? (steht im Archiv)")],
+    "/doku": [("loeschen {}", "🗑 Doku wieder entfernen", "Welche Quelle? (python oder mdn)")],
+    "/web": [("lokal {}", "🔓 Lokalen Port freigeben (nur 127.0.0.1)", "Welcher Port? (1–65535)"),
+             ("lokal weg {}", "🔒 Lokalen Port zurücknehmen", "Welcher Port?")],
+    "/whitelist": [("", "📋 Listen anzeigen", None),
+                   ("{}", "🔍 Befehl prüfen: läuft er ohne Frage?", "Welcher Befehl?")],
+    "/schriftgröße": [*((f"{r} {{}}", t, "Wie viele Pixel? (10–36)") for r, t in _SCHRIFT),
+                      ("zurück", "↺ Alles auf die Vorgabe", None)],
 }
+
+
+def mit_extra(name: str, eintraege: list) -> list:
+    """Einträge des Menüs und dahinter die Knöpfe aus EXTRA_AUSWAHL, die dort noch fehlen."""
+    da = {z for z, _, _ in eintraege}
+    return list(eintraege) + [e for e in EXTRA_AUSWAHL.get(name, []) if e[0] not in da]
+
+
+def ziele_setzen(name: str, auswahl: list[dict]) -> list[dict]:
+    """Einträge, die nur zu einem anderen Befehl führen (Sammelbefehl „/aussehen farben“ → /theme), bekommen
+    `ziel` – das Controllcenter zeigt sie als Verweis statt sie auszuführen."""
+    C = _commands()
+    for a in auswahl:
+        z = str(a.get("zusatz") or "")
+        if not z or "{}" in z:
+            continue
+        try:
+            ziel, rest = C.weiterleiten(name, z)
+        except Exception:
+            continue
+        if ziel != name and not str(rest).strip():
+            a["ziel"] = ziel
+    return auswahl
 
 
 # ---------------------------------------------------------------------------
@@ -61,12 +125,47 @@ def gesperrt(name: str) -> bool:
     return name in C.MENUE_GESPERRT or name in GESPERRT_EXTRA
 
 
+# Einzelne Schalter, die nur der Nutzer stellt: Befehl → erste Wörter des Zusatzes (None = jeder Zusatz).
+# Schutz, Netz, Schlüssel, Protokolle, Motor-Downloads und Fremdprogramme.
+GESPERRT_ZUSATZ: dict[str, frozenset[str] | None] = {
+    "/web": frozenset({"schutz", "fremdseiten", "lokal", "erlauben", "key"}),
+    "/debug": frozenset({"an", "motor"}),
+    "/subagenten": None,
+    "/skills": frozenset({"selbst"}),
+    "/kontextmenue": None,
+    "/chrome": frozenset({"neu"}),
+    "/llamacpp": frozenset({"aktualisieren", "wechseln", "holen", "einrichten"}),
+}
+
+
+def zusatz_gesperrt(befehl: str, zusatz: str) -> bool:
+    """Gehört dieser Schalter (Befehl + Zusatz) nur dem Nutzer? Leerer Zusatz zeigt nur den Stand."""
+    C = _commands()
+    befehl = C.grundname(befehl)
+    if befehl not in GESPERRT_ZUSATZ or not zusatz.strip():
+        return False
+    woerter = GESPERRT_ZUSATZ[befehl]
+    return woerter is None or C._fold(zusatz.split()[0]) in woerter
+
+
 GRUPPEN = ("Übersicht", "Einstellungen", "Daten & Werkzeuge", "Info")
 
 
 def _gruppe(titel: str) -> dict:
     """Überschrift im Baum (nicht wählbar)."""
     return {"id": f"gruppe:{titel}", "titel": titel, "gruppe": True, "kinder": []}
+
+
+def mit_unterbefehlen(befehle) -> list[tuple[object, bool]]:
+    """(Befehl, eingerückt): die Befehle eines Themas, nach einem Sammelbefehl die Befehle, die in ihm aufgegangen
+    sind (commands.SAMMEL) – so bleiben sie im Baum, in der Befehlsliste der KI und in der Suche erreichbar."""
+    C = _commands()
+    nach_name = {c.name: c for c in C.COMMAND_LIST}
+    raus: list[tuple[object, bool]] = []
+    for c in befehle:
+        raus.append((c, False))
+        raus += [(nach_name[z], True) for z in dict.fromkeys(C.SAMMEL.get(c.name, {}).values()) if z in nach_name]
+    return raus
 
 
 def _kind(c, fav: set) -> dict:
@@ -81,8 +180,13 @@ def baum() -> list[dict]:
     fav = set(C.favoriten())
     nach_name = {c.name: c for c in C.COMMAND_LIST}
     themen = C.nach_themen()
+
+    def kinder(befehle) -> list[dict]:
+        """Je Befehl ein Eintrag; unter einem Sammelbefehl eingerückt die Befehle, die in ihm aufgegangen sind."""
+        return [{**(k := _kind(c, fav)), "titel": "   ↳ " + k["titel"]} if unter else _kind(c, fav)
+                for c, unter in mit_unterbefehlen(befehle)]
     thema = lambda z, t, befehle: {"id": f"thema:{t}", "titel": f"{z} {t}",              # noqa: E731
-                                   "kinder": [_kind(c, fav) for c in befehle]}
+                                   "kinder": kinder(befehle)}
     return [_gruppe("Übersicht"),
             {"id": "gesetzbuch", "titel": "⚖️ Gesetzbuch", "kinder": []},
             {"id": "favoriten", "titel": "⭐ Favoriten",
@@ -97,6 +201,7 @@ def baum() -> list[dict]:
             {"id": "hub", "titel": "⬇️ Hugging Face", "kinder": []},
             {"id": "modelle", "titel": "📦 Heruntergeladenes", "kinder": []},
             {"id": "krea", "titel": "🎛 Krea 2", "kinder": []},
+            {"id": "loras", "titel": "🧩 LoRAs", "kinder": []},
             {"id": "sd", "titel": "🟫 Stable Diffusion", "kinder": []},
             {"id": "terminal", "titel": "⌨ Terminal-Befehle", "kinder": []},
             {"id": "tresor", "titel": "🔐 Tresor", "kinder": []},
@@ -112,12 +217,10 @@ def eintrag(name: str, auswahl: list | None = None) -> dict | None:
     if c is None:
         return None
     thema = next((f"{z} {t}" for z, t, b in C.THEMEN if name in b), "")
-    eintraege = auswahl if auswahl is not None else C.auswahl(name)
-    if not eintraege and name in EXTRA_AUSWAHL:
-        eintraege = EXTRA_AUSWAHL[name]
+    eintraege = mit_extra(name, auswahl if auswahl is not None else C.auswahl(name))
     return {"name": c.name, "kurz": c.short, "lang": c.help_text, "aufruf": c.usage, "thema": thema,
             "gesperrt": gesperrt(name), "favorit": name in C.favoriten(),
-            "auswahl": [{"zusatz": z, "text": t, "frage": f or ""} for z, t, f in eintraege]}
+            "auswahl": ziele_setzen(name, [{"zusatz": z, "text": t, "frage": f or ""} for z, t, f in eintraege])}
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +422,8 @@ def modelle() -> list[dict]:
 
 WERKZEUGE = {
     "zeigen": "Felder: befehl (z. B. \"/theme\") oder seite (gesundheit · system · modelle · terminal). Der Zeiger "
-              "fliegt im Baum dorthin und die Mitte zeigt es. Nur auf Wunsch des Nutzers oder um etwas zu erklären.",
+              "fliegt in der Leiste zum Bereich, die Karte des Befehls geht auf. Nur auf Wunsch des Nutzers oder um "
+              "etwas zu erklären.",
     "hilfe": "Felder: befehl – die ausführliche Erklärung eines Befehls mit seinen Unterpunkten und dem Stand.",
     "einstellen": "Felder: befehl, zusatz (genau ein Eintrag aus der Auswahl des Befehls, z. B. \"an\"), grund "
                   "(ein kurzer Satz). Zeigt dem Nutzer einen Vorschlag mit Ja/Nein – geändert wird erst nach "
@@ -330,7 +434,8 @@ WERKZEUGE = {
     "testbild": "ohne Felder – malt das feste Regenbogen-Testbild und misst Zeit und Grafikspeicher. Nur, wenn der "
                 f"Nutzer ausdrücklich ein Testbild will; höchstens {TESTBILD_MAX}× je geöffnetem Controllcenter.",
 }
-_SEITEN = ("gesundheit", "system", "modelle", "terminal", "favoriten", "krea", "sd", "tresor", "hub", "gesetzbuch")
+_SEITEN = ("gesundheit", "system", "modelle", "terminal", "favoriten", "krea", "sd", "tresor", "hub", "gesetzbuch",
+           "loras")
 SUCHEN_MAX = 8
 AEHNLICH_MIN = 0.75            # ab dieser Ähnlichkeit gilt ein falsch geschriebener Name als gemeint
 EINDEUTIG_ABSTAND = 0.08       # einstellen: so weit muss der beste Treffer vor dem zweiten liegen
@@ -414,6 +519,14 @@ def sd_werte_pruefen(a: dict) -> tuple[dict, str | None]:
 # Krea 2: CFG, fester Gegen-Prompt, Sampler, Verschiebung und Schritte
 # ---------------------------------------------------------------------------
 
+def lora_daten() -> dict:
+    """Für die Seite 🧩 LoRAs: Ablage (Ordner werden angelegt), Bauarten und alle LoRAs mit Freigabe."""
+    import loraablage as LA
+    return {"wurzel": str(LA.ordner_anlegen()), "bauarten": LA.BAUARTEN, "malt": sorted(LA.MALT_SCHON),
+            "staerke": LA.STAERKE, "slider_staerke": LA.SLIDER_STAERKE, "tempo_schritte": LA.TEMPO_SCHRITTE,
+            "tempo_cfg": LA.TEMPO_CFG, "eintraege": LA.eintraege()}
+
+
 def krea_daten() -> dict:
     """Alles für die Seite 🎛 Krea 2."""
     import imagegen
@@ -450,6 +563,9 @@ def krea_werte_pruefen(a: dict) -> tuple[dict, str | None]:
         satz = " ".join(str(a.get("detail_satz") or "").split())
         if len(satz) > krea.DETAIL_MAX:
             return {}, f"Detail-Satz zu lang (höchstens {krea.DETAIL_MAX} Zeichen)"
+        import bildsperre
+        if (g := bildsperre.grund(satz)):                  # er kommt an jedes Krea-Bild, auch an die der KI
+            return {}, f"Detail-Satz nicht gespeichert – 🔒 Bildsperre: {g}"
         werte["bild_krea_detail_satz"] = satz
     for feld, schluessel, (lo, hi) in (("cfg", "bild_krea_cfg", krea.CFG_BEREICH),
                                        ("shift", "bild_krea_shift", krea.SHIFT_BEREICH)):
@@ -554,7 +670,8 @@ def tresor_wert_pruefen(wert: str) -> str | None:
 
 def gesperrte_liste() -> str:
     C = _commands()
-    return ", ".join(sorted((C.MENUE_GESPERRT | GESPERRT_EXTRA) & set(C.COMMANDS)))
+    schalter = [f"{b} {'|'.join(sorted(w))}" if w else b for b, w in GESPERRT_ZUSATZ.items() if b in C.COMMANDS]
+    return ", ".join(sorted((C.MENUE_GESPERRT | GESPERRT_EXTRA) & set(C.COMMANDS)) + schalter)
 
 
 # ---------------------------------------------------------------------------
@@ -567,7 +684,8 @@ def befehle_uebersicht() -> str:
     zeilen: list[str] = []
     for zeichen, titel, befehle in C.nach_themen():
         zeilen.append(f"{zeichen} {titel}:")
-        zeilen += [f"- {c.name} – {c.short}" for c in befehle if c.name not in C.NUR_NUTZER]
+        zeilen += [f"{'  ' if unter else ''}- {c.name} – {c.short}" for c, unter in mit_unterbefehlen(befehle)
+                   if c.name not in C.NUR_NUTZER]
     return "\n".join(zeilen)
 
 
@@ -634,7 +752,7 @@ def suchen(text: str, n: int = SUCHEN_MAX) -> str:
 
     punkte: list[tuple[float, str, str]] = []
     for _z, _t, befehle in C.nach_themen():
-        for c in befehle:
+        for c, _unter in mit_unterbefehlen(befehle):
             if c.name in C.NUR_NUTZER:
                 continue
             name = C._fold(c.name[1:])
@@ -784,6 +902,13 @@ def aktion_pruefen(aktion: dict, auswahl_fn=None, testbilder: int = 0) -> str | 
         if gesperrt(befehl):
             return f"{befehl} gehört zum gesperrten Bereich – das schaltet der Nutzer selbst (zeigen geht)."
         zusatz = " ".join(str(aktion.get("zusatz") or "").split())
+        ziel, ziel_zusatz = C.weiterleiten(befehl, zusatz)      # Sammelbefehl: es zählt der Befehl dahinter
+        ziel = C.grundname(ziel or befehl)
+        if ziel != befehl and gesperrt(ziel):
+            return f"{befehl} {zusatz} führt zu {ziel} – das schaltet der Nutzer selbst (zeigen geht)."
+        if zusatz_gesperrt(befehl, zusatz) or (ziel != befehl and zusatz_gesperrt(ziel, ziel_zusatz)):
+            return (f"{befehl} {zusatz} ist ein Schutz- oder Netz-Schalter – den stellt der Nutzer selbst "
+                    "(zeigen geht).")
         auswahl = auswahl_fn(befehl) if auswahl_fn else (eintrag(befehl) or {}).get("auswahl", [])
         if not auswahl:
             return f"{befehl} hat keine Auswahl zum Einstellen – erkläre den Weg oder nimm zeigen."

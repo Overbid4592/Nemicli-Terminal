@@ -164,6 +164,134 @@ class Zwang(_Daten):
         self.assertNotIn("ganz anders", gemalt[0])
 
 
+class NurKoerper(_Daten):
+    """Der Kern enthält nur den Körper: Kleidung wird auf jedem Weg abgewiesen, Körpermerkmale samt Tattoos,
+    Piercings und Schmuck nicht; ältere Kerne verlieren die Kleidung nur im Bild."""
+
+    KLEID = KERN + ", wearing a black leather jacket and boots"
+
+    def test_koerper_mit_schmuck_ist_erlaubt(self):
+        k = (KERN + ", full round bust, a round firm butt, a rose tattoo on the wrist, a nose piercing, "
+             "silver earrings, uniform tan")
+        self.assertIsNone(charakter.kern_fehler(k))
+        charakter.kern_setzen(k, "PersonA")
+        self.assertEqual(k, charakter.kern("PersonA"))
+
+    def test_kleidung_auf_jedem_weg_abgewiesen(self):
+        with self.assertRaisesRegex(ValueError, "Kleidung im Kern"):
+            charakter.kern_setzen(self.KLEID, "PersonA")
+        with self.assertRaisesRegex(ValueError, "Kleidung im Kern"):
+            charakter.kern_json_lesen('{"kern": "%s"}' % self.KLEID)
+        text, ok = charakter.aendern({"kern": self.KLEID, "_kern_ja": True})
+        self.assertFalse(ok)
+        self.assertIn("NICHT", text)
+        self.assertIn("NICHT", charakter.vorschau({"kern": self.KLEID}))
+        self.assertEqual(KERN, charakter.kern("PersonA"))
+
+    def test_zu_lang_wird_gemeldet_statt_gekuerzt(self):
+        lang = KERN + ", " + "freckles, " * 250
+        with self.assertRaisesRegex(ValueError, "höchstens 2500"):
+            charakter.kern_setzen(lang, "PersonA")
+        self.assertFalse(charakter.aendern({"kern": lang})[1])
+        with self.assertRaisesRegex(ValueError, "höchstens 2500"):
+            charakter.kern_json_lesen('{"kern": "%s"}' % lang)
+        self.assertEqual(KERN, charakter.kern("PersonA"))
+
+    def test_langer_kern_bleibt_ganz(self):
+        """Bis 2500 Zeichen bleibt der Kern auf jedem Weg vollständig – auch im Spiegel, in der Galerie und in
+        Varianten des Kopf-Editors."""
+        import charaktergalerie as CG
+        import gesichtfinder
+        lang = (KERN + ", " + "a small star tattoo on the left shoulder, " * 40).rstrip(", ")
+        self.assertGreater(len(lang), 1500)
+        self.assertLessEqual(len(lang), charakter.MAX_KERN)
+        charakter.kern_setzen(lang, "PersonA")
+        self.assertEqual(lang, charakter.kern("PersonA"))
+        self.assertEqual(lang, charakter.roh("PersonA")["kern"])                # Spiegel
+        self.assertEqual(lang, charakter.laden("PersonA")["kern"])
+        charakter.aendern({"kern": lang + ", freckles", "_kern_ja": True})
+        self.assertEqual(lang + ", freckles", charakter.kern("PersonA"))
+        charakter.kern_json_setzen('{"kern": "%s"}' % lang, "PersonA")
+        self.assertEqual(lang, charakter.kern("PersonA"))
+        self.assertEqual(lang + ", freckles", charakter.kern_stand("PersonA")["vorher"][0])
+        self.assertEqual(charakter.MAX_KERN, gesichtfinder.MAX_KERN)
+        CG.bearbeitung_speichern("PersonA", lang + ", soft skin", "photo")
+        self.assertEqual(lang + ", soft skin", charakter.kern("PersonA"))
+
+    def test_alter_kern_mit_kleidung(self):
+        charakter._stand_schreiben({"kern": self.KLEID, "sprechweise": "", "gesperrt": False, "vorher": []},
+                                   "PersonA", "test")
+        text, ok = charakter.aendern({"stil": "anime"})                     # Kern unverändert: geht weiter
+        self.assertTrue(ok, text)
+        prompt, *_ = __import__("actions")._figur({"figur": True}, "reading in a cafe")
+        self.assertNotIn("jacket", prompt)
+        self.assertNotIn("boots", prompt)
+        self.assertIn("long red hair and green eyes", prompt)
+        self.assertEqual(self.KLEID, charakter.kern("PersonA"))             # die Datei bleibt, wie sie ist
+
+    def test_kern_zurueck_holt_auch_alte_staende(self):
+        charakter._stand_schreiben({"kern": NEU, "sprechweise": "", "gesperrt": False, "vorher": [self.KLEID]},
+                                   "PersonA", "test")
+        self.assertEqual(self.KLEID, charakter.kern_zurueck("PersonA"))
+
+    def test_kleidung_faellt_im_bild_weg(self):
+        for alt, neu in ((self.KLEID, KERN),
+                         ("long silver hair, green eyes, a nose piercing. She wears a red dress.",
+                          "long silver hair, green eyes, a nose piercing."),
+                         ("an adult woman with long red hair and a red dress, full bust",
+                          "an adult woman with long red hair, full bust")):
+            self.assertEqual(neu, charakter.kern_ohne_kleidung(alt))
+        self.assertEqual(KERN, charakter.kern_ohne_kleidung(KERN))
+
+    def test_galerie(self):
+        import charaktergalerie as CG
+        d = CG.charakter_daten({"name": "PersonA", "geschlecht": "w", "alter": 30, "kern": self.KLEID,
+                                "outfit": "a white shirt and jeans"})
+        self.assertNotIn("jacket", d["kern"])
+        self.assertEqual({"standard": "a white shirt and jeans"}, d["outfits"])
+        with self.assertRaisesRegex(ValueError, "Kleidung im Kern"):
+            CG.bearbeitung_speichern("PersonA", self.KLEID, "photo")
+        self.assertEqual(KERN, charakter.kern("PersonA"))
+
+
+class KleidungAbsprechen(_Daten):
+    """Kleidung legt die Figur je Bild fest: `outfit` „keins“, eine (teilweise) unbekleidete Szene und das
+    Standard-Outfit nur, wenn sie nichts dazu sagt."""
+
+    def setUp(self):
+        super().setUp()
+        import actions
+        self.A = actions
+
+    def test_outfit_keins(self):
+        for wert in ("keins", "Keins.", "none", "nackt"):
+            prompt, *_ = self.A._figur({"figur": True, "outfit": wert}, "lying in bed")
+            self.assertNotIn("Wearing", prompt, wert)
+            self.assertTrue(prompt.startswith("An adult woman"), wert)
+        self.assertFalse(charakter.ohne_kleidung("abend"))
+
+    def test_szene_entkleidet(self):
+        d = charakter.laden("PersonA")
+        for szene in ("topless on the beach, wearing denim shorts", "nude, lying on a bed", "oben ohne am Strand",
+                      "showing her bare chest"):
+            self.assertEqual("", charakter.kleidung_text(d, szene), szene)
+        for szene in ("wearing nude lipstick in a cafe", "nude nail polish, reading", "sun on her bare shoulders"):
+            self.assertEqual("a white shirt and jeans", charakter.kleidung_text(d, szene), szene)
+
+    def test_ohne_angabe_standard(self):
+        prompt, *_ = self.A._figur({"figur": True}, "reading in a cafe")
+        self.assertIn("Wearing a white shirt and jeans.", prompt)
+
+    def test_anleitung_kennt_die_absprache(self):
+        import commands
+        import versionsbericht
+        quelle = (ROOT / "core" / "persona.py").read_text(encoding="utf-8")
+        self.assertIn('outfit: \\"keins\\"', quelle)
+        self.assertIn("Kleidung sprichst du mit dem Nutzer ab", quelle)
+        self.assertIn("Piercings", commands.hilfe_fuer_ki("/kern"))
+        self.assertIn("keins", dict((v, text) for v, _t, text in versionsbericht.EINTRAEGE)["10.31"])
+
+
 class BildBefehl(unittest.TestCase):
     """/bild --figur malt mit Kern, Seed und LoRA; /bild ohne --figur bleibt, wie es dasteht."""
 

@@ -114,6 +114,14 @@ class Lerner(unittest.TestCase):
             self.assertIn(teil, b)
         self.assertNotIn("of", b)
 
+    def test_urteile_fuer_die_galerie(self):
+        self.assertEqual(PS.urteile(["C:/b/x.png"], db=self.db), {})          # ohne Datenbank: nichts
+        PS.merken(["C:/b/a.png", "C:/b/b.png", "C:/b/c.png"], "v8", "soft light portrait", db=self.db)
+        PS.urteil("C:/b/a.png", "gut", db=self.db)
+        PS.urteil("C:/B/B.PNG", "schlecht", db=self.db)                       # Groß/klein egal
+        self.assertEqual(PS.urteile(["C:/b/a.png", "C:/b/b.png", "C:/b/c.png", "C:/b/fremd.png"], db=self.db),
+                         {"C:/b/a.png": "gut", "C:/b/b.png": "schlecht"})
+
     def test_lernt_je_modell_und_ersetzt_urteil(self):
         for i in range(3):
             PS.merken([f"C:/b/gut{i}.png"], "v8", "soft window light, 85mm lens portrait", db=self.db)

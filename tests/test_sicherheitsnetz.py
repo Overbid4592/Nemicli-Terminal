@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tests") not in sys.path:
@@ -92,10 +93,14 @@ class Whitelist(unittest.TestCase):
         riskant = ["git push origin main", "Copy-Item a.txt b.txt", "explorer x.exe", "Remove-Item x.txt", "git status > out.txt",
                    'python -c "print(1)"', "Get-Content x | Out-File y", "", "cmd /c dir",
                    "git status; Remove-Item x"]
-        for c in harmlos:
-            self.assertTrue(S.befehl_harmlos(c), c)
+        with mock.patch.object(S, "ausfuehrungsordner", return_value=Path(self._tmp.name)):   # läuft im Projekt
+            for c in harmlos:
+                self.assertTrue(S.befehl_harmlos(c), c)
         for c in riskant:
             self.assertFalse(S.befehl_harmlos(c), c)
+        # Umgeleitet (Sandbox, Profil): der Test-Läufer fände dort Code der KI – kein Whitelist-Befehl
+        with mock.patch.object(S, "ausfuehrungsordner", return_value=None):
+            self.assertFalse(S.befehl_harmlos("pip list; python -m unittest"))
 
     def test_nutzer_kann_erweitern_ki_nicht(self):
         S.WHITELIST_DATEI.write_text(json.dumps({"befehle": ["mein-tool"]}), encoding="utf-8")

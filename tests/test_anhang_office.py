@@ -36,7 +36,7 @@ ODF = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
 class Basis(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.t = Path(self._tmp.name)
+        self.t = Path(self._tmp.name).resolve()      # TEMP kann ein 8.3-Kurzname sein
 
     def tearDown(self):
         self._tmp.cleanup()

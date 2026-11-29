@@ -37,6 +37,24 @@ class Glaetten(unittest.TestCase):
         for text in ("", "nur Text", "Herz ❤️ und ⚙️ und 💜 🐈 ✨", "\x1b[38;2;1;2;3m🤖\x1b[0m ◆ ○ █ · „x“"):
             self.assertEqual(text, KZ.glaetten(text))
 
+    def test_fe0f_nur_wo_die_konsole_anders_zaehlt(self):
+        for roh, erwartet in (("Kaffee \u2615\ufe0f da", "Kaffee \u2615 da"), ("\u2728\ufe0f\u2b50\ufe0f", "\u2728\u2b50"),
+                              ("a \u21d2\ufe0f b", "a \u21d2 b"), ("\u2705\ufe0f\ufe0f ok", "\u2705 ok"),
+                              ("x\x1b[0m\ufe0f", "x\x1b[0m")):
+            with self.subTest(roh=roh):
+                neu = KZ.glaetten(roh)
+                self.assertEqual(erwartet, neu)
+                self.assertEqual(cell_len(roh), cell_len(neu))
+        for bleibt in ("Herz \u2764\ufe0f", "\u2699\ufe0f Normal", "\U0001F5BC\ufe0f Bild"):
+            self.assertEqual(bleibt, KZ.glaetten(bleibt))
+
+    def test_schmal_in_der_konsole_bekommt_ersatz(self):
+        for roh in ("\u2630 Men\u00fc", "\u268a", "neu \U0001FAE9"):
+            with self.subTest(roh=roh):
+                neu = KZ.glaetten(roh)
+                self.assertEqual(cell_len(roh), cell_len(neu))
+                self.assertNotEqual(roh, neu)
+
     def test_escape_folgen_bleiben(self):
         roh = "\x1b[12;1H\x1b[1mDE: 🇩🇪\x1b[0m"
         self.assertEqual("\x1b[12;1H\x1b[1mDE: DE\x1b[0m", KZ.glaetten(roh))
@@ -97,8 +115,8 @@ class EchtePseudokonsole(unittest.TestCase):
         pyte.Stream(s).feed("".join(teile))
         return "".join(s.buffer[0][x].data for x in range(4)) == "OBEN"
 
-    def test_flagge_und_verbinder_rollen_nicht(self):
-        for zeichen in ("🇩🇪", "👩‍💻", "👍🏻"):
+    def test_heikle_zeichen_rollen_nicht(self):
+        for zeichen in ("🇩🇪", "👩‍💻", "👍🏻", "\u2615\ufe0f", "\u2728\ufe0f", "\u21d2\ufe0f"):
             with self.subTest(zeichen=zeichen):
                 self.assertTrue(self._lauf(zeichen))
 

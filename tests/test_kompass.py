@@ -53,7 +53,7 @@ class Sitzung(unittest.TestCase):
         self.assertEqual([c.name for c in commands.COMMAND_LIST], namen)
         self.assertIn("/kompass", namen)
         self.assertEqual("an", d["untermenues"]["/kompass"][0]["zusatz"])
-        self.assertTrue(any("/kompass" in t["befehle"] for t in d["themen"]))
+        self.assertTrue(any("/aussehen" in t["befehle"] for t in d["themen"]))      # /kompass liegt dort
 
     def test_tippen_zeigen_und_verstecken(self):
         kompass.getippt("/wa")

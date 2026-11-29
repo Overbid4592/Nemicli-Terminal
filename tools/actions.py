@@ -1346,8 +1346,13 @@ _ADMIN = re.compile(
 )
 
 
-# Hardlinks: eine gesperrte Datei bekäme einen zweiten Namen außerhalb jeder Sperre.
-_VERKNUEPFUNG = re.compile(r"(?i)(?<![\w-])(mklink(\.exe)?|\w*hardlink\w*)(?![\w-])")
+# Verknüpfungen (Hardlink, Junction, Symlink, Laufwerk per subst): ein gesperrter Ort bekäme einen zweiten Namen
+# außerhalb jeder Sperre.
+_VERKNUEPFUNG = re.compile(
+    r"(?i)(?<![\w-])(mklink(\.exe)?|\w*hardlink\w*|junction(\.exe|64\.exe)?|symboliclink|\w*symlink\w*"
+    r"|createjunction|reparsepoint|subst(\.exe)?|new-psdrive|ndr)(?![\w-])"
+    r"|(?<![\w$./-])ln(\.exe)?\s+(?!--(?:help|version))\S"
+    r"|(?<![\w.])os\s*\.\s*link\s*\(")
 
 
 def _ist_admin() -> bool:
@@ -1387,6 +1392,9 @@ _SONDERORDNER = {          # [Environment]::GetFolderPath(...) und SpecialFolder
 }
 
 
+_DATEI_URL = re.compile(r"(?i)(?<![\w-])file:[\\/]{2}([\\/]*)([^\\/\s\"'`;|&]*)")
+
+
 def _befehl_orte(roh: str) -> tuple[str, str, str | None]:
     """Was ein Befehl wirklich anspricht – für die Textvergleiche in _guard_command.
 
@@ -1402,6 +1410,12 @@ def _befehl_orte(roh: str) -> tuple[str, str, str | None]:
                lambda _m: os.path.expandvars(_SONDERORDNER["system"]), t)
     weit = bool(_DESTRUCTIVE.search(roh) or _REKURSIV.search(roh))
     alle_basen = [str(b).lower() for b in _protected_bases() + _schreibsperre_bases()]
+    for m in _DATEI_URL.finditer(t):
+        # file://rechner/freigabe und file:////rechner/… öffnen eine Freigabe (git, curl …); file:///C:/… ist lokal.
+        wirt = m.group(2).lower()
+        if len(m.group(1)) >= 2 or (not m.group(1) and wirt not in ("", "localhost", "127.0.0.1")
+                                    and not re.fullmatch(r"[a-z]:", wirt)):
+            return t, "", m.group(0)
     orte: list[str] = []
     for m in _PFADTEIL.finditer(t):
         tok = m.group(0).strip("\"'")
@@ -2506,16 +2520,21 @@ def befehl_ordner(ordner: Path) -> Path:
     return ersatz[-1]
 
 
-def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anzeige: str = ""):
+def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anzeige: str = "",
+                git_schutz: bool = False):
     """Startet PowerShell, liest stdout/stderr zeilenweise mit (Live-Anzeige, im eigenen Terminal-Fenster
     auch im Reiter „KI“ mit `anzeige` als Befehl) und wartet. SimpleNamespace(returncode, stdout, stderr).
-    subprocess.TimeoutExpired bei Abbruch (Esc) oder Zeitüberschreitung."""
+    subprocess.TimeoutExpired bei Abbruch (Esc) oder Zeitüberschreitung. `git_schutz`: fremder Ordner – git
+    startet keine Programme aus dem Repo (gitschutz)."""
     from types import SimpleNamespace
     import config
     import ki_terminal
     env = config.umgebung_ohne_geheimnisse(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     import netzzwang
     env = netzzwang.kind_umgebung(env)       # gestartete Python-Programme bekommen den Netz-Zwang mit
+    if git_schutz:
+        import gitschutz
+        env = gitschutz.umgebung(env)
     try:
         import coding
         if coding.aktiv():              # Python zeigt Veraltet-Warnungen sonst meist nicht an
@@ -2687,10 +2706,15 @@ def _befehl_roh(a: dict, lesend: bool = False) -> ActionResult:
         "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }"
     )
     import coding
+    import gitschutz
     ordner = befehl_ordner(coding.arbeitsordner() or Path(os.getcwd()))
+    git_fremd = gitschutz.fremd(ordner, cmd)
+    if git_fremd and gitschutz.ruft_git(cmd) and (grund := gitschutz.befund(ordner, cmd)):
+        return ActionResult(grund, ok=False)
     try:
         import shellfrei
-        r = _powershell([shellfrei.powershell_exe(), "-NoProfile", "-Command", wrapped], ordner, anzeige=cmd)
+        r = _powershell([shellfrei.powershell_exe(), "-NoProfile", "-Command", wrapped], ordner, anzeige=cmd,
+                        git_schutz=git_fremd)
     except subprocess.TimeoutExpired as e:
         rest = "\n".join(t.strip() for t in (e.output, e.stderr) if t and t.strip())
         text = ("Befehl vom Nutzer abgebrochen (Esc). Nicht von selbst neu starten – frag, "
@@ -3531,6 +3555,16 @@ POV_HINWEIS = ("\n👁 Ich-Perspektive: deine Szene stand vorn, vom Kern nur die
                "(ohne Kopf, Gesicht, Haare), am Ende „keep the image POV“.")
 
 
+def _weggelassene_loras() -> str:
+    """Hinweis für die KI, welche <lora:…> beim letzten Bild weggelassen wurden (loraablage) – leer, wenn keine."""
+    try:
+        import loraablage
+        weg = loraablage.letzte_hinweise()
+    except Exception:
+        return ""
+    return "".join(f"\n⚠ {w}" for w in weg)
+
+
 def _lora_prompt(name: str, szene: str, d: dict | None, a: dict) -> str:
     """Prompt mit Bild-LoRA: Kern · Auslösewort · Frisur · Kleidung · Pose · Szene · Stil. Der Kern des Charakters
     steht vorne (fehlt er, beginnt der Prompt mit dem Auslösewort); bei Ich-Perspektive die Szene (lorabild)."""
@@ -3541,7 +3575,8 @@ def _lora_prompt(name: str, szene: str, d: dict | None, a: dict) -> str:
     if d:
         kleidung, frisur = charakter.kleidung_text(d, szene, a.get("outfit")), charakter.frisur_text(d, a.get("frisur"))
     else:
-        kleidung, frisur = a.get("outfit") or "", a.get("frisur") or ""
+        kleidung = "" if charakter.ohne_kleidung(a.get("outfit")) else (a.get("outfit") or "")
+        frisur = a.get("frisur") or ""
     return lorabild.prompt_bauen(name, szene, kleidung, (d.get("posen") or {}).get(pose, pose), d.get("stil") or "",
                                  kern=d.get("kern") or "", frisur=frisur)
 
@@ -3672,7 +3707,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
         _BILD_STATUS["msg"] = None               # Balken im Haupt-Loop beenden
         return ActionResult(f"Fehler beim Malen: {e}", ok=False)
 
-    text = f"Bild fertig 🎨✅ gespeichert: {path}{hinweis}" + _auto_hinweis(auto, lora_hinweis) + lora_hinweis
+    text = (f"Bild fertig 🎨✅ gespeichert: {path}{hinweis}" + _auto_hinweis(auto, lora_hinweis) + lora_hinweis
+            + _weggelassene_loras())
     if (zuviel := _ueberlang(prompt)):
         text += _kuerzung([f"{zuviel} Token zu viel"])
     try:
@@ -3693,6 +3729,29 @@ def _bild_malen(a: dict) -> str | ActionResult:
     except Exception as e:
         return ActionResult(text + f"\nÖffnen fehlgeschlagen: {e}", ok=False)
     return text + "\nÖffnen beim Anzeigeprogramm angefordert."
+
+
+def _video_vorab(a: dict) -> ActionResult | None:
+    """Schnelle Prüfung vor dem Start im Hintergrund: Fehlt etwas, erfährt die KI es sofort statt „läuft“."""
+    prompt = (a.get("prompt") or a.get("beschreibung") or a.get("text") or "").strip()
+    if not prompt:
+        return ActionResult("Fehler: kein Prompt. Feld 'prompt' (englisch: Szene und Bewegung) füllen.", ok=False)
+    try:
+        import videobildcloud
+        if videobildcloud.video_aktiv():
+            return None                                   # die Cloud prüft beim Senden selbst
+        import video
+        import videomotoren
+        modell = str(a.get("modell") or "").strip() or None
+        if modell and modell not in video.modelle() and modell not in videomotoren.modelle():
+            return ActionResult(f"Fehler: Video-Modell '{modell}' gibt es nicht. Vorhanden: "
+                                + (", ".join(list(video.modelle()) + list(videomotoren.modelle())) or "keins"),
+                                ok=False)
+        if (grund := video.missing_reason(modell)):
+            return ActionResult("Fehler: Der Video-Motor kann nicht starten. " + grund, ok=False)
+    except Exception:
+        return None                                       # im Zweifel prüft das Werkzeug selbst noch einmal
+    return None
 
 
 def _video_erstellen(a: dict) -> str | ActionResult:
@@ -4028,12 +4087,33 @@ def _bild_serie(a: dict) -> ActionResult:
     if isinstance(erg, ActionResult):
         return erg
     fertig, fehler, n = erg["fertig"], erg["fehler"], len(varianten)
-    text = (f"Serie fertig 🎨✅ {len(fertig)}/{n} Bilder, Seed {erg['seed']}{erg['hinweis']}:\n"
+    kopf = ("Serie mit ESC angehalten 🎨⏹" if erg.get("abgebrochen") else
+            "Serie fertig 🎨✅" if fertig and not fehler else
+            "Serie teilweise fertig 🎨⚠" if fertig else "Serie gescheitert 🎨❌")
+    text = (f"{kopf} {len(fertig)}/{n} Bilder, Seed {erg['seed']}{erg['hinweis']}:\n"
             + "\n".join(f"  {p}" for p in fertig) + ("\n" + "\n".join(fehler) if fehler else "")
             + erg["gesicht_hinweis"] + erg["figur_hinweis"] + _schmied_hinweis(szenen))
+    if a.get("raster") not in (None, "", False, "nein", "false") and fertig:
+        text += _serie_raster(fertig, a.get("raster"))
     if kriterien and fertig:
         text += _serie_pruefen(fertig, kriterien)
     return ActionResult(text, ok=bool(fertig) and not fehler)
+
+
+def _serie_raster(fertig: list, wunsch) -> str:
+    """Feld `raster` von bild_serie: die fertigen Bilder zusätzlich als ein Rasterbild (true, „2x2“, „3x3“ …)."""
+    import rasterbild
+    if len(fertig) < rasterbild.MIN_BILDER:
+        return "\n🔲 Kein Raster: dafür braucht es mindestens zwei fertige Bilder."
+    try:
+        pfad = rasterbild.zusammensetzen(fertig, wunsch if isinstance(wunsch, (str, int)) else None)
+    except rasterbild.RasterFehler as e:
+        return f"\n🔲 Kein Raster: {e}"
+    try:
+        os.startfile(pfad)
+    except Exception:
+        pass
+    return f"\n🔲 Raster: {pfad}"
 
 
 MAX_KRITERIEN = 8
@@ -4263,10 +4343,11 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
         except (TypeError, ValueError):
             return None
 
+    import notstopp
     seed, steps = _zahl("seed"), _zahl("steps")
     modell, hinweis = imagegen.modell_aufloesen(a.get("model"))
     n, je_variante, fehler, gesicht_hinweis, auto, lora_hinweise = len(varianten), [], [], "", [], []
-    zu_lang = []
+    zu_lang, abgebrochen = [], False
     for i, v in enumerate(varianten, 1):
         v = v if isinstance(v, dict) else {"prompt": str(v)}
         felder = {k: a.get(k) for k in ("figur", "neues_gesicht")} | v
@@ -4276,8 +4357,12 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
             auto.append(f"Bild {i}: {grund}")
         fig = _figur(felder, szene)
         if isinstance(fig, ActionResult):
-            _BILD_STATUS["msg"] = None
-            return fig
+            if not any(je_variante):                  # noch nichts gemalt: der Fehler ist die Antwort
+                _BILD_STATUS["msg"] = None
+                return fig
+            je_variante.append(None)                  # schon gemalte Bilder bleiben im Ergebnis
+            fehler.append(f"Bild {i}: {fig.text}")
+            continue
         prompt, figur_seed, lora, lora_hinweis = fig
         if lora_hinweis and lora_hinweis not in lora_hinweise:
             lora_hinweise.append(lora_hinweis)
@@ -4291,6 +4376,8 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
             pfad = roh = imagegen.paint(prompt, model=modell, neg=v.get("neg") or a.get("neg"), steps=steps,
                                         size=_parse_size(v.get("size") or a.get("size")), seed=seed, on_status=melde,
                                         figur=_mit_figur(felder), lora=lora)
+            if (weg := _weggelassene_loras()) and weg not in lora_hinweise:
+                lora_hinweise.append(weg)
             try:
                 pfad = imagegen.gesicht_nachbessern(pfad, on_status=melde) or pfad
             except Exception as e:
@@ -4305,9 +4392,16 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
         except Exception as e:
             je_variante.append(None)
             fehler.append(f"Bild {i}: {e}")
+        except notstopp.Abgebrochen:                  # ESC: anhalten, aber die fertigen Bilder nicht verlieren
+            if not any(je_variante):
+                _BILD_STATUS["msg"] = None
+                raise
+            abgebrochen = True
+            fehler.append(f"Bild {i}–{n}: mit ESC angehalten")
+            break
     _BILD_STATUS["msg"] = None
     return {"fertig": [p for p in je_variante if p], "je_variante": je_variante, "fehler": fehler, "seed": seed,
-            "hinweis": hinweis, "gesicht_hinweis": gesicht_hinweis,
+            "hinweis": hinweis, "gesicht_hinweis": gesicht_hinweis, "abgebrochen": abgebrochen,
             "figur_hinweis": _auto_hinweis("; ".join(auto), "".join(lora_hinweise))
             + "".join(lora_hinweise) + _kuerzung(zu_lang)}
 
@@ -4788,10 +4882,20 @@ def _profilbild(a: dict) -> str | ActionResult:
 
 
 def _aufgaben(a: dict) -> str:
-    """Hintergrund-Aufgaben (Video, Bild-Serie): was läuft, wie weit, was fertig wurde."""
+    """Hintergrund-Aufgaben (Video, Bild-Serie): was läuft, wie weit, was fertig wurde. Feld `anhalten`
+    (Nummer oder true für die letzte): eine eigene laufende Aufgabe anhalten."""
     import hintergrund
     import persoenlichkeiten as PS
-    return hintergrund.uebersicht(PS.active().key)             # Aufgaben laufen unter dem Schlüssel
+    wer = PS.active().key                                       # Aufgaben laufen unter dem Schlüssel
+    halt = a.get("anhalten")
+    if halt not in (None, False, "", 0, "nein"):
+        try:
+            nr = None if halt is True or str(halt).strip().lower() in ("true", "ja", "letzte") else \
+                int(str(halt).strip().lstrip("#"))
+        except ValueError:
+            return "Fehler: anhalten erwartet die Nummer der Aufgabe (z. B. 3) oder true für die letzte."
+        return hintergrund.anhalten(nr, wer)
+    return hintergrund.uebersicht(wer)
 
 
 def _lora_bilder_liste(bilder) -> list[str]:
@@ -4989,6 +5093,12 @@ def _debugbericht(a: dict) -> str | ActionResult:
     if not text:
         return ActionResult(f"Noch kein Debugbericht unter {D.ordner()} – er entsteht beim Start des Programms.",
                             ok=False)
+    if was in ("kurz", "fehler"):                     # Befunde früherer Starts stehen nicht im laufenden Bericht
+        try:
+            import fehlerwaechter as FW
+            text = FW.fuer_ki() + "\n\n" + text
+        except Exception:
+            pass
     import fremddaten
     return fremddaten.rahmen(text, "datei", "Debugbericht")
 
@@ -5550,7 +5660,8 @@ ACTIONS: dict[str, dict] = {
     "ml_status":        {"func": _ml_status,        "confirm": False, "felder": []},
     # Bild erzeugen (aktiver Bild-Motor: Krea 2, WebUI oder ComfyUI – harmlos)
     "bild_malen":       {"func": _bild_malen,       "confirm": False, "felder": []},
-    "video_erstellen":  {"func": _video_erstellen,  "confirm": False, "felder": [], "hintergrund": True},
+    "video_erstellen":  {"func": _video_erstellen,  "confirm": False, "felder": [], "hintergrund": True,
+                         "vorab": _video_vorab},
     "portraet_bewegen": {"func": _portraet_bewegen, "confirm": False, "felder": ["bild"]},
     "vorschau_schliessen": {"func": _vorschau_schliessen, "confirm": False, "felder": []},
     # Sicherung der Chat-Datenbank – der Nutzer bestätigt
@@ -5745,9 +5856,28 @@ def _invoke_aktion(m: re.Match) -> dict | None:
     return None
 
 
+def _bekannt(werkzeuge=None):
+    """Prüft für die Muttersprache, ob es ein Werkzeug gibt: in `werkzeuge` oder (Vorgabe) in ACTIONS."""
+    if werkzeuge is not None:
+        namen = set(werkzeuge)
+        return lambda name: name in namen
+    return lambda name: resolve_tool(name) is not None
+
+
+def einheitlich(text: str, werkzeuge=None) -> str:
+    """Aufrufe in der Muttersprache des Modells (<tool_call>…, [TOOL_CALLS]…) als ```aktion-Blöcke."""
+    try:
+        import muttersprache
+        return muttersprache.uebersetzen(text, _bekannt(werkzeuge))[0]
+    except Exception:
+        return text
+
+
 def parse_actions(text: str, werkzeuge=None) -> tuple[list[dict], str]:
-    """Findet Aktions-Blöcke (JSON mit 'tool'), Blöcke mit dem Werkzeugnamen als Zaun-Sprache und <invoke>-Aufrufe.
-    `werkzeuge`: die gültigen Namen für ```name-Blöcke (Vorgabe: ACTIONS). Gibt (Aktionen, Text ohne sie)."""
+    """Findet Aktions-Blöcke (JSON mit 'tool'), Blöcke mit dem Werkzeugnamen als Zaun-Sprache, <invoke>-Aufrufe
+    und Aufrufe in der Muttersprache des Modells (muttersprache). `werkzeuge`: die gültigen Namen für ```name-Blöcke
+    und Muttersprache (Vorgabe: ACTIONS). Gibt (Aktionen, Text ohne sie)."""
+    text = einheitlich(text, werkzeuge)
     funde: list[tuple[int, dict]] = []
     spans: list[tuple[int, int]] = []
     invoke = False
@@ -5795,7 +5925,7 @@ def parse_actions(text: str, werkzeuge=None) -> tuple[list[dict], str]:
 def unparsed_action_note(text: str, actions: list[dict]) -> str | None:
     """Hinweis, wenn ein Aktions-Zaun oder <invoke> da ist, aber nichts lesbar war
     (z.B. abgeschnittenes JSON). Sonst None."""
-    if actions or not (_FENCE_OPEN.search(text) or _INVOKE_OPEN.search(text)):
+    if actions or not (_FENCE_OPEN.search(text) or _INVOKE_OPEN.search(text) or _muttersprache_marke(text)):
         return None
     return f"⚠ Aktionsblock nicht lesbar ({unlesbar_grund(text)}) – NICHTS ausgeführt."
 
@@ -5805,6 +5935,14 @@ UNLESBAR_KI = ("[System] ⚠ Dein Aktionsblock war nicht lesbar – NICHTS wurde
                "```. Wolltest du nichts ausführen, antworte ohne Block. Behaupte nicht, es sei schon passiert.")
 
 
+def _muttersprache_marke(text: str) -> str | None:
+    try:
+        import muttersprache
+        return muttersprache.angefangen(text)
+    except Exception:
+        return None
+
+
 def unlesbar_grund(text: str) -> str:
     """Warum der erste Aktions-Zaun keine Aktion ergab – so genau, dass das Modell es beim zweiten Mal richtig
     schreiben kann."""
@@ -5812,6 +5950,9 @@ def unlesbar_grund(text: str) -> str:
     if m is None:
         if _INVOKE_OPEN.search(text):
             return "<invoke>-Aufruf nicht lesbar – Werkzeug oder Feld fehlt, oder er ist nicht geschlossen"
+        if (marke := _muttersprache_marke(text)):
+            return (f"Aufruf mit {marke} nicht lesbar – das Werkzeug ist unbekannt oder das JSON danach "
+                    "unvollständig")
         return "kein Aktionsblock"
     rest = text[m.end():]
     ende = rest.find("```")
@@ -6278,7 +6419,7 @@ def _describe(action: dict) -> str:
     if t == "bild_serie":
         v = g("varianten") or g("bilder") or []
         return (f"Bilder-Serie 🎨:  {len(v) if isinstance(v, list) else 1} Bilder"
-                + ("  [Figur]" if _wahr(g("figur")) else ""))
+                + ("  [Figur]" if _wahr(g("figur")) else "") + ("  [Raster]" if g("raster") else ""))
     if t == "charakter_zeigen": return "Charakter-Datei ansehen"
     if t == "charakter_aendern": return "Charakter-Datei ändern 🧬"
     if t == "backup_erstellen":
@@ -6301,9 +6442,11 @@ def _describe(action: dict) -> str:
     if t == "wache_netz":       return f"Wache 🛡: Netz {g('ip', '') or ('Meldung' if g('text') else 'Übersicht')}"
     if t == "wache_ki":         return f"Wache 🛡: KI-Tracker {g('ki', '') or 'Übersicht'}"
     if t == "wache_bewerten":
+        ids = action.get("ids") or []                    # Liste oder Text „a,b“ – wie die Ausführung es annimmt
+        ids = ", ".join(map(str, ids)) if isinstance(ids, (list, tuple)) else str(ids)
         ziel = (f"alle offenen {g('regel')}" + (f' zu "{g("subjekt")}"' if g("subjekt") else "")
                 if g("regel") and not g("id") and not g("ids")
-                else f"Alarm {g('id') or ', '.join(map(str, action.get('ids') or [])) or '?'}")
+                else f"Alarm {g('id') or ids or '?'}")
         return (f"Wache 🛡: {ziel} → {g('urteil', '?')}"
                 + (f" = {g('bezeichnung', '')}" if g('bezeichnung', '') else "")
                 + f"\n    {g('begruendung', '')}")

@@ -106,6 +106,32 @@ class ReasoningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(REASONING.request_options(provider, model, "max"), erwartet)
         self.assertIn("keine zusätzliche Denkstufe", REASONING.strength_note("openai:o3", "max"))
 
+    def test_auto_leiter(self):
+        REASONING.auto_neu()
+        self.addCleanup(REASONING.auto_neu)
+        self.assertEqual(REASONING.normalize_strength("auto"), "low")
+        self.assertEqual({"max_tokens": 6144}, REASONING.request_options("ollama_cloud", "mimo-v2.6-pro", "auto"))
+        self.assertEqual([REASONING.auto_hoeher() for _ in range(4)], ["normal", "stark", "max", None])
+        self.assertEqual({"max_tokens": 65536}, REASONING.request_options("ollama_cloud", "mimo-v2.6-pro", "auto"))
+        REASONING.auto_neu()
+        self.assertEqual(REASONING.auto_stufe(), "low")
+
+    def test_arbeit_budget_nur_wo_es_passt(self):
+        self.assertEqual(REASONING.arbeit_options("ollama_cloud", "mimo-v2.6-pro", "normal", mehr=True)["max_tokens"],
+                         65536)
+        self.assertEqual(REASONING.arbeit_options("ollama", "qwen3:8b", "normal")["max_tokens"], 32768)
+        self.assertEqual(REASONING.arbeit_options("ollama", "kimi-k2.5:cloud", "normal")["max_tokens"], 32768)
+        self.assertEqual(REASONING.arbeit_options("openai", "gpt-4o", "normal"),
+                         REASONING.request_options("openai", "gpt-4o", "normal", helper=True))   # Anbieter-Maximum
+
+    async def test_ask_arbeit_gibt_abgeschnittenes_zurueck(self):
+        backend = self.backend()
+        self.completions.results = [response("length", "```aktion\n{\"tool\": \"x\"}\n```\n```aktion\n{"),
+                                    response("stop", "fertig")]
+        self.assertEqual(await backend.ask_arbeit("p", "s"), ("```aktion\n{\"tool\": \"x\"}\n```\n```aktion\n{", True))
+        self.assertEqual(await backend.ask_arbeit("p", "s"), ("fertig", False))
+        self.assertEqual(self.completions.calls[0]["max_tokens"], 32768)
+
     async def test_main_and_helper_requests_share_strength(self):
         backend = self.backend(strength="stark")
         await backend._open([{"role": "user", "content": "synthetische Testnachricht"}])
@@ -167,7 +193,8 @@ class ReasoningTests(unittest.IsolatedAsyncioTestCase):
 
     def test_public_model_helpers_without_bootstrap(self):
         tree = ast.parse((ROOT / "engines/models.py").read_text(encoding="utf-8"))
-        names = {"STRENGTHS", "DEFAULT_STRENGTH", "effort_for", "strength_supported", "strength_menu", "strength_note"}
+        names = {"STRENGTHS", "DEFAULT_STRENGTH", "effort_for", "strength_supported", "strength_menu", "strength_note",
+                 "anzeige", "_auto_eintrag"}
         nodes = [node for node in tree.body if getattr(node, "name", None) in names
                  or (isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) in names)
                  or (isinstance(node, ast.Assign) and any(getattr(t, "id", None) in names for t in node.targets))]
@@ -224,9 +251,14 @@ class OllamaCloudTabelle(unittest.TestCase):
                          REASONING.request_options("ollama_cloud", "deepseek-v4.1-flash", "max"))
         self.assertEqual({"max_tokens": 16384, "reasoning_effort": "low"},
                          REASONING.request_options("ollama_cloud", "deepseek-v4.1-flash", "stark", helper=True))
-        self.assertEqual({"max_tokens": 65536, "reasoning_effort": "none"},
+        # Nur Denken an/aus: die Stufen trennt der gemeinsame Deckel (je mindestens 2.048 Abstand)
+        self.assertEqual({"max_tokens": 4096, "reasoning_effort": "none"},
                          REASONING.request_options("ollama_cloud", "qwen3.5:397b", "schnell"))
-        self.assertEqual({"max_tokens": 65536}, REASONING.request_options("ollama_cloud", "qwen3.5:397b", "normal"))
+        for stufe, deckel in (("low", 6144), ("normal", 8192), ("stark", 16384), ("max", 65536)):
+            self.assertEqual({"max_tokens": deckel}, REASONING.request_options("ollama_cloud", "qwen3.5:397b", stufe))
+        self.assertIn("bis 6.144 Tokens", REASONING.strength_menu("ollama_cloud:mimo-v2.6-pro")["low"])
+        self.assertEqual({"max_tokens": 65536, "reasoning_effort": "low"},          # Stufen-Modell: low wie schnell
+                         REASONING.request_options("ollama_cloud", "deepseek-v4.1-flash", "low"))
         self.assertEqual({"max_tokens": 65536}, REASONING.request_options("ollama_cloud", "mistral-large-3:675b", "max"))
         self.assertIsNone(REASONING.profile("ollama:deepseek-v4.1-flash"))       # lokal: keine Cloud-Tabelle
         self.assertIn("1.048.576", REASONING.strength_menu("ollama_cloud:glm-5.3")["normal"])

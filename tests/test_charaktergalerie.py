@@ -883,12 +883,13 @@ class Fenster(unittest.TestCase):
         self.assertEqual(("uebernehmen", "Figur0", "curly dark hair"),
                          (auftrag["op"], auftrag["entwurf"]["name"], auftrag["entwurf"]["kern"]))
         self.f._ereignis({"t": "uebernommen", "name": "Figur0"})
-        self.assertIs(self.f.seite_start, self.f.stapel.currentWidget())
+        self.assertIs(self.f.seite_zentrale, self.f.stapel.currentWidget())    # zurück zur Übersicht
+        self.assertEqual({"op": "liste"}, self.lt.gesendet[-1])
 
     def test_zufall(self):
         self.f.zufall_k.click()
         self.assertIn("Wähl, wen", self.f.status.text())                        # erst wer
-        self.assertEqual(1, len(self.lt.gesendet))
+        self.assertEqual(["start", "liste"], [a["op"] for a in self.lt.gesendet])
         self.assertTrue(self.f.anzahl_knoepfe[CG.ZUFALL_ANZAHLEN[1]].akzent)    # 6 ist vorgewählt
         self.f.wer_knoepfe["gemischt"].click()
         self.f.anzahl_knoepfe[9].click()
@@ -936,13 +937,9 @@ class Fenster(unittest.TestCase):
         self.assertIn("noch keine Charakter-Datei", self.f.status.text())
 
     def test_persoenlichkeit_waehlen_und_seed_vorschau(self):
-        self.f._ereignis({"t": "start", "kategorien": CG.KATEGORIEN, "max_eigenschaften": CG.MAX_EIGENSCHAFTEN,
-                          "alter_min": 18, "alter_max": 99, "aktiv": "PersonC",
-                          "persoenlichkeiten": ["PersonA", "PersonB", "PersonC"]})
-        self.assertEqual("PersonC", self.f.wen.currentText())                  # Vorgabe: die aktive
-        self.assertEqual(3, self.f.wen.count())
-        self.f.wen.setCurrentText("PersonA")
-        self.f.bearbeiten_k.click()
+        self.f._ereignis({"t": "liste", "liste": [{"key": "persona", "name": "PersonA", "aktiv": True}],
+                          "aktiv": {"key": "persona", "name": "PersonA", "kern": "an adult man", "datei": True}})
+        self.f.z_knoepfe["aussehen"].click()                                    # Übersicht: für den aktiven
         self.assertEqual({"op": "laden", "name": "PersonA"}, self.lt.gesendet[-1])
         self.f._ereignis({"t": "bearbeiten", "name": "PersonA", "daten": {"name": "PersonA", "kern": "an adult man",
                                                                         "stil": "soft", "seed": 77}, "bild": ""})

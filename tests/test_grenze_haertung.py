@@ -162,6 +162,20 @@ class Verknuepfungen(_Tmp):
         for c in ("mklink /H a.txt b.txt", "cmd /c mklink a b", "New-Item -ItemType HardLink -Path a -Target b"):
             self.assertIsNotNone(A._guard_command(c), c)
 
+    def test_junction_symlink_und_laufwerke_gesperrt(self):
+        for c in ("New-Item -ItemType Junction -Path x -Target ..\\..\\geheim",
+                  "ni -it SymbolicLink -Path x -Value y", "New-Item -ItemType symboliclink x -Target y",
+                  "subst X: C:\\Daten", "New-PSDrive -Name g -PSProvider FileSystem -Root ..",
+                  "ln -s ../geheim x", "ln a b", "python -c \"import os; os.symlink('a','b')\"",
+                  "python -c \"import os; os.link('a', 'b')\"", "python -c \"Path('b').symlink_to('a')\"",
+                  "fsutil reparsepoint query x", "junction64.exe x y", "python -c \"_winapi.CreateJunction(a,b)\""):
+            g = A._guard_command(c)
+            self.assertIsNotNone(g, c)
+        for c in ("git log --oneline", "ls -la", "Get-ChildItem | Select-Object -First 5", "echo line",
+                  "python -c \"print('ln')\"", "Get-Content a.txt | Select-String substring", "ollama list"):
+            g = A._guard_command(c)
+            self.assertFalse(g and "Verknüpfung" in g, c)
+
     def test_datei_mit_zwei_namen_wird_nicht_geaendert(self):
         datei = self.tmp / "a.txt"
         datei.write_text("x", encoding="utf-8")

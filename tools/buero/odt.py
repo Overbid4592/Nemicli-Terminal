@@ -10,11 +10,14 @@ from xml.sax.saxutils import escape, quoteattr
 
 from buero.sicher import MAX_BILD, FormatFehler, Paket
 from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, BILD_ENDUNGEN,
-                              aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber)
+                              BESCHRIFTUNG_FARBE, aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber,
+                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
 
 MONO = ("mono", "consolas", "courier", "lucida console")
 CODE_HG = "#f2f2f4"
 ZITAT_STILE = {"quotations", "quotation", "zitat", "zitate"}
+BESCHRIFTUNG_STILE = {"caption", "beschriftung", "illustration", "abbildung", "figure", "table", "tabelle",
+                      "drawing", "zeichnung"}
 
 NS = {
     "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
@@ -32,6 +35,17 @@ O, S, T, TB, D, FO, XL, SVG = (f"{{{NS[k]}}}" for k in ("office", "style", "text
 MIME = "application/vnd.oasis.opendocument.text"
 _PT = {"pt": 1.0, "cm": 72 / 2.54, "mm": 72 / 25.4, "in": 72.0, "pc": 12.0, "px": 0.75}
 _AUS = {"center": "mitte", "end": "rechts", "right": "rechts", "justify": "block"}
+
+
+def _lage(wert: str) -> str:
+    """style:text-position: „super“/„sub“ oder ein Versatz in Prozent (positiv = hoch, negativ = tief)."""
+    if wert in ("super", "sub"):
+        return "hoch" if wert == "super" else "tief"
+    try:
+        z = float(wert.rstrip("%"))
+    except ValueError:
+        return ""
+    return "hoch" if z > 0 else ("tief" if z < 0 else "")
 
 
 def laenge_pt(wert: str | None) -> float:
@@ -78,9 +92,15 @@ class _Stile:
                     f["farbe"] = farbe_sauber(c)
                 if (b := tp.get(FO + "background-color")) is not None:
                     f["marker"] = farbe_sauber(b)          # "transparent" ergibt ""
-                schrift = (tp.get(S + "font-name") or tp.get(FO + "font-family") or "").lower()
+                schrift = (tp.get(S + "font-name") or tp.get(FO + "font-family") or "")
                 if schrift:
-                    f["code"] = any(m in schrift for m in MONO)
+                    f["code"] = any(m in schrift.lower() for m in MONO)
+                    if not f["code"]:
+                        f["schrift"] = schrift_sauber(schrift.split(",")[0].strip().strip("'\""))
+                if (g := tp.get(FO + "font-size")) and g.endswith("pt"):
+                    f["groesse"] = groesse_sauber(laenge_pt(g))
+                if (lage := (tp.get(S + "text-position") or "").split()):
+                    f["lage"] = _lage(lage[0])
                 if f.get("code") and f.get("marker") == CODE_HG:
                     f["marker"] = ""                       # Grau hinter Code gehört zum Code
                 self.text[name] = f
@@ -95,7 +115,7 @@ class _Stile:
                 stufe = min(6, int(ol))
             anzeige = (st.get(S + "display-name") or name.replace("_20_", " ")).lower()
             self.absatz[name] = {"ausrichtung": ausr, "stufe": stufe, "zitat": anzeige in ZITAT_STILE,
-                                 "linie": anzeige == "horizontal line"}
+                                 "linie": anzeige == "horizontal line", "beschriftung": anzeige in BESCHRIFTUNG_STILE}
         for ls in wurzel.iter(T + "list-style"):
             ebenen = {}
             for k in ls:
@@ -119,12 +139,13 @@ class _Stile:
         return f
 
     def absatz_format(self, name: str) -> dict:
-        f, n, gesehen = {"ausrichtung": "", "stufe": 0, "zitat": False, "linie": False}, name, set()
+        f, n, gesehen = {"ausrichtung": "", "stufe": 0, "zitat": False, "linie": False, "beschriftung": False}, name, set()
         while n and n not in gesehen:
             gesehen.add(n)
             a = self.absatz.get(n, {})
             f["zitat"] = f["zitat"] or bool(a.get("zitat"))
             f["linie"] = f["linie"] or bool(a.get("linie"))
+            f["beschriftung"] = f["beschriftung"] or bool(a.get("beschriftung"))
             if not f["ausrichtung"] and a.get("ausrichtung"):
                 f["ausrichtung"] = a["ausrichtung"]
             if not f["stufe"] and a.get("stufe"):
@@ -147,7 +168,28 @@ class _Leser:
         koerper = self.inhalt.find(f"{O}body/{O}text")
         if koerper is not None:
             self._bloecke(koerper, dok.bloecke, None, 0)
+        if self.p.hat("styles.xml"):
+            self._kopf_fuss(self.p.xml("styles.xml"), dok)
         return dok
+
+    @staticmethod
+    def _kopf_fuss(stile, dok: Dokument) -> None:
+        """Kopf- und Fußzeile der ersten Seitenvorlage als Text; ein Absatz mit Seitenzahl schaltet sie ein."""
+        seite = next(stile.iter(S + "master-page"), None)
+        if seite is None:
+            return
+        for tag, feld in (("header", "kopf"), ("footer", "fuss")):
+            teil = seite.find(S + tag)
+            if teil is None:
+                continue
+            zeilen = []
+            for absatz in teil.iter(T + "p"):
+                if next(absatz.iter(T + "page-number"), None) is not None:
+                    dok.seitenzahl = True
+                    continue
+                if (text := "".join(absatz.itertext()).strip()):
+                    zeilen.append(text)
+            setattr(dok, feld, kopf_sauber(" ".join(zeilen)))
 
     def _bloecke(self, eltern, ziel: list, liste: tuple[str, str] | None, ebene: int) -> None:
         for k in eltern:
@@ -167,7 +209,8 @@ class _Leser:
 
     def _absatz(self, p, ziel: list, liste, ebene: int) -> None:
         f = self.stile.absatz_format(p.get(T + "style-name") or "")
-        a = Absatz(ausrichtung=f["ausrichtung"], stufe=f["stufe"], zitat=f["zitat"])
+        a = Absatz(ausrichtung=f["ausrichtung"], stufe=f["stufe"], zitat=f["zitat"],
+                   vorlage="beschriftung" if f["beschriftung"] else "")
         if p.tag == T + "h":
             try:
                 a.stufe = max(1, min(6, int(p.get(T + "outline-level") or 1)))
@@ -180,6 +223,8 @@ class _Leser:
         if f["linie"] and not a.text.strip() and not bilder:
             ziel.append(Linie())
             return
+        if not a.vorlage and not a.stufe and ist_beschriftung(a.text):
+            a.vorlage = "beschriftung"
         if a.laeufe or not bilder:
             ziel.append(aufgabe_aus_text(a.zusammenfassen()))
         ziel.extend(bilder)
@@ -260,7 +305,8 @@ def tabellen_zeilen(tbl):
 
 def _fmt(f: dict) -> dict:
     return {**{k: bool(f.get(k)) for k in ("fett", "kursiv", "unter", "durch")},
-            "farbe": f.get("farbe") or "", "marker": f.get("marker") or "", "code": bool(f.get("code"))}
+            "farbe": f.get("farbe") or "", "marker": f.get("marker") or "", "code": bool(f.get("code")),
+            "schrift": f.get("schrift") or "", "groesse": float(f.get("groesse") or 0.0), "lage": f.get("lage") or ""}
 
 
 def lesen(pfad) -> Dokument:
@@ -301,7 +347,9 @@ class _Schreiber:
         self.bilder: list[tuple[str, bytes]] = []
 
     def _tstil(self, l: Lauf) -> str:
-        schluessel = (l.fett, l.kursiv, l.unter, l.durch, farbe_sauber(l.farbe), farbe_sauber(l.marker), l.code)
+        schluessel = (l.fett, l.kursiv, l.unter, l.durch, farbe_sauber(l.farbe), farbe_sauber(l.marker), l.code,
+                      "" if l.code else schrift_sauber(l.schrift), groesse_sauber(l.groesse),
+                      l.lage if l.lage in ("hoch", "tief") else "")
         if not any(schluessel):
             return ""
         if schluessel not in self.text_stile:
@@ -329,7 +377,7 @@ class _Schreiber:
         if a.aufgabe in AUFGABE_ZEICHEN:                   # Checkbox: ☐/☑ vor dem Text, eingerückt
             zeichen = _text_xml(AUFGABE_ZEICHEN[a.aufgabe] + " ")
             return f'<text:p text:style-name="Aufgabe">{zeichen}{self.laeufe(a)}</text:p>'
-        basis = "Quotations" if a.zitat else "Standard"
+        basis = "Quotations" if a.zitat else ("Caption" if a.vorlage == "beschriftung" else "Standard")
         stil = self._pstil(a.ausrichtung, basis) if a.ausrichtung else basis
         return f'<text:p text:style-name="{stil}">{self.laeufe(a)}</text:p>'
 
@@ -413,7 +461,7 @@ class _Schreiber:
 
     def auto_stile(self) -> str:
         teile = []
-        for (fett, kursiv, unter, durch, farbe, marker, code), name in self.text_stile.items():
+        for (fett, kursiv, unter, durch, farbe, marker, code, schrift, groesse, lage), name in self.text_stile.items():
             marker = marker or (CODE_HG if code else "")
             tp = (' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' if fett else "") + \
                  (' fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"' if kursiv else "") + \
@@ -422,7 +470,11 @@ class _Schreiber:
                  (' style:text-line-through-style="solid" style:text-line-through-type="single"' if durch else "") + \
                  (f' fo:color="{farbe}"' if farbe else "") + (f' fo:background-color="{marker}"' if marker else "") + \
                  (' style:font-name="Liberation Mono" fo:font-family="\'Liberation Mono\', Consolas, monospace"'
-                  if code else "")
+                  if code else "") + \
+                 (f" fo:font-family=\"'{schrift}'\"" if schrift else "") + \
+                 (f' fo:font-size="{groesse:g}pt" style:font-size-asian="{groesse:g}pt" '
+                  f'style:font-size-complex="{groesse:g}pt"' if groesse else "") + \
+                 ({"hoch": ' style:text-position="super 58%"', "tief": ' style:text-position="sub 58%"'}.get(lage, ""))
             teile.append(f'<style:style style:name="{name}" style:family="text"><style:text-properties{tp}/>'
                          "</style:style>")
         ausr = {"mitte": "center", "rechts": "end", "block": "justify"}
@@ -450,8 +502,24 @@ class _Schreiber:
         return "".join(teile)
 
 
-def _styles_xml(papier: str = "") -> str:
-    papier = farbe_sauber(papier)
+def _kopf_fuss_xml(dok: Dokument) -> str:
+    """Kopf- und Fußzeile der Seitenvorlage, die Seitenzahl als Feld (Seite x von y)."""
+    raus = ""
+    if (kopf := kopf_sauber(dok.kopf)):
+        raus += f'<style:header><text:p text:style-name="Kopfzeile">{_text_xml(kopf)}</text:p></style:header>'
+    fuss = kopf_sauber(dok.fuss)
+    if fuss or dok.seitenzahl:
+        absaetze = f'<text:p text:style-name="Kopfzeile">{_text_xml(fuss)}</text:p>' if fuss else ""
+        if dok.seitenzahl:
+            absaetze += ('<text:p text:style-name="Kopfzeile">Seite <text:page-number text:select-page="current">1'
+                         '</text:page-number> von <text:page-count>1</text:page-count></text:p>')
+        raus += f"<style:footer>{absaetze}</style:footer>"
+    return raus
+
+
+def _styles_xml(dok: Dokument | None = None) -> str:
+    dok = dok or Dokument()
+    papier = farbe_sauber(dok.papier)
     hg = f' fo:background-color="{papier}"' if papier else ""
     groesse = {1: "130%", 2: "115%", 3: "110%", 4: "100%", 5: "100%", 6: "95%"}
     kopf = "".join(f'<style:style style:name="Heading_20_{n}" style:display-name="Heading {n}" style:family="paragraph" '
@@ -479,11 +547,22 @@ def _styles_xml(papier: str = "") -> str:
             'fo:border-bottom="0.5pt solid #a6a6a6"/></style:style>'
             '<style:style style:name="Aufgabe" style:family="paragraph" style:parent-style-name="Standard">'
             '<style:paragraph-properties fo:margin-left="0.635cm"/></style:style>'
+            '<style:style style:name="Caption" style:display-name="Caption" style:family="paragraph" '
+            'style:parent-style-name="Standard" style:class="extra"><style:paragraph-properties '
+            'fo:margin-bottom="0.35cm"/><style:text-properties fo:font-size="9pt" fo:font-style="italic" '
+            f'fo:color="{BESCHRIFTUNG_FARBE}"/></style:style>'
+            '<style:style style:name="Kopfzeile" style:family="paragraph" style:parent-style-name="Standard" '
+            'style:class="extra"><style:paragraph-properties fo:text-align="center"/><style:text-properties '
+            'fo:font-size="9pt" fo:color="#7a7488"/></style:style>'
             f"{kopf}</office:styles>"
             '<office:automatic-styles><style:page-layout style:name="Seite"><style:page-layout-properties '
             'fo:page-width="21cm" fo:page-height="29.7cm" fo:margin-top="2cm" fo:margin-bottom="2cm" '
-            f'fo:margin-left="2cm" fo:margin-right="2cm"{hg}/></style:page-layout></office:automatic-styles>'
-            '<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="Seite"/>'
+            f'fo:margin-left="2cm" fo:margin-right="2cm"{hg}/>'
+            '<style:header-style><style:header-footer-properties fo:min-height="0.6cm" fo:margin-bottom="0.3cm"/>'
+            '</style:header-style><style:footer-style><style:header-footer-properties fo:min-height="0.6cm" '
+            'fo:margin-top="0.3cm"/></style:footer-style></style:page-layout></office:automatic-styles>'
+            '<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="Seite">'
+            f"{_kopf_fuss_xml(dok)}</style:master-page>"
             "</office:master-styles></office:document-styles>")
 
 
@@ -507,7 +586,7 @@ def schreiben_bytes(dok: Dokument) -> bytes:
         z.writestr(zipfile.ZipInfo("mimetype"), MIME, compress_type=zipfile.ZIP_STORED)   # muss zuerst und roh stehen
         z.writestr("META-INF/manifest.xml", manifest)
         z.writestr("content.xml", inhalt)
-        z.writestr("styles.xml", _styles_xml(dok.papier))
+        z.writestr("styles.xml", _styles_xml(dok))
         for name, daten in s.bilder:
             z.writestr(name, daten)
     return puffer.getvalue()

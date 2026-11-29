@@ -45,7 +45,7 @@ class Palette(unittest.TestCase):
         self.assertEqual(palette.suchen(self.liste, "musick")[0].zeile, "/musik")
         self.assertEqual(palette.suchen(self.liste, "stime")[0].zeile, "/voice")
         self.assertEqual(palette.suchen(self.liste, "stimme knopf")[0].zeile, "/voice knopf")
-        self.assertEqual(palette.suchen(self.liste, "farbe")[0].zeile, "/theme")
+        self.assertEqual(palette.suchen(self.liste, "farbe")[0].zeile, "/aussehen")      # Sammelbefehl mit „Farben“
         self.assertEqual(palette.suchen(self.liste, "modell")[0].zeile, "/model")
         self.assertEqual(palette.suchen(self.liste, "persoenlichkeit")[0].zeile, "/persönlichkeiten")
         self.assertEqual(palette.suchen(self.liste, "xyzq"), [])
@@ -70,25 +70,64 @@ class Cockpit(unittest.TestCase):
         self.assertLess(cockpit.FUNKEN.index(w[0]), cockpit.FUNKEN.index(w[-1]))   # wird lauter
         self.assertEqual(cockpit.wellenform(Path("fehlt.wav")), "")
 
-    def test_render_mit_und_ohne_karte(self):
-        from rich.console import Console
-        con = Console(width=40, record=True, color_system=None)
+    def test_daten_fuers_fenster(self):
+        import json
         cockpit.TEMPO.clear()
         cockpit.tempo_merken(50)
         cockpit.tempo_merken(None)
         stand = {"model": "ollama:lfm", "ctx": 8000, "ctx_max": 32000, "wache": "🟢 alles ruhig",
                  "plan": {"punkte": [{"text": "Lesen", "status": "erledigt", "zeichen": "🟢"},
                                      {"text": "Bauen", "status": "offen", "zeichen": "🟠"}]},
-                 "aufgaben": [{"nr": 2, "titel": "🎵 Song"}], "fortschritt": "Musik: Schritt 3/8"}
+                 "aufgaben": [{"nr": 2, "titel": "🎵 Song", "intern": object()}],
+                 "fortschritt": "Musik: Schritt 3/8"}
         with mock.patch.object(cockpit, "gpu", return_value={"name": "RTX", "last": 40, "belegt": 4 * 2**30,
                                                               "gesamt": 16 * 2**30, "temp": 50}):
-            con.print(cockpit.render(stand, "#ff00ff"))
-        text = con.export_text()
-        for teil in ("VRAM", "4.0/16G", "zuletzt 50", "8.0k/32k", "Todo  1/2", "Bauen", "#2", "3/8", "alles ruhig"):
-            self.assertIn(teil, text)
+            d = cockpit.daten(stand)
+        json.dumps(d)                                               # geht als JSON über die Leitung
+        self.assertEqual(d["gpu"]["last"], 40)
+        self.assertEqual((d["tempo"]["zuletzt"], d["tempo"]["verlauf"]), (50, [50]))
+        self.assertEqual(d["kontext"], {"voll": 8000, "gesamt": 32000, "modell": "ollama:lfm"})
+        self.assertEqual(d["aufgaben"], [{"nr": 2, "titel": "🎵 Song"}])
+        self.assertAlmostEqual(d["anteil"], 3 / 8)
+        self.assertEqual((d["todo"]["erledigt"], d["todo"]["gesamt"], d["todo"]["punkte"][1]["text"]),
+                         (1, 2, "Bauen"))
+        self.assertEqual(d["wache"], "🟢 alles ruhig")
         with mock.patch.object(cockpit, "gpu", return_value=None):
-            con.print(cockpit.render({}, "#ff00ff"))
-        self.assertIn("keine NVIDIA-Karte", con.export_text())
+            leer = cockpit.daten({})
+        self.assertIsNone(leer["gpu"])
+        self.assertIsNone(leer["anteil"])
+
+    def test_fenster_umschalten(self):
+        bruecke = mock.Mock()
+        bruecke.verbunden.return_value = False
+        with mock.patch.dict(cockpit._fenster, {"bruecke": None, "gestartet": 0.0, "aktion": None}), \
+                mock.patch.object(cockpit, "_neue_bruecke", return_value=bruecke), \
+                mock.patch.object(cockpit, "_starten") as start:
+            self.assertEqual(cockpit.umschalten(), "auf")
+            start.assert_called_once_with(bruecke)
+            self.assertEqual(cockpit.umschalten(), "startet")          # zweites F3 gleich danach: kein zweites
+            bruecke.verbunden.return_value = True
+            self.assertEqual(cockpit.umschalten(), "zu")
+            bruecke.senden.assert_called_with({"t": "schliessen"})
+            cockpit.senden({"ctx": 1, "ctx_max": 2})
+            self.assertEqual(bruecke.senden.call_args[0][0]["t"], "stand")
+
+    def test_lage_nur_mit_gueltigen_zahlen(self):
+        with mock.patch("config.update") as upd:
+            cockpit._lage_merken({"x": 10, "y": 20, "breite": 420, "hoehe": 660, "oben": False})
+            upd.assert_called_once_with(cockpit_lage=[10, 20, 420, 660], cockpit_oben=False)
+            upd.reset_mock()
+            cockpit._lage_merken({"x": "a", "y": 0, "breite": 420, "hoehe": 660})
+            cockpit._lage_merken({"x": 0, "y": 0, "breite": 99999, "hoehe": 660})
+            upd.assert_not_called()
+
+    def test_klick_nur_bekannte_ziele(self):
+        aktion = mock.Mock()
+        with mock.patch.dict(cockpit._fenster, {"aktion": aktion}):
+            cockpit._klick({"ziel": "/format c:"})
+            aktion.assert_not_called()
+            cockpit._klick({"ziel": "wache"})
+            aktion.assert_called_once_with("wache")
 
 
 class Chips(unittest.TestCase):
@@ -160,17 +199,15 @@ class Vollbild(unittest.TestCase):
 
         async def go():
             sc, app = self._app(handler)
-            with mock.patch.object(screen_tx, "_cockpit_gewuenscht", return_value=False), \
+            with mock.patch.object(screen_tx.cockpit, "umschalten", return_value="zu") as f3, \
                     mock.patch("config.update"):
                 async with app.run_test(size=(120, 30)) as pilot:
                     await pilot.pause(0.2)
                     voll = sc._terminal_width()
                     await pilot.press("f3")
                     await pilot.pause(0.2)
-                    self.assertTrue(sc._cockpit.display)
-                    self.assertEqual(sc._terminal_width(), voll - screen_tx._COCKPIT_SPALTEN)
-                    await pilot.press("f3")
-                    self.assertFalse(sc._cockpit.display)
+                    f3.assert_called_once()
+                    self.assertEqual(sc._terminal_width(), voll)          # eigenes Fenster: Terminal bleibt breit
 
                     await pilot.press("ctrl+k")
                     await pilot.pause(0.2)
@@ -232,3 +269,24 @@ class Wissensspeicher(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StaerkeAnimation(unittest.TestCase):
+    """Statusleiste: ein Stärke-Wechsel erscheint kurz animiert („✦ low ››› normal“), danach wieder ruhig."""
+
+    def _text(self, state):
+        return "".join(f[1] for f in ui.bottom_toolbar(state, width=200))
+
+    def test_wechsel_kurz_animiert(self):
+        state = {"model": "test:modell", "strength": "auto · normal"}
+        with mock.patch.object(ui.time, "monotonic", return_value=1000.0):
+            ui.staerke_wechsel("low", "normal")
+            jetzt = self._text(state)
+        self.assertIn("auto · ", jetzt)
+        self.assertIn("low", jetzt)
+        self.assertIn("›", jetzt)
+        with mock.patch.object(ui.time, "monotonic", return_value=1000.0 + ui.STAERKE_ANIM_S + 1):
+            spaeter = self._text(state)
+        self.assertIn("auto · normal", spaeter)
+        self.assertNotIn("›", spaeter)
+        ui.staerke_wechsel("normal", "normal")                  # kein Wechsel: nichts merken

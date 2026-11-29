@@ -24,10 +24,14 @@ class Lauf:
     farbe: str = ""                 # Textfarbe "#rrggbb", leer = Standard
     marker: str = ""                # Hintergrund (Textmarker) "#rrggbb"
     code: bool = False              # Schreibmaschinenschrift (Markdown `code`)
+    schrift: str = ""               # Schriftart, leer = Standard
+    groesse: float = 0.0            # Schriftgröße in Punkt, 0 = Standard
+    lage: str = ""                  # "" | "hoch" | "tief" (hoch-/tiefgestellt, z. B. Fußnotenzeichen)
 
     def gleich_formatiert(self, o: "Lauf") -> bool:
-        return (self.fett, self.kursiv, self.unter, self.durch, self.link, self.farbe, self.marker, self.code) == \
-            (o.fett, o.kursiv, o.unter, o.durch, o.link, o.farbe, o.marker, o.code)
+        return (self.fett, self.kursiv, self.unter, self.durch, self.link, self.farbe, self.marker, self.code,
+                self.schrift, self.groesse, self.lage) == \
+            (o.fett, o.kursiv, o.unter, o.durch, o.link, o.farbe, o.marker, o.code, o.schrift, o.groesse, o.lage)
 
 
 @dataclass
@@ -39,6 +43,7 @@ class Absatz:
     ausrichtung: str = ""           # "" | "mitte" | "rechts" | "block"
     zitat: bool = False             # Markdown „> …“
     aufgabe: str = ""               # Checkbox: "" | "offen" | "erledigt" (Markdown „- [ ]“ / „- [x]“)
+    vorlage: str = ""               # "" | "beschriftung" (Abbildung 1: … / Tabelle 1: …)
 
     @property
     def text(self) -> str:
@@ -104,6 +109,9 @@ def aufgabe_aus_text(a: "Absatz") -> "Absatz":
 class Dokument:
     bloecke: list[Block] = field(default_factory=list)
     papier: str = ""                # Seitenfarbe "#rrggbb", leer = weiß
+    kopf: str = ""                  # Kopfzeile jeder Seite
+    fuss: str = ""                  # Fußzeile jeder Seite
+    seitenzahl: bool = False        # „Seite x von y“ in der Fußzeile
 
     def text(self) -> str:
         teile = []
@@ -124,6 +132,36 @@ def farbe_sauber(wert) -> str:
     if re.fullmatch(r"[0-9a-fA-F]{3}", t):
         t = "".join(c * 2 for c in t)
     return "#" + t.lower() if re.fullmatch(r"[0-9a-fA-F]{6}", t) else ""
+
+
+SCHRIFT_MAX = 60
+GROESSE = (4.0, 144.0)
+KOPF_MAX = 200
+# Beschriftungen: „Abbildung 3: …“, „Tabelle 1. …“ – so erkennt jedes Format sie wieder (auch ohne Formatvorlage)
+_BESCHRIFTUNG = re.compile(r"^\s*(Abbildung|Abb\.|Tabelle|Tab\.|Bild|Grafik|Diagramm|Figure|Fig\.|Table)\s+\d+\s*[:.–-]")
+
+
+def schrift_sauber(name) -> str:
+    """Name einer Schriftart: Buchstaben, Ziffern, Leerzeichen und - _ . – sonst leer (kommt in XML und RTF)."""
+    t = " ".join(str(name or "").split())[:SCHRIFT_MAX]
+    return t if t and re.fullmatch(r"[\w .\-]+", t) else ""
+
+
+def groesse_sauber(wert) -> float:
+    try:
+        g = round(float(wert), 1)
+    except (TypeError, ValueError):
+        return 0.0
+    return g if GROESSE[0] <= g <= GROESSE[1] else 0.0
+
+
+def kopf_sauber(text) -> str:
+    """Kopf- oder Fußzeile: eine Zeile, ohne Steuerzeichen, gekürzt."""
+    return " ".join("".join(c for c in str(text or "") if c.isprintable()).split())[:KOPF_MAX]
+
+
+def ist_beschriftung(text: str) -> bool:
+    return bool(_BESCHRIFTUNG.match(text or ""))
 
 
 def bild_endung(daten: bytes) -> str | None:
@@ -194,11 +232,17 @@ def _lauf_html(l: Lauf) -> str:
         t = f"<s>{t}</s>"
     if l.code:
         t = f"<code>{t}</code>"
+    if l.lage in ("hoch", "tief"):
+        t = f"<sup>{t}</sup>" if l.lage == "hoch" else f"<sub>{t}</sub>"
     stil = ""
     if (f := farbe_sauber(l.farbe)):
         stil += f"color:{f};"
     if (m := farbe_sauber(l.marker)):
         stil += f"background-color:{m};"
+    if (s := schrift_sauber(l.schrift)):
+        stil += f"font-family:'{s}';"
+    if (g := groesse_sauber(l.groesse)):
+        stil += f"font-size:{g:g}pt;"
     if stil:
         t = f'<span style="{stil}">{t}</span>'
     if l.link and l.link.lower().startswith(("https://", "http://", "mailto:")):
@@ -207,10 +251,14 @@ def _lauf_html(l: Lauf) -> str:
 
 
 _AUSRICHTUNG = {"mitte": "center", "rechts": "right", "block": "justify"}
+BESCHRIFTUNG_STIL = "font-size:9pt;font-style:italic;color:#5b5570;"
+BESCHRIFTUNG_FARBE = "#5b5570"
 
 
 def _absatz_html(a: Absatz, tag: str = "p") -> str:
     inhalt = "".join(_lauf_html(l) for l in a.laeufe) or "<br>"
+    if a.vorlage == "beschriftung":
+        inhalt = f'<span style="{BESCHRIFTUNG_STIL}">{inhalt}</span>'
     stil = f' align="{_AUSRICHTUNG[a.ausrichtung]}"' if a.ausrichtung in _AUSRICHTUNG else ""
     if a.stufe:
         tag = f"h{min(6, max(1, a.stufe))}"

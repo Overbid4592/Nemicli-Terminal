@@ -226,7 +226,7 @@ class Motor:
                                        kontamination=self.e["kontamination"], label="Dateien",
                                        **self._siegel("dateien"))
         self.folgen = FolgenDetektor(MODELL_ORDNER / "folgen",
-                                     schwelle=float(self.e.get("dl_schwelle", 0.995)))
+                                     schwelle=float(self.e.get("dl_schwelle", 0.995)), **self._siegel("folgen"))
         self._folgen_training = False
         self._ml_training = False
         self.dl_auffaellig = 0
@@ -234,7 +234,7 @@ class Motor:
                                       schwelle=float(self.e.get("netz_schwelle", 0.99)),
                                       kontamination=self.e["kontamination"], label="Netz", **self._siegel("netz"))
         self.netz_folgen = NetzFolgen(MODELL_ORDNER / "netzfolgen",
-                                      schwelle=float(self.e.get("netz_dl_schwelle", 0.995)))
+                                      schwelle=float(self.e.get("netz_dl_schwelle", 0.995)), **self._siegel("netzfolgen"))
         self.netz_schatten = SchattenLog(MODELL_ORDNER / NETZ_SCHATTEN)
         self.auskunft = Auskunft(self.speicher, register=bool(self.e.get("netz_besitzer", True)))
         self.ziele_min = ZieleProMinute()
@@ -839,7 +839,16 @@ class Motor:
             key = (a.regel, a.subjekt.lower())
             menge = a.regel in MENGENREGELN
             gedaempft = self._gedaempft.get(key) if menge else None
-            if gedaempft and a.schwere < Schwere.KRITISCH and int(a.schwere) <= gedaempft[1]:
+            if gedaempft and menge and bekannt is None:
+                try:
+                    bekannt = self.speicher.programm_bekannt(e) and not self._fremder_ort(e)
+                except Exception:
+                    bekannt = False
+            # Verglichen wird mit der Schwere, die gespeichert würde: Bekannte Programme kommen eine Stufe leiser
+            # (unten), und so leise stehen auch ihre harmlos-Urteile in der Datenbank. Mit der lauteren rohen Stufe
+            # griff die Dämpfung bei ihnen nie – dasselbe Programm weckte hunderte Male.
+            gespeichert = int(a.schwere) - 1 if bekannt and a.schwere > Schwere.NIEDRIG else int(a.schwere)
+            if gedaempft and a.schwere < Schwere.KRITISCH and gespeichert <= gedaempft[1]:
                 self.gedaempft_zaehler[key] = self.gedaempft_zaehler.get(key, 0) + 1
                 continue
             roh = int(a.schwere)                          # vor dem Leiserstellen – Maß für „schwerer“

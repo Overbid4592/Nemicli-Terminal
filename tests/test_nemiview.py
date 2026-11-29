@@ -245,6 +245,25 @@ class ZeichnenUndFensterTests(Basis):
         self.assertEqual("#c5a880", img.pixelColor(int(x + w / 2), int(y + h / 2)).name())
         self.assertEqual("#0f1117", img.pixelColor(5, 5).name())
 
+    def test_radialer_verlauf(self):
+        from PySide6.QtGui import QImage, QPainter
+        from nemiview.zeichnen import Maler, QtMesser
+        lz = self.app("kreis", html="""<!doctype html><html><body style="margin:0">
+            <div id="r" style="width:200px;height:100px;background:radial-gradient(circle at 25% 50%, #ff0000 0%,
+            #0000ff 100%)"></div></body></html>""")
+        L = Layout(lz.dok, lz.kaskade, 300, 200, QtMesser())
+        L.rechnen()
+        img = QImage(300, 200, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0xFFFFFFFF)
+        p = QPainter(img)
+        Maler(L).malen(p)
+        p.end()
+        mitte, rand = img.pixelColor(50, 50), img.pixelColor(198, 2)
+        self.assertGreater(mitte.red(), 240)                       # Mittelpunkt bei 25 % / 50 %: rot
+        self.assertLess(mitte.blue(), 15)
+        self.assertGreater(rand.blue(), rand.red())                 # entfernte Ecke: blau
+        self.assertNotEqual("#ffffff", img.pixelColor(150, 50).name())   # Fläche gefüllt, nicht weiß
+
     def test_debugai_ablauf_ueber_die_leitung(self):
         from PySide6.QtCore import QObject, Signal
         from nemiview.fenster import AppFenster

@@ -91,7 +91,7 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(e.code, 0, e.fehler)
 
     def test_projekt_vor_ort_nur_lesen_und_entziehen(self):
-        projekt = Path(self.tmp.name) / "projekt"
+        projekt = Path(self.tmp.name).resolve() / "projekt"     # 8.3-Kurzname im TEMP
         (projekt / "pkg").mkdir(parents=True)
         (projekt / "pkg" / "__init__.py").write_text("WERT = 42\n", encoding="utf-8")
         (projekt / "daten.txt").write_text("hallo", encoding="utf-8")
@@ -120,7 +120,7 @@ class SandboxTests(unittest.TestCase):
         self.assertIn("PermissionError", e.fehler)
 
     def test_projekt_lesen_und_schreiben(self):
-        projekt = Path(self.tmp.name) / "wissen"
+        projekt = Path(self.tmp.name).resolve() / "wissen"
         projekt.mkdir()
         skript = projekt / "scanner.py"
         skript.write_text("import os, pathlib\npathlib.Path('stand.db').write_text('ok')\n"

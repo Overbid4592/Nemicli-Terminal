@@ -3,7 +3,7 @@ charakter.py - Charakter-Datei je Persönlichkeit: fester Baukasten für Bilder 
 
 Profile/<Name>/<name>.json:
     name           Anzeigename
-    kern           Aussehen – läuft bei jedem Bild der Figur mit
+    kern           Körper – läuft bei jedem Bild der Figur mit (ohne Kleidung, siehe unten)
     seed_referenz  fester Seed (gleicher Text + gleicher Seed = gleiches Gesicht)
     stil           Bildstil, ans Ende des Prompts
     outfits        {Schlüssel: Text}
@@ -16,7 +16,12 @@ Profile/<Name>/<name>.json:
     steckbrief     {aussehen, wesen, eigenheiten} – freier Weg der Galerie, in eigenen Worten (deutsch)
     lora_bild      {name, datei, sha256} – gebundene Bild-LoRA (lorabild); stimmt sie, ersetzt sie beim Malen den kern
 
-Kern (das Aussehen, das immer an der Figur ist) liegt in einer eigenen Datei Profile/<Name>/<name>_kern.json
+Kern = alles, was zum Körper gehört: Gesicht, Augen, Haarfarbe und natürliche Länge, Haut, Körperform (Brust, Po,
+Taille, Statur), Tattoos, Piercings, Narben, Schmuck und Körperschmuck. Kleidung gehört nie hinein: Ein Kern mit
+Kleidungswörtern wird nicht gespeichert (kern_fehler), aus älteren Kernen fällt sie beim Malen weg
+(kern_ohne_kleidung). Kleidung wählt die Figur je Bild über `outfit` – auch ausdrücklich keine (OHNE_KLEIDUNG).
+
+Der Kern liegt in einer eigenen Datei Profile/<Name>/<name>_kern.json
 {kern, sprechweise, gesperrt, vorher} – mit eigener Sicherung B. `sprechweise` (wie die Figur redet) gehört
 dazu und ist mit dem Kern gesperrt; sie geht mit jeder Nachricht als Anker an die KI (persona.rollen_anker). In der Charakter-Datei steht er nur noch als Spiegel; gilt
 immer der Kern aus seiner Datei. Gesperrt ändert ihn nur der Nutzer (/kern, Galerie) – eine KI nur nach seinem Ja
@@ -38,6 +43,7 @@ import re
 from pathlib import Path
 
 MAX_TEXT = 800
+MAX_KERN = 2500                 # Zeichen; ein längerer Kern wird abgewiesen statt still gekürzt (kern_fehler)
 MAX_BAUSTEINE = 60
 MAX_REGELN = 12
 MAX_STECKBRIEF = 1200
@@ -62,8 +68,8 @@ def sicherung(name: str | None = None) -> Path:
 def schreiben(daten: dict, name: str | None = None, grund: str = "") -> Path:
     """Charakter-Datei (A) schreiben – der alte Stand in den Papierkorb (`grund`), danach die Kopie (B).
     Ein `kern` darin landet in der Kern-Datei (eigenes Zuhause); die Charakter-Datei behält ihn als Spiegel."""
-    if _text(daten.get("kern")):
-        _kern_schreiben(_text(daten["kern"]), name, grund or "charakter")
+    if _kern_text(daten.get("kern")):
+        _kern_schreiben(_kern_text(daten["kern"]), name, grund or "charakter")
     return _json_schreiben(daten, name, grund)
 
 
@@ -143,6 +149,11 @@ def _text(wert) -> str:
     return " ".join(str(wert or "").split())[:MAX_TEXT]
 
 
+def _kern_text(wert) -> str:
+    """Wie _text, mit der eigenen Grenze des Kerns (MAX_KERN)."""
+    return " ".join(str(wert or "").split())[:MAX_KERN]
+
+
 def _bausteine(wert) -> dict[str, str]:
     if not isinstance(wert, dict):
         return {}
@@ -179,7 +190,7 @@ def _sauber(d: dict) -> dict:
     regeln = d.get("regeln") or []
     if isinstance(regeln, str):
         regeln = [regeln]
-    raus = {"name": _text(d.get("name"))[:60], "kern": _text(d.get("kern")), "seed_referenz": seed,
+    raus = {"name": _text(d.get("name"))[:60], "kern": _kern_text(d.get("kern")), "seed_referenz": seed,
             "stil": _text(d.get("stil")), "outfits": _bausteine(d.get("outfits")),
             "posen": _bausteine(d.get("posen")), "ausdruecke": _bausteine(d.get("ausdruecke")),
             "frisuren": _bausteine(d.get("frisuren")),
@@ -266,10 +277,10 @@ def kern_sicherung(name: str | None = None) -> Path:
 
 
 def _kern_sauber(d: dict | None) -> dict | None:
-    if not isinstance(d, dict) or not (_text(d.get("kern")) or _text(d.get("sprechweise"))):
+    if not isinstance(d, dict) or not (_kern_text(d.get("kern")) or _text(d.get("sprechweise"))):
         return None
-    vorher = [_text(v) for v in (d.get("vorher") or []) if isinstance(v, str) and _text(v)]
-    return {"kern": _text(d.get("kern")), "sprechweise": _text(d.get("sprechweise"))[:MAX_SPRECHWEISE],
+    vorher = [_kern_text(v) for v in (d.get("vorher") or []) if isinstance(v, str) and _kern_text(v)]
+    return {"kern": _kern_text(d.get("kern")), "sprechweise": _text(d.get("sprechweise"))[:MAX_SPRECHWEISE],
             "gesperrt": bool(d.get("gesperrt")), "vorher": vorher[:KERN_VORHER]}
 
 
@@ -292,7 +303,7 @@ def kern_stand(name: str | None = None) -> dict:
         except Exception as e:
             _melden(f"Kern-Datei fehlt – Sicherung gelesen, aber nicht zurückgeschrieben ({e})")
         return d
-    return {"kern": _text((_lesen(name) or {}).get("kern")), "sprechweise": "", "gesperrt": False, "vorher": []}
+    return {"kern": _kern_text((_lesen(name) or {}).get("kern")), "sprechweise": "", "gesperrt": False, "vorher": []}
 
 
 def kern(name: str | None = None) -> str:
@@ -340,9 +351,13 @@ def _stand_schreiben(stand: dict, name: str | None, grund: str) -> Path:
     return a
 
 
-def kern_setzen(text: str, name: str | None = None, *, gesperrt: bool | None = None, grund: str = "kern") -> Path:
-    """Den Kern setzen (Nutzer: /kern, Galerie) – Kern-Datei samt Sicherung, Spiegel in der Charakter-Datei."""
-    text = _text(text)
+def kern_setzen(text: str, name: str | None = None, *, gesperrt: bool | None = None, grund: str = "kern",
+                pruefen: bool = True) -> Path:
+    """Den Kern setzen (Nutzer: /kern, Galerie) – Kern-Datei samt Sicherung, Spiegel in der Charakter-Datei.
+    ValueError bei Kleidung oder Überlänge (kern_fehler); `pruefen=False` nur für frühere Stände (kern_zurueck)."""
+    if pruefen and (fehler := kern_fehler(text)):
+        raise ValueError(fehler)
+    text = _kern_text(text)
     if not text:
         raise ValueError("Der Kern ist leer.")
     p = _kern_schreiben(text, name, grund, gesperrt)
@@ -380,7 +395,7 @@ def kern_zurueck(name: str | None = None) -> str:
     if not stand["vorher"]:
         raise ValueError("Es gibt keinen früheren Kern.")
     frueher = stand["vorher"][0]
-    kern_setzen(frueher, name, grund="kern_zurueck")
+    kern_setzen(frueher, name, grund="kern_zurueck", pruefen=False)       # ein früherer Stand bleibt zurückholbar
     return frueher
 
 
@@ -412,12 +427,14 @@ def kern_json_lesen(text: str) -> dict:
         raise ValueError("„vorher“ ist eine Liste aus Texten: [\"…\", \"…\"].")
     if len(d.get("sprechweise", "")) > MAX_SPRECHWEISE:
         raise ValueError(f"Die Sprechweise ist zu lang (höchstens {MAX_SPRECHWEISE} Zeichen).")
-    stand = {"kern": _text(d.get("kern")), "sprechweise": _text(d.get("sprechweise")),
+    if (fehler := kern_fehler(d.get("kern", ""))):
+        raise ValueError(fehler)
+    stand = {"kern": _kern_text(d.get("kern")), "sprechweise": _text(d.get("sprechweise")),
              "gesperrt": bool(d.get("gesperrt")), "vorher": []}
     if not stand["kern"]:
         raise ValueError("Der Kern ist leer.")
     for v in vorher:
-        if (v := _text(v)) and v not in stand["vorher"]:
+        if (v := _kern_text(v)) and v not in stand["vorher"]:
             stand["vorher"].append(v)
     return stand
 
@@ -445,7 +462,7 @@ def kern_aenderung(a: dict, name: str | None = None) -> str | None:
     if not kern_gesperrt(name):
         return None
     stand = kern_stand(name)
-    if a.get("kern") is not None and _text(a.get("kern")) != stand["kern"]:
+    if a.get("kern") is not None and _kern_text(a.get("kern")) != stand["kern"]:
         return "der Kern ist gesperrt – ihn ändert nur der Nutzer (alt und neu stehen in der Vorschau)"
     if a.get("sprechweise") is not None and _text(a.get("sprechweise"))[:MAX_SPRECHWEISE] != stand["sprechweise"]:
         return "die Sprechweise ist gesperrt – sie ändert nur der Nutzer (alt und neu stehen in der Vorschau)"
@@ -468,12 +485,13 @@ _ERWACHSEN = re.compile(r"(?i)\b(adult|adults|mature|grown[- ]up|erwachsen\w*)\b
 
 
 def kern_erwachsen(kern: str) -> str:
-    """Der kern für den Bild-Auftrag: Wörter für Minderjährige werden zur erwachsenen Entsprechung, und fehlt
-    ein Hinweis auf „erwachsen“, steht „adult“ davor. Die Charakter-Datei selbst bleibt unverändert."""
+    """Der kern für den Bild-Auftrag: ohne Kleidung (kern_ohne_kleidung), Wörter für Minderjährige werden zur
+    erwachsenen Entsprechung, und fehlt ein Hinweis auf „erwachsen“, steht „adult“ davor. Die Charakter-Datei
+    selbst bleibt unverändert."""
     def ersetzen(m):
         neu = _JUNG[m.group(0).lower()]
         return neu[:1].upper() + neu[1:] if m.group(0)[:1].isupper() else neu
-    k = _JUNG_RE.sub(ersetzen, (kern or "").strip())
+    k = _JUNG_RE.sub(ersetzen, kern_ohne_kleidung((kern or "").strip()))
     if k and not _ERWACHSEN.search(k):
         m = re.match(r"(?i)(an?|the)\s+", k)
         k = "an adult " + k[m.end():] if m else "adult " + k
@@ -481,14 +499,42 @@ def kern_erwachsen(kern: str) -> str:
 
 
 def kleidung_text(d: dict, szene: str = "", outfit: str | None = None) -> str:
-    """Was die Figur trägt: das gewählte Outfit (Schlüssel oder freier Text) – und fehlt jede Kleidung (kein
-    Outfit, keine im Kern, keine in der Szene), das Standard-Outfit der Datei. Sonst wählte Krea selbst."""
+    """Was die Figur trägt: das gewählte Outfit (Schlüssel oder freier Text); `outfit` aus OHNE_KLEIDUNG heißt
+    ausdrücklich nichts. Ohne Outfit gilt das Standard-Outfit der Datei – außer die Szene kleidet die Figur
+    selbst ganz ein oder sagt, dass sie (teilweise) unbekleidet ist (szene_entkleidet); den Rest beschreibt dann
+    die Szene. Ohne Standard-Outfit wählt Krea selbst."""
     outfits = d.get("outfits") or {}
+    if ohne_kleidung(outfit):
+        return ""
     if outfit:
         return outfits.get(outfit, outfit)
-    if outfits.get("standard") and not kleidung_im_kern(d.get("kern", "")) and not szene_kleidet_ganz(szene):
+    if outfits.get("standard") and not szene_kleidet_ganz(szene) and not szene_entkleidet(szene):
         return outfits["standard"]
     return ""
+
+
+# `outfit` mit diesem Wert: die Figur trägt ausdrücklich nichts – kein Standard-Outfit, kein „Wearing …“.
+OHNE_KLEIDUNG = frozenset(("keins", "kein", "keine", "nichts", "ohne", "nackt", "none", "nothing", "nude", "naked"))
+
+
+def ohne_kleidung(outfit) -> bool:
+    """Steht `outfit` für „ausdrücklich keine Kleidung“?"""
+    return isinstance(outfit, str) and " ".join(outfit.lower().split()).strip(" .!") in OHNE_KLEIDUNG
+
+
+# Die Szene sagt, dass die Figur (teilweise) unbekleidet ist. „nude“ als Farbe (Lippenstift, Nägel, Schuhe …)
+# zählt nicht, „bare“ nur mit Brust oder Oberkörper.
+_ENTKLEIDET = re.compile(
+    r"(?i)\b(?:nude(?![- ]?(?:lip\w*|make[- ]?up|nail\w*|polish|colou?r\w*|tones?|shade\w*|beige|pink|palette|"
+    r"eye\w*|gloss|blush|heels|shoes|pumps|sandals|dress\w*|tops?|bras?|stockings|tights|knit\w*|fabric))|naked|"
+    r"nudity|topless|bottomless|undressed|unclothed|bare[- ](?:chest(?:ed)?|breasts?|torso)|"
+    r"(?:without|no)\s+(?:any\s+)?cloth(?:es|ing)|nackt\w*|oben\s+ohne|unbekleidet\w*|entkleidet\w*|"
+    r"ohne\s+kleidung)\b")
+
+
+def szene_entkleidet(szene: str) -> bool:
+    """Sagt die Szene, dass die Figur ganz oder teilweise unbekleidet ist? Dann kein Standard-Outfit."""
+    return bool(_ENTKLEIDET.search(szene or ""))
 
 
 def frisur_text(d: dict, frisur: str | None = None) -> str:
@@ -611,7 +657,7 @@ def _neu(alt: dict | None, a: dict) -> dict:
         d[feld] = dict(d.get(feld) or {})
     for feld in ("name", "kern", "stil"):
         if a.get(feld) is not None:
-            d[feld] = _text(a.get(feld))
+            d[feld] = _kern_text(a.get(feld)) if feld == "kern" else _text(a.get(feld))
     if a.get("regeln") is not None:
         d["regeln"] = a.get("regeln")
     if a.get("seed_referenz") not in (None, ""):
@@ -635,8 +681,50 @@ def _neu(alt: dict | None, a: dict) -> dict:
 
 def _pruefen(d: dict) -> str | None:
     if not d["kern"]:
-        return "Feld 'kern' fehlt: das feste Aussehen der Figur (englisch, ein Satz)."
+        return "Feld 'kern' fehlt: der Körper der Figur (englisch, ein Satz)."
     return None
+
+
+def kern_fehler(text: str) -> str | None:
+    """Warum dieser Kern nicht gespeichert wird – None, wenn er passt. Gilt für jeden Weg, der den Kern ändert
+    (Kern-Fenster, /kern, Galerie, KI); frühere Stände (kern_zurueck) und das Lesen sind ausgenommen."""
+    t = " ".join(str(text or "").split())
+    if len(t) > MAX_KERN:
+        return f"Der Kern ist {len(t)} Zeichen lang – höchstens {MAX_KERN}. Bitte kürzen."
+    if (kleidung := kleidung_im_kern(t)):
+        return (f"Kleidung im Kern ({', '.join(kleidung)}): Der Kern beschreibt nur den Körper (Gesicht, Augen, "
+                "Haare, Haut, Körperform, Tattoos, Piercings, Schmuck). Kleidung gehört nicht hinein – sie wird je "
+                "Bild über `outfit` festgelegt.")
+    return None
+
+
+def kern_ohne_kleidung(kern: str) -> str:
+    """Der Kern ohne Kleidung, für ältere Kerne, die noch welche enthalten: Stücke zwischen Kommas, Semikolons und
+    Satzenden mit einem Kleidungswort fallen weg; ein solches Stück behält, was vor oder nach „and/with/wearing …“
+    ohne Kleidung steht. Die Datei bleibt unverändert."""
+    kern = kern or ""
+    if not _KLEIDUNG.search(kern):
+        return kern
+    saetze = []
+    for satz in _SATZ_ENDE.split(kern.strip()):
+        satz = satz.strip()
+        ende = satz[-1] if satz[-1:] in ".!?" else ""
+        stuecke = []
+        for stueck in _STUECK_GRENZE.split(satz.rstrip(".!?")):
+            if not _KLEIDUNG.search(stueck):
+                stuecke.append(stueck)
+                continue
+            teile, rest = _KLEIDUNG_TRENNER.split(stueck), ""          # [Teil, Trenner, Teil, …]
+            for i in range(0, len(teile), 2):
+                t = teile[i].strip()
+                if not t or _KLEIDUNG.search(t) or not set(re.findall(r"\w+", t.lower())) - _NUR_BEZUG:
+                    continue
+                rest = f"{rest}{teile[i - 1]}{t}" if rest else t
+            if rest:
+                stuecke.append(rest)
+        if (stuecke := [s.strip() for s in stuecke if s.strip()]):
+            saetze.append(", ".join(stuecke) + ende)
+    return " ".join(saetze)
 
 
 def zeigen(d: dict | None, name: str | None = None) -> str:
@@ -660,7 +748,7 @@ def zeigen(d: dict | None, name: str | None = None) -> str:
 def vorschau(a: dict) -> str:
     alt = laden()
     neu = _neu(alt, a)
-    if (fehler := _pruefen(neu)):
+    if (fehler := _pruefen(neu) or _neuer_kern_fehler(alt, a)):
         return f"Charakter-Datei wird NICHT geändert: {fehler}"
     kopf = "Neue Charakter-Datei" if alt is None else "Charakter-Datei ändern"
     kern_teil = ""
@@ -684,6 +772,8 @@ def aendern(a: dict) -> tuple[str, bool]:
                             "Nutzer (/kern).")
     else:
         gesperrt_hinweis = ""
+    if (fehler := _neuer_kern_fehler(alt, a)):
+        return f"Charakter-Datei NICHT geändert: {fehler}", False
     neu = _neu(alt, a)
     if (fehler := _pruefen(neu)):
         return fehler, False
@@ -700,12 +790,17 @@ def aendern(a: dict) -> tuple[str, bool]:
             + gesperrt_hinweis), True
 
 
+def _neuer_kern_fehler(alt: dict | None, a: dict) -> str | None:
+    """kern_fehler für einen neuen Kern aus dem Werkzeug-Aufruf; ein unveränderter Kern wird nicht geprüft."""
+    if a.get("kern") is None or _kern_text(a.get("kern")) == (alt or {}).get("kern"):
+        return None
+    return kern_fehler(a.get("kern"))
+
+
 def kern_hinweise(kern: str) -> list[str]:
-    """Was am kern die Bilder schlechter macht (Kleidung, Verneinung, deutsch) – nur Befunde, keine Aufträge."""
+    """Was am kern die Bilder schlechter macht (Verneinung, deutsch) – nur Befunde, keine Aufträge. Kleidung
+    weist kern_fehler schon beim Speichern ab."""
     hinweise = []
-    if (kleidung := kleidung_im_kern(kern)):
-        hinweise.append(f"Kleidung im kern ({', '.join(kleidung)}): Der kern steht in jedem Bild-Auftrag, die "
-                        "Kleidung taucht so auch dort auf, wo sie nicht hingehört – sie passt besser in outfits.")
     if (verneint := verneinung_im_kern(kern)):
         hinweise.append(f"Verneinung im kern („{verneint}“): Bildmodelle malen das Verneinte oft trotzdem – "
                         "positiv beschrieben wirkt es („clear smooth skin“ statt „skin without freckles“).")
@@ -766,12 +861,13 @@ def _als_text_hinweis(a: dict) -> str:
     return "".join(f"\nℹ {z}" for z in zeilen)
 
 
-# Kleidungswörter (englisch und deutsch); der kern beschreibt nur, wer die Figur ist (Gesicht, Haare, Körper).
-# Mehrdeutige Wörter fehlen absichtlich (hat = „sie hat“, top, rock, hut, tie, cap).
+# Kleidungswörter (englisch und deutsch); der kern beschreibt nur den Körper. Schmuck, Piercings und Tattoos
+# gehören zum Körper und stehen hier nicht. Mehrdeutige Wörter fehlen absichtlich (hat = „sie hat“, top, rock, hut,
+# tie, cap, uniform = gleichmäßig).
 _KLEIDUNG = re.compile(
     r"\b(dress|gown|skirt|shirt|t-shirt|blouse|jacket|coat|hoodie|sweater|pullover|cardigan|"
     r"jeans|pants|trousers|shorts|leggings|stockings|tights|socks|boots|shoes|heels|sneakers|sandals|"
-    r"bikini|swimsuit|lingerie|bra|panties|underwear|corset|uniform|scarf|gloves|"
+    r"bikini|swimsuit|lingerie|bra|panties|underwear|corset|scarf|gloves|"
     r"kleid|kleidchen|hemd|bluse|jacke|mantel|pulli|hose|strümpfe|socken|stiefel|schuhe|badeanzug|"
     r"unterwäsche|korsett|krawatte|schal|handschuhe|mütze)(s|es|en|n)?\b", re.I)
 
@@ -779,6 +875,14 @@ _KLEIDUNG = re.compile(
 def kleidung_im_kern(kern: str) -> list[str]:
     """Kleidungswörter im kern (je Wort einmal, höchstens fünf); leer, wenn keine drin sind."""
     return list(dict.fromkeys(m.group(0).lower() for m in _KLEIDUNG.finditer(kern or "")))[:5]
+
+
+# Innerhalb eines Kern-Stücks mit Kleidung: hier beginnt oder endet die Kleidung (kern_ohne_kleidung). Der Trenner
+# bleibt erhalten, damit „woman with red hair“ nicht zu „woman and red hair“ wird.
+_KLEIDUNG_TRENNER = re.compile(r"(?i)(\s+(?:and|und|with|mit|wearing|wears|in\s+a|trägt|im|in\s+einem|"
+                               r"in\s+einer)\s+)")
+# Reste ohne eigenes Merkmal („She“ aus „She wears a dress“) fallen weg.
+_NUR_BEZUG = frozenset("she he they it her his their sie er es ihr ihre also too auch".split())
 
 
 # Was ein Kleidungswort in der Szene abdeckt. Darüber (Mantel, Schal, Schuhe …) kleidet nicht: ohne Standard-Outfit

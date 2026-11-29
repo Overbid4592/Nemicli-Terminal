@@ -79,7 +79,7 @@ class Baum(_Config):
         self.assertEqual(ids[:5], ["gruppe:Übersicht", "gesetzbuch", "favoriten", "gesundheit", "system"])
         self.assertEqual([a["titel"] for a in aeste if a.get("gruppe")], list(KZ.GRUPPEN))
         self.assertEqual(ids[-2:], ["gruppe:Info", f"thema:{C.INFO_THEMA}"])         # Version & Updates zuletzt
-        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]], ["/version", "/update"])
+        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]], ["/update"])
         for seite in ("gesundheit", "system", "modelle", "terminal", "krea", "sd", "tresor"):
             self.assertIn(seite, ids)
         im_baum = {k["befehl"] for a in aeste if a["id"].startswith("thema:") for k in a["kinder"]}
@@ -191,6 +191,20 @@ class Regeln(unittest.TestCase):
             self.assertIn("gesperrten Bereich", self.pruefen({"tool": "einstellen", "befehl": b, "zusatz": "an"}), b)
         self.assertIsNone(self.pruefen({"tool": "zeigen", "befehl": "/sandbox"}))     # zeigen geht
         self.assertIn("/sandbox", KZ.system_prompt("Test"))
+
+    def test_schutz_und_netz_schalter_nur_fuer_den_nutzer(self):
+        alle = lambda b: [{"zusatz": "{}", "text": "x", "frage": "?"}]               # Auswahl lässt alles zu
+        for b, z in (("/web", "schutz aus"), ("/web", "fremdseiten frei"), ("/web", "lokal 192.168.0.1"),
+                     ("/web", "erlauben example.org"), ("/web", "key abc"), ("/subagenten", "an"),
+                     ("/skills", "selbst an"), ("/kontextmenue", "an"), ("/chrome", "neu"),
+                     ("/llamacpp", "aktualisieren"), ("/llamacpp", "wechseln b1"), ("/system", "debug an"),
+                     ("/denken", "autostark an"), ("/lernen", "uebung")):
+            fehler = KZ.aktion_pruefen({"tool": "einstellen", "befehl": b, "zusatz": z}, alle)
+            self.assertIsNotNone(fehler, f"{b} {z}")
+        for b, z in (("/web", "sperren example.org"), ("/skills", "alte"), ("/system", "version"),
+                     ("/denken", "staerke hoch")):
+            self.assertIsNone(KZ.aktion_pruefen({"tool": "einstellen", "befehl": b, "zusatz": z}, alle), f"{b} {z}")
+        self.assertIn("/web ", KZ.gesperrte_liste())
 
     def test_testbild_einmal_und_werkzeuge(self):
         self.assertIsNone(self.pruefen({"tool": "testbild"}))
@@ -314,41 +328,122 @@ class Fenster(_Config):
         self.assertIn("Test", self.f.start.gruss.text())
 
     def test_modernes_aussehen_gruppen_und_kacheln(self):
-        self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten", "favoriten": []})
+        self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten",
+                          "favoriten": ["/model"]})
         CF, baum = self.CF, self.f.baum
         oben = [baum.topLevelItem(i) for i in range(baum.topLevelItemCount())]
         gruppen = [it for it in oben if it.data(0, CF.ROLLE_ART) == "gruppe"]
-        self.assertEqual([it.text(0) for it in gruppen], list(KZ.GRUPPEN))
+        self.assertEqual([it.text(0) for it in gruppen], ["Übersicht", "Einstellungen", "Daten & Werkzeuge",
+                                                          "Info & Prüfen"])
         self.assertFalse(gruppen[0].flags() & CF.Qt.ItemFlag.ItemIsSelectable)      # Überschrift: nicht wählbar
+        self.assertEqual([oben[1].data(0, CF.ROLLE_ID), oben[2].data(0, CF.ROLLE_ID)], ["start", "favoriten"])
         self.assertEqual(oben[-1].data(0, CF.ROLLE_ID), "thema:Version & Updates")
-        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), 2)
-        theme = self.f._item("befehl:/theme")
-        self.assertEqual((theme.data(0, CF.ROLLE_NAME), theme.data(0, CF.ROLLE_ART)), ("/theme", "befehl"))
-        self.assertTrue(theme.data(0, CF.ROLLE_KURZ))
+        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), 1)
+        self.assertTrue(all(it.childCount() == 0 for it in oben))                   # Befehle stehen als Karten rechts
+        theme = self.f._item("befehl:/theme")                                        # sein Bereich in der Leiste
+        self.assertEqual(theme.data(0, CF.ROLLE_ID), "thema:Aussehen & Bedienung")
         self.assertIsInstance(baum.itemDelegate(), CF._BaumZeichner)
         self.f._geklickt(gruppen[1])                                                 # Klick auf eine Überschrift
         self.assertEqual(self.f.gewaehlt, "")
-        self.f.suche.setText("theme")                                               # beim Suchen ohne Überschriften
-        self.assertTrue(all(it.isHidden() for it in gruppen))
-        self.f.suche.setText("")
-        self.assertFalse(any(it.isHidden() for it in gruppen))
         self.assertEqual(set(self.f.start.kacheln), {k for k, *_ in CF.KACHELN})
         self.f.start.kacheln["system"].geklickt.emit()
         self.assertEqual((self.f.gewaehlt, self.gesendet[-1]), ("system", {"op": "system"}))
         self.f.start.kacheln["befehl:/version"].geklickt.emit()
-        self.assertEqual(self.gesendet[-1], {"op": "eintrag", "befehl": "/version"})
+        self.assertEqual("bereich", self.gesendet[-1]["op"])
+        self.assertEqual("/version", self.f.bereich.fokus)
+
+    def test_suche_zeigt_treffer_als_karten(self):
+        self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten", "favoriten": []})
+        self.assertIn(("/theme", False), self.f.treffer("theme"))
+        self.assertIn(("/schriftgröße", False), self.f.treffer("schriftgroesse"))           # Umlaute egal
+        self.assertEqual([], self.f.treffer(""))
+        self.f.waehlen_id("thema:Chat")
+        self.f.suche.setText("theme")
+        self.f._suchen()                                                            # sonst nach kurzer Pause
+        self.assertEqual("suche", self.f.gewaehlt)
+        self.assertEqual(self.f.stapel.currentIndex(), self.CF.SEITEN["bereich"])
+        auftrag = self.gesendet[-1]
+        self.assertEqual("bereich", auftrag["op"])
+        self.assertIn("/theme", auftrag["befehle"])
+        self.f.suche.setText("")                                                    # leer: zurück, wo man war
+        self.assertEqual("thema:Chat", self.f.gewaehlt)
 
     def test_klick_im_baum_und_seiten(self):
         self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten", "favoriten": []})
         self.f.waehlen_id("befehl:/theme")
         self.assertTrue(self.f.kugel_da)
-        self.assertEqual(self.f.stapel.currentIndex(), self.CF.SEITEN["befehl"])
-        self.assertIn({"op": "eintrag", "befehl": "/theme"}, self.gesendet)
+        self.assertEqual(self.f.stapel.currentIndex(), self.CF.SEITEN["bereich"])
+        auftrag = self.gesendet[-1]
+        self.assertEqual(("bereich", "thema:Aussehen & Bedienung"), (auftrag["op"], auftrag["id"]))
+        self.assertIn("/theme", auftrag["befehle"])
         self.f.waehlen_id("gesundheit")
         self.assertIn({"op": "gesundheit"}, self.gesendet)
         self.f._ereignis({"t": "befunde", "befunde": [{"bereich": "Wache", "stufe": "warn", "text": "2 offen",
                                                         "befehl": "/wache"}]})
         self.assertEqual(self.f.gesundheit.liste.count(), 1)
+        self.f.waehlen_id("befehl:/gibtsnicht")                                     # ohne Bereich: die Befehlsseite
+        self.assertEqual(self.f.stapel.currentIndex(), self.CF.SEITEN["befehl"])
+
+    def test_bereich_karten_bedienen(self):
+        CF = self.CF
+        self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten", "favoriten": []})
+        self.f.waehlen_id("thema:Aussehen & Bedienung")
+        kennung = self.gesendet[-1]["id"]
+        theme = {"name": "/theme", "kurz": "Farbschema wechseln", "lang": "", "aufruf": "/theme [name]",
+                 "auswahl": [{"zusatz": "klassik", "text": "klassik  ✔️"}, {"zusatz": "neon", "text": "neon"},
+                             {"zusatz": "nachtglas", "text": "nachtglas"}, {"zusatz": "pastell", "text": "pastell"},
+                             {"zusatz": "tigra", "text": "tigra"}]}
+        emoji = {"name": "/emoji", "kurz": "Emojis", "lang": "", "aufruf": "/emoji [stufe]",
+                 "auswahl": [{"zusatz": "aus", "text": "aus"}, {"zusatz": "wenig", "text": "wenig  ✔️"}]}
+        terminal = {"name": "/terminal", "kurz": "Terminal", "lang": "", "aufruf": "/terminal [an|aus]",
+                    "auswahl": [{"zusatz": "aus", "text": "🖥 Eigenes Terminal-Fenster  ✔️"}]}
+        aussehen = {"name": "/aussehen", "kurz": "Aussehen ✨: Farben", "lang": "", "aufruf": "/aussehen [x]",
+                    "auswahl": [{"zusatz": "farben", "text": "🎨 Farben (Theme)", "ziel": "/theme"}]}
+        compact = {"name": "/ablauf", "kurz": "Abläufe", "lang": "", "aufruf": "/ablauf",
+                   "auswahl": []}
+        self.f._ereignis({"t": "bereich", "id": kennung, "eintraege": [aussehen, theme, emoji, terminal, compact]})
+        karten = self.f.bereich.karten
+        self.assertEqual(("optionen", "optionen", "schalter", "knopf"),
+                         (karten["/theme"].bedienung_kopf, karten["/emoji"].bedienung_kopf,
+                          karten["/terminal"].bedienung_kopf, karten["/ablauf"].bedienung_kopf))
+        self.assertNotIn("/aussehen", karten)                                       # nur Verweise: Abschnitt
+        self.assertEqual("Farben (Theme)", CF.karten_kopf({**theme, "_titel": "🎨 Farben (Theme)"})[1])
+        box = karten["/theme"].findChildren(CF.QComboBox)[0]
+        self.assertEqual("klassik", box.currentText())
+        box.activated.emit(1)
+        self.assertEqual({"op": "ausfuehren", "befehl": "/theme", "zusatz": "neon"}, self.gesendet[-1])
+        karten["/terminal"].findChildren(CF._Kipp)[0].umschalten.emit()
+        self.assertEqual({"op": "ausfuehren", "befehl": "/terminal", "zusatz": "aus"}, self.gesendet[-1])
+        self.f._ereignis({"t": "ausgefuehrt", "zeile": "/terminal aus", "befehl": "/terminal", "ok": True,
+                          "ausgabe": "✓ Terminal-Fenster aus"})
+        self.assertTrue(karten["/terminal"].offen)                                  # Ergebnis an der Karte
+        self.assertIn("Terminal-Fenster aus", karten["/terminal"].ergebnis.text())
+        self.f._ereignis({"t": "eintrag", "eintrag": {**terminal, "auswahl": [{"zusatz": "an",
+                                                                               "text": "🖥 Fenster  🛑"}]}})
+        self.assertFalse(self.f.bereich.karten["/terminal"].findChildren(CF._Kipp)[-1].an)
+
+    def test_vorschlag_bleibt_unter_der_antwort(self):
+        ki = self.f.nemi
+        ki.vorschlag("/emoji", "wenig", "Weniger Emojis.")
+        self.assertEqual("/emoji wenig", ki.offener_vorschlag)
+        ki.laufend = 7
+        with mock.patch.object(ki.blase, "zeigen") as zeigen:
+            ki.antwort(7, "Fertig geprüft.")
+        self.assertIn("/emoji wenig", zeigen.call_args.kwargs["text"])           # Vorschlag noch zu sehen
+        with mock.patch.object(type(ki).__mro__[1], "fragen"):
+            ki.fragen("Neue Frage")
+        self.assertEqual("", ki.offener_vorschlag)                                  # neue Frage: Vorschlag weg
+
+    def test_rueckfrage_im_fenster(self):
+        CF = self.CF
+        with mock.patch.object(CF.FrageDialog, "exec", lambda d: d._gewaehlt("b")):
+            self.f._ereignis({"t": "frage_fenster", "nr": 3, "wie": "wahl", "frage": "Welche?",
+                              "optionen": [["a", "A"], ["b", "B"], ["__zurueck__", "Zurück"]]})
+        self.assertEqual({"op": "frage_antwort", "nr": 3, "wert": "b"}, self.gesendet[-1])
+        with mock.patch.object(CF.FrageDialog, "exec", lambda d: None):            # ESC: die sichere (letzte) Wahl
+            self.f._ereignis({"t": "frage_fenster", "nr": 4, "wie": "wahl", "frage": "?",
+                              "optionen": [["ja", "Ja"], ["nein", "Nein"]]})
+        self.assertEqual("nein", self.gesendet[-1]["wert"])
 
     def test_befund_knopf_fuehrt_aus(self):
         self.f._ereignis({"t": "befunde", "befunde": [{"bereich": "PyTorch", "stufe": "warn", "text": "neuer da",
@@ -420,6 +515,53 @@ class Schrift(_Config):
         self.assertTrue(neu.kugel_da)
         self.assertEqual(neu.stapel.currentIndex(), CF.SEITEN["gesundheit"])
         self.assertIn({"op": "stand"}, gesendet)                     # fortsetzen: Testbild-Zähler bleibt
+
+
+class Vollstaendig(_Config):
+    """Jeder Unterpunkt ist im Controllcenter erreichbar: Schalter, Knöpfe und freie Eingabe."""
+
+    def setUp(self):
+        super().setUp()
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+        import control_fenster as CF
+        self.CF = CF
+        self.f = CF.ControlFenster(mock.MagicMock())
+        self.addCleanup(self.f.deleteLater)
+
+    def test_extra_knoepfe_haengen_sich_an_ohne_doppelte(self):
+        roh = [("", "Status", None), ("weg", "Weg", None)]
+        werte = [z for z, _, _ in KZ.mit_extra("/kugel", roh)]
+        self.assertEqual(werte[:2], ["", "weg"])
+        for z in ("impuls an", "ankommen aus", "leben an", "musik aus", "zuschauen an", "erinnerungen"):
+            self.assertIn(z, werte)
+        self.assertEqual(len(werte), len(set(werte)))
+        for name in ("/model", "/charakter", "/einrichten", "/appstore", "/bewegung", "/help", "/gui"):
+            self.assertTrue(KZ.eintrag(name, [])["auswahl"], name)
+        self.assertEqual(KZ.mit_extra("/version", []), [])
+
+    def test_bild_hat_prompts_und_schmied(self):
+        werte = [z for z, _, _ in C.UNTERMENUES["/bild"]]
+        for z in ("prompts", "prompts einlesen", "schmied an", "schmied zeigen", "schmied aus"):
+            self.assertIn(z, werte)
+
+    def test_schalter_karten_und_eingabe(self):
+        CF = self.CF
+        auswahl = [{"zusatz": "", "text": "Status", "frage": ""},
+                   {"zusatz": "auto aus", "text": "AUTO  ✔️", "frage": ""},
+                   {"zusatz": "vorne an", "text": "Vorne  🛑", "frage": ""},
+                   {"zusatz": "an", "text": "An", "frage": ""}, {"zusatz": "aus", "text": "Aus  ✔️", "frage": ""},
+                   {"zusatz": "malen {}", "text": "Malen", "frage": "Wie?"}]
+        schalter, rest = CF.schalter_teilen(auswahl)
+        self.assertEqual([a["zusatz"] for a in schalter], ["auto aus", "vorne an"])
+        self.assertEqual([a["zusatz"] for a in rest], ["", "an", "aus", "malen {}"])    # Stufen bleiben Auswahl
+        self.assertEqual(CF.schalter_text("AUTO  ✔️"), ("AUTO", True))
+        self.assertEqual(CF.suchform("Schriftgröße"), "schriftgroesse")
+        self.f.befehl.zeigen({"name": "/kugel", "kurz": "k", "lang": "l", "aufruf": "/kugel [x]", "auswahl": auswahl})
+        self.assertEqual(len(self.f.befehl.findChildren(CF._Schalter)), 2)
+        self.assertIsNotNone(self.f.befehl.zusatz)                                       # freie Eingabe
+        self.f.befehl.zeigen({"name": "/exit", "kurz": "", "lang": "", "aufruf": "/exit", "auswahl": []})
+        self.assertIsNone(self.f.befehl.zusatz)
 
 
 class Befehl(unittest.TestCase):

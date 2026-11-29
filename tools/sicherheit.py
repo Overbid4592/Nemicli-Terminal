@@ -86,6 +86,35 @@ def _option_gefaehrlich(roh: str) -> bool:
             return True
         if _CODE_BEFEHL.search(text) and _CODE_GEFAEHRLICH.search(text):
             return True
+        if _git_verwirft(text):
+            return True
+    return False
+
+
+# git-Befehle der Whitelist, die mit diesen Schaltern ungesicherte Arbeit verwerfen oder Zweige/Marken löschen.
+_GIT_AUFRUF = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?[\"']?((?:\s+-[^\s;|&]+(?:\s+[^\s;|&-][^\s;|&]*)?)*)\s+"
+                         r"(checkout|switch|branch|tag|pull|fetch)(?![\w-])([^;|&\r\n]*)")
+_GIT_VERWERFEN = {
+    "checkout": {"-f", "--force", "--", ".", "--ours", "--theirs"},
+    "switch": {"-f", "--force", "--discard-changes", "-C", "--force-create"},
+    "branch": {"-d", "-D", "--delete", "-f", "--force", "-M", "-C"},
+    "tag": {"-d", "--delete", "-f", "--force"},
+    "pull": {"-f", "--force"},
+    "fetch": {"-f", "--force", "--prune-tags"},
+}
+
+
+def _git_verwirft(text: str) -> bool:
+    """git checkout -- . / -f, branch -D, tag -d, pull --force … – auch -B (setzt einen Zweig zurück)."""
+    for m in _GIT_AUFRUF.finditer(text):
+        art = m.group(2).lower()
+        worte = [w.strip("\"'") for w in m.group(3).split()]
+        verboten = _GIT_VERWERFEN[art]
+        for w in worte:
+            if w in verboten or w.split("=", 1)[0] in verboten:
+                return True
+            if art == "checkout" and w == "-B":
+                return True
     return False
 
 
@@ -302,6 +331,58 @@ def _python_normal(segment: str, basis: Path | None = None) -> str:
     return " ".join(teile)
 
 
+_TEST_LAEUFER = re.compile(
+    r"(?i)(?:^|[;|&\r\n({])\s*&?\s*[\"']?(?:[^\s\"';|&]*[\\/])?(?:(?:python3?|py)(?:\.exe)?[\"']?\s+-m\s+(pytest|unittest)"
+    r"|uv(?:\.exe)?[\"']?\s+run\s+(pytest)|(pytest)(?:\.exe)?[\"']?)(?![\w.-])([^;|&\r\n]*)")
+
+
+_ORTSWECHSEL = re.compile(r"(?i)(?:^|[;|&\r\n({])\s*(?:cd|chdir|sl|set-location|push-location|pushd)(?![\w-])")
+
+
+def _pfadartig(wert: str) -> bool:
+    return bool(re.search(r"[\\/:]", wert)) or wert.lower().endswith(".py") or wert in (".", "..")
+
+
+def _test_fremd(roh: str, basis: Path | None) -> bool:
+    """Startet ein Test-Läufer (pytest, unittest, uv run pytest) Code außerhalb des Arbeitsordners? Jeder Pfad in
+    den Argumenten muss unter `basis` liegen, nicht in Sandbox, Entpackt- oder Daten-Ordner. pytest-Erweiterungen
+    (-p, --pyargs) laden Module von irgendwo; ohne `basis` (Befehl umgeleitet) läuft er dort, wo auch Code der KI
+    liegt – beides gilt als fremd."""
+    for m in _TEST_LAEUFER.finditer(roh or ""):
+        if basis is None or _ORTSWECHSEL.search(roh):      # cd davor: der Läufer sucht dann dort nach Tests
+            return True
+        werkzeug = (m.group(1) or m.group(2) or m.group(3) or "").lower()
+        worte = [w.strip("\"'`,") for w in m.group(4).split()]
+        ueberspringen = -1
+        for i, wort in enumerate(worte):
+            if i == ueberspringen:
+                continue
+            if werkzeug == "pytest":
+                if wort.lower() == "--pyargs":
+                    return True
+                if wort.startswith("-p"):                    # -p name / -pname lädt eine Erweiterung; -p no:x schaltet ab
+                    name = wort[2:] or (worte[i + 1] if i + 1 < len(worte) else "")
+                    if not name.lower().startswith("no:"):
+                        return True
+                    ueberspringen = i + 1 if not wort[2:] else -1
+                    continue
+            wert = wort.split("=", 1)[1] if wort.startswith("-") and "=" in wort else wort
+            wert = wert.split("::", 1)[0]
+            if not wert or wert.startswith("-") or not _pfadartig(wert):
+                continue
+            if re.search(r"[*?\[]", wert) and not re.search(r"[\\/:]", wert):
+                continue                                     # Dateimuster (-p test_*.py), kein Pfad
+            if not _im_ordner(wert, basis):
+                return True
+            try:
+                p = Path(os.path.expandvars(wert)).expanduser()
+                if _fremder_ort((p if p.is_absolute() else basis / p).resolve()):
+                    return True
+            except (OSError, ValueError):
+                return True
+    return False
+
+
 def ausfuehrungsordner() -> Path | None:
     """Ordner, in dem `befehl` wirklich läuft (actions.befehl_ordner). None, wenn er dorthin umgeleitet wird
     (Sandbox, Profil): dort schreibt auch Code aus code_ausfuehren – ein Skript darin ist keins des Projekts."""
@@ -355,6 +436,8 @@ def auto_befehl_frei(cmd: str, basis: Path | None = None) -> bool:
         return False
     liste = whitelist() + auto_liste()
     basis = basis or ausfuehrungsordner()
+    if _test_fremd(roh, basis):
+        return False
     return all(_auto_segment(seg, liste, basis) for seg in _TRENNER.split(ohne_strings))
 
 
@@ -549,6 +632,8 @@ def befehl_harmlos(cmd: str) -> bool:
     # Eine Klammer in den Argumenten ( (…), $(…), @(…) ) führt einen Befehl aus –
     # „mkdir $(…)“ ist kein harmloses mkdir mehr.
     if "(" in ohne_strings:
+        return False
+    if _test_fremd(roh, ausfuehrungsordner()):           # pytest/unittest mit Pfad nach draußen: kein Whitelist-Befehl
         return False
     return all(_segment_passt(seg, liste) for seg in _TRENNER.split(ohne_strings))
 

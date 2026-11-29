@@ -64,9 +64,45 @@ class Daten(unittest.TestCase):
         self.assertEqual(["a00000000003"], [a["id"] for a in WZ.liste("harmlos")])
         self.assertEqual(["a00000000002"], [a["id"] for a in WZ.liste("aktiv", "WERKZEUG")])
         self.assertEqual(3, len(WZ.liste("alle")))
-        self.assertEqual({"offen": 2, "harmlos": 1}, WZ.zaehlen())
+        self.assertEqual({"offen": 2, "unklar": 0, "unpruefbar": 0, "echt": 0, "harmlos": 1, "erledigt": 0},
+                         WZ.zaehlen())
         zeile = next(a for a in WZ.liste() if a["id"] == "a00000000002")
-        self.assertEqual(("🟠", "offen", "R003"), (zeile["symbol"], zeile["status_text"], zeile["regel"]))
+        self.assertEqual(("🟠", "offen", "R003", "werkzeug.exe"),
+                         (zeile["symbol"], zeile["status_text"], zeile["regel"], zeile["programm"]))
+
+    def test_alter_offener_alarm_hinter_vielen_beurteilten(self):
+        import time as _t
+        self.sp.alarme_schreiben([Alarm("Alt offen", "x", Schwere.MITTEL, "R003", id="a0000000alt1",
+                                        subjekt="alt_offen.exe", zeit=_t.time() - 20 * 86400)])
+        self.sp.alarme_schreiben([Alarm("Neu", "x", Schwere.NIEDRIG, "R004", id=f"h{i:011d}", subjekt="viel.exe",
+                                        status="harmlos") for i in range(1200)])
+        self.assertIn("a0000000alt1", [a["id"] for a in WZ.liste("offen")])
+        self.assertEqual(1200 + 1, WZ.zaehlen()["harmlos"])
+
+    def test_unklar_wie_im_tray(self):
+        self.sp.alarm_urteil("a00000000001", "gesehen", "PersonA", "beobachten")
+        self.sp.alarm_urteil("a00000000002", "gesehen", "Wache", "")              # nur übergeben: wartet noch
+        z = WZ.zaehlen()
+        self.assertEqual((1, 1), (z["unklar"], z["offen"]))
+        self.assertEqual(["a00000000001"], [a["id"] for a in WZ.liste("unklar")])
+        self.assertEqual(("🟡", "unklar"), (WZ.liste("unklar")[0]["symbol"], WZ.liste("unklar")[0]["status_text"]))
+        self.assertEqual(self.sp.unklar(0), z["unklar"])
+        self.sp.alarm_urteil("a00000000001", "unpruefbar", "PersonA", "Beleg im Systembereich")
+        self.assertEqual(("🔒", "nicht prüfbar"), (WZ.liste("unpruefbar")[0]["symbol"],
+                                                   WZ.liste("unpruefbar")[0]["status_text"]))
+
+    def test_lage(self):
+        d = WZ.lage()
+        self.assertEqual(2, d["warten"])
+        self.assertEqual(WZ.VERLAUF_TAGE, len(d["verlauf"]))
+        self.assertEqual(2, d["verlauf"][-1]["offen"])                           # heute: zwei warten noch
+        self.assertEqual("aus", d["wache"])
+        self.assertIn(d["vorpruefer"]["schritt"], ("modell", "pakete", "sammeln", "lernen", "lernt", "aus", "bereit"))
+
+    def test_programm_name(self):
+        self.assertEqual("x.exe", WZ.programm(r"C:\Programme\A\x.exe"))
+        self.assertEqual("browser.exe", WZ.programm("browser.exe → 203.0.113.5:443"))
+        self.assertEqual("Titel", WZ.programm("", "Titel"))
 
     def test_steckbrief(self):
         d = WZ.steckbrief("a00000000001")
@@ -76,7 +112,43 @@ class Daten(unittest.TestCase):
         self.assertEqual(SIGNATUR, d["signatur"])
         self.assertIn("a00000000001", d["ki_text"])
         self.assertIn("Einordnung", d["einordnung"])
+        self.assertIn("Gestartet von dienst.exe.", d["satz"])
+        self.assertIn("signiert (Beispiel GmbH)", d["satz"])
+        kacheln = {t: (w, f) for t, w, f in d["kacheln"]}
+        self.assertEqual(("Beispiel GmbH", "ok"), kacheln["Signatur"])
+        self.assertEqual(("dienst.exe", "text"), kacheln["Gestartet von"])
+        self.assertEqual("kein Ziel im Alarm", kacheln["Netz"][0])
+        self.assertEqual([], d["verlauf"])
         self.assertIsNone(WZ.steckbrief("gibtsnicht"))
+
+    def test_ort_und_signatur_kurz(self):
+        self.assertEqual("Temp-Ordner", WZ._ort(r"C:\Users\user\AppData\Local\Temp\x.exe")[0])
+        self.assertEqual("Programme", WZ._ort(r"C:\Program Files\A\x.exe")[0])
+        self.assertEqual("Windows", WZ._ort(r"C:\Windows\System32\x.exe")[0])
+        self.assertEqual(("nicht signiert", "fehler"), WZ._signatur_kurz("NICHT signiert · kein Systemordner"))
+        self.assertEqual("Datei nicht mehr da", WZ._signatur_kurz("Datei nicht mehr vorhanden")[0])
+
+    def test_vorpruefer_schritte(self):
+        from wache import vorpruefer as VP, vorpruefer_lernen as VPL
+        with mock.patch.object(VP, "modell_ordner", return_value=None):
+            self.assertEqual("modell", WZ.vorpruefer_stand()["schritt"])
+        with mock.patch.object(VP, "modell_ordner", return_value=Path(".")), \
+                mock.patch.object(VPL, "laeuft", return_value=None), \
+                mock.patch.object(VP, "lora_datei", return_value=None), \
+                mock.patch("importlib.util.find_spec", return_value=object()):
+            self.assertEqual("sammeln", WZ.vorpruefer_stand()["schritt"])
+            with mock.patch.object(self.sp, "lern_urteile_zahl", return_value=VPL.MIN_ECHT):
+                self.assertEqual("lernen", WZ.vorpruefer_stand()["schritt"])
+        with mock.patch.object(VP, "modell_ordner", return_value=Path(".")), \
+                mock.patch.object(VPL, "laeuft", return_value={"pid": 1}):
+            self.assertEqual("lernt", WZ.vorpruefer_stand()["schritt"])
+
+    def test_lern_urteile_zahl(self):
+        self.sp.alarm_urteil("a00000000001", "harmlos", "PersonA", "updater_x signiert")    # ML-001 mit Ereignis
+        self.sp.alarm_urteil("a00000000002", "harmlos", "PersonA", "werkzeug")            # R003: nicht erlaubt
+        self.assertEqual(1, self.sp.lern_urteile_zahl())
+        self.sp.alarm_urteil("a00000000001", "harmlos", S.VORPRUEFER, "selbst")          # eigene zählen nicht
+        self.assertEqual(0, self.sp.lern_urteile_zahl())
 
     def test_urteil_des_nutzers(self):
         ok, text = WZ.urteilen("a00000000002", "harmlos", "", "Eigenes Werkzeug")
@@ -218,6 +290,15 @@ class KI(unittest.TestCase):
     def test_aktion_pruefen(self):
         self.assertIsNone(WZ.aktion_pruefen({"tool": "alarme"}))
         self.assertIn("gibt es hier nicht", WZ.aktion_pruefen({"tool": "wache_bewerten"}))
+
+    def test_bewerten_anzeige_mit_ids_als_text(self):
+        # Manche Modelle schicken ids als Text „a,b“ statt als Liste – die Anzeige zerlegt ihn nicht in Zeichen.
+        import actions
+        for ids in ("f077f2be785e,54f95e07c925", ["f077f2be785e", "54f95e07c925"]):
+            with self.subTest(ids=ids):
+                text = actions.describe({"tool": "wache_bewerten", "ids": ids, "urteil": "harmlos"})
+                self.assertIn("f077f2be785e", text)
+                self.assertNotIn("f, 0, 7", text)
         self.assertIn("id fehlt", WZ.aktion_pruefen({"tool": "vorschlagen", "urteil": "harmlos"}))
         self.assertIn("begruendung", WZ.aktion_pruefen({"tool": "vorschlagen", "id": "x", "urteil": "harmlos"}))
         self.assertIsNone(WZ.aktion_pruefen({"tool": "vorschlagen", "id": "x", "urteil": "gesehen"}))
@@ -362,6 +443,30 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("harmlos", "Nutzer"), (self.sp.alarm("a00000000001").status,
                                                  self.sp.alarm("a00000000001").urteil_von))
 
+    async def test_runden_aufgebraucht_abschluss_mit_vorschlag(self):
+        fehlschlag = '```aktion\n{"tool": "signatur", "pfad": "relativ.exe"}\n```'      # scheitert immer gleich
+        self.antworten[:] = [fehlschlag] * WZ.MAX_SCHRITTE + [
+            "🟡 Signatur nicht prüfbar, die Datei ist weg.\n"
+            '```aktion\n{"tool": "vorschlagen", "id": "a00000000001", "urteil": "harmlos", '
+            '"begruendung": "Selbsttest des Programms aus einem Temp-Ordner, Datei schon gelöscht."}\n```\n'
+            '```aktion\n{"tool": "bewerten", "id": "a00000000002", "urteil": "echt", '
+            '"begruendung": "Darf in der Abschluss-Runde nicht laufen."}\n```']
+        self.bruecke.handlers["frage"]({"id": 3, "text": "Prüf das"})
+        antwort = await self.warten("antwort")
+        self.assertIn("nicht prüfbar", antwort["text"])                       # Zusammenfassung statt stillem Ende
+        vorschlag = await self.warten("vorschlag")
+        self.assertEqual(("a00000000001", "harmlos"), (vorschlag["id"], vorschlag["urteil"]))
+        self.assertEqual("offen", self.sp.alarm("a00000000002").status)      # bewerten läuft im Abschluss nicht
+        self.assertIn(WZ.ABSCHLUSS, self.fragen[-1][0])
+        self.assertIn(WZ.WIEDERHOLT, self.fragen[2][0])                      # zweiter gleicher Fehlschlag erkannt
+
+    def test_wiederholt_nur_gleicher_fehlschlag(self):
+        a = {"tool": "signatur", "pfad": "x.exe"}
+        self.assertFalse(WZ.wiederholt(a, []))
+        self.assertTrue(WZ.wiederholt(dict(a), [(a, False, "pfad fehlt")]))
+        self.assertFalse(WZ.wiederholt(a, [(a, True, "ok")]))                  # geklappt: darf wieder
+        self.assertFalse(WZ.wiederholt({"tool": "signatur", "pfad": "y.exe"}, [(a, False, "x")]))
+
     async def test_loeschen_aus_dem_fenster(self):
         self.bruecke.handlers["loeschen"]({"id": "a00000000002"})
         erg = await self.warten("geloescht")
@@ -369,6 +474,22 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.sp.alarm("a00000000002"))
         liste = await self.warten("liste")
         self.assertNotIn("a00000000002", [a["id"] for a in liste["alarme"]])
+
+    async def test_einrichten_lernt_und_meldet(self):
+        from wache import vorpruefer_lernen as VPL
+        with mock.patch.object(WZ, "vorpruefer_stand", return_value={"schritt": "lernen", "text": "x"}), \
+                mock.patch.object(VPL, "starten", return_value="Der Vorprüfer lernt jetzt.") as start:
+            self.bruecke.handlers["einrichten"]({})
+            ev = await self.warten("einrichtung")
+            await self.warten("lage")
+        start.assert_called_once()
+        self.assertEqual(("lernt", "Der Vorprüfer lernt jetzt."), (ev["phase"], ev["text"]))
+
+    async def test_liste_bringt_die_lage_mit(self):
+        self.bruecke.handlers["filtern"]({"filter": "unklar", "suche": ""})
+        await self.warten("liste")
+        lage = await self.warten("lage")
+        self.assertIn("verlauf", lage)
 
     async def test_ohne_cloud_modell(self):
         with mock.patch.object(WZ, "modell", return_value=None):
@@ -412,23 +533,37 @@ class Fenster(unittest.TestCase):
         f._modell_gewaehlt(2)
         self.assertEqual({"op": "modell", "ref": "ollama_cloud:anderes"}, lt.gesendet[-1])
         alarme = [{"id": "a1", "symbol": "🟠", "zeit": "24.11. 16:07", "regel": "R003", "anzahl": 2,
-                   "subjekt": "werkzeug.exe", "titel": "Temp", "status_text": "offen"}]
-        f._ereignis({"t": "liste", "alarme": alarme, "zahl": {"offen": 1}})
-        self.assertEqual(1, f.liste.count())
-        f.liste.setCurrentRow(0)
+                   "subjekt": "werkzeug.exe", "programm": "werkzeug.exe", "titel": "Temp", "status_text": "offen",
+                   "art": "offen"},
+                  {"id": "a2", "symbol": "🟡", "zeit": "24.11. 15:00", "regel": "R003", "subjekt": "werkzeug.exe",
+                   "programm": "werkzeug.exe", "titel": "Temp", "status_text": "unklar", "art": "unklar"},
+                  {"id": "a3", "symbol": "🟠", "zeit": "24.11. 14:00", "regel": "ML-001", "subjekt": "anders.exe",
+                   "programm": "anders.exe", "titel": "Anomalie", "status_text": "offen", "art": "offen"}]
+        f._ereignis({"t": "liste", "alarme": alarme, "zahl": {"offen": 2, "unklar": 1}})
+        self.assertEqual([("werkzeug.exe", 2), ("anders.exe", 1)], [(n, len(a)) for n, a in f.gruppen()])
+        f._gruppe_klick("+werkzeug.exe")                                         # Kopf: aufklappen, jüngsten zeigen
         self.assertEqual({"op": "steckbrief", "id": "a1"}, lt.gesendet[-1])
-        f._ereignis({"t": "steckbrief", "alarm": {"id": "a1", "symbol": "🟠", "titel": "Temp", "regel": "R003",
-                                                   "status": "offen", "status_text": "offen",
-                                                   "felder": [["Pfad", r"C:\Temp\werkzeug.exe"]],
-                                                   "signatur": "NICHT signiert · kein Systemordner",
-                                                   "exe": r"C:\Temp\werkzeug.exe"}})
+        self.assertIn("werkzeug.exe", f.offene_gruppen)
+        brief = {"id": "a1", "symbol": "🟠", "titel": "Temp", "regel": "R003", "status": "offen",
+                 "status_text": "offen", "art": "offen", "felder": [["Pfad", r"C:\Temp\werkzeug.exe"]],
+                 "signatur": "NICHT signiert · kein Systemordner", "satz": "Temp. Die Datei ist nicht signiert.",
+                 "kacheln": [["Ort", "Temp-Ordner", "warn"]],
+                 "verlauf": [{"id": "a2", "zeit": "24.11. 15:00", "titel": "Temp"}], "exe": r"C:\Temp\werkzeug.exe"}
+        f._ereignis({"t": "steckbrief", "alarm": brief})
+        f._reiter_wahl(1)
+        zeilen = [z for z in f.findChildren(self.WF.Klickzeile) if z.objectName() == "vzeile" and z.isVisibleTo(f)]
+        self.assertEqual(1, len(zeilen))
+        zeilen[0].geklickt.emit()                                                # Verlauf: anderen Alarm zeigen
+        self.assertEqual({"op": "steckbrief", "id": "a2"}, lt.gesendet[-1])
+        f.gewaehlt = "a1"
+        f._ereignis({"t": "steckbrief", "alarm": brief})
         f.grund.setText("Mein eigenes Werkzeug")
         f._urteilen("gesehen")
         self.assertEqual({"op": "urteilen", "id": "a1", "urteil": "gesehen", "grund": "Mein eigenes Werkzeug",
                           "bezeichnung": ""}, lt.gesendet[-1])
         f._ereignis({"t": "vorschlag", "id": "a1", "urteil": "harmlos", "grund": "Belegt durch X.",
-                     "bezeichnung": "Werkzeug"})
-        self.assertEqual("harmlos", f.vorschlag["urteil"])
+                     "bezeichnung": "Werkzeug", "sicherheit": "mittel"})
+        self.assertEqual(("harmlos", "mittel"), (f.vorschlag["urteil"], f.vorschlag["sicherheit"]))
         f._urteilen(f.vorschlag["urteil"], f.vorschlag["grund"], f.vorschlag["bezeichnung"], f.vorschlag["id"])
         self.assertEqual({"op": "urteilen", "id": "a1", "urteil": "harmlos", "grund": "Belegt durch X.",
                           "bezeichnung": "Werkzeug"}, lt.gesendet[-1])
@@ -436,12 +571,51 @@ class Fenster(unittest.TestCase):
         f.nemi.fragen("Was ist das?")
         self.assertEqual(("frage", "a1"), (lt.gesendet[-1]["op"], lt.gesendet[-1]["gewaehlt"]))
 
+    def test_lage_und_vorpruefer_ein_knopf(self):
+        f, lt = self.f, self.lt
+        vp = {"schritt": "lernen", "urteile": 90, "noetig": 80, "text": "Genug Urteile gesammelt (90).",
+              "zeilen": [["Zustand", "nicht aktiv"]], "groesse": 680_000_000}
+        f._ereignis({"t": "lage", "zahl": {"offen": 2, "echt": 0, "unklar": 5}, "warten": 2, "unklar_tage": 3,
+                     "tage": 7, "verlauf": [{"tag": "27.11.", "alle": 3, "offen": 2}],
+                     "heute": {"ereignisse": 1234, "vorpruefer": 4}, "wache": "laeuft", "vorpruefer": vp})
+        self.assertEqual(("warn", "2"), (f.schild.farbname, f.schild.zeichen))
+        self.assertIn("2 Alarme warten", f.status_titel.text())
+        self.assertIn("Vorprüfer hat heute 4", f.status_text.text())
+        self.assertEqual("Offen 2", f.chips["offen"].text())
+        self.assertTrue(f.vp_hinweis.isVisibleTo(f))                            # die Wache fragt von selbst
+        f.vp_hinweis.geklickt.emit()
+        self.assertEqual(1, f.seiten.currentIndex())
+        self.assertEqual("Jetzt lernen", f.vp_knopf.text())
+        nein, ja = self.WF.QMessageBox.StandardButton.No, self.WF.QMessageBox.StandardButton.Yes
+        with mock.patch.object(self.WF.QMessageBox, "question", return_value=nein):
+            f.vp_knopf.click()
+        self.assertNotIn("einrichten", [g.get("op") for g in lt.gesendet])
+        with mock.patch.object(self.WF.QMessageBox, "question", return_value=ja):
+            f.vp_knopf.click()
+        self.assertEqual({"op": "einrichten"}, lt.gesendet[-1])
+        f._ereignis({"t": "einrichtung", "phase": "lade", "text": "Grundmodell lädt", "prozent": 40})
+        self.assertTrue(f.vp_stopp.isVisibleTo(f))
+        f.vp_stopp.click()
+        self.assertEqual({"op": "einrichten_stopp"}, lt.gesendet[-1])
+        f._ereignis({"t": "einrichtung", "phase": "lernt", "text": "lernt jetzt"})
+        self.assertFalse(f.vp_stopp.isVisibleTo(f))
+        f._ereignis({"t": "lage", "zahl": {"echt": 1}, "warten": 1, "vorpruefer": {**vp, "schritt": "bereit"}})
+        self.assertEqual("fehler", f.schild.farbname)
+        self.assertFalse(f.vp_hinweis.isVisibleTo(f))
+
+    def test_filter_chips_und_verlauf_leiste(self):
+        f, lt = self.f, self.lt
+        f.chips["unklar"].click()
+        self.assertEqual({"op": "filtern", "filter": "unklar", "suche": ""}, lt.gesendet[-1])
+        f.leiste_knoepfe[1].click()                                              # 🕓 Verlauf: alle Alarme
+        self.assertEqual("alle", lt.gesendet[-1]["filter"])
+
     def test_loeschen_mit_rueckfrage(self):
         f, lt = self.f, self.lt
         f._ereignis({"t": "liste", "alarme": [{"id": "a1", "symbol": "🟡", "zeit": "18.11. 11:23", "regel": "R011",
                                               "subjekt": "Aufgabe", "titel": "Neue Aufgabe",
                                               "status_text": "unklar"}], "zahl": {"unpruefbar": 1}})
-        f.liste.setCurrentRow(0)
+        f._gruppe_klick("a1")
         f._ereignis({"t": "steckbrief", "alarm": {"id": "a1", "symbol": "🟡", "titel": "Neue Aufgabe",
                                                    "regel": "R011", "status": "unpruefbar", "status_text": "unklar"}})
         knopf = next(k for k in f.findChildren(self.WF.Knopf) if "Löschen" in k.text())
@@ -532,6 +706,25 @@ class SymbolKlick(unittest.TestCase):
         quelle = (ROOT / "ui" / "screen_tx.py").read_text(encoding="utf-8")
         self.assertIn('K.wache_fenster_abholen()', quelle)
         self.assertIn('self.handler(self.ctx, "/wache fenster")', quelle)
+
+
+class VorprueferFragen(unittest.TestCase):
+    """Reichen die Urteile, meldet der Dienst es einmal neben der Uhr."""
+
+    def test_einmal_melden(self):
+        from wache import dienst, vorpruefer as VP, vorpruefer_lernen as VPL
+        sp = _datenbank(self)
+        meldungen = []
+        d = NS(motor=NS(speicher=sp), tray=NS(melden=lambda t, x: meldungen.append(t)))
+        with mock.patch.object(VP, "lora_datei", return_value=None), \
+                mock.patch.object(VPL, "laeuft", return_value=None):
+            dienst.Dienst._vorpruefer_fragen(d)
+            self.assertEqual([], meldungen)                                      # zu wenig Urteile
+            with mock.patch.object(sp, "lern_urteile_zahl", return_value=VPL.MIN_ECHT):
+                dienst.Dienst._vorpruefer_fragen(d)
+                dienst.Dienst._vorpruefer_fragen(d)
+        self.assertEqual(1, len(meldungen))
+        self.assertIn("Vorprüfer", meldungen[0])
 
 
 class Verdrahtung(unittest.TestCase):

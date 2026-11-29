@@ -177,8 +177,12 @@ class Staerke(unittest.TestCase):
         import models as M
         self.assertTrue(M.strength_supported("gguf:testmodell"))
         menue = M.strength_menu("gguf:testmodell")
-        self.assertEqual(set(M.STRENGTHS), set(menue))
+        self.assertEqual(set(M.STRENGTHS) - {"auto"}, set(menue))           # auto braucht Abschneide-Meldung
+        self.assertIn("3.072", menue["low"])
         self.assertIn("1.024", menue["schnell"])
+        cloud = M.strength_menu("ollama_cloud:mimo-v2.6-pro")
+        self.assertEqual("auto", next(iter(cloud)))                          # auto steht oben
+        self.assertIn("gerade low", cloud["auto"])
         self.assertIn("ohne Grenze", menue["max"])
         self.assertIn("/denken", M.strength_note("gguf:testmodell", "normal"))
 

@@ -500,6 +500,69 @@ class Sitzung(unittest.TestCase):
         self.assertEqual(len(prompts), 2)                                       # nur einmal nachgefragt
         self.assertEqual(text, "Ich kann das so nicht malen.")                  # ohne rohes JSON
 
+    def test_aktionen_hinter_aufruf_marken_ohne_zaun(self):
+        z = '{"tool": "zeichnen", "formen": [{"art": "rechteck", "x": 0, "y": 0, "b": 9, "h": 9, "farbe": "rot"}]}'
+        h = '{"tool": "hintergrund", "farbe": "#102040"}'
+        _p, text = self._lauf_roh([f"Jetzt das Haus.\n<tool_call>aktion\n<aktion>\n{h}\n<aktion>\n{z}\n</tool_call>",
+                                   "Fertig – das Haus steht."])
+        self.assertEqual(self._werkzeuge(), ["hintergrund", "zeichnen"])
+        self.assertTrue(text.startswith("Fertig – das Haus steht."))
+
+    def test_unlesbare_aktionen_ehrlich_melden(self):
+        kaputt = '<tool_call>aktion\n<aktion>\n{"formen": [{"art": "rechteck"'
+        prompts, text = self._lauf_roh([kaputt, kaputt])
+        self.assertEqual(self._werkzeuge(), [])
+        self.assertIn("NICHTS ausgeführt", prompts[-1])                       # einmal nachgefragt
+        self.assertIn("nicht lesen", text)
+        self.assertNotIn("<tool_call>", text)
+        self.assertNotIn("<aktion>", text)
+
+    def _lauf_arbeit(self, antworten: list[tuple[str, bool]]) -> list[str]:
+        """Backend mit Arbeits-Budget: jede Antwort als (Text, abgeschnitten)."""
+        start_office = self._start_office()
+        self.events = []
+        prompts: list[str] = []
+        self.mehr: list[bool] = []
+        test = self
+
+        class Backend:
+            async def ask_arbeit(self, prompt, system, mehr=False):
+                prompts.append(prompt)
+                test.mehr.append(mehr)
+                return antworten.pop(0)
+
+            async def ask_once(self, prompt, system):
+                raise AssertionError("Office nutzt ask_arbeit, wenn das Backend es kennt")
+
+        async def main():
+            await start_office(types.SimpleNamespace(backend=Backend(), model="schein"))
+            self.handlers["frage"]({"id": 4, "app": "malen", "text": "Mal ein Haus", "kontext": "", "name": "Bild",
+                                    "auswahl": "", "groesse": [1280, 800]})
+            ende = time.monotonic() + 10
+            while not any(e.get("t") in ("antwort", "fehler") for e in self.events):
+                self.assertLess(time.monotonic(), ende, "keine Antwort")
+                await asyncio.sleep(0.01)
+        asyncio.run(main())
+        return prompts
+
+    def test_abgeschnittene_antwort_fuehrt_vollstaendiges_aus_und_macht_weiter(self):
+        ganz = '```aktion\n{"tool": "hintergrund", "farbe": "#a8cfe8"}\n```\n'
+        halb = '```aktion\n{"tool": "zeichnen", "formen": [{"art": "kreis", "x": 1'
+        prompts = self._lauf_arbeit([(ganz + halb, True), ("<think>nur überlegt", True), ("Fertig.", False)])
+        self.assertEqual(self._werkzeuge(), ["hintergrund"])                    # der halbe Block nicht
+        self.assertIn("abgeschnitten", prompts[1])                              # die KI erfährt es
+        self.assertEqual(len(prompts), 3)                                       # kein Abbruch
+        self.assertEqual(self.mehr, [False, True, True])                        # danach mit mehr Platz
+        antwort = next(e for e in self.events if e.get("t") == "antwort")["text"]
+        self.assertTrue(antwort.startswith("Fertig."))
+        self.assertNotIn("<think>", antwort)
+
+    def test_dauernd_abgeschnitten_bricht_mit_hinweis_ab(self):
+        prompts = self._lauf_arbeit([("<think>lang", True)] * BF.MAX_ABGESCHNITTEN)
+        self.assertEqual(len(prompts), BF.MAX_ABGESCHNITTEN)
+        fehler = [e["text"] for e in self.events if e.get("t") == "fehler"]
+        self.assertTrue(fehler and "zu lang" in fehler[0])
+
 
 class MalenErweitert(unittest.TestCase):
     """Neue Formen, Stil-Felder und Bereichs-Werkzeuge – Prüfung ohne Oberfläche."""

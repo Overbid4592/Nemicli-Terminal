@@ -294,6 +294,22 @@ def urteil(pfad, wertung: str, modell: str = "", prompt: str = "", db: Path | No
     return True
 
 
+def urteile(pfade: list, db: Path | None = None) -> dict[str, str]:
+    """Gespeicherte Urteile (gut · schlecht · gemischt) zu Bildpfaden: {pfad wie übergeben: urteil}. Ohne Datenbank
+    oder ohne Urteil: kein Eintrag."""
+    if not pfade or not Path(db or DB).is_file():
+        return {}
+    namen = {_schluessel(p): str(p) for p in pfade}
+    schluessel, raus = list(namen), {}
+    with _lock, _verbinden(db) as c:
+        for i in range(0, len(schluessel), 500):
+            teil = schluessel[i:i + 500]
+            for pfad, wert in c.execute(f"SELECT pfad, urteil FROM bild WHERE pfad IN ({','.join('?' * len(teil))}) "
+                                        "AND urteil IN ('gut', 'schlecht', 'gemischt')", teil):
+                raus[namen[pfad]] = wert
+    return raus
+
+
 def gelernt(modell: str | None, db: Path | None = None) -> tuple[list[str], list[str]]:
     """(bewährt, eher schlecht) für ein Modell – nur Bausteine mit genug Urteilen und klarer Richtung."""
     if not modell or not Path(db or DB).is_file():

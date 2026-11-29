@@ -192,8 +192,8 @@ class NetzFolgen(FolgenDetektor):
     VOKABULAR = NetzVokabular
     SCHATTEN = SCHATTEN
 
-    def __init__(self, ordner: Path, *, schwelle: float = 0.995):
-        super().__init__(ordner, schwelle=schwelle, fenster=FENSTER)
+    def __init__(self, ordner: Path, *, schwelle: float = 0.995, siegel=None, bei_fremd=None):
+        super().__init__(ordner, schwelle=schwelle, fenster=FENSTER, siegel=siegel, bei_fremd=bei_fremd)
 
 
 # ---------------------------------------------------------------- Ziele pro Minute

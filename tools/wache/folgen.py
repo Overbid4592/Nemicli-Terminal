@@ -331,10 +331,15 @@ class FolgenDetektor:
     VOKABULAR = Vokabular
     SCHATTEN = "folgen_schatten.log"
 
-    def __init__(self, ordner: Path, *, schwelle: float = 0.995, fenster: int = FENSTER):
+    def __init__(self, ordner: Path, *, schwelle: float = 0.995, fenster: int = FENSTER, siegel=None,
+                 bei_fremd=None):
+        """`siegel`/`bei_fremd` wie beim Detektor: ein fremd getauschter Stand wird nicht geladen und gemeldet."""
         self.ordner = Path(ordner)
         self.schwelle = schwelle
         self.fenster = fenster
+        self.siegel = siegel
+        self.bei_fremd = bei_fremd
+        self._fremd = ""
         self._lock = threading.RLock()
         self.netz: GRU | None = None
         self.vokabular: Vokabular | None = None
@@ -471,7 +476,11 @@ class FolgenDetektor:
         z = {"kopf": kopf, "netz": netz.zustand(), "vokabular": vok.zeichen,
              "referenz": referenz.tolist(), "fenster": self.fenster}
         tmp = self.ordner / f"{name}.tmp"
-        tmp.write_text(json.dumps(z), encoding="utf-8")
+        daten = json.dumps(z).encode("utf-8")
+        tmp.write_bytes(daten)
+        if self.siegel is not None:                    # vor dem Einsetzen: geladen wird nur ein gesiegelter Stand
+            from .siegel import sha256
+            self.siegel.merken(sha256(daten))
         tmp.replace(self.ordner / f"{name}.json")
         zeiger_setzen(self.ordner, name)
         for alt in versionen(self.ordner)[:-VERSIONEN]:
@@ -487,7 +496,10 @@ class FolgenDetektor:
         if not name or not pfad.exists():
             return False
         try:
-            z = json.loads(pfad.read_text(encoding="utf-8"))
+            daten = pfad.read_bytes()
+            if self.siegel is not None and not self._siegel_ok(daten, pfad):
+                return False
+            z = json.loads(daten.decode("utf-8"))
             netz = GRU.aus_zustand(z["netz"])
             vok = self.VOKABULAR(z["vokabular"])
             if len(vok) != netz.V:
@@ -498,6 +510,27 @@ class FolgenDetektor:
         with self._lock:
             self._uebernehmen(name, netz, vok, referenz, z.get("kopf", {}))
         return True
+
+    def _siegel_ok(self, daten: bytes, pfad: Path) -> bool:
+        """Stammt der Stand von der Wache selbst? Ohne gemerkten Stand wird der vorhandene übernommen; fremd:
+        nicht laden, einmal je fremdem Stand melden."""
+        from .siegel import sha256
+        digest = sha256(daten)
+        stand = self.siegel.pruefen(digest)
+        if stand == "neu":
+            self.siegel.merken(digest)
+            return True
+        if stand == "ok":
+            self._fremd = ""
+            return True
+        if digest != self._fremd:
+            self._fremd = digest
+            if self.bei_fremd is not None:
+                try:
+                    self.bei_fremd(pfad)
+                except Exception:
+                    pass
+        return False
 
     def zeiger_pruefen(self) -> bool:
         """Hat jemand die Version umgestellt (/wache dl zurueck aus dem Hauptprogramm)?"""

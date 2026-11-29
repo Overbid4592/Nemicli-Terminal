@@ -203,16 +203,40 @@ def _ods_eingabe(c) -> str | None:
 _ST, _FO = f"{{{NS_ODS['style']}}}", f"{{{NS_ODS['fo']}}}"
 
 
-def _ods_zellstile(wurzel) -> dict[str, dict]:
-    """Automatische Zellstile: Name -> {hg, fg, fett}."""
+_NUM = f"{{{NS_ODS['number']}}}"
+
+
+def _ods_zahlstile(wurzel) -> dict[str, str]:
+    """Zahlen-Stile (number:*-style) -> Zahlenformat (euro, prozent, zwei, tausend)."""
     raus = {}
+    for e in wurzel.iter():
+        name = e.get(_ST + "name") or ""
+        if e.tag == _NUM + "currency-style":
+            raus[name] = "euro"
+        elif e.tag == _NUM + "percentage-style":
+            raus[name] = "prozent"
+        elif e.tag == _NUM + "number-style":
+            n = e.find(_NUM + "number")
+            if n is not None and (n.get(_NUM + "grouping") or "") == "true":
+                raus[name] = "zwei" if (n.get(_NUM + "decimal-places") or "0") == "2" else "tausend"
+    return raus
+
+
+def _ods_zellstile(wurzel) -> dict[str, dict]:
+    """Automatische Zellstile: Name -> {hg, fg, fett, zahl, rahmen}."""
+    raus = {}
+    zahlen = _ods_zahlstile(wurzel)
     for st in wurzel.iter(_ST + "style"):
         if st.get(_ST + "family") != "table-cell":
             continue
         f = {}
+        if (z := zahlen.get(st.get(_ST + "data-style-name") or "")):
+            f["zahl"] = z
         zp, tp = st.find(_ST + "table-cell-properties"), st.find(_ST + "text-properties")
         if zp is not None:
             f["hg"] = zp.get(_FO + "background-color")
+            rand = zp.get(_FO + "border") or zp.get(_FO + "border-bottom") or ""
+            f["rahmen"] = bool(rand) and rand.strip().lower() != "none"
         if tp is not None:
             f["fg"] = tp.get(_FO + "color")
             f["fett"] = (tp.get(_FO + "font-weight") or "") in ("bold", "600", "700", "800", "900")
@@ -289,14 +313,17 @@ def _ods_zeilen(tbl):
 
 
 class _OdsStile:
-    """Automatische Zellstile beim Schreiben: (Datum, hg, fg, fett) -> Name."""
+    """Automatische Zellstile beim Schreiben: (Datum, hg, fg, fett, Zahlenformat, Rahmen) -> Name."""
+
+    ZAHLSTIL = {"zwei": "NZwei", "tausend": "NTausend", "euro": "NEuro", "prozent": "NProzent", "datum": "NDatum"}
 
     def __init__(self):
         self.namen: dict[tuple, str] = {}
 
     def name(self, datum: bool, f: dict) -> str:
-        schluessel = (datum, f.get("hg", ""), f.get("fg", ""), bool(f.get("fett")))
-        if schluessel == (False, "", "", False):
+        schluessel = (datum, f.get("hg", ""), f.get("fg", ""), bool(f.get("fett")), f.get("zahl", ""),
+                      bool(f.get("rahmen")))
+        if schluessel == (False, "", "", False, "", False):
             return ""
         if schluessel not in self.namen:
             self.namen[schluessel] = f"ce{len(self.namen) + 1}"
@@ -304,9 +331,11 @@ class _OdsStile:
 
     def xml(self) -> str:
         teile = []
-        for (datum, hg, fg, fett), name in self.namen.items():
-            daten = ' style:data-style-name="NDatum"' if datum else ""
-            innen = f'<style:table-cell-properties fo:background-color="{hg}"/>' if hg else ""
+        for (datum, hg, fg, fett, zahl, rahmen), name in self.namen.items():
+            stil = "NDatum" if datum else self.ZAHLSTIL.get(zahl, "")
+            daten = f' style:data-style-name="{stil}"' if stil else ""
+            zp = (f' fo:background-color="{hg}"' if hg else "") + (' fo:border="0.5pt solid #000000"' if rahmen else "")
+            innen = f"<style:table-cell-properties{zp}/>" if zp else ""
             tp = (f' fo:color="{fg}"' if fg else "") + \
                  (' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' if fett else "")
             innen += f"<style:text-properties{tp}/>" if tp else ""
@@ -376,6 +405,18 @@ def ods_bytes(m: Mappe) -> bytes:
                     '<number:date-style style:name="NDatum"><number:day number:style="long"/><number:text>.'
                     '</number:text><number:month number:style="long"/><number:text>.</number:text>'
                     '<number:year number:style="long"/></number:date-style>'
+                    '<number:number-style style:name="NZwei"><number:number number:decimal-places="2" '
+                    'number:min-decimal-places="2" number:min-integer-digits="1" number:grouping="true"/>'
+                    '</number:number-style>'
+                    '<number:number-style style:name="NTausend"><number:number number:decimal-places="0" '
+                    'number:min-integer-digits="1" number:grouping="true"/></number:number-style>'
+                    '<number:currency-style style:name="NEuro"><number:number number:decimal-places="2" '
+                    'number:min-decimal-places="2" number:min-integer-digits="1" number:grouping="true"/>'
+                    '<number:text> </number:text><number:currency-symbol number:language="de" number:country="DE">€'
+                    '</number:currency-symbol></number:currency-style>'
+                    '<number:percentage-style style:name="NProzent"><number:number number:decimal-places="2" '
+                    'number:min-decimal-places="0" number:min-integer-digits="1"/><number:text> %</number:text>'
+                    '</number:percentage-style>'
                     + stile.xml() + '</office:automatic-styles><office:body><office:spreadsheet>')
     teile.append("</office:spreadsheet></office:body></office:document-content>")
     manifest = (f'<?xml version="1.0" encoding="UTF-8"?><manifest:manifest '
@@ -511,9 +552,39 @@ def _xlsx_farbe(e) -> str:
     return farbe_sauber(e.get("rgb")) if e is not None else ""
 
 
+def _xlsx_zahlformat(fid: int, eigene: dict[int, str]) -> str:
+    """numFmtId -> Zahlenformat (zwei, tausend, euro, prozent) – Datum läuft über den Wert selbst."""
+    if fid in (9, 10):
+        return "prozent"
+    if fid in (3, 37, 38):
+        return "tausend"
+    if fid in (4, 39, 40):
+        return "zwei"
+    code = eigene.get(fid, "")
+    if "€" in code or "EUR" in code.upper():
+        return "euro"
+    if "%" in code:
+        return "prozent"
+    if "#,##0.00" in code:
+        return "zwei"
+    if "#,##0" in code:
+        return "tausend"
+    return ""
+
+
 def _xlsx_zellformate(st) -> dict[int, dict]:
-    """Zellformat-Index (cellXfs) -> {hg, fg, fett}."""
-    schriften, fuellungen = [], []
+    """Zellformat-Index (cellXfs) -> {hg, fg, fett, zahl, rahmen}."""
+    schriften, fuellungen, rahmen = [], [], []
+    eigene: dict[int, str] = {}
+    fmts = st.find(_S + "numFmts")
+    for nf in (fmts.findall(_S + "numFmt") if fmts is not None else []):
+        try:
+            eigene[int(nf.get("numFmtId") or -1)] = nf.get("formatCode") or ""
+        except ValueError:
+            pass
+    for border in (st.find(_S + "borders") if st.find(_S + "borders") is not None else []):
+        rahmen.append(any((seite.get("style") or "none") != "none" for seite in border
+                          if seite.tag in (_S + "left", _S + "right", _S + "top", _S + "bottom")))
     for font in (st.find(_S + "fonts") if st.find(_S + "fonts") is not None else []):
         b = font.find(_S + "b")
         fett = b is not None and (b.get("val") or "1").lower() not in ("0", "false")
@@ -529,10 +600,12 @@ def _xlsx_zellformate(st) -> dict[int, dict]:
     for i, xf in enumerate(xfs.findall(_S + "xf") if xfs is not None else []):
         try:
             fo, fi = int(xf.get("fontId") or 0), int(xf.get("fillId") or 0)
+            bo, nf = int(xf.get("borderId") or 0), int(xf.get("numFmtId") or 0)
         except ValueError:
             continue
         f = {**(schriften[fo] if 0 <= fo < len(schriften) else {}),
-             "hg": fuellungen[fi] if 0 <= fi < len(fuellungen) else ""}
+             "hg": fuellungen[fi] if 0 <= fi < len(fuellungen) else "",
+             "zahl": _xlsx_zahlformat(nf, eigene), "rahmen": 0 <= bo < len(rahmen) and rahmen[bo]}
         if (f := format_sauber(f)):
             raus[i] = f
     return raus
@@ -608,12 +681,15 @@ def _blattname_excel(name: str, vergeben: set[str]) -> str:
 
 
 class _XlsxStile:
-    """Schriften, Füllungen und Zellformate für styles.xml; Index 0 = Standard, 1 = Datum (TT.MM.JJJJ)."""
+    """Schriften, Füllungen, Rahmen und Zellformate für styles.xml; Index 0 = Standard, 1 = Datum (TT.MM.JJJJ)."""
+
+    ZAHL_ID = {"zwei": 4, "tausend": 3, "prozent": 10, "euro": 164, "datum": 14}
+    EIGENE = {164: '#,##0.00\\ "€"'}
 
     def __init__(self):
         self.schriften: list[tuple[str, bool]] = [("", False)]
         self.fuellungen: list[str] = ["", "gray125"]          # Excel verlangt diese beiden zuerst
-        self.formate: list[tuple[int, int, int]] = [(0, 0, 0), (14, 0, 0)]
+        self.formate: list[tuple[int, int, int, int]] = [(0, 0, 0, 0), (14, 0, 0, 0)]
 
     def index(self, datum: bool, f: dict) -> int:
         schrift = (f.get("fg", ""), bool(f.get("fett")))
@@ -622,7 +698,9 @@ class _XlsxStile:
         hg = f.get("hg", "")
         if hg and hg not in self.fuellungen:
             self.fuellungen.append(hg)
-        schluessel = (14 if datum else 0, self.schriften.index(schrift), self.fuellungen.index(hg) if hg else 0)
+        zahl = 14 if datum else self.ZAHL_ID.get(f.get("zahl", ""), 0)
+        schluessel = (zahl, self.schriften.index(schrift), self.fuellungen.index(hg) if hg else 0,
+                      1 if f.get("rahmen") else 0)
         if schluessel not in self.formate:
             self.formate.append(schluessel)
         return self.formate.index(schluessel)
@@ -634,13 +712,21 @@ class _XlsxStile:
         fuellungen = ('<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
                       + "".join(f'<fill><patternFill patternType="solid"><fgColor rgb="FF{hg[1:].upper()}"/>'
                                 f'<bgColor indexed="64"/></patternFill></fill>' for hg in self.fuellungen[2:]))
-        formate = "".join(f'<xf numFmtId="{n}" fontId="{fo}" fillId="{fi}" borderId="0" xfId="0"'
+        formate = "".join(f'<xf numFmtId="{n}" fontId="{fo}" fillId="{fi}" borderId="{bo}" xfId="0"'
                           + (' applyNumberFormat="1"' if n else "") + (' applyFont="1"' if fo else "")
-                          + (' applyFill="1"' if fi else "") + "/>" for n, fo, fi in self.formate)
-        return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="{S}">'
+                          + (' applyFill="1"' if fi else "") + (' applyBorder="1"' if bo else "") + "/>"
+                          for n, fo, fi, bo in self.formate)
+        genutzt = {n for n, *_ in self.formate if n in self.EIGENE}
+        zahlformate = (f'<numFmts count="{len(genutzt)}">'
+                       + "".join(f'<numFmt numFmtId="{n}" formatCode={quoteattr(self.EIGENE[n])}/>' for n in sorted(genutzt))
+                       + "</numFmts>") if genutzt else ""
+        duenn = '<{0} style="thin"><color auto="1"/></{0}>'
+        return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="{S}">{zahlformate}'
                 f'<fonts count="{len(self.schriften)}">{schriften}</fonts>'
                 f'<fills count="{len(self.fuellungen)}">{fuellungen}</fills>'
-                '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+                '<border>' + "".join(duenn.format(seite) for seite in ("left", "right", "top", "bottom"))
+                + '<diagonal/></border></borders>'
                 '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
                 f'<cellXfs count="{len(self.formate)}">{formate}</cellXfs>'
                 '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')

@@ -135,6 +135,23 @@ class Hauptschleife(Grundlage):
         self.assertTrue(FW._faden.is_alive())
 
 
+    def test_gewollt_gestoppte_schleife_ist_kein_haenger(self):
+        # Wie die Wache: Schleife in einem eigenen Faden, beim Beenden gestoppt – der Prozess lebt noch weiter.
+        import threading
+        pfad = self.starten()
+        loop = asyncio.new_event_loop()
+        faden = threading.Thread(target=loop.run_forever, daemon=True)
+        faden.start()
+        D.schleife(loop)
+        time.sleep(0.8)                                    # Herzschlag läuft an
+        loop.call_soon_threadsafe(loop.stop)
+        faden.join(2)
+        with mock.patch.object(FW, "HAENGER_S", 1.0):
+            time.sleep(2.5)
+        loop.close()
+        self.assertNotIn("BEFUND haenger", self.text(pfad))
+        self.assertEqual(FW.befunde(), [])
+
     def test_prozess_stillstand_mit_allen_faeden(self):
         pfad = self.starten()
         FW._bremse_melden(2.0, "a.py:1 in x", True, "Faden-1: b.py:2 in y")

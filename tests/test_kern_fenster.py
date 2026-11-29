@@ -128,17 +128,24 @@ class Sitzung(_Daten, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(NEU, json.loads(fertig["json"])["kern"])
         self.assertEqual(NEU, charakter.kern("PersonA"))
 
-    async def test_kleidung_fragt_erst_nach(self):
+    async def test_kleidung_wird_abgewiesen(self):
         self.bruecke.handlers["laden"]({})
         stand = await self.letztes("stand")
+        self.assertEqual([], stand["kleidung"])
         text = stand["json"].replace(KERN, KERN + ", wearing a red dress")
         auftrag = {"json": text, "basis": stand["basis"], "name": "PersonA"}
         self.bruecke.handlers["speichern"](auftrag)
-        self.assertTrue((await self.letztes("kleidung"))["woerter"])
+        self.assertIn("Kleidung im Kern (dress)", (await self.letztes("fehler"))["text"])
+        self.bruecke.handlers["speichern"]({**auftrag, "trotzdem": True})       # kein Weg drumherum
+        await asyncio.sleep(0.05)
         self.assertEqual(KERN, charakter.kern("PersonA"))
-        self.bruecke.handlers["speichern"]({**auftrag, "trotzdem": True})
-        await self.letztes("gespeichert")
-        self.assertIn("red dress", charakter.kern("PersonA"))
+        self.assertFalse([e for e in self.bruecke.ereignisse if e["t"] == "gespeichert"])
+
+    async def test_alter_kern_mit_kleidung_wird_gezeigt(self):
+        charakter._stand_schreiben({"kern": KERN + ", a red dress", "sprechweise": "", "gesperrt": False,
+                                    "vorher": []}, "PersonA", "test")
+        self.bruecke.handlers["laden"]({})
+        self.assertEqual(["dress"], (await self.letztes("stand"))["kleidung"])
 
     async def test_ohne_laden_oder_fuer_andere_nichts(self):
         self.bruecke.handlers["speichern"]({"json": self.bearbeitet(kern=NEU), "basis": {}, "name": "PersonA"})
@@ -185,24 +192,31 @@ class Fenster(unittest.TestCase):
         self.assertIn("PersonA", self.f.kopf.text())
         self.assertIn("gesperrt", self.f.sperre.text())
         self.assertFalse(self.f.ungespeichert())
+        self.assertIn("Kleidung", kern_fenster.HILFE)
+        self.assertIn("Piercings", kern_fenster.HILFE)
+
+    def test_zeigt_kleidung_im_alten_kern(self):
+        self.leitung.ereignis.emit({"t": "stand", "name": "PersonA", "basis": self.stand, "kleidung": ["dress"],
+                                    "json": json.dumps(self.stand, indent=2)})
+        self.assertIn("Kleidung (dress)", self.f.status.text())
 
     def test_speichern_schickt_text_und_basis(self):
         self.f.text.setPlainText(self.f.text.toPlainText().replace(KERN, NEU))
         self.assertTrue(self.f.ungespeichert())
-        self.f.speichern(False)
+        self.f.speichern()
         a = self.leitung.auftraege[-1]
         self.assertEqual(("speichern", "PersonA", self.stand), (a["op"], a["name"], a["basis"]))
         self.assertEqual(NEU, json.loads(a["json"])["kern"])
 
     def test_kaputtes_json_bleibt_im_fenster(self):
         self.f.text.setPlainText('{"kern": ')
-        self.f.speichern(False)
+        self.f.speichern()
         self.assertNotEqual("speichern", self.leitung.auftraege[-1]["op"])
         self.assertIn("JSON", self.f.status.text())
 
     def test_getrennt_sperrt_das_speichern(self):
         self.leitung.getrennt.emit()
-        self.f.speichern(False)
+        self.f.speichern()
         self.assertFalse(self.f.speichern_k.isEnabled())
         self.assertEqual(1, len(self.leitung.auftraege))
 

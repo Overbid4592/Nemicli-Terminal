@@ -325,6 +325,19 @@ def teil(id_: str) -> Teil | None:
     return next((t for t in KATALOG if t.id == id_), None) or HELFER.get(id_)
 
 
+# Empfohlenes Paket: was jeder PC tragen kann, dazu ab EMPFOHLEN_GPU_MB Grafikspeicher Sehen und Stimme.
+# Große Wunsch-Motoren (Musik, Porträt, LFM3, Krea) bleiben eine eigene Wahl.
+EMPFOHLEN_IMMER = ("gedaechtnis", "reranker", "vorpruefer")
+EMPFOHLEN_GPU = ("sehen", "stimme")
+EMPFOHLEN_GPU_MB = 6000
+
+
+def empfohlen(vram_mb: int | None) -> list[Teil]:
+    """Die empfohlenen Teile für einen PC mit `vram_mb` Grafikspeicher (None/0 = keine Grafikkarte)."""
+    ids = EMPFOHLEN_IMMER + (EMPFOHLEN_GPU if (vram_mb or 0) >= EMPFOHLEN_GPU_MB else ())
+    return [t for i in ids if (t := teil(i)) is not None and t.ladbar]
+
+
 def stand() -> list[tuple[Teil, bool]]:
     """(Teil, eingerichtet?) für alle Einträge."""
     aus = []

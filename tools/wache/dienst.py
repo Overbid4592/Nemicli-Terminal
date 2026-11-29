@@ -30,6 +30,9 @@ from .motor import Motor
 from .speicher import UNKLAR_TAGE
 from .wecker import Wecker
 
+VORPRUEFER_FRAGEN_S = 3600             # so oft (Sekunden) prüft der Dienst, ob der Vorprüfer lernen kann
+VORPRUEFER_GEFRAGT = "vorpruefer_gefragt"
+
 
 class Dienst:
     def __init__(self, wecken, install_ordner: Path, *, chat=None, chat_neu=None, zuschauen=None,
@@ -275,6 +278,13 @@ class Dienst:
                 self.motor.beenden()
         except Exception:
             pass
+        # Ein laufendes Bild abbrechen: der Prozess wartete sonst bis zu dessen Ende, die Sperre wäre aber schon
+        # weg – ein neues NemiCLI startete eine zweite Wache neben dieser.
+        try:
+            import malkind
+            malkind.schluss()
+        except Exception:
+            pass
         self.loop.call_soon_threadsafe(self.loop.stop)
         zugang.lock_loeschen()
 
@@ -318,6 +328,24 @@ class Dienst:
                     self.wecker.pruefen()        # Zähl-Trigger, auch für Liegengebliebenes nach dem Start
                 except Exception:
                     pass
+            if takt % VORPRUEFER_FRAGEN_S == 60:
+                try:
+                    self._vorpruefer_fragen()
+                except Exception:
+                    pass
+
+    def _vorpruefer_fragen(self) -> None:
+        """Reichen die Urteile zum Lernen und ist der Vorprüfer noch nicht gelernt: einmal neben der Uhr melden."""
+        sp = self.motor.speicher
+        if self.tray is None or sp.meta(VORPRUEFER_GEFRAGT):
+            return
+        from . import vorpruefer as VP, vorpruefer_lernen as VPL
+        if VP.lora_datei() is not None or VPL.laeuft() is not None or sp.lern_urteile_zahl() < VPL.MIN_ECHT:
+            return
+        sp.meta_setzen(VORPRUEFER_GEFRAGT, str(int(time.time())))
+        self.tray.melden("Wache: Vorprüfer kann lernen",
+                         "Genug Urteile gesammelt – im Wache-Fenster unter 🧠 mit einem Knopf einrichten. "
+                         "Er nimmt dir dann einfache Fehlalarme ab.")
 
     def _stoerung_pruefen(self) -> None:
         """Wechsel nach „gestört“ einmal als Hinweis neben der Uhr melden."""
