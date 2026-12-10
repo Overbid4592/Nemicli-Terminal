@@ -9,8 +9,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLineEdit, QMenu, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QFileDialog, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLineEdit, QMenu, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from buero import ablage, formel as F
 from buero.tabelle import ZAHLFORMATE, Mappe, aus_markdown, format_sauber, ist_formel
@@ -275,7 +275,7 @@ class Raster(QTableView):
 
     def closeEditor(self, editor, hint):
         super().closeEditor(editor, hint)
-        if hint == QAbstractItemView.EndEditHint.SubmitModelCache:      # nach Enter eine Zeile tiefer
+        if hint == QAbstractItemDelegate.EndEditHint.SubmitModelCache:  # nach Enter eine Zeile tiefer
             i = self.currentIndex()
             if i.isValid():
                 self.setCurrentIndex(self.model().index(min(i.row() + 1, self.model().rowCount() - 1), i.column()))
@@ -320,9 +320,10 @@ class TabellenSeite(QWidget):
         fx = QToolButton()
         fx.setText("ƒx")
         fx.setStyleSheet(werkzeug_stil())
-        fx.setToolTip("Formel: mit = anfangen, z. B. =SUMME(B2:B9)")
+        fx.setToolTip("Formel beginnen: mit = anfangen, z. B. =SUMME(B2:B9)")
         h.addWidget(fx)
         self.formelfeld = QLineEdit()
+        fx.clicked.connect(self._formel_beginnen)
         self.formelfeld.setPlaceholderText("Wert oder Formel, z. B. =SUMME(B2:B9) · =WENN(B2>100;\"teuer\";\"ok\")")
         self.formelfeld.returnPressed.connect(self._formel_setzen)
         h.addWidget(self.formelfeld, 1)
@@ -529,6 +530,13 @@ class TabellenSeite(QWidget):
         self.raster.scrollTo(i)
         self.raster.setFocus()
 
+    def _formel_beginnen(self) -> None:
+        """ƒx: ins Formelfeld; ist es leer, beginnt dort eine Formel mit „=“."""
+        if not self.formelfeld.text():
+            self.formelfeld.setText("=")
+        self.formelfeld.setFocus()
+        self.formelfeld.end(False)
+
     def _formel_setzen(self) -> None:
         i = self.raster.currentIndex()
         if not i.isValid():
@@ -665,7 +673,8 @@ class TabellenSeite(QWidget):
                 return (0, v, "")
             return (1, 0.0, str(v).lower())
 
-        reihenfolge = sorted(zeilen, key=schluessel, reverse=absteigend)
+        voll = [z for z in zeilen if schluessel(z)[0] != 2]
+        reihenfolge = sorted(voll, key=schluessel, reverse=absteigend) + [z for z in zeilen if schluessel(z)[0] == 2]
         inhalt = {z: [m.roh(b, z, s) for s in range(spalten)] for z in zeilen}
         formate = {z: [dict(m.format(b, z, s)) for s in range(spalten)] for z in zeilen}
         paare = list(zip(zeilen, reihenfolge, strict=True))
@@ -738,11 +747,13 @@ class TabellenSeite(QWidget):
         neu, ok = QInputDialog.getText(self, "Blatt umbenennen", "Neuer Name:", text=alt)
         if not ok or not neu.strip() or neu == alt:
             return
+        vorher = self.modell.schnappschuss()
         try:
             self.modell.mappe.umbenennen(alt, neu)
         except ValueError as e:
             self.status.zeigen(str(e), "warn")
             return
+        self.modell.struktur_schritt(vorher)              # eigener Schritt: frühere Schritte kennen den alten Namen
         self.modell.mappe.berechnen()
         self._reiter_fuellen()
         self.modell.neu_aufbauen()

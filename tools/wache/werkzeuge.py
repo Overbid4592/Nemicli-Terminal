@@ -1,7 +1,8 @@
 """Die Werkzeuge der Persönlichkeit für die Wache (werden in actions.ACTIONS eingehängt).
 
   wache_status       Lage: läuft sie, wie viele Ereignisse/Alarme, Modellstand, Sensoren
-  wache_alarme       Alarme auflisten (status, anzahl) – oder EINEN mit `id` samt Ereignis
+  wache_alarme       Alarme auflisten (status, anzahl; ohne status: offen + gesehen + unprüfbar, „alle“: alle)
+                     – oder EINEN mit `id` samt Ereignis
   wache_ereignisse   Ereignisse filtern: prozess, kategorie, stunden, nur_anomalien, anzahl
   wache_inventar     Inventar einer Art: autostart, dienst, aufgabe, port, software, prozess
   wache_bewerten     Urteil: harmlos · echt · gesehen · unpruefbar (+ begruendung) – zu EINEM Alarm (`id`),
@@ -35,6 +36,7 @@ from .regeln import BESCHREIBUNG
 UNPRUEFBAR = "unpruefbar"
 _UNPRUEFBAR_WORTE = {"unpruefbar", "unprüfbar", "nicht_pruefbar", "nicht pruefbar", "nicht prüfbar",
                      "nicht_prüfbar", "nicht voll prüfbar", "nicht voll pruefbar"}
+ZU_TUN = ("offen", "gesehen", UNPRUEFBAR)      # wache_alarme ohne status: was noch ein Urteil braucht
 from .speicher import bekannt_pfad, bekannt_schluessel
 
 # Prozesse, die Windows fahrplanmäßig nach einer Store-/AppX-Installation anfasst.
@@ -95,6 +97,68 @@ def _update_kontext(ev) -> list[str]:
         return ["Windows Update in den 24 h davor: laut Protokoll nichts installiert."]
     return ["Windows Update in den 24 h davor (Setup-/WindowsUpdateClient-Protokoll):"] + [
         f"  {z}" for z in treffer]
+
+
+def _aufgabe_kontext(ev) -> list[str]:
+    """Aufgaben-Alarm ohne Pfad (ältere Ereignisse, COM-Handler): Aktion und Datei jetzt nachschlagen."""
+    from .systemstand import aufgabe_aufloesen, aufgabe_aus_ereignis
+    if ev.exe or not (name := aufgabe_aus_ereignis(ev)):
+        return []
+    try:
+        ziel = aufgabe_aufloesen(name)
+    except Exception as e:
+        return [f"  aufgabe_aktion: nicht lesbar ({type(e).__name__})"]
+    if not ziel:
+        return ["  aufgabe_aktion: Aufgabe nicht (mehr) vorhanden oder ohne lesbare Aktion"]
+    zeilen = [f"  aufgabe_aktion: {ziel['beschreibung']}"]
+    if ziel.get("pfad"):
+        zeilen.append(f"  exe (aus der Aufgabe): {ziel['pfad']}")
+        if (sig := herkunft.signatur_zeile(ziel["pfad"])):
+            zeilen.append(f"  herkunft: {sig}")
+    return zeilen
+
+
+def _auskunft():
+    from .netzauskunft import Auskunft
+    if zugang.motor is not None:
+        return zugang.motor.auskunft
+    return Auskunft(zugang.speicher(), register=bool(einstellungen().get("netz_besitzer", True)))
+
+
+def _netz_zeilen(ip: str, abfragen: bool = True) -> list[str]:
+    """Netz-Auskunft samt DNS-Gegenprobe. `abfragen=False`: Besitzer nur aus dem Speicher (kein Register-Abruf
+    beim Öffnen eines Alarms)."""
+    from .netzauskunft import bericht_text, gegenprobe
+    try:
+        b = _auskunft().bericht(ip, abfragen=abfragen)
+    except ValueError:
+        return []
+    return bericht_text(b).splitlines() + gegenprobe(b["ip"], b.get("name") or "")
+
+
+def _vollscan_kontext(al) -> list[str]:
+    """VS-001 hat kein Ereignis, Pfad und Netzziele stehen im Text: Signatur, Prüfsumme und Netz-Auskunft
+    gleich dazulegen."""
+    if al.regel != vollscan.VS_REGEL:
+        return []
+    b = vollscan.alarm_beleg(al.text)
+    zeilen = []
+    if b.get("pfad"):
+        zeilen.append(f"  exe: {b['pfad']}")
+        if (zeile := herkunft.signatur_zeile(b["pfad"])):
+            zeilen.append(f"  herkunft: {zeile}")
+        if (summe := herkunft.eigene_summe(b["pfad"])):
+            zeilen.append(f"  prüfsumme: {summe}")
+    for ip, port in (b.get("ziele") or [])[:3]:
+        zeilen.append(f"  netzziel: {ip}:{port}")
+        if _oeffentlich(ip):
+            zeilen += ["    " + z for z in _netz_zeilen(ip, abfragen=False)]
+    return zeilen
+
+
+def _oeffentlich(ip: str) -> bool:
+    from .netzauskunft import oeffentlich
+    return oeffentlich(ip)
 
 
 def einordnung_zeile(score) -> str:
@@ -206,6 +270,11 @@ def status(a: dict) -> str:
                                     "schwelle": e.get("dl_schwelle")}))
         inv = sp.inventar_zaehlung()
         zeilen.append("Inventar: " + (", ".join(f"{n} {k}" for k, n in sorted(inv.items())) or "noch keins"))
+    try:
+        from .gefahrenrunde import stand_zeile
+        zeilen.append(stand_zeile() if e.get("gefahrenrunde", True) else "Gefahren-Runde: aus")
+    except Exception:
+        pass
     st = sp.alarm_statistik()
     zeilen.append(f"Alarme: {st.get('offen', 0)} offen, {st.get('gesehen', 0)} gesehen, "
                   f"{st.get('harmlos', 0)} harmlos, {st.get('unpruefbar', 0)} nicht voll prüfbar, "
@@ -251,10 +320,15 @@ def alarme(a: dict) -> str:
                     zeile = herkunft.signatur_zeile(str(w))
                     if zeile:
                         zeilen.append(f"  herkunft: {zeile}")
+                    if (summe := herkunft.eigene_summe(str(w))):
+                        zeilen.append(f"  prüfsumme: {summe}")
+                if feld == "ziel" and w and _oeffentlich(str(w)):
+                    zeilen += ["    " + z for z in _netz_zeilen(str(w), abfragen=False)]
                 if feld in ("exe", "datei") and w:
                     beleg = vollscan.zeile(str(w))
                     if beleg:
                         zeilen.append(f"  vollscan: {beleg}")
+            zeilen.extend(_aufgabe_kontext(ev))
             if ev.extra:
                 zeilen.append(f"  extra: {ev.extra}")
             if (einordnung := einordnung_zeile(ev.score)):
@@ -268,6 +342,8 @@ def alarme(a: dict) -> str:
                 if p:
                     zeilen.append(f"Profil {ev.prozess}: {p['anzahl']}× gesehen, Pfade: {p['exes'] or '-'}, "
                                   f"Eltern: {p['eltern'] or '-'}, Kinder: {p['kinder'] or '-'}, Ports: {p['ports'] or '-'}")
+        else:
+            zeilen.extend(_vollscan_kontext(al))
         return _rahmen("\n".join(zeilen), quelle=f"Alarm {al.id}")
     try:
         n = max(1, min(int(a.get("anzahl", 20)), 100))
@@ -275,10 +351,14 @@ def alarme(a: dict) -> str:
         n = 20
     stat = str(a.get("status") or "").strip().lower()
     stat = UNPRUEFBAR if stat in _UNPRUEFBAR_WORTE else stat
-    liste = sp.alarme(limit=n, status=stat if stat in ("offen", "gesehen", "harmlos", UNPRUEFBAR, "echt", "erledigt")
-                      else "")
+    if stat in ("offen", "gesehen", "harmlos", UNPRUEFBAR, "echt", "erledigt"):
+        liste, was = sp.alarme(limit=n, status=stat), f"mit Status {stat}"
+    elif stat in ("alle", "alles"):
+        liste, was = sp.alarme(limit=n), ""
+    else:                                            # ohne Angabe: alles, was noch ein Urteil braucht
+        liste, was = sp.alarme(limit=n, status=ZU_TUN), "zu tun (offen, gesehen, nicht voll prüfbar)"
     if not liste:
-        return "Keine Alarme" + (f" mit Status {stat}" if stat else "") + "."
+        return "Keine Alarme" + (f" {was}" if was else "") + "."
     zeilen = []
     gruppen: dict[tuple[str, str], int] = {}
     for x in liste:
@@ -297,7 +377,7 @@ def alarme(a: dict) -> str:
         zeilen.append("Mehrfach offen – in EINEM Aufruf bewertbar: "
                       + "; ".join(f'{n}× {r} zu "{s}" → wache_bewerten regel="{r}" subjekt="{s}"'
                                   for (r, s), n in sorted(mehrfach, key=lambda p: -p[1])))
-    return _rahmen("\n".join(zeilen), quelle=f"{len(liste)} Alarme")
+    return _rahmen("\n".join(zeilen), quelle=f"{len(liste)} Alarme" + (f" {was}" if was else ""))
 
 
 def ereignisse(a: dict) -> str:
@@ -422,11 +502,15 @@ def inventar(a: dict) -> str:
                        quelle="Inventar")
     liste = sp.inventar(art=art)
     if not liste:
-        return f"Keine Einträge der Art {art}. Arten: prozess, autostart, dienst, aufgabe, software, port, schnittstelle, nutzer."
+        return (f"Keine Einträge der Art {art}. Arten: prozess, autostart, dienst, aufgabe, software, port, "
+                "schnittstelle, nutzer; Schutzlage: schutz, firewall, zertifikat, konto, freigabe, geraet, "
+                "erweiterung, udp.")
     zeilen = []
     for e in liste[:300]:
         seit = time.strftime("%d.%m.", time.localtime(e["erstmals"]))
-        zeilen.append(f"{e['name']}" + (f"  →  {e['detail']}" if e["detail"] else "") + f"  (seit {seit})")
+        warnung = "⚠ " if e["extra"].get("gut") is False else ""     # unsicherer Zustand der Schutzlage
+        zeilen.append(f"{warnung}{e['name']}" + (f"  →  {e['detail']}" if e["detail"] else "")
+                      + f"  (seit {seit})")
     if len(liste) > 300:
         zeilen.append(f"… {len(liste) - 300} weitere")
     return _rahmen("\n".join(zeilen), quelle=f"Inventar {art} ({len(liste)})")
@@ -492,7 +576,7 @@ def _alarme_auswaehlen(sp, a: dict, ki: bool = False) -> tuple[list, str]:
     if not regel:
         return [], "Fehler: id (eine oder mehrere, kommagetrennt), ids oder regel angeben."
     if regel not in BESCHREIBUNG and regel not in ("ML-001", "DL-001", "ML-002", "DL-002", "ML-003"):
-        return [], f"Fehler: unbekannte Regel {regel} (R001–R024, VS-001, ML-001/002/003 oder DL-001/002)."
+        return [], f"Fehler: unbekannte Regel {regel} (R001–R033, VS-001, ML-001/002/003 oder DL-001/002)."
     subjekt = " ".join(str(a.get("subjekt") or a.get("prozess") or a.get("ziel") or "").split())
     if ki and not subjekt:
         if not _weckruf_ids:
@@ -675,16 +759,12 @@ def netz(a: dict) -> str:
     """Netzwächter: Auskunft zu Adressen (`ip`, oder ein eingefügter Text wie eine Firewall-Meldung in
     `text`) – sonst die Übersicht der letzten Verbindungen nach draußen."""
     from . import MODELL_ORDNER, netzwaechter as NW
-    from .netzauskunft import Auskunft, bericht_text
     sp = zugang.speicher()
     e = einstellungen()
-    if zugang.motor is not None:
-        auskunft = zugang.motor.auskunft
-    else:
-        auskunft = Auskunft(sp, register=bool(e.get("netz_besitzer", True)))
+    auskunft = _auskunft()
     adressen = _adressen(" ".join(str(a.get(k) or "") for k in ("ip", "adresse", "text", "meldung")))
     if adressen:
-        teile = [bericht_text(auskunft.bericht(ip)) for ip in adressen[:5]]
+        teile = ["\n".join(_netz_zeilen(ip)) for ip in adressen[:5]]
         return _rahmen("\n\n".join(teile), quelle=f"Netz-Auskunft {', '.join(adressen[:5])}")
     if a.get("ip") or a.get("text"):
         return "Keine gültige IP-Adresse gefunden – ip=\"1.2.3.4\" oder den Text der Meldung in text= angeben."
@@ -692,9 +772,13 @@ def netz(a: dict) -> str:
         stunden = max(1.0, min(168.0, float(a.get("stunden") or 24)))
     except (TypeError, ValueError):
         stunden = 24.0
+    try:
+        n = max(1, min(int(a.get("anzahl") or 25), 100))
+    except (TypeError, ValueError):
+        n = 25
     s_ml, s_dl = float(e.get("netz_schwelle", 0.99)), float(e.get("netz_dl_schwelle", 0.995))
     liste = NW.uebersicht(sp.netz_verbindungen(time.time() - stunden * 3600),
-                          besitzer=lambda ip: auskunft.besitzer(ip, abfragen=False), n=int(a.get("anzahl") or 25))
+                          besitzer=lambda ip: auskunft.besitzer(ip, abfragen=False), n=n)
     zeilen = [f"Verbindungen nach draußen der letzten {stunden:g} h (je Programm und Ziel, neueste zuerst):"]
     for g in liste:
         zeilen.append(f"{NW.ampel(g['ml'], g['dl'], s_ml, s_dl)} {g['prozess']} → {g['name'] or g['ziel']}"

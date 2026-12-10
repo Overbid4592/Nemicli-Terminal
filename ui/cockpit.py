@@ -139,7 +139,8 @@ def daten(stand: dict) -> dict:
         "aufgaben": [{"nr": e.get("nr"), "titel": str(e.get("titel") or e.get("tool") or "")}
                      for e in (stand.get("aufgaben") or [])[-4:]],
         "fortschritt": fortschritt, "anteil": anteil,
-        "todo": {"erledigt": sum(p["fertig"] for p in punkte), "punkte": punkte[:8], "gesamt": len(punkte)},
+        "todo": {"erledigt": sum(p["fertig"] for p in punkte), "punkte": punkte[:8], "gesamt": len(punkte),
+                 "ziel": str(plan.get("ziel") or "")},
         "wache": str(stand.get("wache") or ""),
     }
 

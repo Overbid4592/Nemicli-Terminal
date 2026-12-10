@@ -476,7 +476,13 @@ class Leinwand(QWidget):
         del self.rueck[:-MAX_RUECK]
         while len(self.rueck) > 2 and sum(b.sizeInBytes() for b, _ in self.rueck) > MAX_RUECK_BYTES:
             del self.rueck[0]                    # große Bilder: weniger Schritte statt Gigabytes im Arbeitsspeicher
-        self.vor.clear()
+        self._vor_davor, self.vor = self.vor, []
+
+    def merken_verwerfen(self) -> None:
+        """Den letzten merken()-Schritt zurücknehmen, wenn sich doch nichts geändert hat (Wiederholen bleibt)."""
+        if self.rueck:
+            self.rueck.pop()
+        self.vor = getattr(self, "_vor_davor", None) or self.vor
 
     def rueckgaengig(self) -> bool:
         self.schwebend_ablegen()
@@ -754,7 +760,7 @@ class Leinwand(QWidget):
                 self.eintrag(f"Fläche bei ({int(q.x())},{int(q.y())}) mit {self.farbe.name()} gefüllt")
                 self.veraendert.emit()
             else:
-                self.rueck.pop()
+                self.merken_verwerfen()
         elif w == "pipette":
             if self.bild.rect().contains(int(q.x()), int(q.y())):
                 c = self.bild.pixelColor(int(q.x()), int(q.y()))
@@ -922,7 +928,7 @@ class MalSeite(QWidget):
                          ("Ctrl+0", self.einpassen)):
             QShortcut(QKeySequence(kurz), self, fn, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._position("")
-        QTimer.singleShot(0, self.einpassen)
+        QTimer.singleShot(0, self, self.einpassen)
 
     # -- Leiste ----------------------------------------------------------------------------
     def _knoepfe(self) -> None:
@@ -1043,12 +1049,12 @@ class MalSeite(QWidget):
         lw.merken()
         text = lw.bereich_werkzeug(name, g)
         if text is None:
-            lw.rueck.pop()
+            lw.merken_verwerfen()
             return
         lw.eintrag(text)
         lw.auswahl = None
         self._geaendert()
-        if name == "drehen" and "bereich" not in felder:
+        if name == "drehen" and "x" not in felder:          # ganze Leinwand gedreht: neue Maße
             self.einpassen()
 
     def _zuschneiden(self) -> None:
@@ -1130,7 +1136,7 @@ class MalSeite(QWidget):
         self.pfad = pfad if Path(pfad).suffix.lower() in M.BILD_SPEICHERN else None
         self._veraendert = False
         self._titel()
-        QTimer.singleShot(0, self.einpassen)
+        QTimer.singleShot(0, self, self.einpassen)
 
     def speichern(self, unter: bool = False) -> bool:
         self.leinwand.schwebend_ablegen()
@@ -1237,7 +1243,7 @@ class MalSeite(QWidget):
             x, y = int(aktion["x"]), int(aktion["y"])
             lw.merken()
             if not lw.fuellen(x, y, farbe):
-                lw.rueck.pop()
+                lw.merken_verwerfen()
                 fertig(False, f"An ({x},{y}) gibt es nichts zu füllen (außerhalb oder schon diese Farbe).")
                 return
             lw.eintrag(f"Fläche bei ({x},{y}) mit {farbe.name()} gefüllt")
@@ -1270,7 +1276,7 @@ class MalSeite(QWidget):
             lw.merken()
             text = lw.bereich_werkzeug(name, g)
             if text is None:
-                lw.rueck.pop()
+                lw.merken_verwerfen()
                 fertig(False, {"umfaerben": "Im Bereich gibt es diese Farbe nicht (Toleranz erhöhen?).",
                                "zuschneiden": f"Zu klein – mindestens {M.MIN_SEITE}×{M.MIN_SEITE}."}.get(name,
                                                                                             "Nichts geändert."))

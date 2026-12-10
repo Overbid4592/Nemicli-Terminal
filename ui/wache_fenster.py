@@ -1,28 +1,35 @@
 """wache_fenster.py – 🛡 Wache-Fenster (/wache fenster): Alarme sichten, Steckbrief, Urteil per Klick, Wache-KI.
 
-Links eine schmale Leiste (Alarme · Verlauf · Vorprüfer), daneben das Status-Schild mit dem Verlauf der letzten
+Links eine schmale Leiste (Alarme · Verlauf · Vorprüfer · Zurücksetzen), daneben das Status-Schild mit dem Verlauf der letzten
 Tage, Filter-Chips, Suche und die Alarme nach Programm gruppiert. Rechts der Steckbrief: der Alarm in einem Satz,
 Beleg-Kacheln, der Vorschlag der Wache-KI, die Urteils-Knöpfe und Reiter für Belege, Verlauf des Programms,
 ähnliche Alarme und Aufträge an die KI. Unten eine Statusleiste, unten rechts die Kugel: die Wache-KI mit eigenem
 Cloud-Modell. Sie liest, prüft und schlägt vor – geurteilt wird nur mit einem Klick. ESC hält die KI an.
 
 Die Seite „Vorprüfer“ richtet das kleine lokale Modell mit einem Knopf ein: Grundmodell laden, lernen, einschalten.
+Die Seite „Zurücksetzen“: nur ML (teil) oder alles (voll), jeweils erst nach getipptem „Confirm“ + Datum.
 """
 from __future__ import annotations
 
 import os
+import re
 
 from design import FARBE, farbe, schrift
 from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label, rollbereich
 from office_kugel import OfficeAI
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtGui import (QBrush, QColor, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
+                           QShortcut)
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLayout,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QStackedWidget,
@@ -93,6 +100,53 @@ def _feld_stil() -> str:
 
 def _html(text) -> str:
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+UMBRUCH = "​"                       # unsichtbare Umbruchstelle
+_LANGES_WORT = re.compile(r"\S{48,}")
+UMBRUCH_ALLE = 40
+
+
+def umbrechbar(text) -> str:
+    """Lange Wörter ohne Leerzeichen (kodierte Kommandozeilen, Hashes, lange Pfade) bekommen alle UMBRUCH_ALLE
+    Zeichen eine unsichtbare Umbruchstelle. QLabel bricht nur an Leerzeichen um – ein einziges langes Wort machte
+    die rechte Seite sonst breiter als das Fenster."""
+    return _LANGES_WORT.sub(lambda m: UMBRUCH.join(m.group(0)[i:i + UMBRUCH_ALLE]
+                                                   for i in range(0, len(m.group(0)), UMBRUCH_ALLE)), str(text))
+
+
+class Wert(QLabel):
+    """Messwert aus dem Alarm: umbrechbar (umbrechbar) und beim Kopieren ohne die unsichtbaren Umbruchstellen."""
+
+    def __init__(self, text, groesse: float, farbname: str, fett: bool = False, waehlbar: bool = True):
+        super().__init__(umbrechbar(text))
+        self.roh = str(text)
+        self.setFont(schrift(groesse, fett))
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.WindowText, farbe(farbname if farbname in FARBE else "text"))
+        self.setPalette(pal)
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setMinimumWidth(1)
+        if waehlbar:
+            self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+    def kopiertext(self, alles: bool = False) -> str:
+        return self.roh if alles or not self.hasSelectedText() else self.selectedText().replace(UMBRUCH, "")
+
+    def keyPressEvent(self, e):  # noqa: N802
+        if e.matches(QKeySequence.StandardKey.Copy):
+            QApplication.clipboard().setText(self.kopiertext())
+            return
+        super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e):  # noqa: N802
+        menue = QMenu(self)
+        kopieren = menue.addAction("Kopieren", lambda: QApplication.clipboard().setText(self.kopiertext()))
+        kopieren.setEnabled(self.hasSelectedText())
+        menue.addAction("Alles kopieren", lambda: QApplication.clipboard().setText(self.kopiertext(True)))
+        menue.exec(e.globalPos())
 
 
 # ---------------------------------------------------------------------------
@@ -193,6 +247,8 @@ class RandKnopf(Knopf):
     def paintEvent(self, _):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.4)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         hover = self.underMouse() and self.isEnabled()
         if self.voll:
@@ -205,6 +261,53 @@ class RandKnopf(Knopf):
         p.setFont(schrift(9.5, self.voll))
         p.setPen(farbe("grund") if self.voll else farbe("text"))
         p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self._anzeige())
+
+
+def ruecksetz_text(art: str) -> str:
+    from wache import zuruecksetzen as WR
+    return WR.beschreibung(art)
+
+
+class Bestaetigung(QDialog):
+    """Sicherheitsfrage vor dem Zurücksetzen: Der Knopf geht erst an, wenn „Confirm“ + heutiges Datum getippt ist –
+    ein Klick allein (etwa von einem Programm) reicht nicht. Die Hauptseite prüft die Eingabe noch einmal."""
+
+    def __init__(self, eltern: QWidget | None, art: str):
+        super().__init__(eltern)
+        from wache import zuruecksetzen as WR
+        self._wr = WR
+        self.setWindowTitle("♻ Bist du sicher?")
+        self.setModal(True)
+        self.setMinimumWidth(520)
+        self.setStyleSheet(f"QDialog {{ background: {FARBE['grund']}; }}")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 18)
+        v.setSpacing(12)
+        v.addWidget(label("Bist du sicher?", 16, "text", fett=True))
+        v.addWidget(label(WR.beschreibung(art), 10.5, "dim"))
+        hinweis = label(f"Zum Bestätigen tippe genau: <b>{_html(WR.erwartet())}</b>", 10.5, "text")
+        hinweis.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(hinweis)
+        self.feld = QLineEdit()
+        self.feld.setStyleSheet(_feld_stil())
+        self.feld.setPlaceholderText("Confirm + heutiges Datum")
+        v.addWidget(self.feld)
+        zeile = QHBoxLayout()
+        zeile.addStretch(1)
+        abbrechen = RandKnopf("Abbrechen", "✕", "blass")
+        abbrechen.clicked.connect(self.reject)
+        zeile.addWidget(abbrechen)
+        self.ok = RandKnopf("Zurücksetzen", "♻", "fehler" if art == "voll" else "warn", voll=True)
+        self.ok.setEnabled(False)
+        self.ok.clicked.connect(self.accept)
+        zeile.addWidget(self.ok)
+        v.addLayout(zeile)
+        self.feld.textChanged.connect(lambda t: self.ok.setEnabled(WR.bestaetigt(t)))
+        self.feld.returnPressed.connect(lambda: self.ok.isEnabled() and self.accept())
+        self.feld.setFocus()
+
+    def eingabe(self) -> str:
+        return self.feld.text()
 
 
 class Schild(QWidget):
@@ -477,6 +580,7 @@ class WacheFenster(QWidget):
         self.seiten = QStackedWidget()
         self.seiten.addWidget(self._alarmseite_bauen())
         self.seiten.addWidget(self._vorpruefer_seite_bauen())
+        self.seiten.addWidget(self._ruecksetz_seite_bauen())
         haupt.addWidget(self.seiten, 1)
         gesamt.addWidget(self._statusleiste_bauen())
         self._leer("Wähl links einen Alarm.")
@@ -503,7 +607,8 @@ class WacheFenster(QWidget):
         lv.setSpacing(12)
         self.leiste_knoepfe = []
         for nr, (zeichen, tipp) in enumerate((("🛡", "Alarme"), ("🕓", "Verlauf – alle Alarme"),
-                                              ("🧠", "Vorprüfer einrichten und lernen"))):
+                                              ("🧠", "Vorprüfer einrichten und lernen"),
+                                              ("♻", "Wache zurücksetzen und neu anlernen"))):
             k = Knopf("", zeichen, mitte=True)
             k.setFont(schrift(15))
             k.setFixedSize(46, 46)
@@ -650,6 +755,55 @@ class WacheFenster(QWidget):
         v.addStretch(1)
         return rollbereich(innen)
 
+    def _ruecksetz_seite_bauen(self) -> QWidget:
+        innen = QWidget()
+        v = QVBoxLayout(innen)
+        v.setContentsMargins(28, 24, 28, 96)
+        v.setSpacing(14)
+        v.addWidget(label("♻ Wache zurücksetzen und neu anlernen", 18, "text", fett=True))
+        v.addWidget(label("Liegt die Wache daneben, kannst du sie hier zurücksetzen. Das geht nur mit einer getippten "
+                          "Bestätigung – so kann es keine KI und kein Programm für dich auslösen.", 10.5, "dim"))
+        self.rs_knoepfe = {}
+        for art, zeichen, titel, fb in (("teil", "🧠", "Teil: nur ML zurücksetzen", "warn"),
+                                        ("voll", "🔄", "Voll: Wache komplett auf null", "fehler")):
+            karte = _karte(f"rs{art}", rand=fb, radius=14)
+            kl = QVBoxLayout(karte)
+            kl.setContentsMargins(18, 14, 18, 14)
+            kl.setSpacing(8)
+            kl.addWidget(label(f"{zeichen} {titel}", 13, "text", fett=True))
+            kl.addWidget(label(ruecksetz_text(art), 10, "dim"))
+            zeile = QHBoxLayout()
+            k = RandKnopf("Zurücksetzen …", zeichen, fb, voll=art == "voll")
+            k.clicked.connect(lambda _=False, a=art: self._zuruecksetzen(a))
+            zeile.addWidget(k)
+            zeile.addStretch(1)
+            kl.addLayout(zeile)
+            self.rs_knoepfe[art] = k
+            v.addWidget(karte)
+        self.rs_meldung = label("", 10.5, "dim")
+        v.addWidget(self.rs_meldung)
+        v.addStretch(1)
+        return rollbereich(innen)
+
+    def _zuruecksetzen(self, art: str) -> None:
+        dlg = Bestaetigung(self, art)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        for k in self.rs_knoepfe.values():
+            k.setEnabled(False)
+        self.rs_meldung.setText("⏳ Die Wache wird zurückgesetzt …")
+        self._farbe_setzen(self.rs_meldung, "dim")
+        self.senden({"op": "zuruecksetzen", "art": art, "bestaetigung": dlg.eingabe()})
+
+    def _zurueckgesetzt(self, ev: dict) -> None:
+        for k in self.rs_knoepfe.values():
+            k.setEnabled(True)
+        self.rs_meldung.setText(("✅ " if ev.get("ok") else "⚠ ") + str(ev.get("text") or "")[:600])
+        self._farbe_setzen(self.rs_meldung, "ok" if ev.get("ok") else "fehler")
+        if ev.get("ok"):
+            self.gewaehlt, self.alarm = "", {}
+            self._leer("Wähl links einen Alarm.")
+
     def _statusleiste_bauen(self) -> QFrame:
         unten = QFrame()
         unten.setObjectName("unten")
@@ -698,6 +852,9 @@ class WacheFenster(QWidget):
         if nr == 2:
             self.seiten.setCurrentIndex(1)
             self.senden({"op": "lage"})
+            return
+        if nr == 3:
+            self.seiten.setCurrentIndex(2)
             return
         self.seiten.setCurrentIndex(0)
         self._filter_setzen("alle" if nr == 1 else "aktiv")
@@ -924,16 +1081,15 @@ class WacheFenster(QWidget):
         self.alarm = a
         self._rechts_leeren()
         name = str(a.get("programm") or a.get("subjekt") or a.get("titel") or "–")
-        self.rv.addWidget(label(f"Alarme  ›  {name}  ›  {a.get('zeit', '')}", 9, "blass", umbruch=False))
+        self.rv.addWidget(Wert(f"Alarme  ›  {name}  ›  {a.get('zeit', '')}", 9, "blass", waehlbar=False))
         kopf = QHBoxLayout()
         kopf.setSpacing(14)
         kopf.addWidget(Avatar(name, _avatar_farbe(name), 58))
         kt = QVBoxLayout()
         kt.setSpacing(2)
-        kt.addWidget(label(name, 19, "text", fett=True))
+        kt.addWidget(Wert(name, 19, "text", fett=True, waehlbar=False))
         unter = a.get("pfad") or a.get("titel") or ""
-        pfad = label(str(unter), 9, "dim")
-        pfad.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        pfad = Wert(unter, 9, "dim")
         kt.addWidget(pfad)
         stand = f"{a.get('regel', '')} · zuletzt {a.get('zeit', '')}"
         if int(a.get("anzahl", 1) or 1) > 1:
@@ -952,8 +1108,7 @@ class WacheFenster(QWidget):
             sl = QVBoxLayout(satz)
             sl.setContentsMargins(16, 12, 16, 12)
             sl.addWidget(label("IN EINEM SATZ", 8, "cyan", fett=True))
-            s = label(str(a["satz"]), 11.5, "text")
-            s.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            s = Wert(a["satz"], 11.5, "text")
             sl.addWidget(s)
             self.rv.addWidget(satz)
         if a.get("kacheln"):
@@ -965,7 +1120,7 @@ class WacheFenster(QWidget):
                 kv.setContentsMargins(12, 8, 12, 8)
                 kv.setSpacing(1)
                 kv.addWidget(label(str(titel), 8.5, "blass", umbruch=False))
-                w = label(str(wert), 10, fb if fb in FARBE else "text", fett=True)
+                w = Wert(wert, 10, fb, fett=True, waehlbar=False)
                 w.setToolTip(str(wert))
                 kv.addWidget(w)
                 belege.addWidget(k, 1)
@@ -1051,20 +1206,19 @@ class WacheFenster(QWidget):
             t = label(str(titel), 9.5, "blass", umbruch=False)
             t.setFixedWidth(130)
             z.addWidget(t, 0, Qt.AlignmentFlag.AlignTop)
-            w = label(str(wert), 9.5, "text")
-            w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            w = Wert(wert, 9.5, "text")
             z.addWidget(w, 1)
             v.addLayout(z)
         if a.get("signatur"):
             sig = str(a["signatur"])
             fb = "ok" if sig.startswith("signiert:") else "fehler" if sig.startswith(("VORSICHT", "NICHT")) else "warn"
-            v.addWidget(label(f"🔐 {sig}", 9.5, fb))
+            v.addWidget(Wert(f"🔐 {sig}", 9.5, fb))
         for b in a.get("bekannt") or []:
-            v.addWidget(label(f"✅ bekannt: {b}", 9.5, "ok"))
+            v.addWidget(Wert(f"✅ bekannt: {b}", 9.5, "ok"))
         if a.get("einordnung"):
             v.addWidget(label(f"📊 {a['einordnung']}", 9.5, "dim"))
         if a.get("urteil_von"):
-            v.addWidget(label(f"Urteil von {a['urteil_von']}: {a.get('begruendung') or '–'}", 9.5, "dim"))
+            v.addWidget(Wert(f"Urteil von {a['urteil_von']}: {a.get('begruendung') or '–'}", 9.5, "dim"))
         if not zeilen and not a.get("signatur"):
             v.addWidget(label("Keine weiteren Messwerte zu diesem Alarm.", 9.5, "dim"))
         return k
@@ -1127,9 +1281,9 @@ class WacheFenster(QWidget):
             kopf.addWidget(label(f"sicher: {vs['sicherheit']}", 8.5, "blass", umbruch=False))
         kv.addLayout(kopf)
         if vs.get("grund"):
-            kv.addWidget(label(str(vs["grund"]), 10, "dim"))
+            kv.addWidget(Wert(vs["grund"], 10, "dim"))
         if vs.get("bezeichnung"):
-            kv.addWidget(label(f"Was es ist: {vs['bezeichnung']}", 9.5, "blass"))
+            kv.addWidget(Wert(f"Was es ist: {vs['bezeichnung']}", 9.5, "blass"))
         h = QHBoxLayout()
         farbe_ja = {"harmlos": "ok", "echt": "fehler", "gesehen": "warn"}.get(str(vs.get("urteil")), "cyan")
         ja = RandKnopf(f"{URTEIL_TEXT.get(vs.get('urteil'), 'Vorschlag')} übernehmen", "✓", farbe_ja, voll=True)
@@ -1227,6 +1381,8 @@ class WacheFenster(QWidget):
             self._lage_setzen(ev)
         elif t == "einrichtung":
             self._einrichtung(ev)
+        elif t == "zurueckgesetzt":
+            self._zurueckgesetzt(ev)
         elif t == "steckbrief" and isinstance(ev.get("alarm"), dict):
             if ev["alarm"].get("id") == self.gewaehlt:
                 self._steckbrief(ev["alarm"])

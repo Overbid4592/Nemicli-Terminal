@@ -291,17 +291,16 @@ def schluessel(art: str, teile: dict) -> str:
 
 def treiber_kennung() -> str:
     """Kurzer Hash des Grafiktreiber-Stands (Windows: Größe und Zeit von nvcuda.dll) – für den Laufzeit-Cache,
-    dessen übersetzte Kerne zu einem Treiber gehören."""
+    dessen übersetzte Kerne zu einem Treiber gehören. Andere Systeme: feste Kennung; einen unpassenden Cache
+    verwirft Netz beim Laden."""
     if "treiber" not in _zustand:
-        try:
-            if os.name == "nt":
+        roh = "?"
+        if os.name == "nt":
+            try:
                 st = (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvcuda.dll").stat()
                 roh = f"{st.st_size}|{st.st_mtime_ns}"
-            else:
-                import torch
-                roh = str(torch._C._cuda_getDriverVersion())
-        except Exception:
-            roh = "?"
+            except OSError:
+                pass
         _zustand["treiber"] = hashlib.sha256(roh.encode()).hexdigest()[:8]
     return _zustand["treiber"]
 

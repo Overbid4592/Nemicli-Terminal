@@ -511,7 +511,10 @@ def pruefen(modell, tok, test: list[dict], melden) -> dict:
 
 
 def hauptprogramm(argv: list[str]) -> int:
-    """Kindprozess: `--vorpruefer-lernen <ordner> [--probe]`."""
+    """Kindprozess: `--vorpruefer-lernen <ordner> [--probe]`. Lernt ohne Netz."""
+    import netzzwang                      # ohne Riegel kein Lernen: kein Abfangen
+    netzzwang.ohne_netz()
+    netzzwang.installieren()
     o = Path(argv[0]) if argv else lauf_ordner()
     probe = "--probe" in argv
     o.mkdir(parents=True, exist_ok=True)

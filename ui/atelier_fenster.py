@@ -663,7 +663,14 @@ class AtelierFenster(QWidget):
     def _lora_ersetzen(self, name: str, staerke: float | None) -> None:
         text = self.w["prompt"].toPlainText()
         neu = f"<lora:{name}:{staerke:g}>" if staerke is not None else ""
-        text = _LORA_TAG.sub(lambda m: neu if m.group(1).strip().lower() == name.lower() else m.group(0), text, 1)
+        erledigt = []                          # nur das erste Vorkommen dieses Namens – egal, an welcher Stelle
+
+        def tausch(m):
+            if not erledigt and m.group(1).strip().lower() == name.lower():
+                erledigt.append(True)
+                return neu
+            return m.group(0)
+        text = _LORA_TAG.sub(tausch, text)
         self.w["prompt"].setPlainText(" ".join(text.split(" ")).strip())
 
     def _lora_staerke(self, name: str) -> None:

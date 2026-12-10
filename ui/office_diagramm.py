@@ -11,6 +11,8 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
 
+from buero import formel as F
+
 ARTEN = ("balken", "linie", "torte")
 FARBEN = ("#7c3aed", "#0e9fb8", "#f59e0b", "#db2777", "#10b981", "#3b82f6", "#ef4444", "#84cc16")
 MAX_PUNKTE = 200
@@ -34,7 +36,7 @@ def daten_aus(zeilen: list[list]) -> tuple[list[str], dict[str, list[float]]]:
         if not any(isinstance(v, float) and not isinstance(v, bool) for v in werte):
             continue
         namen.append("" if z[0] is None or len(z) == 1 else
-                     (str(z[0]) if not isinstance(z[0], float) else f"{z[0]:g}".replace(".", ",")))
+                     (str(z[0]) if not isinstance(z[0], float) else F.zahl_text(z[0])))   # Datum als TT.MM.JJJJ
         for n, v in zip(reihen, werte):
             reihen[n].append(float(v) if isinstance(v, float) and not isinstance(v, bool) and math.isfinite(v)
                              else 0.0)

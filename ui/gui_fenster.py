@@ -23,8 +23,8 @@ from PySide6.QtCore import (QEasingCurve, QObject, QPointF, QPropertyAnimation, 
                             QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader, QKeySequence, QShortcut,
                            QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
-                           QTextCursor,
-                           QTextDocument)
+                           QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat,
+                           QTextFrameFormat, QTextTable)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect,
                                QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea, QScrollBar,
@@ -444,6 +444,7 @@ class Markdown(QTextBrowser):
         self.setPalette(pal)
         self.viewport().setAutoFillBackground(False)
         self.document().setDocumentMargin(0)
+        self.document().setUndoRedoEnabled(False)
         self.roh = ""
 
     def setzen(self, text: str) -> None:
@@ -452,6 +453,7 @@ class Markdown(QTextBrowser):
         self.document().setMarkdown(pfadschutz.schuetzen(text), QTextDocument.MarkdownFeature(
             QTextDocument.MarkdownFeature.MarkdownDialectGitHub.value
             | QTextDocument.MarkdownFeature.MarkdownNoHTML.value))
+        markdown_gestalten(self.document())
         self._hoehe()
 
     def loadResource(self, typ, name):
@@ -469,6 +471,85 @@ class Markdown(QTextBrowser):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._hoehe()
+
+
+def markdown_gestalten(doc: QTextDocument) -> None:
+    """Abstände, Codeblöcke, Zitate, Code im Text und Tabellen in den Farben der Oberfläche – Qt setzt Markdown
+    sonst ohne Luft und ohne Hintergründe. Ändert nur Formate, nie den Text."""
+    cursor = QTextCursor(doc)
+    cursor.beginEditBlock()
+    fence = QTextFormat.Property.BlockCodeFence
+    zitat = QTextFormat.Property.BlockQuoteLevel
+    blk = doc.begin()
+    while blk.isValid():
+        alt = blk.blockFormat()
+        fmt = QTextBlockFormat(alt)
+        zeichen = None
+        if alt.hasProperty(fence):
+            fmt.setBackground(farbe("flaeche_hell"))
+            fmt.setLeftMargin(0)
+            fmt.setTextIndent(10)                     # je Codezeile ein Block: rückt jede Zeile ein
+            fmt.setTopMargin(0 if blk.previous().blockFormat().hasProperty(fence) else 6)
+            fmt.setBottomMargin(0 if blk.next().blockFormat().hasProperty(fence) else 8)
+            zeichen = QTextCharFormat()
+            zeichen.setForeground(farbe("cyan"))
+        elif alt.hasProperty(zitat):
+            fmt.setBackground(farbe("flaeche"))
+            fmt.setLeftMargin(12)
+            fmt.setTopMargin(4)
+            fmt.setBottomMargin(6)
+            zeichen = QTextCharFormat()
+            zeichen.setForeground(farbe("dim"))
+            zeichen.setFontItalic(True)
+        elif alt.headingLevel():
+            fmt.setTopMargin(10)
+            fmt.setBottomMargin(4)
+        elif blk.textList() is not None:
+            fmt.setBottomMargin(2)
+        elif QTextCursor(blk).currentTable() is None:
+            fmt.setBottomMargin(6)
+        if fmt != alt:
+            cursor.setPosition(blk.position())
+            cursor.setBlockFormat(fmt)
+        if zeichen is not None:
+            cursor.setPosition(blk.position())
+            cursor.setPosition(blk.position() + blk.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(zeichen)
+        else:                                          # `Code` im Fließtext
+            it = blk.begin()
+            while not it.atEnd():
+                teil = it.fragment()
+                if teil.isValid() and teil.charFormat().fontFixedPitch():
+                    code = QTextCharFormat()
+                    code.setBackground(farbe("flaeche_hell"))
+                    code.setForeground(farbe("cyan"))
+                    cursor.setPosition(teil.position())
+                    cursor.setPosition(teil.position() + teil.length(), QTextCursor.MoveMode.KeepAnchor)
+                    cursor.mergeCharFormat(code)
+                it += 1
+        blk = blk.next()
+    for rahmen in doc.rootFrame().childFrames():
+        if not isinstance(rahmen, QTextTable):
+            continue
+        tf = rahmen.format()
+        tf.setBorder(1)
+        tf.setBorderBrush(farbe("rand"))
+        tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        tf.setBorderCollapse(True)
+        tf.setCellPadding(6)
+        tf.setCellSpacing(0)
+        tf.setTopMargin(4)
+        tf.setBottomMargin(8)
+        rahmen.setFormat(tf)
+        for z in range(rahmen.rows()):
+            for s in range(rahmen.columns()):
+                zelle = rahmen.cellAt(z, s)
+                cf = zelle.format().toTableCellFormat()
+                cf.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
+                if z == 0:
+                    cf.setBackground(farbe("flaeche_hell"))
+                zelle.setFormat(cf)
+    cursor.endEditBlock()
 
 
 class NutzerBlase(QWidget):
@@ -1067,12 +1148,7 @@ class ChatSeite(QWidget):
 
         self.oben = QWidget()                       # Platzhalter: leerer Chat -> Eingabe mittig
         v.addWidget(self.oben, 1)
-        self.gruss = QWidget()
-        g = QHBoxLayout(self.gruss)
-        g.addStretch(1)
-        self.gruss_text = label("", 20, "text", umbruch=False)
-        g.addWidget(self.gruss_text)
-        g.addStretch(1)
+        self.gruss = self._gruss_bauen()
         v.addWidget(self.gruss)
 
         self.spalte = QWidget()
@@ -1103,14 +1179,7 @@ class ChatSeite(QWidget):
         self.eingabe.senden.connect(self.fenster.senden)
         v.addWidget(self._mittig(self.eingabe))
 
-        self.vorschlaege = QWidget()
-        vv = QVBoxLayout(self.vorschlaege)
-        vv.setContentsMargins(0, 8, 0, 0)
-        vv.setSpacing(2)
-        self.vorschlag_knoepfe = [Knopf("", "") for _ in range(3)]
-        for k in self.vorschlag_knoepfe:
-            k.clicked.connect(lambda _=False, k=k: self._vorschlag(k))
-            vv.addWidget(k)
+        self.vorschlaege = self._vorschlaege_bauen()
         v.addWidget(self._mittig(self.vorschlaege))
         self.unten = QWidget()
         v.addWidget(self.unten, 1)
@@ -1118,6 +1187,26 @@ class ChatSeite(QWidget):
         self.hinweis.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.hinweis)
         self.leer(True)
+
+    def _gruss_bauen(self) -> QWidget:
+        gruss = QWidget()
+        g = QHBoxLayout(gruss)
+        g.addStretch(1)
+        self.gruss_text = label("", 20, "text", umbruch=False)
+        g.addWidget(self.gruss_text)
+        g.addStretch(1)
+        return gruss
+
+    def _vorschlaege_bauen(self) -> QWidget:
+        vorschlaege = QWidget()
+        vv = QVBoxLayout(vorschlaege)
+        vv.setContentsMargins(0, 8, 0, 0)
+        vv.setSpacing(2)
+        self.vorschlag_knoepfe = [Knopf("", "") for _ in range(3)]
+        for k in self.vorschlag_knoepfe:
+            k.clicked.connect(lambda _=False, k=k: self._vorschlag(k))
+            vv.addWidget(k)
+        return vorschlaege
 
     def _mittig(self, w: QWidget) -> QWidget:
         huelle = QWidget()
@@ -1130,14 +1219,18 @@ class ChatSeite(QWidget):
         return huelle
 
     def _vorschlag(self, k: Knopf):
-        self.eingabe.feld.setPlainText(k.text())
+        self.vorschlag_nehmen(k.text())
+
+    def vorschlag_nehmen(self, text: str) -> None:
+        self.eingabe.feld.setPlainText(text)
         self.eingabe.feld.setFocus()
 
+    @staticmethod
+    def gruss_fuer(modus: str, name: str) -> str:
+        return "Woran sollen wir arbeiten?" if modus == "work" else f"Bereit, wenn du es bist – {name} hört zu."
+
     def begruessung(self, modus: str, name: str) -> None:
-        if modus == "work":
-            self.gruss_text.setText("Woran sollen wir arbeiten?")
-        else:
-            self.gruss_text.setText(f"Bereit, wenn du es bist – {name} hört zu.")
+        self.gruss_text.setText(self.gruss_fuer(modus, name))
         for k, (sym, text) in zip(self.vorschlag_knoepfe, VORSCHLAEGE[modus]):
             k.setText(text)
             k.symbol = sym
@@ -1354,11 +1447,7 @@ class SkillSeite(QWidget):
         v.addWidget(rollbereich(self.innen), 1)
 
     def _neu(self):
-        self.fenster.seite("chat")
-        feld = self.fenster.chat.eingabe.feld
-        feld.setPlainText("Lass uns einen Skill machen: ")
-        feld.moveCursor(QTextCursor.MoveOperation.End)
-        feld.setFocus()
+        self.fenster.skill_neu()
 
     def fuellen(self, skills: list, selbst: bool) -> None:
         while self.raster.count():
@@ -1667,14 +1756,40 @@ class Fenster(QWidget):
         self.setPalette(pal)
         self.setAutoFillBackground(True)
 
+        self.seite_name = "chat"
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
-        self.leiste = Seitenleiste(self)
+        self.leiste = self._leiste_bauen()
         h.addWidget(self.leiste)
         rechts = QVBoxLayout()
         rechts.setContentsMargins(0, 0, 0, 0)
-        oben = QHBoxLayout()
+        rechts.addWidget(self._kopf_bauen())
+        self.stapel = QStackedWidget()
+        self.chat = self._chat_bauen()
+        self.stapel.addWidget(self.chat)
+        for s in self._seiten_bauen():
+            self.stapel.addWidget(s)
+        rechts.addWidget(self.stapel, 1)
+        h.addLayout(rechts, 1)
+        self._letzter_zustand: dict = {}
+
+        leitung.ereignis.connect(self.ereignis)
+        leitung.getrennt.connect(self.getrennt)
+        for taste, tun in (("Ctrl+N", lambda: self.seite("chat", neu=True)), ("Ctrl+1", lambda: self.seite("chat")),
+                           ("Ctrl+2", lambda: self.seite("galerie")), ("Ctrl+3", lambda: self.seite("personas")),
+                           ("Ctrl+4", lambda: self.seite("skills")), ("Ctrl+,", lambda: self.seite("einstellungen"))):
+            QShortcut(QKeySequence(taste), self, activated=tun)
+        self.modus("chat")
+        leitung.senden({"op": "zustand"})
+
+    # -- Bau-Haken (gui_quick.GuiQuick ersetzt sie) ------------------------------
+    def _leiste_bauen(self) -> QWidget:
+        return Seitenleiste(self)
+
+    def _kopf_bauen(self) -> QWidget:
+        kopf = QWidget()
+        oben = QHBoxLayout(kopf)
         oben.setContentsMargins(12, 10, 16, 4)
         self.auf = Knopf("", "☰", klein=True, mitte=True)
         self.auf.setFixedWidth(34)
@@ -1695,27 +1810,29 @@ class Fenster(QWidget):
         self.speicher.setFixedSize(104, 18)
         self.speicher.hide()
         oben.addWidget(self.speicher)
-        rechts.addLayout(oben)
-        self.stapel = QStackedWidget()
-        self.chat = ChatSeite(self)
+        return kopf
+
+    def _chat_bauen(self) -> "ChatSeite":
+        return ChatSeite(self)
+
+    def _seiten_bauen(self) -> list[QWidget]:
+        """Galerie, Skills, Persönlichkeiten, Einstellungen – je mit fuellen(…)."""
         self.galerie = GalerieSeite(self)
         self.skills = SkillSeite(self)
         self.personas = PersonaSeite(self)
         self.einstellungen = EinstellSeite(self)
-        for s in (self.chat, self.galerie, self.skills, self.personas, self.einstellungen):
-            self.stapel.addWidget(s)
-        rechts.addWidget(self.stapel, 1)
-        h.addLayout(rechts, 1)
-        self._letzter_zustand: dict = {}
+        return [self.galerie, self.skills, self.personas, self.einstellungen]
 
-        leitung.ereignis.connect(self.ereignis)
-        leitung.getrennt.connect(self.getrennt)
-        for taste, tun in (("Ctrl+N", lambda: self.seite("chat", neu=True)), ("Ctrl+1", lambda: self.seite("chat")),
-                           ("Ctrl+2", lambda: self.seite("galerie")), ("Ctrl+3", lambda: self.seite("personas")),
-                           ("Ctrl+4", lambda: self.seite("skills")), ("Ctrl+,", lambda: self.seite("einstellungen"))):
-            QShortcut(QKeySequence(taste), self, activated=tun)
-        self.modus("chat")
-        leitung.senden({"op": "zustand"})
+    def _seite_zeigen(self, name: str) -> None:
+        self.stapel.setCurrentWidget({"chat": self.chat, "galerie": self.galerie, "skills": self.skills,
+                                      "personas": self.personas, "einstellungen": self.einstellungen}[name])
+        for k, seite in ((self.leiste.galerie, "galerie"), (self.leiste.skills, "skills"),
+                         (self.leiste.personas, "personas"), (self.leiste.einstellungen, "einstellungen")):
+            k.aktiv = name == seite
+            k.update()
+
+    def _status_setzen(self, text: str) -> None:
+        self.status.setText(text)
 
     def paintEvent(self, _):
         # sanftes Leuchten oben rechts in der Akzentfarbe (Grund kommt aus der Palette)
@@ -1738,12 +1855,8 @@ class Fenster(QWidget):
         self.chat.begruessung(wert, self.persona_name)
 
     def seite(self, name: str, neu: bool = False) -> None:
-        self.stapel.setCurrentWidget({"chat": self.chat, "galerie": self.galerie, "skills": self.skills,
-                                      "personas": self.personas, "einstellungen": self.einstellungen}[name])
-        for k, seite in ((self.leiste.galerie, "galerie"), (self.leiste.skills, "skills"),
-                         (self.leiste.personas, "personas"), (self.leiste.einstellungen, "einstellungen")):
-            k.aktiv = name == seite
-            k.update()
+        self._seite_zeigen(name)
+        self.seite_name = name
         if name == "galerie":
             self.leitung.senden({"op": "galerie"})
         elif name == "skills":
@@ -1755,6 +1868,14 @@ class Fenster(QWidget):
             self.leitung.senden({"op": "einstellungen"})
         if neu:
             self.leitung.senden({"op": "neu"})
+
+    def skill_neu(self) -> None:
+        """Ins Gespräch: neue Skills entstehen dort und gehen durchs Prüffenster."""
+        self.seite("chat")
+        feld = self.chat.eingabe.feld
+        feld.setPlainText("Lass uns einen Skill machen: ")
+        feld.moveCursor(QTextCursor.MoveOperation.End)
+        feld.setFocus()
 
     def profil_oeffnen(self) -> None:
         dialog = ProfilDialog(self._letzter_zustand.get("profil") or {}, self)
@@ -1770,7 +1891,7 @@ class Fenster(QWidget):
 
     def getrennt(self) -> None:
         """Die Sitzung ist der Motor: ohne sie schließt sich das Fenster."""
-        self.status.setText("● NemiCLI wurde beendet")
+        self._status_setzen("● NemiCLI wurde beendet")
         self.chat.eingabe.beschaeftigt(True)
         self.chat.tippen.stop()
         QTimer.singleShot(1500, QApplication.quit)
@@ -1829,11 +1950,11 @@ class Fenster(QWidget):
             self.leiste.zustand(ev)
             self.persona_name = (ev.get("persona") or {}).get("name") or "NemiCLI"
             self.ordner = str(ev.get("ordner") or "")
-            self.status.setText(f"{ev.get('model') or ''}  ·  {ev.get('modus') or ''}")
+            self._status_setzen(f"{ev.get('model') or ''}  ·  {ev.get('modus') or ''}")
             self.modus(self.modus_wert)
-            if self.stapel.currentWidget() is self.personas:
+            if self.seite_name == "personas":
                 self.personas.fuellen(ev.get("personas") or [])
-            elif self.stapel.currentWidget() is self.skills:
+            elif self.seite_name == "skills":
                 self.skills.fuellen(ev.get("skills") or [], bool(ev.get("skills_selbst")))
         elif t == "verlauf":
             c.verlauf(ev.get("eintraege") or [])

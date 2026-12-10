@@ -49,7 +49,7 @@ MAX_AUFTRAG = 4000                   # Zeichen – ein Auftrag ist eine Anweisun
 # Downloads, keine Helfer, keine Dateien und kein Gedächtnis (ohne private Daten im Lauf kann eine Seite auch
 # nichts davon nach draußen lenken). Niemand gibt frei: was nicht darin steht, läuft nicht.
 SICHERE_WERKZEUGE = frozenset({"web_suche", "web_lesen", "web_wiki", "fach_suche", "cve_suchen", "doku_suchen",
-                               "plan"})
+                               "wetter", "plan", "anleitung_lesen"})       # anleitung_lesen: NemiCLIs eigene Anleitung
 BERICHT_AUSZUG = 4000                # Zeichen des letzten Berichts, die der nächste Lauf mitbekommt
 
 _WOCHENTAGE = {

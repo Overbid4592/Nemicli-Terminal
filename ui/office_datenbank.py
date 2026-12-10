@@ -389,7 +389,7 @@ class FormularAnsicht(QScrollArea):
             return w
         e = QLineEdit()
         e.setPlaceholderText({"zahl": "Zahl", "datum": "TT.MM.JJJJ"}.get(f.art, ""))
-        e.editingFinished.connect(lambda f=f, e=e: e.isModified() and self._uebernehmen(f, e.text()))
+        e.editingFinished.connect(lambda f=f, e=e: self._zeile_fertig(f, e))
         if f.art != "datum":
             return e
         w = QWidget()
@@ -413,6 +413,12 @@ class FormularAnsicht(QScrollArea):
         h.addWidget(k)
         w.feld = e
         return w
+
+    def _zeile_fertig(self, f: D.Feld, e: QLineEdit) -> None:
+        """Getipptes einmal übernehmen; zurückgesetzt wird vorher, sonst schriebe festschreiben() es erneut."""
+        if e.isModified():
+            e.setModified(False)
+            self._uebernehmen(f, e.text())
 
     def _uebernehmen(self, f: D.Feld, wert) -> None:
         if self._fuellen or self.nr is None:
@@ -944,11 +950,15 @@ class DatenbankSeite(QWidget):
         if Path(pfad).suffix.lower() not in EXPORT:
             self.status.zeigen(f"⚠ Als {Path(pfad).suffix or '(ohne Endung)'} kann ich nicht exportieren.", "warn")
             return False
+        from buero.tabformate import _text_eingabe
         blatt = Blatt(self.name()[:31] or "Datenbank")
+        arten = [f.art for f in self.db.felder() if f.art != "bild"]        # Spalten wie in als_zeilen
         for i, zeile in enumerate(self.db.als_zeilen(self.modell.zeilen)):
             for j, wert in enumerate(zeile):
                 if wert != "":
-                    blatt.zellen[(i, j)] = wert if i == 0 or not wert.startswith("=") else "'" + wert
+                    text = i == 0 or (arten[j] if j < len(arten) else "text") in ("text", "notiz", "auswahl")
+                    blatt.zellen[(i, j)] = _text_eingabe(wert) if text else (
+                        wert if not wert.startswith("=") else "'" + wert)
         for j in range(len(self.modell.felder)):
             blatt.formate[(0, j)] = {"fett": True, "hg": "#e4dfec"}
         try:

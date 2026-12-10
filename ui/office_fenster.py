@@ -291,8 +291,11 @@ class StartSeite(QWidget):
                                       "Wiederherstellen?")
 
     def _sicherungen_verwerfen(self) -> None:
+        offen = {getattr(s, "_sicherung_id", None) for s in self.fenster._seiten()} if hasattr(
+            self.fenster, "stapel") else set()
         for e in SI.vorhanden(self.fenster.ordner):
-            SI.verwerfen(e)
+            if Path(e["datei"]).stem not in offen:        # Sicherungen offener Dokumente bleiben
+                SI.verwerfen(e)
         self.sicherungen_zeigen()
 
     def _oeffnen(self, it: QListWidgetItem) -> None:
@@ -338,6 +341,55 @@ class OfficeFenster(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        v.addWidget(self._kopf_bauen())
+
+        self.stapel = QStackedWidget()
+        v.addWidget(self.stapel, 1)
+        self.zeiger = Geistzeiger(self)
+        self.ausfuehrer = Ausfuehrer(self, self.zeiger)
+        self.nemi = OfficeAI(self, self._kontext)
+        self.nemi.frage_senden.connect(self._frage)
+        self.nemi.stopp.connect(self._anhalten)
+        self._auftrag_seite: dict[int, QWidget] = {}
+        self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.nemi.anhalten)
+        self._esc.setEnabled(False)
+
+        self.start = self._start_bauen()
+        self.stapel.addWidget(self.start)
+        self.reiter.addTab("🏠 Start")
+        self.reiter.setTabButton(0, QTabBar.ButtonPosition.RightSide, None)
+        self.reiter.setTabButton(0, QTabBar.ButtonPosition.LeftSide, None)
+
+        for kurz, fn in (("Ctrl+N", lambda: self.neu("schreiben")), ("Ctrl+Shift+N", lambda: self.neu("tabelle")),
+                         ("Ctrl+Shift+B", lambda: self.neu("malen")),
+                         ("Ctrl+O", self.oeffnen_dialog), ("Ctrl+W", lambda: self.reiter_schliessen(
+                             self.reiter.currentIndex())), ("Ctrl+Tab", self._naechster_reiter)):
+            QShortcut(QKeySequence(kurz), self, fn)
+
+        if leitung is not None:
+            leitung.ereignis.connect(self._ereignis)
+            leitung.getrennt.connect(self._getrennt)
+            leitung.senden({"op": "stand"})
+        else:
+            self.nemi.stand("Nemi", False)
+        self.modus, self.schema = OA.laden()
+        self.aussehen_setzen(speichern=False)
+        self._sicherungs_uhr = QTimer(self)
+        self._sicherungs_uhr.timeout.connect(self._sichern)
+        self._sicherungs_uhr.start(SI.TAKT_S * 1000)
+        self._erinnerungs_uhr = QTimer(self)
+        self._erinnerungs_uhr.timeout.connect(self.erinnerungen_zeigen)
+        self._erinnerungs_uhr.start(ERINNERUNG_TAKT_S * 1000)
+        self.start.sicherungen_zeigen()
+        try:
+            from PySide6.QtGui import QGuiApplication
+            QGuiApplication.styleHints().colorSchemeChanged.connect(
+                lambda _s: self.modus == "system" and self.aussehen_setzen(speichern=False))
+        except Exception:
+            pass
+
+    def _kopf_bauen(self) -> QWidget:
+        """Leiste oben: Logo, Reiter (self.reiter), Hell/Dunkel/System (self.k_modus), OfficeAI (self.k_nemi)."""
         oben = QFrame()
         oben.setObjectName("oben")
         oben.setStyleSheet(f"QFrame#oben {{ background: {FARBE['leiste']}; border-bottom: 1px solid {FARBE['rand']}; }}"
@@ -373,52 +425,10 @@ class OfficeFenster(QWidget):
         self.k_nemi.setChecked(True)
         self.k_nemi.toggled.connect(self._kugel_zeigen)
         ho.addWidget(self.k_nemi)
-        v.addWidget(oben)
+        return oben
 
-        self.stapel = QStackedWidget()
-        v.addWidget(self.stapel, 1)
-        self.zeiger = Geistzeiger(self)
-        self.ausfuehrer = Ausfuehrer(self, self.zeiger)
-        self.nemi = OfficeAI(self, self._kontext)
-        self.nemi.frage_senden.connect(self._frage)
-        self.nemi.stopp.connect(self._anhalten)
-        self._auftrag_seite: dict[int, QWidget] = {}
-        self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.nemi.anhalten)
-        self._esc.setEnabled(False)
-
-        self.start = StartSeite(self)
-        self.stapel.addWidget(self.start)
-        self.reiter.addTab("🏠 Start")
-        self.reiter.setTabButton(0, QTabBar.ButtonPosition.RightSide, None)
-        self.reiter.setTabButton(0, QTabBar.ButtonPosition.LeftSide, None)
-
-        for kurz, fn in (("Ctrl+N", lambda: self.neu("schreiben")), ("Ctrl+Shift+N", lambda: self.neu("tabelle")),
-                         ("Ctrl+Shift+B", lambda: self.neu("malen")),
-                         ("Ctrl+O", self.oeffnen_dialog), ("Ctrl+W", lambda: self.reiter_schliessen(
-                             self.reiter.currentIndex())), ("Ctrl+Tab", self._naechster_reiter)):
-            QShortcut(QKeySequence(kurz), self, fn)
-
-        if leitung is not None:
-            leitung.ereignis.connect(self._ereignis)
-            leitung.getrennt.connect(self._getrennt)
-            leitung.senden({"op": "stand"})
-        else:
-            self.nemi.stand("Nemi", False)
-        self.modus, self.schema = OA.laden()
-        self.aussehen_setzen(speichern=False)
-        self._sicherungs_uhr = QTimer(self)
-        self._sicherungs_uhr.timeout.connect(self._sichern)
-        self._sicherungs_uhr.start(SI.TAKT_S * 1000)
-        self._erinnerungs_uhr = QTimer(self)
-        self._erinnerungs_uhr.timeout.connect(self.erinnerungen_zeigen)
-        self._erinnerungs_uhr.start(ERINNERUNG_TAKT_S * 1000)
-        self.start.sicherungen_zeigen()
-        try:
-            from PySide6.QtGui import QGuiApplication
-            QGuiApplication.styleHints().colorSchemeChanged.connect(
-                lambda _s: self.modus == "system" and self.aussehen_setzen(speichern=False))
-        except Exception:
-            pass
+    def _start_bauen(self) -> QWidget:
+        return StartSeite(self)
 
     # -- Aussehen --------------------------------------------------------------------------
     def aussehen_setzen(self, modus: str | None = None, schema: str | None = None, speichern: bool = True) -> None:
@@ -620,8 +630,10 @@ class OfficeFenster(QWidget):
         SI.entfernen(seite, self.ordner)
         if callable(getattr(seite, "beenden", None)):
             seite.beenden()
+        self.stapel.removeWidget(seite)                   # erst aus dem Stapel: removeTab meldet den neuen Index
         self.reiter.removeTab(nr)
-        self.stapel.removeWidget(seite)
+        if 0 <= self.reiter.currentIndex() < self.stapel.count():
+            self.stapel.setCurrentIndex(self.reiter.currentIndex())
         seite.deleteLater()
 
     def _reiter_gewechselt(self, nr: int) -> None:
@@ -773,7 +785,10 @@ class OfficeFenster(QWidget):
 
     def wiederherstellen(self) -> None:
         """Gesicherte Fassungen als neue, ungespeicherte Reiter öffnen (Speichern fragt nach dem Ort)."""
+        offen = {getattr(s, "_sicherung_id", None) for s in self._seiten()}
         for e in SI.vorhanden(self.ordner):
+            if Path(e["datei"]).stem in offen:            # Sicherung eines offenen Dokuments: bleibt, wie sie ist
+                continue
             seite = SEITEN.get(e["app"], SchreibSeite)(self.ordner)
             try:
                 seite.laden(str(e["datei"]))

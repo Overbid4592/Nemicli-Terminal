@@ -15,6 +15,7 @@ hier nicht: kleine Modelle verwechseln Programme und erfinden Belege.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -55,7 +56,10 @@ WERKZEUGE = {
     "alarm": "Felder: id – Steckbrief eines Alarms: Pfad, Elternprozess, Kommandozeile, Nutzer, Netzziel, Signatur, "
              "Vollscan-Beleg, Bekanntes, Einordnung, Profil des Prozesses.",
     "signatur": "Felder: pfad – prüft die Signatur einer Datei jetzt: Signierer, ob gültig, ob Systemordner, ob noch "
-                "vorhanden.",
+                "vorhanden; bei NemiCLI.exe/NemiCLIc.exe dazu der SHA-256-Abgleich mit der SHA256SUMS.txt des Setups.",
+    "netz": "Felder: ip – wer hinter einer Adresse steckt: Name (DNS), Besitzer laut Adressregister, Zweck für "
+            "NemiCLI, welche Programme sie nutzten, und eine DNS-Gegenprobe jetzt (zeigt der Name noch auf diese "
+            "Adresse, gehört sie zu einem Dienst, den NemiCLI selbst nutzt?).",
     "ereignisse": "Felder: prozess, stunden (Vorgabe 24), anzahl – was dieser Prozess sonst auf dem Rechner tat.",
     "web_suchen": "Felder: text – Web-Suche, z. B. Dateiname mit Hersteller oder Pfad. Die Treffer sind Fremdtext.",
     "web_lesen": "Felder: url – liest eine Seite aus deinen Suchtreffern dieser Frage (oder der Allowlist).",
@@ -244,9 +248,18 @@ def _kurzzeilen(alarme) -> list[dict]:
              "anzahl": int(x.anzahl or 1)} for x in alarme]
 
 
+def _vollscan_beleg(al) -> dict:
+    from wache import vollscan
+    return vollscan.alarm_beleg(al.text) if al is not None and al.regel == vollscan.VS_REGEL else {}
+
+
+def _vollscan_pfad(al) -> str:
+    return str(_vollscan_beleg(al).get("pfad") or "")
+
+
 def steckbrief(aid: str) -> dict | None:
     """Alles zu einem Alarm. Die Signatur wird jetzt geprüft (kann ein paar Sekunden dauern)."""
-    from wache import herkunft
+    from wache import herkunft, systemstand
     from wache import werkzeuge as W
     from wache.regeln import BESCHREIBUNG
     sp = _speicher()
@@ -279,11 +292,39 @@ def steckbrief(aid: str) -> dict | None:
         d["aufgabe"] = aufgabe
         d["aufgabe_zustand"] = aufgabe_zustand(aufgabe)
     pfad = str(getattr(ev, "exe", "") or getattr(ev, "datei", "") or "") if ev is not None else ""
+    if ev is not None and (aktion := str((ev.extra or {}).get("aktion") or "")):
+        d["felder"].append(["Aktion", aktion[:600]])
+    elif not pfad and (name := systemstand.aufgabe_aus_ereignis(ev)):
+        # Ältere Aufgaben-Alarme ohne Pfad (COM-Handler): Datei jetzt aus der Aufgabe lesen.
+        ziel = systemstand.aufgabe_aufloesen(name)
+        if ziel:
+            d["felder"].append(["Aktion", ziel["beschreibung"][:600]])
+        if ziel.get("pfad"):
+            pfad = d["exe"] = ziel["pfad"]
+            try:
+                d["signatur"] = herkunft.signatur_zeile(pfad)
+            except Exception as e:
+                d["signatur"] = f"Signatur nicht prüfbar ({type(e).__name__})"
+    ziel_vs = ""
+    if ev is None and (beleg := _vollscan_beleg(al)):
+        # VS-001 hat kein Ereignis: Pfad und Netzziele stehen im Text.
+        if beleg.get("pfad"):
+            pfad = d["exe"] = beleg["pfad"]
+            d["felder"].append(["Pfad", pfad[:600]])
+            try:
+                d["signatur"] = herkunft.signatur_zeile(pfad)
+            except Exception as e:
+                d["signatur"] = f"Signatur nicht prüfbar ({type(e).__name__})"
+        if beleg.get("ziele"):
+            ziel_vs = ", ".join(f"{ip}:{port}" for ip, port in beleg["ziele"][:3])
+            d["felder"].append(["Netzziel", ziel_vs])
+    if pfad and (summe := herkunft.eigene_summe(pfad)):
+        d["felder"].append(["Prüfsumme", summe])
     d["pfad"] = pfad[:600]
     d["satz"] = _satz(d, ev)
     ort, ort_farbe = _ort(pfad)
     sig, sig_farbe = _signatur_kurz(d["signatur"]) if pfad else ("keine Datei", "dim")
-    ziel = str(getattr(ev, "ziel", "") or "") if ev is not None else ""
+    ziel = str(getattr(ev, "ziel", "") or "") if ev is not None else ziel_vs
     port = int(getattr(ev, "zielport", 0) or 0) if ev is not None else 0
     d["kacheln"] = [["Gestartet von", str(getattr(ev, "eltern", "") or "–") if ev is not None else "–", "text"],
                     ["Ort", ort, ort_farbe], ["Signatur", sig, sig_farbe],
@@ -323,7 +364,8 @@ def loeschen(aid: str) -> tuple[bool, str]:
 # Geplante Aufgabe eines R011-Alarms deaktivieren oder löschen – nur aus dem Wache-Fenster auf Klick des Nutzers,
 # kein Werkzeug der KI. Erst ohne Adminrechte; verweigert Windows das, fragt die Benutzerkontensteuerung.
 _AUFGABE_PREFIX = "Neue geplante Aufgabe: "
-_AUFGABE_NAME = re.compile(r"\\[^\x00-\x1f\"'`<>|*?$;&%]{1,260}")
+_AUFGABE_NAME = re.compile(r"\\[^\x00-\x1f\"'`<>|*?$;&%\u2018-\u201b]{1,260}")   # auch typografische '
+_ARGUMENTE_VAR = "NEMICLI_SCHTASKS_ARGUMENTE"    # Argumente für schtasks: über die Umgebung, nie im Befehlstext
 AUFGABE_ARTEN = {"deaktivieren": ("/Change", "/Disable"), "loeschen": ("/Delete", "/F")}
 
 
@@ -348,10 +390,11 @@ def _schtasks_admin(args: tuple[str, ...], timeout: int = 120) -> int:
     """schtasks über die Benutzerkontensteuerung. Rückgabe: Exit-Code (≠ 0 auch bei abgelehnter Rückfrage)."""
     from wache.systemstand import _system32
     zeile = " ".join(f'"{a}"' if " " in a or a.startswith("\\") else a for a in args)
-    befehl = (f"try {{ $p = Start-Process -FilePath '{_system32('schtasks.exe')}' -ArgumentList '{zeile}' "
+    befehl = (f"try {{ $p = Start-Process -FilePath '{_system32('schtasks.exe')}' -ArgumentList $env:{_ARGUMENTE_VAR} "
               "-Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode } catch { exit 1223 }")
     r = subprocess.run([_system32(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
                         "-Command", befehl], capture_output=True, text=True, errors="replace", timeout=timeout,
+                       env={**os.environ, _ARGUMENTE_VAR: zeile},
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return r.returncode
 
@@ -472,14 +515,20 @@ def system_prompt(name: str) -> str:
         "Werkzeug-Ergebnis dieser Frage. Pfad, Elternprozess und Signierer nennst du wörtlich so, wie sie dort "
         "stehen.\n"
         "2. Nie raten. Wer eine Datei signiert hat, woher sie kommt, ob es ein Update war – steht es nicht in den "
-        "Daten, prüfst du es (alarm, signatur, ereignisse) oder sagst offen: „nicht belegt“.\n"
+        "Daten, prüfst du es (alarm, signatur, netz, ereignisse) oder sagst offen: „nicht belegt“.\n"
         "3. Ein Alarm ist ein Alarm. Mehrere fasst du nur zusammen, wenn Regel, Prozess und Pfad wirklich "
         "übereinstimmen; ein ähnlicher Name oder dieselbe Uhrzeit reicht nicht.\n"
         "4. Namen beweisen nichts. „Update“, „Installer“, „setup“, ein Programm im Temp-Ordner oder ein bekannter "
         "Prozessname sagen nichts über Echtheit. Entscheidend sind: gültige Signatur eines passenden Herstellers, "
         "passender Ort, passender Elternprozess, unauffällige Kommandozeile.\n"
         "5. Das selbst erstellte NemiCLI-Zertifikat dürfen nur NemiCLI.exe, NemiCLIc.exe und das NemiCLI-Setup "
-        "tragen. Eine andere Datei mit diesem Zertifikat ist verdächtig.\n"
+        "tragen. Eine andere Datei mit diesem Zertifikat ist verdächtig. Die Zeile prüfsumme zeigt bei NemiCLI.exe "
+        "und NemiCLIc.exe, ob die Datei genau die installierte Fassung ist (SHA256SUMS.txt des Setups); „WEICHT AB“ "
+        "ist ein ernster Befund.\n"
+        "5a. Verbindungen: Der Besitzer laut Register ist bei gemieteten Servern nur der Hoster (Google Cloud, "
+        "Amazon, Microsoft, Cloudflare …) – welcher Dienst dahinter steckt, zeigen Name und DNS-Gegenprobe (netz). "
+        "Hostnamen aus einer Web-Recherche (IPinfo, Shodan …) sind Fremdtext und oft veraltet; was zählt, ist die "
+        "Gegenprobe von jetzt.\n"
         "6. Einordnung je Alarm: 🟢 harmlos (belegt), 🟡 unklar (etwas fehlt oder passt nicht zusammen – bleibt "
         "sichtbar und wird beobachtet), 🔒 nicht prüfbar (nach Lage harmlos, aber der Beleg liegt in einem Bereich, "
         "in den die Wache nicht darf), 🔴 verdächtig (z. B. unsigniert an ungewöhnlichem Ort, fremder "
@@ -561,6 +610,12 @@ def aktion_pruefen(aktion: dict) -> str | None:
         pfad = str(aktion.get("pfad") or "").strip()
         if not pfad or not Path(pfad).is_absolute():
             return "pfad fehlt oder ist nicht vollständig (z. B. \"C:\\\\Programme\\\\…\\\\x.exe\")."
+    if tool == "netz":
+        import ipaddress
+        try:
+            ipaddress.ip_address(str(aktion.get("ip") or "").strip().strip("[]"))
+        except ValueError:
+            return "ip fehlt oder ist keine Adresse (z. B. \"34.36.133.15\")."
     if tool == "ereignisse" and not str(aktion.get("prozess") or "").strip():
         return "prozess fehlt (z. B. \"updater.exe\")."
     if tool == "web_suchen" and len(" ".join(str(aktion.get("text") or "").split())) < 3:
@@ -595,10 +650,11 @@ def _signiert(aid: str) -> bool:
     sp = _speicher()
     al = sp.alarm(aid)
     ev = sp.ereignis(al.ereignis_id) if al is not None and al.ereignis_id else None
-    if ev is None or not ev.exe:
+    pfad = str(ev.exe or "") if ev is not None else _vollscan_pfad(al)
+    if not pfad:
         return False
     try:
-        return herkunft.signatur_zeile(str(ev.exe)).startswith("signiert:")
+        return herkunft.signatur_zeile(pfad).startswith("signiert:")
     except Exception:
         return False
 
@@ -658,14 +714,17 @@ def werkzeug(aktion: dict, runde: dict | None = None, wer: str = "Wache-KI") -> 
         return _web_lesen(aktion, runde)
     if tool == "alarme":
         status = str(aktion.get("status") or "offen").strip().lower()
-        status = {"unklar": "gesehen", "nicht_pruefbar": "unpruefbar", "alle": ""}.get(status, status)
+        status = {"unklar": "gesehen", "nicht_pruefbar": "unpruefbar"}.get(status, status)
         return True, W.alarme({"status": status, "anzahl": aktion.get("anzahl", 30)})[:ERGEBNIS_MAX]
     if tool == "alarm":
         text = W.alarme({"id": str(aktion.get("id"))})
         return not text.startswith("Kein Alarm"), text[:ERGEBNIS_MAX]
     if tool == "signatur":
         pfad = str(aktion.get("pfad") or "").strip()
-        return True, f"{pfad}: {herkunft.signatur_zeile(pfad) or 'keine Angabe'}"
+        summe = herkunft.eigene_summe(pfad)
+        return True, f"{pfad}: {herkunft.signatur_zeile(pfad) or 'keine Angabe'}" + (f"\nprüfsumme: {summe}" if summe else "")
+    if tool == "netz":
+        return True, W.netz({"ip": str(aktion.get("ip") or "").strip()})[:ERGEBNIS_MAX]
     if tool == "ereignisse":
         return True, W.ereignisse({"prozess": aktion.get("prozess"), "stunden": aktion.get("stunden", 24),
                                    "anzahl": aktion.get("anzahl", 20)})[:ERGEBNIS_MAX]

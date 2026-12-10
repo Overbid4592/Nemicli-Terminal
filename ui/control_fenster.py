@@ -492,6 +492,18 @@ class StartSeite(QWidget):
             self.eingabe.clear()
             self.fenster.erste_frage(text)
 
+    def gruss_setzen(self, name: str) -> None:
+        self.gruss.setText(f"Hallo, ich bin {name}! Frag mich alles rund um deine Einstellungen.")
+
+    def fokus(self) -> None:
+        self.eingabe.setFocus()
+
+    def pille_bild(self) -> tuple[QPixmap, QRect] | None:
+        """Bild und Lage (im Fenster) des Eingabefelds – es fliegt beim ersten Klick als Kugel nach unten rechts."""
+        if not self.pille.isVisible():
+            return None
+        return self.pille.grab(), QRect(self.pille.mapTo(self.window(), QPoint(0, 0)), self.pille.size())
+
 
 class BefehlSeite(_Seite):
     """Ein Befehl: Erklärung, Auswahl als Knöpfe (mit Stand), Favorit, Ausführen."""
@@ -2015,8 +2027,9 @@ class GesetzbuchSeite(_Seite):
 
     def setzen(self, ev: dict) -> None:
         self.erinnern_ab = int(ev.get("erinnern_ab") or 3)
-        self.hinweis_gewicht.setText(f"− und + ändern das Gewicht (⚡ 1 bis 5). Ab {'⚡' * self.erinnern_ab} erinnert "
-                                     "NemiCLI die KI zusätzlich bei jeder Nachricht.")
+        self.hinweis_gewicht.setText(f"− und + ändern das Gewicht (⚡ 1 bis 5). NemiCLI erinnert die KI bei jeder "
+                                     f"Nachricht an alle Gesetze, die schwersten zuerst – ab {'⚡' * self.erinnern_ab} "
+                                     "als ABSOLUT.")
         gruppen = [g for g in ev.get("gruppen") or [] if isinstance(g, dict) and g.get("ids")]
         self._gruppen_zeigen(gruppen, ev.get("zurueck") or [], bool(ev.get("vergleicht")))
         marke = {int(i): str(g.get("buchstabe") or "") for g in gruppen for i in g["ids"]}
@@ -2730,6 +2743,49 @@ class ControlFenster(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        v.addWidget(self._kopf_bauen())
+        koerper = QHBoxLayout()
+        koerper.setContentsMargins(0, 0, 0, 0)
+        koerper.setSpacing(0)
+        koerper.addWidget(self._leiste_bauen())
+
+        self.stapel = QStackedWidget()
+        self.start = self._start_bauen()
+        self.befehl = BefehlSeite(self)
+        self.gesundheit = GesundheitSeite(self)
+        self.system = SystemSeite(self)
+        self.modelle = ModelleSeite(self)
+        self.terminal = TerminalSeite(self)
+        self.tresor = TresorSeite(self)
+        self.sd = SdSeite(self)
+        self.hub = HubSeite(self)
+        self.rangliste = RanglisteSeite(self)
+        self.gesetzbuch = GesetzbuchSeite(self)
+        self.krea = KreaSeite(self)
+        self.loras = LoraSeite(self)
+        self.bereich = self._bereich_bauen()
+        for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
+                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich):
+            self.stapel.addWidget(s)
+        koerper.addWidget(self.stapel, 1)
+        v.addLayout(koerper, 1)
+
+        self.zeiger = Geistzeiger(self)
+        self.nemi = ControlAI(self, self._kontext, self.ausfuehren)
+        self.nemi.frage_senden.connect(self._frage)
+        self.nemi.stopp.connect(self._anhalten)
+        self._kugel_sichtbar(False)
+        self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._esc_gedrueckt)
+        self._suchtasten = [QShortcut(QKeySequence(t), self, self._suche_fokus) for t in ("Ctrl+F", "Ctrl+K")]
+
+        if leitung is not None:
+            self.verbinden(leitung, fortsetzen)
+        else:
+            self._ohne_sitzung()
+
+    # -- Aufbau (control_quick ersetzt Kopf, Leiste, Start und Bereich) -------------------
+    def _kopf_bauen(self) -> QWidget:
+        """Kopfleiste: Logo, Suche (self.suche) und die Schriftgröße (A−/A+)."""
         kopf = QFrame()
         kopf.setObjectName("kopf")
         kopf.setStyleSheet(f"QFrame#kopf {{ background: {FARBE['leiste']}; border-bottom: 1px solid {FARBE['rand']}; }}")
@@ -2784,11 +2840,10 @@ class ControlFenster(QWidget):
         sp.addWidget(self.schrift_text)
         sp.addWidget(groesser)
         kh.addWidget(schrift_pille)
-        v.addWidget(kopf)
+        return kopf
 
-        koerper = QHBoxLayout()
-        koerper.setContentsMargins(0, 0, 0, 0)
-        koerper.setSpacing(0)
+    def _leiste_bauen(self) -> QWidget:
+        """Leiste links mit den Bereichen (self.baum)."""
         links = QFrame()
         links.setObjectName("links")
         links.setFixedWidth(290)
@@ -2811,43 +2866,19 @@ class ControlFenster(QWidget):
                                 f"min-height: 30px; }} QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}")
         self.baum.itemClicked.connect(lambda it, _s: self._geklickt(it))
         lv.addWidget(self.baum, 1)
-        koerper.addWidget(links)
+        return links
 
-        self.stapel = QStackedWidget()
-        self.start = StartSeite(self)
-        self.befehl = BefehlSeite(self)
-        self.gesundheit = GesundheitSeite(self)
-        self.system = SystemSeite(self)
-        self.modelle = ModelleSeite(self)
-        self.terminal = TerminalSeite(self)
-        self.tresor = TresorSeite(self)
-        self.sd = SdSeite(self)
-        self.hub = HubSeite(self)
-        self.rangliste = RanglisteSeite(self)
-        self.gesetzbuch = GesetzbuchSeite(self)
-        self.krea = KreaSeite(self)
-        self.loras = LoraSeite(self)
-        self.bereich = BereichSeite(self)
-        for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
-                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich):
-            self.stapel.addWidget(s)
-        koerper.addWidget(self.stapel, 1)
-        v.addLayout(koerper, 1)
+    def _start_bauen(self) -> QWidget:
+        return StartSeite(self)
 
-        self.zeiger = Geistzeiger(self)
-        self.nemi = ControlAI(self, self._kontext, self.ausfuehren)
-        self.nemi.frage_senden.connect(self._frage)
-        self.nemi.stopp.connect(self._anhalten)
-        self._kugel_sichtbar(False)
-        self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._esc_gedrueckt)
-        self._suchtasten = [QShortcut(QKeySequence(t), self, self._suche_fokus) for t in ("Ctrl+F", "Ctrl+K")]
+    def _bereich_bauen(self) -> QWidget:
+        return BereichSeite(self)
 
-        if leitung is not None:
-            leitung.ereignis.connect(self._ereignis)
-            leitung.getrennt.connect(self._getrennt)
-            leitung.senden({"op": "stand" if fortsetzen else "start"})   # start: Testbild-Zähler neu
-        else:
-            self._ohne_sitzung()
+    def verbinden(self, leitung, fortsetzen: bool = False) -> None:
+        self.leitung = leitung
+        leitung.ereignis.connect(self._ereignis)
+        leitung.getrennt.connect(self._getrennt)
+        leitung.senden({"op": "stand" if fortsetzen else "start"})        # start: Testbild-Zähler neu
 
     # -- Schriftgröße ---------------------------------------------------------------------------
     def schrift_aendern(self, schritt: int) -> None:
@@ -2878,7 +2909,7 @@ class ControlFenster(QWidget):
                     signal.disconnect(ziel)
                 except (RuntimeError, TypeError):
                     pass
-        neu = ControlFenster(leitung, fortsetzen=True)
+        neu = type(self)(leitung, fortsetzen=True)
         neu.setGeometry(self.geometry())
         if self.isMaximized():
             neu.showMaximized()
@@ -2955,6 +2986,14 @@ class ControlFenster(QWidget):
                                                               if "favoriten" in self.bereich_daten else [])),
                   ("Einstellungen", einstellungen), ("Daten & Werkzeuge", daten),
                   ("Info & Prüfen", [(k, seiten[k], 0) for k in LEISTE_INFO if k in seiten] + info)]
+        self._leiste_fuellen(reihen)
+        if self.gewaehlt:
+            self._markieren(self.gewaehlt)
+        if self.stapel.currentIndex() == SEITEN["bereich"] and self.bereich.kennung in self.bereich_daten:
+            self._bereich_zeigen(self.bereich.kennung, self.bereich.fokus)        # neuer Stand (z. B. Favoriten)
+
+    def _leiste_fuellen(self, reihen: list) -> None:
+        """reihen: [(Gruppe, [(kennung, Text, Zahl), …]), …] als Einträge im Baum."""
         self.baum.clear()
         for titel, eintraege in reihen:
             if not eintraege:
@@ -2971,10 +3010,6 @@ class ControlFenster(QWidget):
                 if zahl:
                     it.setData(0, ROLLE_ZAHL, zahl)
                 self.baum.addTopLevelItem(it)
-        if self.gewaehlt:
-            self._markieren(self.gewaehlt)
-        if self.stapel.currentIndex() == SEITEN["bereich"] and self.bereich.kennung in self.bereich_daten:
-            self._bereich_zeigen(self.bereich.kennung, self.bereich.fokus)        # neuer Stand (z. B. Favoriten)
 
     def _item(self, kennung: str) -> QTreeWidgetItem | None:
         """Eintrag der Leiste – für „befehl:/x“ der Bereich, in dem der Befehl steht."""
@@ -2987,6 +3022,15 @@ class ControlFenster(QWidget):
             if it.data(0, ROLLE_ID) == kennung:
                 return it
         return None
+
+    def _leiste_punkt(self, kennung: str) -> QPoint | None:
+        """Wohin der Zeiger fliegt: der Eintrag der Leiste (in Fensterkoordinaten), None = nicht in der Leiste."""
+        it = self._item(kennung)
+        if it is None:
+            return None
+        self.baum.scrollToItem(it)
+        r = self.baum.visualItemRect(it)
+        return self.baum.viewport().mapTo(self, r.center() + QPoint(-40, -6))
 
     def _markieren(self, kennung: str) -> None:
         it = self._item(kennung)
@@ -3037,8 +3081,10 @@ class ControlFenster(QWidget):
                            "schreiben oder die KI fragen.", liste)
 
     def _geklickt(self, it: QTreeWidgetItem) -> None:
-        kennung = it.data(0, ROLLE_ID) or ""
-        if kennung.startswith("gruppe:"):
+        self._leiste_klick(it.data(0, ROLLE_ID) or "")
+
+    def _leiste_klick(self, kennung: str) -> None:
+        if not kennung or kennung.startswith("gruppe:"):
             return
         self.waehlen_id(kennung)
         if kennung == "gesetzbuch":          # nur der eigene Klick des Nutzers, nicht das „zeigen“ der KI
@@ -3089,15 +3135,15 @@ class ControlFenster(QWidget):
         if self.kugel_da:
             return
         self.kugel_da = True
-        pille = self.start.pille
-        if not pille.isVisible() or self.width() < 200:
+        pille = self.start.pille_bild() if self.width() >= 200 else None
+        if pille is None:
             self._kugel_sichtbar(True)
             self.nemi.anordnen()
             return
         bild = QLabel(self)
-        bild.setPixmap(pille.grab())
+        bild.setPixmap(pille[0])
         bild.setScaledContents(True)
-        bild.setGeometry(QRect(pille.mapTo(self, QPoint(0, 0)), pille.size()))
+        bild.setGeometry(pille[1])
         bild.show()
         bild.raise_()
         self.nemi.anordnen()
@@ -3155,15 +3201,10 @@ class ControlFenster(QWidget):
         kennung = f"befehl:{aktion['befehl']}" if aktion.get("befehl") else str(aktion.get("seite") or "")
         if kennung == "favoriten":
             kennung = "terminal"
-        it = self._item(kennung)
-        if it is None:
+        ziel = self._leiste_punkt(kennung)
+        if ziel is None:
             melden(False, f"{kennung} steht nicht im Baum.")
             return
-        if it.parent() is not None:
-            it.parent().setExpanded(True)
-        self.baum.scrollToItem(it)
-        r = self.baum.visualItemRect(it)
-        ziel = self.baum.viewport().mapTo(self, r.center() + QPoint(-40, -6))
         self.zeiger.fliegen(ziel, f"zeigt {aktion.get('befehl') or kennung}")
         QTimer.singleShot(FLUG_MS + 150, lambda: (self.waehlen_id(kennung), melden(True, f"Gezeigt: {kennung}")))
         QTimer.singleShot(FLUG_MS + 2500, self.zeiger.ausblenden)
@@ -3176,7 +3217,7 @@ class ControlFenster(QWidget):
             name = str(ev.get("name") or "Nemi")
             self.nemi.stand(name, bool(ev.get("modell")),
                             ev.get("gesichter") if isinstance(ev.get("gesichter"), dict) else None)
-            self.start.gruss.setText(f"Hallo, ich bin {name}! Frag mich alles rund um deine Einstellungen.")
+            self.start.gruss_setzen(name)
             if isinstance(ev.get("baum"), list):
                 self._baum_bauen(ev["baum"])
             self.terminal.setzen(str(ev.get("modus") or ""), [str(f) for f in ev.get("favoriten") or []])
@@ -3301,7 +3342,7 @@ class ControlFenster(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         self.nemi.anordnen()
-        self.start.eingabe.setFocus()
+        self.start.fokus()
 
 
 def _leitung():

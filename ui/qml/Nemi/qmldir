@@ -1,0 +1,8 @@
+module Nemi
+T 1.0 T.qml
+Karte 1.0 Karte.qml
+Seite 1.0 Seite.qml
+Schalter 1.0 Schalter.qml
+WellenKnopf 1.0 WellenKnopf.qml
+Leiste 1.0 Leiste.qml
+Statuszeile 1.0 Statuszeile.qml

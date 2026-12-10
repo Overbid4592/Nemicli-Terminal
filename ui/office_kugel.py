@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QConicalGradient, QCursor, QMovie, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QConicalGradient, QCursor, QMovie, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLineEdit,
                                QVBoxLayout, QWidget)
 
+import kugelglanz as KG
 from design import FARBE, schrift
 from gui_fenster import Knopf, Markdown, Tippen, label
 
@@ -111,6 +112,7 @@ class _Kugel(QAbstractButton):
         self._gruende: set[str] = set()
         self.leben = leben_an()
         self.winkel = 0.0
+        self.funken_zeit = 0.0                       # Uhr der Funken: läuft beim Arbeiten schneller
         self.hebung = 0.0
         self.blick = [0.0, 0.0]
         self._start = time.monotonic()
@@ -195,6 +197,7 @@ class _Kugel(QAbstractButton):
             return
         if self.arbeitet or self.leben:
             self.winkel = (self.winkel + dt * (self.DREH_ARBEIT if self.arbeitet else self.DREH_RUHE)) % 360
+            self.funken_zeit += dt * (KG.ARBEIT_TEMPO if self.arbeitet else 1.0)
         if self.leben:
             ziel = 1.0 if self.underMouse() else 0.0
             self.hebung += (ziel - self.hebung) * min(1.0, dt * 9)
@@ -251,14 +254,13 @@ class _Kugel(QAbstractButton):
         mitte = QPointF(self.width() / 2, self.height() / 2 - 2.5 * self.hebung)
         r_aussen = (KUGEL / 2 + 4) * skala
         p.setPen(Qt.PenStyle.NoPen)
-        if self.leben or self.arbeitet:                  # Lichthof hinter dem Ring
+        bahn = (r_aussen + 1.5, self.width() / 2 - 3)
+        funken = 1.0 if self.arbeitet else 0.55 if self.leben else 0.0
+        if self.leben or self.arbeitet:                  # Glut hinter dem Ring, Funken dahinter
             weit = min(self.width() / 2 - 0.5, r_aussen + 7)
-            hof = QRadialGradient(mitte, weit)
-            a = 150 if self.arbeitet else int(45 + 70 * atem + 50 * self.hebung)
-            hof.setColorAt(r_aussen / weit * 0.9, QColor(168, 85, 247, a))
-            hof.setColorAt(1.0, QColor(168, 85, 247, 0))
-            p.setBrush(hof)
-            p.drawEllipse(mitte, weit, weit)
+            glut = 0.8 if self.arbeitet else 0.25 + 0.3 * atem + 0.25 * self.hebung
+            KG.glut_malen(p, mitte, r_aussen * 0.9, weit, "#a855f7", glut)
+            KG.funken_malen(p, mitte, *bahn, self.funken_zeit, funken, vorn=False)
         ring = QConicalGradient(mitte, -self.winkel)
         for pos, c in ((0.0, "#22d3ee"), (0.33, "#a855f7"), (0.66, "#ec4899"), (1.0, "#22d3ee")):
             ring.setColorAt(pos, QColor(c))
@@ -280,16 +282,14 @@ class _Kugel(QAbstractButton):
             self._gesicht_malen(p, self.bild, mitte, r, quadrat=True)
             p.setOpacity(1.0)
         else:
-            g = QRadialGradient(mitte - QPointF(r / 3, r / 3), r * 1.4)
-            g.setColorAt(0, QColor("#f472b6"))
-            g.setColorAt(0.45, QColor("#8b5cf6"))
-            g.setColorAt(1, QColor("#0ea5e9"))
-            p.fillPath(kreis, g)
+            KG.kugel_malen(p, mitte, r)
             p.setPen(QColor("#ffffff"))
             p.setFont(schrift(20, True))
             p.drawText(QRectF(mitte.x() - r, mitte.y() - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, self.buchstabe)
         if self.underMouse() and not self.arbeitet:
             p.fillPath(kreis, QColor(255, 255, 255, 30))
+        p.setClipping(False)
+        KG.funken_malen(p, mitte, *bahn, self.funken_zeit, funken, vorn=True)
 
 
 class _Feld(QFrame):
@@ -585,6 +585,8 @@ class OfficeAI(QWidget):
         kontext = self.kontext_fn() or {"app": "start", "name": "", "kontext": "", "auswahl": ""}
         self.frage_senden.emit({"op": "frage", "id": self.nr, "text": text, **kontext,
                                 "verlauf": self.verlauf[-MAX_VERLAUF:]})
+        if self.laufend != self.nr:                    # schon beendet (z. B. ohne Sitzung): Meldung stehen lassen
+            return
         self.verlauf.append({"rolle": "du", "text": text[:MAX_VERLAUF_ZEICHEN]})
         self._arbeiten(True)
         self.blase.zeigen(status=f"„{(anzeige or text)[:60]}“ – {self.name} denkt nach …", laeuft=True)

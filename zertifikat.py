@@ -57,8 +57,9 @@ def anlegen() -> int:
         f"  Export-Certificate -Cert $z -FilePath '{cer}' | Out-Null",
         r"  Import-Certificate -FilePath '" + str(cer) + r"' -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null",
         r"  Import-Certificate -FilePath '" + str(cer) + r"' -CertStoreLocation Cert:\CurrentUser\Root | Out-Null",
-        # Vertrauen abgelehnt: Zertifikat wieder weg, sonst meldet der nächste Aufruf „schon da“
-        r"} catch { Remove-Item ('Cert:\CurrentUser\My\' + $z.Thumbprint) -ErrorAction SilentlyContinue; throw }",
+        # Vertrauen abgelehnt: Zertifikat und Herausgeber-Eintrag wieder weg, sonst meldet der nächste Aufruf „schon da“
+        r"} catch { Remove-Item ('Cert:\CurrentUser\My\' + $z.Thumbprint) -ErrorAction SilentlyContinue; "
+        r"Remove-Item ('Cert:\CurrentUser\TrustedPublisher\' + $z.Thumbprint) -ErrorAction SilentlyContinue; throw }",
         f"finally {{ Remove-Item '{cer}' -ErrorAction SilentlyContinue }}",
         '"$($z.Thumbprint)"',
     ])

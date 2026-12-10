@@ -997,6 +997,8 @@ def plan_panel(daten: dict):
     farben = {plan.OFFEN: _TODO_FARBEN["offen"], plan.ERLEDIGT: _TODO_FARBEN["fertig"],
               plan.GESTRICHEN: _TODO_FARBEN["gestrichen"]}
     body = Text()
+    if daten.get("ziel"):
+        body.append(f"🎯 {daten['ziel']}\n", style=f"bold {TODO_GELB}")
     for i, p in enumerate(daten.get("punkte", [])):
         dran = aktuell is not None and p["nr"] == aktuell["nr"]
         farbe = _TODO_FARBEN["frage"] if dran else farben.get(p["status"], leise())
@@ -1208,7 +1210,7 @@ _WERKZEUG_NAMEN = {
     "datei_bearbeiten": "Ändern", "loeschen": "Löschen", "verschieben": "Verschieben",
     "datei_kopieren": "Kopieren", "ordner_erstellen": "Ordner", "ordner_auflisten": "Ordner ansehen",
     "dateien_suchen": "Finden", "inhalt_suchen": "Suchen", "web_lesen": "Web", "web_suche": "Websuche",
-    "web_wiki": "Wiki", "fach_suche": "Fachsuche", "bild_malen": "Malen", "bild_ansehen": "Bild ansehen",
+    "web_wiki": "Wiki", "fach_suche": "Fachsuche", "wetter": "Wetter", "bild_malen": "Malen", "bild_ansehen": "Bild ansehen",
     "merken": "Merken", "gedaechtnis_suchen": "Gedächtnis", "cve_suchen": "CVE-Liste", "code_pruefen": "Code prüfen",
     "seite_ansehen": "Seite ansehen", "pdf_erstellen": "PDF", "todo": "Todo", "plan": "Plan",
 }

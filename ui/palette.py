@@ -17,6 +17,7 @@ class Eintrag(NamedTuple):
     befehl: str
     braucht_eingabe: bool = False
     suche: str = ""                      # zusätzlich durchsucht, nicht angezeigt (z. B. Text des Befehls)
+    cursor: int = -1                     # Lücke mitten im Befehl („laden {} voll“): dort steht der Cursor
 
 
 VORNE = ("/model", "/musik", "/bild", "/gui", "/voice", "/aussehen", "/charakter", "/kontext", "/backup",
@@ -50,9 +51,15 @@ def eintraege(auswahl: Callable[[str], list] | None = None, modelle: dict | None
             if not wert:
                 continue
             leer = "{}" in wert or bool(frage)
-            befehl = f"{c.name} {wert.replace('{}', '').strip()}".strip()
+            mitte = "{}" in wert and not wert.rstrip().endswith("{}")
+            if mitte:
+                voll = f"{c.name} {wert.strip()}"
+                stelle = voll.index("{}")
+                befehl, cursor = voll[:stelle] + voll[stelle + 2:], stelle
+            else:
+                befehl, cursor = f"{c.name} {wert.replace('{}', '').strip()}".strip() + (" " if leer else ""), -1
             aus.append(Eintrag(f"{c.name} {wert.replace('{}', '…')}".strip(), str(text).strip(),
-                               befehl + (" " if leer else ""), braucht_eingabe=leer, suche=c.short))
+                               befehl, braucht_eingabe=leer, suche=c.short, cursor=cursor))
     for ref, name in (modelle or {}).items():
         aus.append(Eintrag(f"/model {ref}", f"Modell wechseln: {name or ref}", f"/model {ref}"))
     for key, name in personas or []:

@@ -121,7 +121,8 @@ class Seite(QTextEdit):
             if pruefung is not None and pruefung.an else None
         if treffer:
             anfang, laenge = treffer
-            wort = block.text()[anfang:anfang + laenge]
+            utf16 = block.text().encode("utf-16-le")        # Stellen der Prüfung zählen UTF-16 (Emoji = 2)
+            wort = utf16[2 * anfang:2 * (anfang + laenge)].decode("utf-16-le", "replace")
             erste = menue.actions()[0] if menue.actions() else None
             vorschlaege = pruefung.pruefer().vorschlaege(wort)
 
@@ -1178,11 +1179,21 @@ class SchreibSeite(QWidget):
             if c.selectedText() != str(nr):
                 fmt = c.charFormat()
                 c.insertText(str(nr), fmt)
-        if alt:                                            # alten Bereich samt Absatz davor entfernen
-            c = QTextCursor(doc)
-            c.setPosition(max(0, alt[0].position() - 1))
-            c.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
-            c.removeSelectedText()
+        if alt:                                            # nur die erzeugten Zeilen entfernen (samt Umbruch davor)
+            bereiche = []
+            for b in alt:
+                if b.text() == "Fußnoten" or re.match(r"\d+  ", b.text()):
+                    bereiche.append((max(0, b.position() - 1), b.position() + b.length() - 1))
+                else:                                      # danach Getipptes erbt die Eigenschaft: bleibt als Text
+                    c = QTextCursor(b)
+                    bf = b.blockFormat()
+                    bf.clearProperty(FUSSNOTEN)
+                    c.setBlockFormat(bf)
+            for von, bis in reversed(bereiche):
+                c = QTextCursor(doc)
+                c.setPosition(von)
+                c.setPosition(bis, QTextCursor.MoveMode.KeepAnchor)
+                c.removeSelectedText()
         if marken:
             c = QTextCursor(doc)
             c.movePosition(QTextCursor.MoveOperation.End)

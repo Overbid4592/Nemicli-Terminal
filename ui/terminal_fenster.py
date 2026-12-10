@@ -13,7 +13,8 @@ nur des Hintergrunds, verschwommen), `terminal_unschaerfe` (true/false), `termin
 Hintergrund), `terminal_weich` (true/false, weiches Rollen und gleitender Cursor), `terminal_geteilt`
 (true/false, Reiter „KI“ rechts neben dem Chat).
 
-Reiter wie bei GNOME-Terminal: die Leiste erscheint ab dem zweiten. Strg+Umschalt+T öffnet eine
+Reiter wie bei GNOME-Terminal: die Leiste erscheint ab dem zweiten; ein Punkt im Reiter zeigt, dass NemiCLI
+dort arbeitet (pulsiert) oder es Neues gibt. Strg+Umschalt+T öffnet eine
 Kommandozeile, Strg+Umschalt+W schließt, Strg+Bild↑/↓ wechselt. „🤖 KI“ (Strg+Umschalt+K) zeigt die
 Befehle der KI live – NemiCLI meldet sie über eine Named Pipe (core/ki_terminal.py). Strg+Umschalt+G
 stellt ihn rechts neben den Chat. Strg+F sucht (Reiter „KI“ und Kommandozeile; im Chat sucht NemiCLI selbst),
@@ -930,9 +931,10 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
     """Öffnet das Fenster, startet `befehl` darin und kehrt zurück, wenn es zu ist.
     Weitere Reiter: Kommandozeile (Strg+Umschalt+T) und „🤖 KI“ (Befehle der KI live, nur lesen)."""
     _app_kennung()
-    from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
+    from PySide6.QtCore import (QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt, QTimer,
+                                QVariantAnimation, Signal)
     from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
-                               QKeySequence, QPainter, QPen, QPixmap, QRadialGradient,
+                               QKeySequence, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
                                QRegion, QShortcut)
     from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QSplitter, QStackedWidget,
                                    QSystemTrayIcon, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
@@ -1018,6 +1020,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.bild_stand = None        # (Spalten, Bildpunkt-Verhältnis), für die die Bilder gelten
             self.grund_programm = ""      # „#rrggbb“: Grundfarbe des Programms – solche Zellen bleiben frei
             self.puls = False             # das Programm arbeitet: der Hintergrund atmet
+            self.reiter_punkt = ""        # Punkt im Reiter: „arbeitet“, „neu“ oder leer
+            self.ausgabe_neu = False      # seit dem letzten Takt kam Ausgabe (auch aus dem Lese-Faden)
             self.puls_seit = 0.0
             self.puls_stufe = 0           # gezeichnete Stärke des Leuchtens; Teilbilder nehmen dieselbe
             self.puls_naechste = 0.0
@@ -1066,7 +1070,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             for stueck in feed_stuecke(text):
                 with self.lock:
                     self.strom.feed(stueck)
-            self.neu = True
+            self.neu = self.ausgabe_neu = True
             self._wecken()
 
         def einspeisen(self, text):
@@ -1078,6 +1082,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             while self.protokoll_laenge > PROTOKOLL_MAX and len(self.protokoll) > 1:
                 self.protokoll_laenge -= len(self.protokoll.pop(0))
             self.ki_rest.append(text)
+            self.ausgabe_neu = True
             if self.ki_bau is not None:
                 self.ki_bau["rest"].append(text)
             self._antreiben()
@@ -1238,6 +1243,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     # jetzt, wo der alte Prozess wirklich weg ist (Grafikkarte und Dateien sind frei).
                     self.ende = False
                     self.puls = False
+                    self.fenster.reiter_punkt(self, "")
                     with self.lock:
                         self.schirm.reset()
                         self.neu = True
@@ -1250,6 +1256,10 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             with self.lock:                             # _steuer hängt unter derselben Sperre an (aus _ausgabe)
                 befehle, self.steuerbefehle = self.steuerbefehle, []
             befehle_einzeln(befehle, self._steuerbefehl)
+            if self.ausgabe_neu:                        # NemiCLI selbst meldet sich über „puls“
+                self.ausgabe_neu = False
+                if not self.haupt:
+                    self.fenster.reiter_punkt(self, "neu")
             if not self.haupt and not self.nur_lesen and self.schirm.title != self.titel_alt:
                 self.titel_alt = self.schirm.title
                 self.fenster.reiter_benennen(self, self.titel_alt)
@@ -1338,6 +1348,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     self.glanz_seit = time.monotonic()
                 self.puls, self.neu = an, True
                 self.puls_naechste = 0.0
+                self.fenster.reiter_punkt(self, "arbeitet" if an else "neu")
             elif name == "leuchten":
                 self.fenster.leuchten_setzen(wert == "1")
             elif name == "weich":
@@ -2151,6 +2162,99 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             else:
                 self._senden(taste_zu_folge("up" if ev.angleDelta().y() > 0 else "down"))
 
+    class Reiterleiste(QTabBar):
+        """Reiter als Pillen, unter dem gewählten gleitet ein Verlaufsstrich. Ein Punkt links im Reiter zeigt,
+        solange er nicht vorn ist: NemiCLI arbeitet (pulsiert) oder es gibt Neues."""
+
+        def __init__(self, eltern, punkt_von, weich_an):
+            super().__init__(eltern)
+            self.punkt_von = punkt_von                # Nummer -> „arbeitet“ | „neu“ | ""
+            self.weich_an = weich_an
+            self.strich = None                        # QRectF des Strichs (gleitet zum gewählten Reiter)
+            self.zieht = False                        # Reiter wird verschoben: Strich erst danach wieder
+            self.gleiten = QVariantAnimation(self)
+            self.gleiten.setDuration(240)
+            self.gleiten.setEasingCurve(QEasingCurve.OutCubic)
+            self.gleiten.valueChanged.connect(self._strich_setzen)
+            self.puls_takt = QTimer(self)
+            self.puls_takt.setInterval(50)
+            self.puls_takt.timeout.connect(self.update)
+            self.currentChanged.connect(lambda _i: self._strich_ziel(gleiten=True))
+
+        def _strich_setzen(self, r):
+            self.strich = QRectF(r)
+            self.update()
+
+        def _strich_ziel(self, gleiten=False):
+            i = self.currentIndex()
+            if i < 0:
+                self.strich = None
+                return
+            ziel = QRectF(self.tabRect(i))
+            if gleiten and self.strich is not None and self.weich_an() and self.isVisible():
+                self.gleiten.stop()
+                self.gleiten.setStartValue(self.strich)
+                self.gleiten.setEndValue(ziel)
+                self.gleiten.start()
+            else:
+                self.gleiten.stop()
+                self._strich_setzen(ziel)
+
+        def punkte_neu(self):
+            vorn = self.currentIndex()
+            pulst = any(self.punkt_von(i) == "arbeitet" for i in range(self.count()) if i != vorn)
+            if pulst and not self.puls_takt.isActive():
+                self.puls_takt.start()
+            elif not pulst:
+                self.puls_takt.stop()
+            self.update()
+
+        def tabLayoutChange(self):
+            super().tabLayoutChange()
+            if self.gleiten.state() != QVariantAnimation.Running:
+                self._strich_ziel()
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self._strich_ziel()
+
+        def mouseMoveEvent(self, ev):
+            if ev.buttons() & Qt.LeftButton:
+                self.zieht = True
+            super().mouseMoveEvent(ev)
+
+        def mouseReleaseEvent(self, ev):
+            super().mouseReleaseEvent(ev)
+            if self.zieht:
+                self.zieht = False
+                self._strich_ziel()
+
+        def paintEvent(self, ev):
+            super().paintEvent(ev)
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            if self.strich is not None and not self.zieht and self.count() > 0:
+                r = self.strich
+                verlauf = QLinearGradient(r.left(), 0, r.right(), 0)
+                verlauf.setColorAt(0, QColor(akzent2))
+                verlauf.setColorAt(1, QColor(akzent))
+                p.setBrush(verlauf)
+                p.drawRoundedRect(QRectF(r.left() + 10, self.height() - 3.5, max(4.0, r.width() - 20), 2.5),
+                                  1.25, 1.25)
+            vorn, jetzt = self.currentIndex(), time.monotonic()
+            for i in range(self.count()):
+                art = self.punkt_von(i)
+                if not art or i == vorn:
+                    continue
+                r = self.tabRect(i)
+                farbe = QColor(akzent if art == "arbeitet" else akzent2)
+                if art == "arbeitet":
+                    farbe.setAlphaF(0.35 + 0.65 * (0.5 + 0.5 * math.sin(jetzt * 5)))
+                p.setBrush(farbe)
+                p.drawEllipse(QPointF(r.left() + 9, r.center().y()), 3.2, 3.2)
+            p.end()
+
     class Fenster(QWidget):
         """Das Fenster: Reiterleiste (ab zwei Reitern sichtbar), Durchsicht, Tray, Tastenkürzel."""
 
@@ -2201,11 +2305,13 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             spalte.setContentsMargins(0, 0, 0, 0)
             spalte.setSpacing(0)
             self.leiste = QWidget(self)
+            self.leiste.setObjectName("reiterleiste")
             self.leiste.setAttribute(Qt.WA_StyledBackground, True)
             reihe = QHBoxLayout(self.leiste)
-            reihe.setContentsMargins(6, 4, 6, 0)
-            reihe.setSpacing(4)
-            self.tabs = QTabBar(self.leiste)
+            reihe.setContentsMargins(8, 5, 8, 0)
+            reihe.setSpacing(6)
+            self.tabs = Reiterleiste(self.leiste, lambda i: getattr(self._ansicht(i), "reiter_punkt", ""),
+                                     lambda: self.weich)
             self.tabs.setTabsClosable(True)
             self.tabs.setMovable(True)
             self.tabs.setExpanding(False)
@@ -2215,12 +2321,13 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.tabs.tabCloseRequested.connect(lambda i: self.reiter_schliessen(self._ansicht(i)))
             self.tabs.tabMoved.connect(self._verschoben)
             plus = QToolButton(self.leiste)
+            plus.setObjectName("plus")
             plus.setText("+")
             plus.setToolTip("Neue Kommandozeile (Strg+Umschalt+T)")
             plus.setFocusPolicy(Qt.NoFocus)
             plus.clicked.connect(self.neue_shell)
             reihe.addWidget(self.tabs, 1)
-            reihe.addWidget(plus)
+            reihe.addWidget(plus, 0, Qt.AlignTop)
             self.leiste.setStyleSheet(self._leisten_stil())
             self.leiste.hide()
             self.stapel = QStackedWidget(self)
@@ -2228,7 +2335,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.teiler.setChildrenCollapsible(False)
             self.teiler.setHandleWidth(3)
             self.teiler.setStyleSheet(
-                f"QSplitter::handle {{ background: {QColor(thema['hintergrund']).lighter(170).name()}; }}")
+                f"QSplitter::handle {{ background: {QColor(thema['hintergrund']).lighter(170).name()}; }}"
+                f"QSplitter::handle:hover {{ background: {akzent}; }}")
             self.teiler.addWidget(self.stapel)
             self.suchleiste = self._suchleiste_bauen()
             spalte.addWidget(self.leiste)
@@ -2249,20 +2357,32 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             grund = QColor(thema["hintergrund"])
             if self.durchsichtig:
                 grund.setAlphaF(e["hintergrund"])
-            gewaehlt = QColor(thema["hintergrund"]).lighter(140)
-            return (f"QWidget {{ background: rgba({grund.red()},{grund.green()},{grund.blue()},{grund.alpha()}); }}"
-                    f"QTabBar::tab {{ background: transparent; color: {thema['normal'][7]}; padding: 4px 12px;"
-                    f" border: none; border-bottom: 2px solid transparent; margin-right: 2px; }}"
-                    f"QTabBar::tab:selected {{ color: {thema['vordergrund']}; background: {gewaehlt.name()};"
-                    f" border-bottom: 2px solid {akzent}; border-radius: 4px; }}"
-                    f"QTabBar::tab:hover {{ color: {thema['vordergrund']}; }}"
-                    f"QToolButton {{ color: {thema['vordergrund']}; background: transparent; border: none;"
-                    f" padding: 2px 8px; font-size: 14px; }}"
-                    f"QToolButton:hover {{ background: {gewaehlt.name()}; border-radius: 4px; }}"
-                    f"QLineEdit {{ color: {thema['vordergrund']}; background: {gewaehlt.name()};"
-                    f" border: 1px solid {akzent}; border-radius: 4px; padding: 2px 6px;"
+            linie = QColor(thema["hintergrund"]).lighter(175)
+            schein, gewaehlt = QColor(thema["vordergrund"]), QColor(thema["vordergrund"])
+            schein.setAlphaF(0.07)                     # heller als jeder Grund, auch durchsichtig
+            gewaehlt.setAlphaF(0.14)
+
+            def rgba(c):
+                return f"rgba({c.red()},{c.green()},{c.blue()},{c.alpha()})"
+            return (f"QWidget {{ background: {rgba(grund)}; }}"
+                    f"#reiterleiste, #suchleiste {{ border-bottom: 1px solid {linie.name()}; }}"
+                    f"QTabBar {{ background: transparent; }}"
+                    f"QTabBar::tab {{ background: transparent; color: {thema['normal'][7]};"
+                    f" padding: 5px 12px 6px 20px; border: none; border-radius: 8px; margin: 0 3px 5px 0; }}"
+                    f"QTabBar::tab:selected {{ color: {thema['vordergrund']}; background: {rgba(gewaehlt)};"
+                    f" font-weight: 600; }}"
+                    f"QTabBar::tab:hover:!selected {{ color: {thema['vordergrund']}; background: {rgba(schein)}; }}"
+                    f"QToolButton {{ color: {thema['normal'][7]}; background: transparent; border: none;"
+                    f" border-radius: 8px; padding: 2px 9px; font-size: 14px; }}"
+                    f"QToolButton:hover {{ color: {akzent}; background: {rgba(gewaehlt)}; }}"
+                    f"QToolButton#plus {{ font-size: 16px; padding: 1px 10px 3px 10px; }}"
+                    f"QLineEdit {{ color: {thema['vordergrund']}; background: {rgba(schein)};"
+                    f" border: 1px solid {linie.name()}; border-radius: 8px; padding: 4px 8px;"
                     f" selection-background-color: {akzent2}; }}"
-                    f"QLabel {{ color: {thema['normal'][7]}; background: transparent; padding: 0 6px; }}")
+                    f"QLineEdit:focus {{ border: 1px solid {akzent}; }}"
+                    f"QLabel {{ color: {thema['normal'][7]}; background: transparent; padding: 0 6px; }}"
+                    f"QLabel#suchzahl {{ color: {thema['vordergrund']}; background: {rgba(gewaehlt)};"
+                    f" border-radius: 9px; padding: 2px 9px; }}")
 
         # -- Suchleiste (Strg+F in „KI“ und Kommandozeile) ----------------------------
         def _suchleiste_bauen(self):
@@ -2282,17 +2402,22 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                         super().keyPressEvent(ev)
 
             leiste = QWidget(self)
+            leiste.setObjectName("suchleiste")
             leiste.setAttribute(Qt.WA_StyledBackground, True)
             reihe = QHBoxLayout(leiste)
-            reihe.setContentsMargins(8, 4, 6, 4)
-            reihe.setSpacing(4)
+            reihe.setContentsMargins(8, 6, 8, 6)
+            reihe.setSpacing(6)
+            lupe = QLabel("🔍", leiste)
             self.suchfeld = Suchfeld(leiste)
             self.suchfeld.setPlaceholderText("Suchen …  Enter/↑ älter · ↓ neuer · Esc schließt")
             self.suchzahl = QLabel("", leiste)
+            self.suchzahl.setObjectName("suchzahl")
+            self.suchzahl.hide()
             zu = QToolButton(leiste)
             zu.setText("✕")
             zu.setFocusPolicy(Qt.NoFocus)
             zu.clicked.connect(self.suche_schliessen)
+            reihe.addWidget(lupe)
             reihe.addWidget(self.suchfeld, 1)
             reihe.addWidget(self.suchzahl)
             reihe.addWidget(zu)
@@ -2334,6 +2459,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             if not self.suchfeld.text().strip():
                 ziel.suche_leeren()
                 self.suchzahl.setText("")
+                self.suchzahl.hide()
                 return
             ziel.suchen(self.suchfeld.text())
             self._suchzahl_zeigen()
@@ -2354,6 +2480,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.suchzahl.setText("kein Treffer")
             else:
                 self.suchzahl.setText(f"{ziel.treffer_nr + 1} / {len(ziel.treffer)}")
+            self.suchzahl.show()
 
         def figur_setzen(self, an: bool):
             """Figur der Persönlichkeit ein- oder ausschalten (/terminal figur). Die Spalten rechts werden frei
@@ -2408,6 +2535,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.reiter.pop(i)
             self.tabs.removeTab(i)
             self.stapel.removeWidget(ansicht)
+            ansicht.reiter_punkt = ""                 # rechts daneben sieht man ihn ohnehin
             self.leiste.setVisible(len(self.reiter) > 1)
             aktuell = self._ansicht(self.tabs.currentIndex())
             if aktuell is not None:
@@ -2430,6 +2558,17 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.tabs.setCurrentIndex(i)
                 self.stapel.setCurrentWidget(ansicht)
                 ansicht.setFocus()
+
+        def reiter_punkt(self, ansicht, art: str):
+            """Punkt im Reiter: „arbeitet“ (NemiCLI arbeitet), „neu“ (Neues, noch nicht angesehen) oder leer.
+            Der Reiter vorn braucht kein „neu“."""
+            if ansicht not in self.reiter:
+                return
+            if art == "neu" and ansicht is self._ansicht(self.tabs.currentIndex()):
+                art = ""
+            if ansicht.reiter_punkt != art:
+                ansicht.reiter_punkt = art
+                self.tabs.punkte_neu()
 
         def reiter_benennen(self, ansicht, name: str):
             if ansicht in self.reiter and name:
@@ -2508,8 +2647,11 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             if self.such_ziel is not None and self.such_ziel in self.reiter and self.such_ziel is not ansicht:
                 self.suche_schliessen()
             if ansicht is not None:
+                if ansicht.reiter_punkt == "neu":
+                    ansicht.reiter_punkt = ""
                 self.stapel.setCurrentWidget(ansicht)
                 ansicht.setFocus()
+            self.tabs.punkte_neu()
 
         def _verschoben(self, von: int, nach: int):
             self.reiter.insert(nach, self.reiter.pop(von))

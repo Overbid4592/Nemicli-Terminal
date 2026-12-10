@@ -268,7 +268,8 @@ class Cockpit(QWidget):
         self.k_todo.setVisible(bool(todo.get("punkte")))
         if todo.get("punkte"):
             self.k_todo.lay.itemAt(0).widget().setText(f"📋 Todo  {todo['erledigt']}/{todo['gesamt']}")
-            self.todo_text.setText("\n".join(f"{p['zeichen']} {p['text']}" for p in todo["punkte"]))
+            self.todo_text.setText("\n".join(([f"🎯 {todo['ziel']}"] if todo.get("ziel") else [])
+                                             + [f"{p['zeichen']} {p['text']}" for p in todo["punkte"]]))
 
         self.k_wache.setVisible(bool(d.get("wache")))
         self.wache_text.setText(d.get("wache") or "")

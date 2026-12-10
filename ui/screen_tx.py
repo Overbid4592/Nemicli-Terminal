@@ -138,11 +138,11 @@ _MAX_COMPLETIONS = 10         # sichtbare Zeilen im /-Menü, der Rest wird gebl�
 _STYLE_CACHE: dict[str, Style] = {}
 
 
-def _nutzer_markieren() -> None:
-    """Die Zeile ist getippt: sie zählt für den Befehlsverlauf (/ablauf)."""
+def _nutzer_markieren(menue: bool = False) -> None:
+    """Die Zeile kommt vom Nutzer: sie zählt für den Befehlsverlauf (/ablauf). `menue`: gewählt, nicht getippt."""
     try:
         import ablauf
-        ablauf.markieren()
+        ablauf.markieren(menue)
     except Exception:
         pass
 
@@ -1844,7 +1844,7 @@ class _NemiApp(App):
         import startseite
         if befehl in startseite.KACHEL_BEFEHLE and not self.nemi.busy and self.nemi._modal is None:
             self.nemi._input.load_text(befehl)
-            self.nemi._submit()
+            self.nemi._submit(menue=True)
 
     def action_musik(self, kennung: str, was: str) -> None:
         """Knöpfe der Musik-Karte (ui.musik_karte): abspielen, als Cover vorbereiten, Ordner öffnen."""
@@ -2458,10 +2458,10 @@ class Screen:
             if e is None or self._input is None:
                 return
             self._input.load_text(e.befehl)
-            self._input.move_cursor(self._input.document.end)
+            self._input.move_cursor((0, e.cursor) if e.cursor >= 0 else self._input.document.end)
             self._input.focus()
             if not e.braucht_eingabe:
-                self._submit()
+                self._submit(menue=True)
         self.app.push_screen(_PaletteScreen(liste), callback=fertig)
 
     def _figur_sitz(self) -> int:
@@ -2777,7 +2777,8 @@ class Screen:
     def _echo_user(self, text: str) -> None:
         ui.console.print(Text(f"  ❯ {text}", style="user"))
 
-    def _submit(self) -> None:
+    def _submit(self, menue: bool = False) -> None:
+        """Eingabe abschicken. `menue`: aus Kachel oder Strg+K gewählt – der Favoritenfilter gilt nur für Getipptes."""
         self._last_input = time.monotonic()
         text = self._input.text
         if self._modal is None and self._neustart_pruefen(text):
@@ -2806,7 +2807,7 @@ class Screen:
         self._follow = True                   # beim Absenden ans untere Ende springen
         self._banner_verkleinern()
         self._echo_user(text)
-        self._zug_starten(text, nutzer=True)
+        self._zug_starten(text, nutzer=True, menue=menue)
 
     def _nachreichen(self, text: str) -> None:
         """Während die KI arbeitet getippt: ablegen (dazwischen.py) statt in der Eingabe warten."""
@@ -2842,7 +2843,7 @@ class Screen:
         if (text := dazwischen.naechste()):
             self._zug_starten(text, nutzer=True)
 
-    def _zug_starten(self, text: str, nutzer: bool = False) -> None:
+    def _zug_starten(self, text: str, nutzer: bool = False, menue: bool = False) -> None:
         """Eine Nachricht an die KI geben und ihren Zug laufen lassen (getippt oder vom Wecker).
         `nutzer`: getippt – zählt für den Befehlsverlauf (/ablauf)."""
         self.busy = True
@@ -2855,7 +2856,7 @@ class Screen:
         async def _runner():
             result = None
             if nutzer:
-                _nutzer_markieren()
+                _nutzer_markieren(menue)
             try:
                 result = await self.handler(self.ctx, text)
             except Exception as e:
