@@ -17,19 +17,22 @@ für Bild, Video, Musik und Stimme.**
 
 NemiCLI führt Gespräche mit Sprachmodellen und nutzt dabei Werkzeuge: Dateien, Befehle, Web-Recherche,
 Programmieren, Bilder. Jede verändernde Aktion wird vorher gezeigt und erst nach Freigabe ausgeführt. Geschrieben in
-Python, ohne Node.js und ohne transformers. **Alpha, Version 10.39** · Windows 11 (Windows 10 ungetestet).
+Python, ohne Node.js und ohne transformers. **Alpha, Version 10.66** · Windows 11 (Windows 10 ungetestet).
 
 ## Funktionen
 
 - 🧠 **Lokal oder Cloud** – eigener GGUF-Motor (Gemma 4, Qwen 3.5, Llama, Mistral, DeepSeek …), Ollama, LM Studio,
-  Jan, vLLM oder 37 Cloud-Anbieter
+  Jan, vLLM, GPT4All, KoboldCpp, text-generation-webui oder 37 Cloud-Anbieter; lange Gespräche lokaler Modelle
+  werden verschlüsselt abgelegt und schnell wieder geladen
 - 🛠 **Werkzeuge mit Freigabe** – Dateien, PowerShell, Websuche über eine Allowlist, Fachquellen, PDF, Zeitplan
-- 🟦 **Coding-Assistent** – Todo-Liste mit geprüften Schritten, Code läuft in einem Windows-AppContainer
+- 🟦 **Coding-Assistent** – Todo-Liste mit Ziel und geprüften Schritten, Code läuft in einem Windows-AppContainer
 - 💾 **Gedächtnis** – hybride Suche über Gespräche, Notizen, Wissen und Medien
 - 🎨 **Bilder** – Krea 2 im eigenen Motor, weitere Bild-Modelle, Krea-Atelier, LoRAs für alle Motoren, LoRA-Training
 - 🎬 **Video, Musik, Stimme** – LTX-2.5 mit Ton, Musik mit ACE-Step, Stimme mit Qwen3-TTS, sprechende Porträts
-- 🖥 **Oberflächen** – eigenes Terminal-Fenster, Desktop-Fenster, Controllcenter, Nemi Office, WebUI, Chrome
-- 🛡 **Systemwache** – Prozesse, Dienste, Autostart und Netz mit Regeln und lernenden Modellen
+- 🖥 **Oberflächen** – eigenes Terminal-Fenster, Desktop-Fenster in neuem Look (Qt Quick), Controllcenter,
+  Nemi Office, Gruppenrunde mit 2–4 Persönlichkeiten, WebUI, Chrome
+- 🛡 **Systemwache** – Prozesse, Dienste, Autostart und Netz mit Regeln und lernenden Modellen; liest die
+  Schutzlage des Rechners (Firewall, Virenschutz, Konten, Zertifikate, USB) und gleicht mit der CVE-Liste ab
 
 Alle Einzelheiten: [Funktionen](docs/Funktionen.md).
 
