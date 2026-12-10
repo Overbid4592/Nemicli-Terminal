@@ -160,7 +160,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        contextlib=__import__("contextlib"), _NICHT_ABGEWARTET=object(), _NUR_WERKZEUGE=None,
                        Path=Path, _DIFF_WERKZEUGE=("datei_schreiben", "datei_bearbeiten"), _DIFF_MAX_BYTES=1_000_000,
                        _KOPF_IN_AUSGABE=re.compile(r"(?m)^Ergebnis von '"),
-                       SERIE_MAX_STEPS=12, _TODO_OFFEN_NOTE=" [TODO OFFEN] {liste}",
+                       SERIE_MAX_STEPS=12,
                        _schritt_grenze=lambda nur_gelesen: 7 if nur_gelesen else 4,
                        AUTO_ALLOW=set(),
                        mitschrift=mitschrift, protokoll=protokoll, sicherheit=sicherheit, webanzeige=webanzeige,
@@ -193,7 +193,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        indexdb=NS(unterbrechen=lambda: None), persona=NS(runde_beginnt=lambda t: None),
                        plan=NS(runde_neu=lambda: False, marke=lambda: None, aktuell=lambda: None,
                                verwerfen=lambda: None,
-                               abhaken_nach=lambda act, ok: False, text_fuer_modell=lambda: "",
+                               abhaken_nach=lambda act, ok: False, text_fuer_modell=lambda: "", runden_hinweis=lambda: "",
                                zurueckweisen=lambda acts, frei=False: (list(acts), []),
                                medien_begrenzen=lambda acts: (list(acts), []), medien_text=lambda acts: "",
                                medien_hinweis=lambda: "",
@@ -941,7 +941,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         await self.run_flow(False)
         await self.run_flow(False)                      # „weiter“: ohne neue Liste
         self.assertEqual(["befehl"], [c["tool"] for c in self.calls if c["tool"] != "plan"])
-        self.assertIn("[TODO OFFEN]", self.backend.inputs[2])
+        self.assertIn("Todo-Liste aus der letzten Runde ist noch offen", self.backend.inputs[2])
         self.assertIn("1. A", self.backend.inputs[2])
 
     async def test_abhaken_an_der_aktion_greift_sofort(self):

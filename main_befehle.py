@@ -145,6 +145,18 @@ async def update_befehl(ctx, arg: str = "") -> str | None:
     return antwort
 
 
+async def _cve_aktualisieren() -> None:
+    """Teil von /update: fehlende Tagespakete der CVE-Liste holen (cveupdate.py). Ohne geladene Liste nur ein Hinweis."""
+    import cveupdate
+    try:
+        erg = await _run_with_status("⚠ CVE-Liste", cveupdate.aktualisieren)
+    except Exception as e:
+        ui.warn(f"⚠ CVE-Liste nicht aktualisiert: {e}")
+        return
+    ok, zeilen = cveupdate.zeilen(erg)
+    (ui.success if ok and erg.get("pakete") else ui.info if ok else ui.warn)("\n".join(zeilen))
+
+
 async def _update_ablauf(ctx, gruende: list[str]) -> str | None:
     import venvpflege as V
     grund = updater.why_not()
@@ -175,6 +187,8 @@ async def _update_ablauf(ctx, gruende: list[str]) -> str | None:
             (ui.warn if erg.get("luecken") else ui.info)("\n".join(zeilen))
         except OSError as e:
             ui.warn(f"🛡 llama.cpp nicht geprüft: {e}")
+
+    await _cve_aktualisieren()
 
     if V.site_packages() is None:
         import uvsetup
@@ -485,7 +499,7 @@ async def pick_model(current: str | None) -> str | None:
         stufe1.insert(0, ("gguf", f"🧠  Lokal (eigener Motor)  ·  {len(lokale)} Modell(e)  ·  "
                                   "ohne Server, kein Key"))
     P.lokale_vorpruefen()
-    for pid, p in P.PROVIDERS.items():      # weitere lokale Server (LM Studio, Jan, llama.cpp, vLLM), wenn sie laufen
+    for pid, p in P.PROVIDERS.items():      # weitere lokale Server (LM Studio, Jan, llama.cpp, vLLM …), wenn sie laufen
         if p.keyless and pid != "ollama" and p.available():
             stufe1.append((f"cloud:{pid}", f"💻  {p.label}  ·  {p.note}"))
     if ollama_on:                           # lokales Ollama läuft -> eigener Zweig
@@ -1140,10 +1154,13 @@ async def _ps_profil(p: "PS.Persoenlichkeit") -> None:
         sicher = await ask_confirm(f"{p.name} wirklich löschen? (Datei {p.path.name})",
                                    [("ja", "Ja, löschen"), ("nein", "Nein")])
         if sicher == "ja":
+            war_aktiv = PS.active().key == p.key          # vor dem Löschen: delete wechselt die aktive
             beiseite = PS.delete(p)
-            ui.success(f"🎭 {p.name} gelöscht." + ("  Nemi übernimmt." if aktiv else ""))
+            ui.success(f"🎭 {p.name} gelöscht." + ("  Nemi übernimmt." if war_aktiv else ""))
             if beiseite is not None:
                 ui.info(f"📁 Chats, Bilder und Eigenes liegen weiter unter {beiseite}.")
+            if war_aktiv:                                 # ihr Verlauf gehört nicht in den Chat der nächsten
+                _neuer_chat_nach_wechsel()
 
 
 async def charakter_zentrale(ctx: "Ctx") -> None:
@@ -1369,7 +1386,12 @@ def _untermenue_eintraege(ctx: Ctx, cmd: str) -> list[tuple[str, str, str | None
         if grenze:
             eintraege.append(("max", f"{haken(grenze == aktuell)}max ({grenze // 1024}k){kosten(grenze)}  (Vorgabe)",
                               None))
-        return eintraege
+        import kontextablage
+        ablage = kontextablage.an()
+        return eintraege + [("ablage", "   💾 Kontext-Ordner – was liegt dort für dieses Modell?", None),
+                            ("ablage an", f"{haken(ablage)}💾 Kontext-Ordner an – lange Gespräche verschlüsselt ablegen "
+                                          "und zurückholen  (Vorgabe)", None),
+                            ("ablage aus", f"{haken(not ablage)}💾 Kontext-Ordner aus", None)]
     if cmd == "/embeddings":
         aktiv = memory.modell_name()
         eintraege = [(d.name, f"{haken(d.name == aktiv)}{d.name}  ·  {_embedding_art(d)}", None)
@@ -1430,6 +1452,51 @@ def _untermenue_eintraege(ctx: Ctx, cmd: str) -> list[tuple[str, str, str | None
                 ("motor an", f"{haken(motor)}Motor-Log an – jeder Prompt des lokalen Motors (groß, privat)", None),
                 ("motor aus", f"{haken(not motor)}Motor-Log aus", None)]
     return []
+
+
+def _kontext_ablage(ctx: "Ctx", art: str) -> None:
+    """/kontext ablage [an|aus|leeren|<Anzahl> <GB>gb]: Kontext-Ordner des lokalen Modells schalten, begrenzen,
+    anzeigen, leeren."""
+    import kontextablage
+    art = art.strip().lower()
+    if art in ("an", "aus"):
+        config.update(kontext_ablage=art == "an")
+    elif grenze := re.fullmatch(r"(?:(\d+)(?:\s+|$))?(?:(\d+(?:[.,]\d+)?)\s*gb)?", art):
+        anzahl, gb = grenze.group(1), grenze.group(2)
+        if anzahl is not None or gb is not None:
+            werte, (lo, hi), (glo, ghi) = {}, kontextablage.ANZAHL_BEREICH, kontextablage.GB_BEREICH
+            if anzahl is not None:
+                werte["kontext_ablage_anzahl"] = min(hi, max(lo, int(anzahl)))
+            if gb is not None:
+                werte["kontext_ablage_gb"] = min(ghi, max(glo, float(gb.replace(",", "."))))
+            config.update(**werte)
+    elif art != "leeren":
+        ui.warn("/kontext ablage an · aus · leeren · <Anzahl> <GB>gb (z. B. 3 5gb)")
+        return
+    an = kontextablage.an()
+    ab = f"{kontextablage.MIN_TOKEN:,}".replace(",", ".")
+    ui.info("💾 Kontext-Ordner: " + (
+        f"an – Gespräche ab {ab} Token legt NemiCLI beim Modellwechsel, Entladen, Beenden, "
+        "Chat-Wechsel und (🦙 llama.cpp) vor einem Bild verschlüsselt im Ordner des Modells ab – je Chat eine "
+        "Datei, ein neuer Stand ersetzt den alten – und holt sie beim Weitermachen von dort, statt alles neu zu "
+        "lesen." if an else
+        "aus – es wird nichts abgelegt; schon Abgelegtes bleibt liegen (/kontext ablage leeren löscht es)."))
+    prov, name = M.split_ref(ctx.model or "")
+    import gguflokal
+    if prov != "gguf" or name not in gguflokal.modelle():
+        ui.info("Gilt für lokale Modelle (eigener Motor und 🦙 llama.cpp) – Ollama und Cloud-Modelle halten "
+                "ihren Kontext selbst.")
+        return
+    if art == "leeren":
+        n = gguflokal.ablage_leeren(name)
+        ui.success(f"🗑 {n} abgelegte Gespräche von {name} gelöscht." if n
+                   else f"🗑 Für {name} lag nichts im Kontext-Ordner.")
+    pfad, anzahl, groesse = gguflokal.ablage_stand(name)
+    gb = f"{groesse / 2**30:.1f}".replace(".", ",")
+    max_n, max_b = kontextablage.grenzen()
+    max_gb = f"{max_b / 2**30:g}".replace(".", ",")
+    ui.info(f"📂 {pfad}  ·  {anzahl} von höchstens {max_n} Gesprächen, {gb} von höchstens {max_gb} GB  ·  "
+            "/kontext ablage an · aus · leeren · <Anzahl> <GB>gb")
 
 
 _KONTEXT_FARBEN = {"Persönlichkeit": "magenta", "Regeln & Werkzeuge": "bright_black", "Hinweise": "cyan",
@@ -1958,6 +2025,7 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
     """Verarbeitet EINE Eingabezeile (Befehl oder Chat). Gibt 'exit' zurück,
     wenn NemiCLI beendet werden soll – sonst None. Von Klassik-Loop UND TUI genutzt."""
     von_nutzer = ablauf.nimm()           # verschachtelte Aufrufe (Menüs, KI, Abläufe) zählen nicht
+    gewaehlt = ablauf.aus_menue()        # Kachel oder Strg+K: nicht getippt
     VOM_NUTZER.set(von_nutzer)
     _LETZTER_CTX[0] = ctx
     if von_nutzer:
@@ -1967,9 +2035,9 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
     import kontextmenue
     einfuegen_hwnd, text = kontextmenue.antwort_tag(text)
     if einfuegen_hwnd is not None:
-        n_vorher = len(ctx.backend.messages) if ctx.backend is not None else 0
+        vorher = list(ctx.backend.messages) if ctx.backend is not None else []
         ergebnis = await handle_line(ctx, text)
-        await _antwort_einfuegen(ctx, einfuegen_hwnd, n_vorher)
+        await _antwort_einfuegen(ctx, einfuegen_hwnd, vorher)
         return ergebnis
     cmd, arg = parse(text)
 
@@ -1979,7 +2047,7 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
         return None
     if cmd is not None:
         import commands as _C
-        if von_nutzer and cmd in _C._BEKANNT and not _C.im_terminal(cmd):
+        if von_nutzer and not gewaehlt and cmd in _C._BEKANNT and not _C.im_terminal(cmd):
             ui.info("🎛 " + _C.ausgeblendet_text(cmd))  # nur getippt: Controllcenter, Menüs und Abläufe dürfen alles
             return None
         try:
@@ -2639,6 +2707,16 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         else:
             gui_oeffnen(MUSIK_BRUECKE, "--musik")
             ui.success("🎵 Das Musik-Fenster öffnet sich: Wunsch eintippen, ausarbeiten lassen, komponieren.")
+    elif cmd == "/gruppe":
+        global GRUPPE_BRUECKE  # noqa: PLW0603
+        if GRUPPE_BRUECKE is None:
+            GRUPPE_BRUECKE = await start_gruppe(ctx)
+        if GRUPPE_BRUECKE.verbunden():
+            GRUPPE_BRUECKE.senden({"t": "vorne"})
+            ui.info("👥 Die Gruppenrunde ist schon offen.")
+        else:
+            gui_oeffnen(GRUPPE_BRUECKE, "--gruppe")
+            ui.success("👥 Die Gruppenrunde öffnet sich: 2 bis 4 Persönlichkeiten wählen, dann geht's los.")
     elif cmd == "/kern":
         await kern_befehl(arg, ctx)
     elif cmd == "/lora":
@@ -2966,6 +3044,9 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             ui.info("📘 Anleitung für Cloud-Modelle: " + ("schlank – Werkzeug-Zeilen, die Details kommen passend zur "
                     "Runde oder per anleitung_lesen." if schlank else "voll – alles bei jeder Nachricht.")
                     + ("" if art in ("schlank", "voll") else "  ·  /kontext anleitung schlank|voll"))
+            return None
+        if wahl.startswith("ablage"):          # mit Leerzeichen weiterreichen: „2 10gb“ sind zwei Werte
+            _kontext_ablage(ctx, arg.strip().lower().replace(",", ".").removeprefix("ablage"))
             return None
         if prov != "gguf" or wahl in ("", "anzeigen"):
             _kontext_anzeige(ctx)

@@ -44,17 +44,30 @@ def ist_ltx2_vae(pfad: Path) -> bool:
 
 
 def _konfig(pfad: Path) -> dict:
-    """Decoder-Aufbau aus dem Dateikopf; ohne Angabe wie LTX-2 (Restpfad an, Ränder gespiegelt)."""
+    """Decoder-Aufbau aus dem Dateikopf; ohne Angabe wie LTX-2 (Restpfad an, Ränder gespiegelt).
+    `decoder_blocks` steht in Encoder-Reihenfolge – der Decoder durchläuft die Liste rückwärts."""
     meta = st_kopf(pfad).get("__metadata__") or {}
     try:
         c = json.loads(meta.get("config") or "{}").get("vae", {})
     except ValueError:
         c = {}
     if "decoder_blocks" in c:
-        return {"bloecke": c["decoder_blocks"], "rand": c.get("spatial_padding_mode", "zeros"),
+        return {"bloecke": list(reversed(c["decoder_blocks"])), "rand": c.get("spatial_padding_mode", "zeros"),
                 "kausal": bool(c.get("causal_decoder", False)), "patch": int(c.get("patch_size", 4)),
                 "skala": float(c.get("scaling_factor", 1.0))}
-    return {"bloecke": STANDARD_BLOECKE, "rand": "reflect", "kausal": False, "patch": 4, "skala": 1.0}
+    return {"bloecke": list(reversed(STANDARD_BLOECKE)), "rand": "reflect", "kausal": False, "patch": 4, "skala": 1.0}
+
+
+def fehlende_teile(pfad: Path) -> list[str]:
+    """Gewichte, die der Aufbau verlangt, die Datei aber nicht enthält – nur Dateikopf, vor dem Rechnen."""
+    namen = {_original(k.removeprefix("vae.")) for k in st_kopf(pfad) if k != "__metadata__"}
+    soll = ["decoder.conv_in.conv.weight", "decoder.conv_out.conv.weight"]
+    for i, (art, par) in enumerate(_konfig(pfad)["bloecke"]):
+        if art == "res_x":
+            soll += [f"decoder.up_blocks.{i}.res_blocks.{j}.conv1.conv.weight" for j in range(int(par.get("num_layers", 1)))]
+        elif art in SCHRITT:
+            soll.append(f"decoder.up_blocks.{i}.conv.conv.weight")
+    return [s for s in soll if s not in namen]
 
 
 def laden(pfad: Path) -> dict:

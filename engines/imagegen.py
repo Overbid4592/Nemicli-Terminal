@@ -229,7 +229,8 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
           steps: int | None = None, cfg: float | None = None,
           size: tuple[int, int] | None = None, seed: int | None = None,
           sampler: str | None = None, on_status=None, vorlage: str | None = None,
-          staerke: float | None = None, figur: bool = False, lora: str | None = None, von_ki: bool = True) -> str:
+          staerke: float | None = None, figur: bool = False, lora: str | None = None, von_ki: bool = True,
+          kern_von: str | None = None) -> str:
     """Malt EIN Bild mit dem aktiven Motor und gibt den Pfad zurück. `cfg` gilt nur für die externen Stellen (Krea 2
     und die Bild-Motoren nehmen ihre eigene Einstellung). `neg` nehmen die externen Stellen, Stable Diffusion und
     Krea 2 – dort vor dem Gegen-Prompt der Schaltzentrale, wirksam erst ab CFG > 1. `vorlage`/`staerke`
@@ -238,6 +239,8 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
     `lora`: eine bestimmte Bild-LoRA (lorabild) – geht vor; nur Krea 2 kann sie (lora_moeglich).
     `<lora:name:0.8>` im Prompt: freigegebene LoRA aus der Ablage (loraablage); `von_ki=False` nur für Wege des
     Nutzers (/bild, Atelier) – dann ist bei einem Slider auch eine negative Stärke erlaubt.
+    `kern_von`: Name der Figur, deren gesperrter Kern im Prompt steht (Kugel) – ihre Kern-LoRAs gelten wie bei
+    `figur` als Wahl des Nutzers, ohne die Charakter-LoRA der aktiven Persönlichkeit dazuzunehmen.
     Ein geladenes lokales Sprachmodell wartet solange im RAM (gguflokal) – nicht bei der Cloud; dort gilt
     auch kein Modellname (er gehört zu Krea/WebUI/ComfyUI), der Anbieter nimmt sein Modell."""
     import bildsperre
@@ -259,7 +262,8 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
         wuensche = []
     loras, tempo = [], {}
     if wuensche:
-        kern = loraablage.aus_gesperrtem_kern() if (von_ki and figur) else None    # malt sich die Figur selbst
+        kern = (loraablage.aus_gesperrtem_kern(kern_von) if von_ki and (figur or kern_von)   # malt sich die Figur
+                else None)
         loras, ausloeser = loraablage.aufloesen(wuensche, bauart, von_ki=von_ki, vom_nutzer=kern)
         prompt = loraablage.mit_ausloesern(prompt, ausloeser)    # die Motoren prüfen die Bildsperre erneut
         tempo = loraablage.tempo(loras)
@@ -276,7 +280,8 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
         return malkind.auftrag("paint", {"prompt": roh, "model": model, "neg": neg, "steps": steps,
                                          "size": list(size) if size else None, "seed": seed,
                                          "sampler": sampler, "vorlage": vorlage, "staerke": staerke,
-                                         "figur": figur, "lora": str(lora) if lora else None}, on_status)
+                                         "figur": figur, "lora": str(lora) if lora else None,
+                                         "kern_von": kern_von}, on_status)
     import krea
     if art == MOTOR and not (vorlage and krea.missing_reason() is None):
         import bildmotoren

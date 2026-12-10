@@ -302,7 +302,8 @@ class PromptUndAnzeige(CodingBasis):
         self.starten_und_anlegen()
         text = persona.build_system_prompt()
         self.assertIn("coding_start       Felder", text)
-        self.assertTrue(text.rstrip().endswith(coding.prompt_hinweis().rstrip()))
+        import gesetzbuch                                        # dahinter nur noch der Nachspann des Gesetzbuchs
+        self.assertTrue(text.removesuffix(gesetzbuch.nachspann()).rstrip().endswith(coding.prompt_hinweis().rstrip()))
 
     def test_todo_panel_rendert(self):
         import ui

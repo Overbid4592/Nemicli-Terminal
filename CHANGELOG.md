@@ -3,6 +3,164 @@
 Kurzfassung je Version, neueste zuerst. Die ausführlichen Einträge stehen in der Git-Historie dieses
 Repositorys. Überblick: [README](README.md) · Beschreibung: [Handbuch](docs/Handbuch.md).
 
+### 10.66 – 10.12.2026
+
+- **🛡 Wache liest die Schutzlage des Rechners** – Das Systeminventar liest ohne Administratorrechte, nur lesend: Windows-Firewall (Profile und jede aktive Regel, die eingehend zulässt), Virenschutz und Firewall-Produkt laut Security Center, Netzwerk-Typ, Remotedesktop, Remoteunterstützung, UAC, Secure Boot, LSA-Schutz, SmartScreen, Stammzertifikate, lokale Konten und Administratoren, Netzwerkfreigaben, USB-Geräte, Browser-Erweiterungen und UDP-Ports für alle Netze. Neue Regeln R025–R033; Firewall-, Netzwerk-Typ- und Geräte-Ereignisse lösen sofort einen Abgleich aus, BITS-Downloads von Skript-Werkzeugen melden R033. Eine neue Art nimmt beim ersten Abgleich nur ihren Ausgangsstand auf und meldet daraus nur Unsicheres. `/wache inventar schutz`
+- **🔧 Nachgebessert: schlanke Anleitung ein Drittel kürzer** – Die schlanke Anleitung (Vorgabe für Cloud und lokal) schrumpft von rund 11.100 auf 7.650 Token. Seltene Abschnitte stehen dort nur mit Kurzregel und Verweis; ganz liefert sie `anleitung_lesen` (neue Themen u. a. `debugbericht`, `llamacpp`, `lora`, `orte`, `plan`), bei Cloud-Modellen kommen sie mit einem passenden Stichwort von selbst nach
+- **🔧 Nachgebessert: Verbindungsprüfung** – Syntax, Importe, Aufrufe, Befehle, Werkzeuge, Schalter, Fenster, Wache, Motoren und exe-Bündel geprüft. Behoben: Listenfelder im XML-Werkzeugformat lokaler Modelle (Qwen, Granite, LFM, GLM) kommen als Liste an; `recherche` fragt nach privaten Daten und Netz-Inhalt nach wie `web_suche`; `/wache autostart` ohne Zusatz fragt statt auszuschalten; Startseiten-Kacheln und Strg+K gehen am Favoritenfilter vorbei; `--gruppe` und `--gefahren` ohne zusätzliches Terminal-Fenster; die Wache meldet einen wiederkehrenden unsicheren Zustand erneut und zeigt Lesefehler; `/kontext ablage 2 10gb` speichert die richtigen Werte; Zeichensperre auch im Office; rembg, onnxruntime und numba kommen aus dem venv statt aus der exe
+
+### 10.65 – 08.12.2026
+
+- **✨ Kontext-Ordner für lokale Modelle** – Jedes lokale Modell bekommt neben seiner Datei einen Ordner `<Modell>_kontext`. Lange Gespräche (ab 2.048 Token) legt NemiCLI dort bei Modellwechsel, Entladen, Beenden, Gesprächswechsel und mit llama.cpp vor einem Bild ab und holt den Gesprächsspeicher zurück, statt alles neu zu lesen – eigener Motor (samt Zustand rekurrenter und Sliding-Window-Schichten) und llama.cpp (Slot speichern und laden, nur in diesen Ordner). Verschlüsselt mit AES-256-GCM in Stücken mit Echtheitsprüfung, Schlüssel im Tresor; der Index hält nur Hashes, und erst der entschlüsselte Inhalt zählt. Gemessen mit Qwen3.5-9B über einen Neustart: dieselbe Antwort, 2,8 s statt 8,5 s (eigener Motor) und 1,5 s statt 3,5 s (llama.cpp). `/kontext ablage an · aus · leeren`
+- **🔧 Nachgebessert: feste Anleitung je Chat, eine Ablage je Chat** – Die Anleitung änderte sich nach jeder Antwort ein kleines Stück; das Modell las dann das ganze Gespräch neu (bei 56.000 Token rund 40 s), und der Kontext-Ordner legte nach jeder Nachricht eine neue Datei an. Jetzt bleibt die Anleitung im Chat gleich, Änderungen gehen als Nachtrag mit der nächsten Nachricht (große Abschnitte nur mit den geänderten Zeilen). Je Chat eine Ablage, die Anleitung liegt verschlüsselt daneben (nach einem Neustart passt der Prompt wieder). Je Modell höchstens 3 Gespräche und 5 GB, `/kontext ablage <Anzahl> <GB>gb`
+- **🔧 Nachgebessert: Anleitung stabil, Nachtrag schlank, Rolle wärmer** – Der Tagebuch-Abschnitt der Anleitung trägt keine Uhrzeit mehr; die Anleitung blieb sonst keine Minute gleich. Nachträge zur festen Anleitung enthalten nur noch geänderte Zeilen. Die KI bleibt wärmer in ihrer Rolle; der Arbeitsablauf gilt für Aufgaben, nicht fürs Gespräch.
+- **🔧 Nachgebessert: Rolle liebevoller** – Die KI begegnet dem Nutzer liebevoller und herzlicher, in der eigenen Art ihrer Persönlichkeit. Die Gesetzbuch-Erinnerung je Nachricht klingt nicht mehr nach Befehl; Gesetze und Rang bleiben gleich.
+
+### 10.64 – 08.12.2026
+
+- **✨ Todo-Liste mit Ziel und Beleg** – `plan` kennt ein 🎯 Ziel über der Liste: Es bleibt stehen, wenn Zwischenaufgaben eigene Listen bekommen, und erinnert die KI, bis sie es als erreicht meldet oder mit Grund streicht. Prüf-Punkte werden erst grün, wenn vorher eine Aktion nachgesehen hat, Test- und Probelauf-Punkte erst nach einer ausführenden Aktion (z. B. `befehl`). `llamacpp_stand` nennt Ordner und Werkzeuge der Reserve mit Pfad; der Ordner-Sinn erkennt KI-Modell-Ordner
+- **🔧 Nachgebessert: Eigener GGUF-Motor liest SentencePiece-Tokenizer** – GGUFs mit `tokenizer.ggml.model = llama` (Llama 2, Mistral, selbst umgewandelte Modelle) laden jetzt; Verschmelzen nach Score wie llama.cpp. Ohne Chat-Vorlage nimmt der Motor das Format, dessen Rollen-Zeichen das Modell wirklich hat
+- **🔧 Nachgebessert: Cloud-Motor versteht native Tool-Calls** – Ruft ein Modell Werkzeuge in seinem eingebauten Format auf statt als ```aktion-Block, wird der Aufruf übersetzt und ausgeführt (vorher: „keine Antwort“). Meldet der Server einen unlesbaren Tool-Call, bevor Antworttext kam, fragt der Motor einmal neu – mit dem Hinweis, Werkzeuge als ```aktion-Block zu schreiben
+
+### 10.63 – 06.12.2026
+
+- **✨ Gruppenrunde (`/gruppe`)** – eigenes Fenster: 2 bis 4 Persönlichkeiten chatten mit dem Nutzer und untereinander, jede mit eigenem Systemprompt und auf Wunsch einer Rolle (Ideen, Kritik, Plan, Protokoll). @Name ruft gezielt auf, 🍿 Passen lässt die Runde ohne den Nutzer weiterreden, ⏹ Stopp oder ESC hält an. Ein Bild je Runde (die Malerin, auf Wunsch zu zweit), Bildsperre wie immer. Beiträge werden zu Erlebnissen der Persönlichkeit, das Protokoll liegt im Profil
+- **🔧 Nachgebessert: Fenster schreiben nicht mehr ins Terminal** – Fenster als eigener Prozess (Gruppenrunde, Atelier, Musik, Office, Apps …) starten ohne Leitung ins Terminal; ihre Meldungen gehen nach `Debug/fenster.log`
+- **🔧 Nachgebessert: Gruppenrunde** – Werkzeug-Aufrufe ohne Rahmen erscheinen nicht mehr als JSON in der Blase, mehrere Leerzeilen werden zu einer; ein Hinweis im Verlauf hält die Runde nicht mehr an (`KeyError: 'wer'`); @-Anrede auch bei Namen mit Emoji
+
+### 10.62 – 05.12.2026
+
+- **🔧 Nachgebessert: Bibliotheken laden nichts selbst aus dem Netz (06.12.)** – transformers holt keinen Kernel-Code mehr vom Hugging-Face-Hub (`USE_HUB_KERNELS=NO`, Hub offline, ohne Telemetrie, für jeden Prozess); der Wache-Vorprüfer lernt ganz ohne Netz und bricht unter Windows nicht mehr an fehlendem `triton` ab
+- **✨ CVE-Liste über `/update`** – `/update` holt die fehlenden Tagespakete der CVE-Liste (cvelistV5, mit SHA-256-Prüfung) und spielt sie ein; bis zu 30 Tage je Lauf, hält beim ersten fehlenden Tag an. `cve_suchen` nennt den Stand der Liste
+- **🔧 Nachgebessert: Szene einer Figur, die sich selbst malt** – bei `figur: true` nennt die KI sich in der Szene mit dem Fürwort aus ihrem kern („She“, „He“, sonst „They“) statt „an adult woman“ oder Ich-Form; kein zweites Aussehen neben dem kern, kurze Szene. Der Prompt-Schmied prüft das und schickt eine solche Szene einmal zurück
+- **🔧 Nachgebessert: LTX-2-Video-VAE (06.12.)** – der Decoder liest seinen Aufbau in der richtigen Reihenfolge; LTX-2.5-Videos werden wieder ausgepackt. Fehlende Gewichte meldet der Motor vor dem Rechnen
+- **🔧 Nachgebessert: LoRAs und die KI (06.12.)** – LoRAs ohne Freigabe „KI darf sie nutzen“ bleiben der KI verborgen (Kern-Hinweis, `charakter_zeigen`). Nach dem Malen stehen keine LoRA-Tags und Auslösewörter mehr in Bild-Angaben, Gedächtnis-Index, Prompt-Bibliothek und Prompt-Schmied
+- **🔧 Nachgebessert: Bildsperre (06.12.)** – Namen der Persönlichkeiten werden vor der Prüfung zum Fürwort (ein Name, der wie ein Kinderwort einer anderen Sprache aussieht, sperrt nicht mehr); feste Wendungen wie „baby oil“, „baby doll“ oder „minor details“ sperren nicht mehr. Kinderwörter und Altersangaben unter 18 sperren unverändert
+- **🔧 Nachgebessert: Atelier (06.12.)** – Zoom im großen Bild (Mausrad, Ziehen, Doppelklick = 100 %); die Galerie lädt beim Rollen nach und zeigt Unterordner; 👍/👎 mit Gründen zum Anklicken und eigenem Text, daraus wird eine Geschmacks-Notiz; die Atelier-KI schreibt den Prompt englisch
+
+### 10.61 – 05.12.2026
+
+- **✨ Werkzeug `wetter`** – aktuelles Wetter und Vorhersage für einen Ort über Open-Meteo (ohne Schlüssel, über die Allowlist); auch im Zeitplan nutzbar
+
+### 10.60 – 03.12.2026
+
+- **🔧 Nachgebessert: Wache-Alarme ohne Status** – `wache_alarme` zeigt ohne Angabe alles, was noch zu tun ist (offen, gesehen, nicht prüfbar); `alle` zeigt alles
+- **✨ MTP-Hilfskopf für die llama.cpp-Reserve** – liegt beim Modell ein Hilfskopf (`mtp-….gguf`, auch im Unterordner `MTP`), schlägt er je Schritt bis zu 4 Token vor; gleiche Antwort, bei Code bis etwa doppelt so schnell. Nur mit Gesprächsspeicher f16; startet der Server damit nicht, läuft er ohne. Abschalten: `gguf_hilfskopf: false`
+- **🔧 Nachgebessert: Kern hat Vorrang fürs Aussehen** – die KI sieht ihren Kern wörtlich und dass er Persönlichkeitstext, Gedächtnis, Lektionen und Bildbewertungen vorgeht; keine Änderungsvorschläge am gesperrten Kern
+- **🔧 Nachgebessert: Kugel malt mit der ganzen Charakter-Datei** – LoRAs aus dem gesperrten Kern laufen auch bei der Kugel mit; Aussehen mit Stil und Regeln, Kleidung aus den Outfits der Datei (bestehende Kugeln einmal neu malen: `/kugel malen`)
+- **🔧 Nachgebessert: Bilder und Tempo über llama.cpp** – neuere Builds wählen den Bild-Platzhalter je Start zufällig, er wird jetzt aus `/props` übernommen; Bild anhängen scheiterte am Zählen der Bild-Token; Tempo-Anzeige und Zähler stimmen auch, wenn die Antwort von selbst endet
+
+### 10.59 – 03.12.2026
+
+- **✨ Weitere lokale KI-Server** – GPT4All (4891), KoboldCpp (5001) und text-generation-webui (5000) erscheinen unter `/model`, sobald sie auf `127.0.0.1` antworten
+- **✨ Lückenwache für lokale KI-Server** – die tägliche Gefahren-Runde der Wache liest die GitHub Security Advisories von KoboldCpp und text-generation-webui und meldet neue schwere Lücken (CVE-001)
+
+### 10.58 – 01.12.2026
+
+- **🔧 Nachgebessert: fester Textbaustein der Anleitung (03.12.)** – neu gefasst und am Ende jeder Anleitung kurz wiederholt
+- **🔧 Nachgebessert: Zwei Personen im Bild auf ausdrücklichen Wunsch (02.12.)** – normal bleibt eine Person allein; wünscht sich der Nutzer ausdrücklich eine zweite, dürfen es zwei sein (beide ab 18, höchstens zwei)
+- **🔧 Nachgebessert: Funde aus einer Code-Prüfung über alle Bereiche (02.12.)** – Office-Tabelle (Enter springt wieder eine Zeile tiefer, Formeln wie `=(-8)^(1/3)` halten die Tabelle nicht mehr an, Bereiche beim Zeilenlöschen, .xlsx-Formeln, Telefonnummern bleiben Text); Controllcenter hängt nicht mehr bei `/compact jetzt`, `/uebung jetzt`, `/code …`; gelöscht wird nur mit Kopie im Papierkorb; Wache-Regeln erkennen Pfade auch mit `/`; strengere Befehlsprüfung (Zuweisungen, Freigaben anderer Rechner); Listen im neuen Look springen nicht mehr; NemiView rechnet `em`-Schriftgrößen richtig
+- **✨ Kugeln mit Glut und Funken** – Desktop-Kugel und OfficeAI-Kugel mit atmender Glut und kreisenden Funken (beim Arbeiten schneller, im Schlaf aus); ohne Bild eine leuchtende, räumliche Kugel
+- **🔧 Behoben:** Wache zurücksetzen bindet das Zugangsmodul klarer ein (gleiches Verhalten)
+- **🔧 Nachgebessert: Gesetze und Charakter härter** – jede KI liest das Gesetzbuch, auch jede kleine Einzelfrage; bei jeder Nachricht stehen alle Gesetze dabei, am Ende prüft die KI ihre Antwort dagegen. Die KI bleibt stärker in ihrer Rolle (Wesen am Ende der Anleitung, Stups bei Assistenten-Floskeln und Siezen). Beim Malen sagt `sicht` (meine · deine), wessen Augen gemeint sind; „POV: you …“ oder „looking at the camera“ heißt jetzt: der Nutzer sieht die Figur
+- **🔧 Nachgebessert: Kugel und Terminal teilen ihr Gedächtnis** – was die Persönlichkeit als Kugel erlebt (Gespräche, Zuschauen beim Spielen), weiß sie danach im Terminal und umgekehrt; vergangene Kugel-Tage landen im Langzeit-Gedächtnis
+
+### 10.57 – 01.12.2026
+
+- **✨ Terminal-Reiter in neuem Look** – Reiter als Pillen mit gleitendem Strich, ein Punkt zeigt, dass NemiCLI im Hintergrund arbeitet oder es in einem Reiter Neues gibt; Suche mit rundem Feld und Trefferzahl; Textdarstellung wie bisher
+
+### 10.56 – 30.11.2026
+
+- **✨ NemiCLI-Fenster in neuem Look** – Seitenleiste mit gleitender Auswahl und neuem Eintrag „Chat“, Chat | Work als Pille, leerer Chat mit Lichthof und Vorschlag-Karten, Galerie, Persönlichkeiten, Skills und Einstellungen als Karten; Antworten mit Codeblöcken, Zitaten und Tabellen besser lesbar; Chatverlauf wie bisher; Rückfall mit `gui_fenster_alt: true`
+
+### 10.55 – 30.11.2026
+
+- **✨ Controllcenter in neuem Look** – Kopfleiste mit leuchtender Suche, gleitende Auswahl in der Leiste, Startseite mit Kacheln, Bereiche als Karten mit federnden Kippschaltern und Segmenten; Fachseiten und KI-Kugel wie bisher; Rückfall mit `control_fenster_alt: true`
+
+### 10.54 – 30.11.2026
+
+- **✨ Nemi Office in neuem Look** – Kopfleiste mit Reitern und Startseite neu: Kacheln im Farbverlauf, Karten „zuletzt benutzt“ mit Mini-Seite, leuchtendes Ablegen; Hell/Dunkel gilt mit; Dokumente und OfficeAI wie bisher; Rückfall mit `office_fenster_alt: true`
+- **🔧 Behoben:** farbige Leuchtflächen in den neuen Fenstern waren grau; Fehlermeldung beim Schließen einer Malseite
+
+### 10.53 – 30.11.2026
+
+- **✨ Charakter-Fenster in neuem Look** – Seiten gleiten ineinander, Karten heben sich, Farbtupfer federn, Porträts und Sprechblasen blenden ein; alle Wege wie bisher (Zufall, Selbst zusammenklicken, Frei mit der KI); Rückfall mit `charakter_fenster_alt: true`
+
+### 10.52 – 30.11.2026
+
+- **✨ Atelier in neuem Look** – Klappgruppen, Kacheln, einblendende Bilder, Galerie mit Mehrfachwahl; die KI bedient es weiter sichtbar mit dem Zeiger; Rückfall mit `atelier_fenster_alt: true`
+- **🔧 Behoben:** ✕ und Stärke wirken jetzt auch auf eine zweite LoRA im Prompt
+
+### 10.51 – 30.11.2026
+
+- **✨ LoRA-Werkstatt in neuem Look** – leuchtende Ablage, Bild-Kacheln mit Häkchen, Balken mit Schimmer; Rückfall mit `lora_fenster_alt: true`
+
+### 10.50 – 30.11.2026
+
+- **✨ Zeitplan-Fenster in neuem Look** – eigener Kalender mit leuchtenden Lauf-Tagen, Chips, Drehräder; KI-Vorschläge weiter nur per Klick; Rückfall mit `zeitplan_fenster_alt: true`
+
+### 10.49 – 30.11.2026
+
+- **✨ Cockpit in neuem Look** – VRAM und Last als runde Anzeigen, weich gleitende Werte; Rückfall mit `cockpit_fenster_alt: true`
+
+### 10.48 – 30.11.2026
+
+- **✨ Musik-Fenster in neuem Look** – Schalter, Plus/Minus, Equalizer während der Arbeit; Rückfall mit `musik_fenster_alt: true`
+
+### 10.47 – 30.11.2026
+
+- **✨ Entpacken-Fenster in neuem Look** – Balken mit Schimmer, farbiges Protokoll, Ergebnis-Karte; Arbeit und Schutzfrage unverändert; Rückfall mit `entpacken_fenster_alt: true`
+
+### 10.46 – 30.11.2026
+
+- **✨ Kompass in neuem Look** – bester Treffer leuchtet und atmet, Karten gleiten herein; Rückfall mit `kompass_fenster_alt: true`
+
+### 10.45 – 30.11.2026
+
+- **✨ Kopf-Editor in neuem Look** – Gesichter blenden ein, Schimmer beim Malen, vorher/nachher blendet über; Rückfall mit `kopf_fenster_alt: true`
+
+### 10.44 – 30.11.2026
+
+- **✨ Kern-Fenster in neuem Look** – JSON eingefärbt, Pille gesperrt/offen, aufklappbare Hilfe; Rückfall mit `kern_fenster_alt: true`
+
+### 10.43 – 30.11.2026
+
+- **✨ Auto-Vollscan-Fenster in neuem Look** – Tage als Kacheln, Uhrzeit mit Drehrädern, Systemstart als Schalter, Vorschau des nächsten Scans; Rückfall mit `termin_fenster_alt: true`
+
+### 10.42 – 30.11.2026
+
+- **✨ Wache-Fenster in neuem Look (Qt Quick)**
+  - Über die Grafikkarte gezeichnet, mit weichen Animationen: leuchtendes Schild, hereingleitende und animiert aufklappende Alarm-Karten, federnder Reiterstrich
+  - Inhalt und Bedienung wie vorher; Texte im Steckbrief markier- und kopierbar
+  - Rückfall auf das bisherige Fenster mit `wache_fenster_alt: true` in der Config oder automatisch, wenn das neue nicht lädt
+
+### 10.41 – 30.11.2026
+
+- **♻ Wache zurücksetzen**
+  - Teil: nur die ML-Modelle, sie lernen aus den gespeicherten Ereignissen neu (die alten kommen in eine Sicherung)
+  - Voll: die Wache komplett auf null samt Sicherungen; Einstellungen und Kugel-Gespräche bleiben
+  - Nur mit getipptem „Confirm“ + heutigem Datum – ein Klick allein reicht nicht, die Wache-KI hat dafür kein Werkzeug
+  - Im Wache-Fenster (Seite ♻) und mit `/wache reset teil|voll`
+- **🔧 Nachbesserung: Wache-Fenster**
+  - Lange Wörter ohne Leerzeichen (kodierte Kommandozeilen, Hashes) brechen um, statt die Seite aus dem Fenster zu schieben
+  - Vollscan-Bericht ohne Null-Zeichen aus dem Download-Vermerk entpackter Dateien
+  - Ohne Modell (nach Neuinstallation oder Zurücksetzen) höchstens alle 30 Minuten ein Trainingsversuch statt jede Minute
+  - KI-Regel R021 unterscheidet: Autostart einrichten (hoch), Ort nennen und woanders schreiben (unklar, hoch), Autostart-Eintrag entfernen (neu, mittel)
+- **🔧 Nachbesserung: Nebenfenster**
+  - Office und die anderen Nebenfenster stürzen beim Schließen nicht mehr ab (Qt-Hintergrundfaden beim Beenden)
+- **🧱 Grundlage für Fenster mit Qt Quick / QML** – Bausteine im Modul „Nemi“, Farben aus den bisherigen Themen, noch ohne sichtbare Änderung
+
+### 10.40 – 30.11.2026
+
+- **🔥 Wache: tägliche Gefahren-Runde**
+  - Einmal am Tag die aktiv angegriffenen Lücken (CISA-KEV über die NVD, mit Versionsbereichen) – ohne API-Schlüssel
+  - Trifft es installierte Software sicher: kritischer Alarm „aktiv angegriffen“ mit der Version, die die Lücke schließt
+  - Python-Pakete täglich bei OSV.dev; ein Schadpaket wird ebenfalls ein kritischer Alarm
+- **🌐 Nachbesserung Wache**
+  - DNS-Gegenprobe beim Alarm: welcher Dienst steckt gerade hinter einer Adresse, ist ein Hostname veraltet?
+  - Prüfsumme von NemiCLI.exe/NemiCLIc.exe gegen die SHA256SUMS.txt des Setups
+  - Vollscan-Alarme zeigen Ort, Signatur und Netzziel; neues Werkzeug `netz` für die Wache-KI
+
 ### 10.39 – 29.11.2026
 
 - **🗃 Nemi Office: Datenbank**
@@ -17,6 +175,9 @@ Repositorys. Überblick: [README](README.md) · Beschreibung: [Handbuch](docs/Ha
 - **🧠 /staerke**
   - Neue Stufen: auto (beginnt bei low, geht eine Stufe höher, wenn eine Antwort abgeschnitten wird) und low
   - Ollama-Cloud-Modelle mit Denken an/aus: jede Stufe mit eigenem Deckel (4.096 · 6.144 · 8.192 · 16.384 · 65.536)
+- **🛡 Wache: geplante Aufgaben mit COM-Handler**
+  - Folgt der ClassId bis zur ausgeführten Datei (COM-Eintrag, Windows-Dienst, App-Paket) – nur lesend, ohne
+    Adminrechte; Alarme tragen Pfad, Signatur und Aktion
 - **🔧 Nachbesserung: OfficeAI, NemiView, Coding-Assistent**
   - OfficeAI bricht bei langen Antworten nicht mehr ab: eigenes Arbeits-Budget, abgeschnittene Antworten laufen weiter
   - Aktionen ohne Code-Zaun (hinter `<aktion>` oder `<tool_call>`) werden gelesen; Unlesbares wird ehrlich gemeldet

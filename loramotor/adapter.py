@@ -264,24 +264,30 @@ def gewuenscht(gguf: str | os.PathLike, frage: str = "") -> tuple[Path, float] |
 
 def abgleich(engine, gguf: str | os.PathLike, frage: str = "") -> bool:
     """Das gewünschte LoRA (gewuenscht) anklinken, sonst abklinken. True, wenn sich etwas geändert hat
-    (dann ist der Gesprächsstand der Engine verworfen: er wurde mit dem anderen Rechenweg gelesen)."""
+    (dann ist der Gesprächsstand der Engine verworfen: er wurde mit dem anderen Rechenweg gelesen).
+    Ein LoRA, das sich nicht anklinken ließ, wird erst bei geändertem Soll (Datei, Stärke) wieder versucht."""
     model = engine.model
     soll = gewuenscht(gguf, frage)
     kennung = ""
     if soll is not None:
         kennung = f"{soll[0]}|{soll[1]}|{soll[0].stat().st_mtime_ns}"
-    if kennung == getattr(engine, "_nemicli_lora_soll", ""):
+    if kennung in (getattr(engine, "_nemicli_lora_soll", ""), getattr(engine, "_nemicli_lora_fehlschlag", None)):
         return False
+    vorher = angeklinkt(model)
     try:
         if soll is None:
             abklinken(model)
         else:
             anklinken(model, soll[0], gguf, soll[1], zeit=True)
+        engine._nemicli_lora_fehlschlag = None
     except Exception as exc:
         abklinken(model)
-        kennung = f"fehler|{exc}"
+        engine._nemicli_lora_fehlschlag = kennung
+        kennung = ""                                   # angeklinkt ist keins (zählt auch im Präfix-Stand)
         _melden(f"LoRA nicht angeklinkt: {exc}")
     engine._nemicli_lora_soll = kennung
+    if not (vorher or angeklinkt(model)):
+        return False                                   # Rechenweg unverändert: Gesprächsstand bleibt
     engine.reset()
     engine._checkpoint = None
     return True

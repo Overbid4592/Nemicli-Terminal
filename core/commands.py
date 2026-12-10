@@ -98,7 +98,9 @@ COMMAND_LIST: list[Cmd] = [
         "llama_kv in nemicli.config.json = auto (Vorgabe: f16, wenn er für den Kontext passt, sonst q8_0, q4_0 erst "
         "wenn auch q8_0 keine 4096 Token schafft) | f16 | q8_0 | q4_0; gepresst läuft er mit Flash Attention, scheitert "
         "das, startet der Server einmal mit f16. Nach 'wechseln' beendet jeder NemiCLI-Prozess den alten Server vor "
-        "seiner nächsten Anfrage. Esc bricht auch während des Einlesens eines langen Prompts ab."),
+        "seiner nächsten Anfrage. Esc bricht auch während des Einlesens eines langen Prompts ab. MTP: liegt beim "
+        "Modell ein Hilfskopf (mtp-….gguf, auch im Unterordner MTP), schlägt er je Schritt bis zu 4 Token vor "
+        "(Code bis etwa doppelt so schnell); nur mit Gesprächsspeicher f16, abschalten mit gguf_hilfskopf: false."),
     Cmd("/staerke", "Denk-Stärke oder Denkbudget wählen", "[stufe]",
         "Stufen: auto · schnell · low · normal · stark · max. auto beginnt bei jeder Nachricht bei low und geht eine "
         "Stufe höher (normal, stark, max), wenn eine Antwort abgeschnitten wird; die KI macht dann dort weiter – "
@@ -348,7 +350,7 @@ COMMAND_LIST: list[Cmd] = [
         "Schattenmodus (nur Protokoll); scharf schaltest nur du mit /wache dl warnen. Bei Alarm "
         "wird die aktive Persönlichkeit geweckt, prüft nach, urteilt und darf in deinen "
         "Grenzen justieren – alles im Protokoll. Ohne Zusatz: Lage. Weitere: alarme [id], "
-        "ereignisse [prozess], inventar [art], regeln, justierungen, rueckgaengig, schwelle <x>, "
+        "ereignisse [prozess], inventar [art] (Schutzlage: schutz, firewall, zertifikat, konto, freigabe, geraet, erweiterung, udp – Alarme R025–R033), regeln, justierungen, rueckgaengig, schwelle <x>, "
         "trigger <mittel|hoch|kritisch|nie>, trigger <5–20> (ab so vielen ungeprüften Alarmen jeder "
         "Stufe wird sie geweckt und muss jeden bewerten; Standard 5), stumm/laut <R00x> oder ein Paar <R00x@programm.exe> "
         "(die KI darf nur Paare stumm schalten, nie ganze Regeln; R007, R012, SIGMA, WS-001 und CVE-001 nie), "
@@ -364,7 +366,10 @@ COMMAND_LIST: list[Cmd] = [
         "Schattenmodus, scharf schaltest nur du; das KI-Modell ML-003 lernt je KI, was sie sonst tut, und meldet "
         "Ungewöhnliches – auch im Schattenmodus, bis du „ki ml warnen“ wählst), "
         "ml zurueck (Isolation Forest auf die vorige Version; nach jedem Zurückdrehen lernt das Modell erst nach deinem nächsten Training (Tray oder /wache training) wieder von selbst), "
-        "start, stop, an, aus, autostart an|aus, kugel an|aus, reset. "
+        "start, stop, an, aus, autostart an|aus, kugel an|aus, "
+        "reset [teil|voll] (teil: nur die ML-Modelle, sie lernen aus den Ereignissen neu; voll: die Wache komplett "
+        "auf null samt Sicherungen – beides erst nach getipptem Confirm + heutigem Datum, z. B. Confirm30112026; "
+        "im Wache-Fenster unter ♻). "
         "termin [status] (Auto-Vollscan: ein Fenster, in dem du Wochentage, Uhrzeit und „bei Systemstart“ wählst; "
         "der Plan liegt, wo die KI nicht hinkommt; geplante Scans zählen nicht gegen die Wochengrenze), "
         "fullscan [status|stop|termin] (startet von dir immer, unabhängig vom Zeitplan; „termin“ wie /wache termin): jede Festplatte mit Partitionen und Volumes (auch ohne "
@@ -380,10 +385,13 @@ COMMAND_LIST: list[Cmd] = [
         "[status · laden <ordner> [voll] · stopp · suchen <…>]",
         "⚠ Lädt die offizielle CVE-Liste (cvelistV5, entpackt, Ordner mit Unterordner cves) als Gefahrenwissen nach "
         "learned/gefahren.db – nie als harmlos oder normal, nie ins Gedächtnis. Import nur von Hand, im eigenen "
-        "Prozess, abbrechbar (stopp); wiederholt liest er nur Neueres (deltaLog.json), voll liest alles neu. Danach "
+        "Prozess, abbrechbar (stopp); wiederholt liest er nur Neueres (deltaLog.json), voll liest alles neu. Ist die "
+        "Liste einmal geladen, holt /update die fehlenden Tagespakete von GitHub (SHA-256 geprüft). Danach "
         "prüft die Wache installierte Software (CVE-001: Version sicher betroffen, CVSS ab 7; je Programm ein Alarm, "
         "nie gedämpft, die KI kann ihn nie stumm schalten oder als harmlos schließen). Die KI liest die Liste nur "
-        "mit cve_suchen, gerahmt als Daten. Ohne Zusatz: Stand. suchen <text|CVE-ID|produkt version>."),
+        "mit cve_suchen, gerahmt als Daten. Ohne Zusatz: Stand. suchen <text|CVE-ID|produkt version>. Unabhängig "
+        "davon holt die Wache einmal am Tag die aktiv angegriffenen Lücken (CISA-KEV über die NVD) und prüft die "
+        "Python-Pakete bei OSV.dev und die Sicherheitsmeldungen lokaler KI-Server (KoboldCpp, text-generation-webui) bei GitHub (Einstellung gefahrenrunde)."),
     Cmd("/kompass", "Kompass 🧭: beim Tippen von / ein Fenster mit allen Befehlen daneben",
         "[an · aus]",
         "🧭 Ist der Kompass an, öffnet sich beim Tippen von / neben dem Terminal ein Fenster mit allen Befehlen. "
@@ -436,7 +444,8 @@ COMMAND_LIST: list[Cmd] = [
         "⬇ Prüft das venv neben NemiCLI gegen requirements.txt und die Bild-Bausteine: fehlt etwas, "
         "passt eine Version nicht, stimmt der torch-Bau nicht zur Grafikkarte, gibt es erlaubte Updates? "
         "Dazu bekannte Sicherheitslücken und Schadpakete aller Pakete (OSV.dev) – behoben wird mit der "
-        "ersten reparierten Version. Zeigt eine Liste und fragt; nach dem Installieren prüft ein Import-Test, "
+        "ersten reparierten Version. Ist die CVE-Liste geladen, holt /update ihre fehlenden Tagespakete "
+        "(GitHub, SHA-256 geprüft). Zeigt eine Liste und fragt; nach dem Installieren prüft ein Import-Test, "
         "ob alles lädt, sonst kommt die alte Version zurück. Mit Cloud-Modell kann die KI die Lücken erklären. "
         "Pakete, die gerade benutzt werden, kommen beim nächsten Start. 🔥 torch (NVIDIA): neuere Version oder "
         "höherer CUDA-Bau, den der Treiber kann, vom PyTorch-Index – eigener Menüpunkt, nur auf Wunsch; ist torch "
@@ -583,6 +592,18 @@ COMMAND_LIST: list[Cmd] = [
         "selbst, kommt die LoRA immer zu seinem Kern dazu (Kern · [name] · was passiert); fehlt sie oder hat sie sich "
         "verändert, gilt nur der Kern. Im Prompt: [name] Szene – [name] wählt die LoRA, der Rest sagt nur, was passiert. "
         "Nur Bilder mit Krea 2; Video kommt später."),
+    Cmd("/gruppe", "👥 Gruppenrunde: 2–4 Persönlichkeiten im Gruppenchat – mit dir und untereinander",
+        "",
+        "Eigenes Fenster: Persönlichkeiten als Karten wählen (2 bis 4), auf Wunsch ein Thema eintippen – leer "
+        "begrüßen sie sich erst. Jede antwortet mit ihrem eigenen Text, ihrer Sprechweise und Rolle; wer "
+        "angesprochen wird (@Name), kommt zuerst dran, sonst wer am längsten still war. Nach jeder Nachricht kommt "
+        "jede einmal zu Wort oder bleibt still. 🍿 Passen: du hörst nur zu, die Runde redet ein paar Beiträge ohne "
+        "dich weiter (auch mit Widerspruch). ⏹ Stopp oder ESC hält sofort an. Rollen (💡 Ideen, 🤔 Kritik, 📋 Plan, "
+        "✍ Protokoll) nehmen sie sich selbst, wenn ihr etwas plant – ein Klick auf das Abzeichen ändert sie. Malen: "
+        "eine Persönlichkeit malt sich selbst oder zusammen mit einer anderen aus der Runde (höchstens zwei "
+        "Personen, Aussehen aus den Charakter-Dateien, Bildsperre wie immer); das Bild erscheint im Verlauf und "
+        "liegt in ihrem Bilder-Ordner. Jede merkt sich die Runde (Erlebnisse, im Terminal und an der Kugel), das "
+        "Protokoll liegt in Profile/<Name>/Gespraeche/Gruppe_….md."),
     Cmd("/musik", "Musik 🎵: Fenster für Songwünsche – die KI arbeitet Stil und Liedtext aus, dann komponieren",
         "",
         "🎵 Wunsch auf Deutsch eintippen (Länge, mit oder ohne Gesang). ✨ Ausarbeiten: die KI macht daraus einen "
@@ -704,7 +725,7 @@ COMMAND_LIST: list[Cmd] = [
         "in NemiSandbox/ und lernt daraus. 'aus' bleibt gespeichert – auch nach Neustart"),
     Cmd("/kontext", "Kontext 📊: wie voll (Anleitung, Gedächtnis, Skills, Nachrichten) · lokal: max (Vorgabe) "
         "· 8k … 128k",
-        "[anzeigen|8k|16k|32k|64k|128k|max|anleitung schlank|anleitung voll]",
+        "[anzeigen|8k|16k|32k|64k|128k|max|anleitung schlank|anleitung voll|ablage an|ablage aus|ablage leeren|ablage 3 5gb]",
         "📊 Zeigt, womit der Kontext gefüllt ist – wie /context bei Claude Code. 📘 anleitung schlank (Vorgabe) | "
         "voll: Cloud-Modelle bekommen die Anleitung schlank wie lokale – Werkzeug-Zeilen, die Details passend zur "
         "Runde (Stichworte, benutzte Werkzeuge) oder per anleitung_lesen –, mit voll alles bei jeder Nachricht. "
@@ -720,7 +741,12 @@ COMMAND_LIST: list[Cmd] = [
         "passt alles in die Grafikkarte, bleibt es dort; sonst wird erst der Gesprächsspeicher kleiner: 8 Bit "
         "(halber Platz), 6 Bit, 4 Bit (gut ein Viertel, Werte vorher gedreht), dann wandern Schichten in den RAM (Hybrid, über PCIe, langsamer) – bei MoE-Modellen bleiben "
         "die meistgebrauchten Experten in der Grafikkarte (Experten-Lager, lernt im Gespräch mit), zuletzt ein "
-        "Teil des Gesprächsspeichers. Die Anzeige zeigt, was gewählt wurde."),
+        "Teil des Gesprächsspeichers. Die Anzeige zeigt, was gewählt wurde. 💾 ablage an (Vorgabe) | aus | leeren | <Anzahl> <GB>gb: "
+        "Kontext-Ordner – beim Laden bekommt jedes lokale Modell neben seiner Datei einen Ordner <Modell>_kontext. "
+        "Lange Gespräche (ab 2.048 Token) legt NemiCLI dort beim Modellwechsel, Entladen, Beenden, Gesprächswechsel "
+        "und mit 🦙 llama.cpp vor einem Bild verschlüsselt ab (AES-256-GCM, Schlüssel im Tresor) und holt den "
+        "Gesprächsspeicher beim Weitermachen von dort zurück, statt alles neu zu lesen; je Chat eine Datei, je Modell "
+        "höchstens 3 Gespräche und 5 GB (z. B. „ablage 4 8gb“), das älteste fällt zuerst."),
     Cmd("/charaktere", "Charakter-Galerie 🎭: Charaktere erfinden lassen oder erschaffen – jetzt in /charakter", "",
         "🎭 Öffnet das Fenster /charakter (dort ➕ Neu). 🎲 Zufall: wählen, wen die KI erfinden soll (Frauen, Männer, nichtbinär oder gemischt), wie viele (3, 6 oder 9), das Alter (leer = zufällig, eine Zahl oder von–bis, immer ab 18) und Wünsche, die für alle gelten; die KI erfindet jeden mit eigenem Namen, Wesen, eigener Geschichte und eigenem Aussehen, Krea malt je ein Porträt – anklicken, ändern, übernehmen. Oder eine eigene erschaffen, auf zwei Wegen. 💬 Frei mit der KI: erzählen, wie man ihn sich vorstellt, ganz in eigenen Worten ohne Auswahllisten; die KI fragt locker nach und schreibt einen Steckbrief (Aussehen, Wesen, Eigenheiten & Stil) mit, den man selbst ändern kann – daraus 6 Varianten. ⚡ Schnell: Geschlecht (weiblich, männlich, nichtbinär) und Alter (ab 18, getippt), Aussehen (Haare mit Farbwahl, Augenfarbe, Busen/Brust, Taille, Po; die Körperform wird errechnet und lässt sich ändern), bis zu 8 Eigenschaften und eigene Wünsche; die KI schreibt 6 Varianten mit genau diesem Aussehen, Krea malt je ein Porträt. Schritt-Leiste oben, rechts der Steckbrief; 💬 „Mit der KI reden“: erzählen, wie man sich den Charakter vorstellt – die KI stellt die Felder ein, alles bleibt per Klick änderbar, ↺ nimmt ihre letzte Änderung zurück. Beim Ansehen hilft ✨ die KI, ein Feld zu verbessern (Wesen, Aussehen, Kleidung, Stil), 🎨 malt neu (gleiches oder neues Gesicht), 👗 ändert die Angaben zum Aussehen. Zum Schluss schlägt die KI 6 Namen vor (🎲 neue) – oder ein eigener. Übernehmen legt die Persönlichkeit an, dazu im Profil die Charakter-Datei (Aussehen, fester Seed) und das Porträt als Profilbild – und macht sie aktiv. ✏ „Charakter bearbeiten“: Persönlichkeit wählen (Vorgabe: die aktive), Aussehen, Bildstil und Angaben zum Aussehen ändern; den Seed selbst eintippen oder 🎲 würfeln, 🎨 Vorschau malen und erst mit 💾 speichern. Auch als /galerie."),
     Cmd("/compact", "Gespräch jetzt zusammenfassen 📌 (Stand des Gesprächs) · zeigen", "[jetzt|zeigen]",
@@ -785,7 +811,7 @@ THEMEN: list[tuple[str, str, tuple[str, ...]]] = [
     ("✨", "Aussehen & Bedienung", ("/control", "/gui", "/aussehen", "/ablauf")),
     ("🧠", "Modell & Wissen", ("/model", "/denken", "/vision", "/gedaechtnis", "/lernen", "/skills", "/subagenten")),
     ("🎨", "Erschaffen", ("/bild", "/lora", "/video", "/musik", "/office", "/appstore", "/spiel", "/code")),
-    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/name", "/eigenes", "/nemi")),
+    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/gruppe", "/name", "/eigenes", "/nemi")),
     ("🛡️", "Sicherheit", ("/wache", "/wächter", "/cve", "/web", "/freigaben", "/backup", "/zip")),
     ("🔧", "Wartung", ("/llamacpp", "/einrichten", "/system")),
     ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
@@ -972,6 +998,7 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("alarme", "🚨 Alarme ansehen", None),
         ("ereignisse", "📋 Letzte Ereignisse", None),
         ("inventar", "📦 Systeminventar", None),
+        ("inventar schutz", "🔒 Schutzlage: Firewall, Virenschutz, Fernzugriff …", None),
         ("fullscan", "🔍 Vollscan (ganzes System)", None),
         ("termin", "📅 Auto-Vollscan: Tage und Uhrzeit wählen", None),
         ("start", "▶ Wache starten", None),
@@ -1421,7 +1448,7 @@ MENUE_GESPERRT = {"/schluessel", "/schlüssel", "/limit", "/whitelist", "/sandbo
 # /appstore öffnet nur das Store-Fenster – Bauen, Entfernen und debugAI löst dort der Nutzer selbst aus.
 MENUE_EIGENE = {"/theme", "/emoji", "/staerke", "/denken", "/kontext", "/embeddings", "/model",
                 "/bildmodel",
-                "/video", "/debug", "/vision", "/appstore"}
+                "/video", "/debug", "/vision", "/appstore", "/gruppe"}
 MENUE_UNTERPUNKTE = {"/bild": {"schritte"}, "/model": {"huggingface", "ersatz"}}   # Zusatz öffnet ein weiteres Menü
 
 
@@ -1601,10 +1628,10 @@ class SlashCompleter(Completer):
                      ("--steps", "Schritte nur für dieses Bild"),
                      ("--size", "Größe, z.B. 1024x1024"),
                      ("--seed", "Zufalls-Startwert"),
-                     ("--model", "welches Bild-Modell"),
+                     ("--model", "welches Bild-Modell (Liste: /bildmodel)"),
                      ("--neg", "Negativ-Prompt (nur WebUI/ComfyUI)"),
                      ("--cfg", "Prompt-Treue (nur WebUI/ComfyUI)")]
-            return list(self._get_checkpoints().items()) + flags
+            return flags                 # das erste Wort ist der Prompt – Modelle wählt /bildmodel
         return []
 
 

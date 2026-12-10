@@ -605,6 +605,8 @@ async def start_webui(ctx: "Ctx") -> "webui.WebBridge":
                 ctx.backend.reset()
             ctx.current_prompts = []
             ctx.current_chat = chatstore.next_id()
+            plan.verwerfen()                     # wie /reset: keine offene Todo-Liste, keine alte Mitschrift
+            mitschrift.leeren()
             ctx.sync_session()
             bridge.broadcast({"t": "chat_switch", "chat": ctx.current_chat, "title": ""})
             bridge.broadcast({"t": "info", "text": "Neuer Chat gestartet."})
@@ -1306,7 +1308,6 @@ async def neu_starten_anbieten(grund: str) -> None:
 def nemiview_oeffnen(bruecke, *args: str) -> None:
     """NemiView (Store oder eine App) als eigenen Prozess starten; er verbindet sich über die Brücke.
     Ohne API-Schlüssel in der Umgebung – Apps brauchen sie nicht."""
-    import subprocess
     env = config.umgebung_ohne_geheimnisse(NEMICLI_GUI_PIPE=bruecke.adresse, NEMICLI_GUI_KEY=bruecke.schluessel.hex())
     if getattr(sys, "frozen", False):
         befehl = [str(paths.exe_ohne_fenster()), "--nemiview", *args]
@@ -1315,7 +1316,8 @@ def nemiview_oeffnen(bruecke, *args: str) -> None:
         fensterlos = py.with_name("pythonw.exe")
         befehl = [str(fensterlos if fensterlos.is_file() else py), str(Path(__file__).resolve().with_name("main.py")),
                   "--nemiview", *args]
-    subprocess.Popen(befehl, env=env, cwd=os.getcwd())
+    import fensterprozess
+    fensterprozess.starten(befehl, env=env, cwd=os.getcwd())
 
 
 async def _chat_neu(ctx: "Ctx", kopf: str) -> None:
@@ -1469,7 +1471,6 @@ def _steuer_senden(schlange) -> None:
 
 def gui_oeffnen(bruecke, schalter: str = "--gui") -> None:
     """Startet ein Fenster (--gui, --musik) als eigenen Prozess; es verbindet sich über die Brücke."""
-    import subprocess
     env = dict(os.environ, NEMICLI_GUI_PIPE=bruecke.adresse, NEMICLI_GUI_KEY=bruecke.schluessel.hex())
     if getattr(sys, "frozen", False):
         befehl = [str(paths.exe_ohne_fenster()), schalter]
@@ -1477,7 +1478,8 @@ def gui_oeffnen(bruecke, schalter: str = "--gui") -> None:
         py = Path(sys.executable)
         fensterlos = py.with_name("pythonw.exe")
         befehl = [str(fensterlos if fensterlos.is_file() else py), str(Path(__file__).resolve()), schalter]
-    subprocess.Popen(befehl, env=env, cwd=os.getcwd())
+    import fensterprozess
+    fensterprozess.starten(befehl, env=env, cwd=os.getcwd())
 
 
 async def start_musik(ctx: "Ctx"):
@@ -1609,6 +1611,223 @@ async def start_musik(ctx: "Ctx"):
     }
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
+
+
+GRUPPE_MALEN_JE_RUNDE = 1               # Bilder je Nachricht des Nutzers (bzw. je „Passen“)
+
+
+async def start_gruppe(ctx: "Ctx"):
+    """Brücke zum Fenster der Gruppenrunde (/gruppe): mehrere Persönlichkeiten reden mit dem Nutzer und
+    untereinander, jede in einer eigenen Anfrage (tools/gruppe.py). ⏹ Stopp (auch ESC) hält die Runde sofort an;
+    ein Bild, das schon gemalt wird, malt noch zu Ende."""
+    import gruppe as GR
+    import gui_bruecke
+    loop = asyncio.get_running_loop()
+    bruecke = None
+    r: dict = {"keys": [], "namen": [], "rollen": {}, "verlauf": [], "beginn": 0.0, "auftrag": None, "malen": 0}
+
+    def senden(art: str, **felder) -> None:
+        if bruecke is not None:
+            bruecke.senden({"t": art, **felder})
+
+    def key_von(name: str) -> str:
+        return r["keys"][r["namen"].index(name)]
+
+    def teilnehmer_daten() -> list[dict]:
+        return [{"name": n, "bild": GR.portraet(n), "rolle": GR.ROLLEN.get(r["rollen"].get(n, ""), "")}
+                for n in r["namen"]]
+
+    def fuer_fenster(e: dict) -> dict:
+        return {"wer": e.get("wer") or "", "text": e.get("text") or "", "bild": e.get("bild") or "",
+                "nutzer": bool(e.get("nutzer")), "hinweis": e.get("art") == "hinweis", "mit": e.get("mit") or "",
+                "portraet": GR.portraet(e["wer"]) if e.get("wer") in r["namen"] else "",
+                "zeit": time.strftime("%H:%M", time.localtime(e.get("zeit") or time.time()))}
+
+    def eintragen(e: dict) -> None:
+        e.setdefault("zeit", time.time())
+        r["verlauf"].append(e)
+        senden("beitrag", **fuer_fenster(e))
+
+    def hinweis(text: str) -> None:
+        eintragen({"art": "hinweis", "text": text[:300]})
+
+    def start(_a: dict | None = None) -> None:
+        senden("auswahl", liste=GR.auswahl(), nutzer=PS.nutzername(),
+               modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")))
+
+    async def malen(name: str, szene: str, mit: str) -> None:
+        import bildsperre
+        import hintergrund
+        import imagegen
+        mit = next((n for n in r["namen"] if n.lower() == mit.strip().lstrip("@").lower() and n != name), "")
+        if r["malen"] >= GRUPPE_MALEN_JE_RUNDE:
+            hinweis(f"🎨 {name} wollte noch ein Bild malen – eins je Runde reicht.")
+            return
+        r["malen"] += 1
+        if hintergrund.sperre("bild_malen"):
+            hinweis(f"🎨 {name} kann gerade nicht malen: Die Grafikkarte ist mit einer anderen Aufgabe belegt.")
+            return
+        try:
+            prompt, seed = GR.bild_prompt(name, szene)
+        except ValueError as e:
+            hinweis(f"🎨 {e}")
+            return
+        senden("malt", name=name)
+        try:
+            async with TURN_LOCK:
+                pfad = await asyncio.to_thread(imagegen.paint, prompt, seed=seed, kern_von=name)
+        except bildsperre.Gesperrt:
+            hinweis(f"🔒 Das Bild von {name} wurde nicht gemalt – die Bildsperre hat es abgewiesen.")
+            return
+        except Exception as e:
+            hinweis(f"🎨 Malen fehlgeschlagen ({type(e).__name__}: {e})")
+            return
+        finally:
+            senden("malt", name="")
+        pfad = await asyncio.to_thread(GR.bild_ablegen, str(pfad), name)
+        eintragen({"wer": name, "bild": pfad, "szene": " ".join(szene.split()), "mit": mit})
+
+    async def aktion(name: str, a: dict) -> None:
+        tool = str(a.get("tool") or "").strip().lower()
+        if tool == "rolle" and (rolle := GR.rolle_lesen(a.get("rolle"))) is not None:
+            if rolle:
+                r["rollen"][name] = rolle
+            else:
+                r["rollen"].pop(name, None)
+            senden("teilnehmer", liste=teilnehmer_daten())
+        elif tool == "malen":
+            await malen(name, str(a.get("szene") or a.get("prompt") or ""), str(a.get("mit") or ""))
+
+    async def zug(name: str, auftrag: str = "") -> str:
+        """Ein Beitrag von `name` – eigener System-Prompt, eigene Anfrage."""
+        senden("schreibt", name=name)
+        try:
+            system = GR.system_prompt(key_von(name), r["keys"], r["rollen"])
+            async with TURN_LOCK:
+                roh = await ctx.backend.ask_once(GR.anfrage(r["verlauf"], name, auftrag=auftrag), system)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            hinweis(f"{name} hat nicht geantwortet ({type(e).__name__}: {e})")
+            return ""
+        finally:
+            senden("schreibt", name="")
+        text, aktionen = GR.antwort_lesen(roh, name, r["namen"])
+        if text:
+            eintragen({"wer": name, "text": text})
+            try:                                            # Erinnern darf die Runde nie anhalten
+                await asyncio.to_thread(GR.erinnern, name, r["verlauf"], text, r["namen"])
+            except Exception as e:
+                import debugbericht
+                debugbericht.ereignis(f"Gruppenrunde: Erlebnis nicht gemerkt: {type(e).__name__}: {e}")
+        for a in aktionen:
+            await aktion(name, a)
+        return text
+
+    async def nachfragen() -> None:
+        """Wer mit @Name direkt angesprochen wurde, darf noch antworten – höchstens NACHFRAGEN_MAX-mal."""
+        for _ in range(GR.NACHFRAGEN_MAX):
+            letzter = next((e for e in reversed(r["verlauf"]) if e.get("wer") in r["namen"] and e.get("text")), None)
+            if letzter is None:
+                return
+            folge = [n for n in GR.angesprochen(letzter["text"], r["namen"], nur_at=True) if n != letzter["wer"]]
+            if not folge:
+                return
+            await zug(folge[0])
+
+    async def antworten(text: str, auftrag: str = "") -> None:
+        for name in GR.reihenfolge(r["verlauf"], r["namen"], text):
+            await zug(name, auftrag)
+        await nachfragen()
+
+    async def frei() -> None:
+        auftrag = ("Der Nutzer hört gerade nur zu (er hat gepasst). Redet untereinander weiter – mit eigener Meinung, "
+                   "gern auch Widerspruch.")
+        dran: list[str] = []
+        for _ in range(GR.PASSEN_ZUEGE):
+            if (name := GR.naechster(r["verlauf"], r["namen"], dran)) is None:
+                return
+            dran.append(name)
+            await zug(name, auftrag)
+
+    def lauf(coro) -> None:
+        if r["auftrag"] is not None and not r["auftrag"].done():
+            coro.close()
+            senden("hinweis", text="Die Runde redet gerade – kurz warten oder ⏹ Stopp.")
+            return
+        if ctx.backend is None or not hasattr(ctx.backend, "ask_once"):
+            coro.close()
+            senden("hinweis", text="Kein Modell verbunden – im Terminal erst ein Modell wählen.")
+            return
+        r["malen"] = 0
+
+        async def huelle() -> None:
+            senden("laeuft", an=True)
+            try:
+                await coro
+            except asyncio.CancelledError:
+                hinweis("⏹ Angehalten.")
+            except Exception as e:
+                hinweis(f"Fehler in der Runde: {type(e).__name__}: {e}")
+            finally:
+                senden("laeuft", an=False)
+                try:
+                    await asyncio.to_thread(GR.protokoll_speichern, r["verlauf"], r["namen"], r["beginn"])
+                except Exception as e:
+                    import debugbericht
+                    debugbericht.ereignis(f"Gruppenprotokoll nicht gespeichert: {type(e).__name__}: {e}")
+        r["auftrag"] = asyncio.run_coroutine_threadsafe(huelle(), loop)
+
+    def beginnen(a: dict) -> None:
+        keys, fehler = GR.teilnehmer_pruefen(a.get("teilnehmer"))
+        if fehler:
+            senden("hinweis", text=fehler)
+            return
+        if r["auftrag"] is not None and not r["auftrag"].done():
+            senden("hinweis", text="Die Runde redet gerade – erst ⏹ Stopp.")
+            return
+        alle = PS.list_all()
+        r.update(keys=keys, namen=[alle[k].name for k in keys], rollen={}, verlauf=[], beginn=time.time())
+        senden("runde", teilnehmer=teilnehmer_daten())
+        thema = " ".join(str(a.get("thema") or "").split())[:GR.THEMA_MAX]
+        if thema:
+            eintragen({"wer": PS.nutzername(), "text": thema, "nutzer": True})
+            lauf(antworten(thema))
+        else:
+            lauf(antworten("", "Die Runde beginnt gerade. Begrüß die anderen kurz und locker, in deiner Art."))
+
+    def nachricht(a: dict) -> None:
+        text = str(a.get("text") or "").strip()[:GR.NACHRICHT_MAX]
+        if not text or not r["namen"]:
+            return
+        if r["auftrag"] is not None and not r["auftrag"].done():
+            senden("hinweis", text="Die Runde redet gerade – kurz warten oder ⏹ Stopp.")
+            return
+        eintragen({"wer": PS.nutzername(), "text": text, "nutzer": True})
+        lauf(antworten(text))
+
+    def passen(_a: dict | None = None) -> None:
+        if r["namen"]:
+            lauf(frei())
+
+    def stopp(_a: dict | None = None) -> None:
+        if r["auftrag"] is not None and not r["auftrag"].done():
+            r["auftrag"].cancel()
+
+    def rolle(a: dict) -> None:
+        name = str(a.get("name") or "")
+        if name in r["namen"] and (neu := GR.rolle_lesen(a.get("rolle"))) is not None:
+            if neu:
+                r["rollen"][name] = neu
+            else:
+                r["rollen"].pop(name, None)
+            senden("teilnehmer", liste=teilnehmer_daten())
+
+    handlers = {"start": start, "beginnen": beginnen, "nachricht": nachricht, "passen": passen, "stopp": stopp,
+                "rolle": rolle}
+    bruecke = gui_bruecke.GuiBruecke(loop, handlers)
+    return bruecke
+
 
 async def start_office(ctx: "Ctx"):
     """Brücke zu Nemi Office (/office): Stand senden und Fragen der Seitenleiste mit dem Modell der Sitzung
@@ -2107,6 +2326,23 @@ async def start_wachefenster(ctx: "Ctx"):
         """Geplante Aufgabe eines Alarms deaktivieren oder löschen – nur der Knopf des Nutzers, nach Rückfrage."""
         im_loop(aufgabe_async(a))
 
+    async def zuruecksetzen_async(a: dict) -> None:
+        from wache import zuruecksetzen as WR
+        art = str(a.get("art") or "")
+        ok, text = await asyncio.to_thread(WR.ausfuehren, art, str(a.get("bestaetigung") or ""), paths.INSTALL)
+        if ok:
+            ui.info(f"🛡 Wache-Fenster: {text}")
+            protokoll.schreibe("wache", f"Wache zurückgesetzt ({art}) – vom Nutzer bestätigt", "success",
+                               veraendernd=True, wer="Nutzer")
+            wache_karte_auffrischen()
+        senden("zurueckgesetzt", ok=ok, text=text)
+        await liste_senden()
+
+    def zuruecksetzen(a: dict) -> None:
+        """Nur die Knöpfe des Nutzers im Fenster, nach getippter Bestätigung (Confirm + Datum); geprüft wird sie
+        hier noch einmal (wache.zuruecksetzen). Die Wache-KI hat dafür kein Werkzeug."""
+        im_loop(zuruecksetzen_async(a))
+
     def ordner(a: dict) -> None:
         if not WZ.ordner_zeigen(str(a.get("id") or "")):
             senden("hinweis", text="Die Datei ist nicht mehr da – oder liegt nicht auf diesem Rechner.")
@@ -2223,7 +2459,7 @@ async def start_wachefenster(ctx: "Ctx"):
     handlers = {"start": lambda a: loop.call_soon_threadsafe(start, a), "filtern": filtern,
                 "steckbrief": steckbrief, "urteilen": urteilen, "loeschen": loeschen, "aufgabe": aufgabe,
                 "ordner": ordner, "lage": lambda _a: im_loop(lage_senden()), "einrichten": einrichten,
-                "einrichten_stopp": einrichten_stopp,
+                "einrichten_stopp": einrichten_stopp, "zuruecksetzen": zuruecksetzen,
                 "modell": modell_waehlen, "frage": frage_planen, "stopp": stopp}
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
     return bruecke
@@ -2259,9 +2495,17 @@ async def start_atelier(ctx: "Ctx"):
 
     gesichter = fenster_gesichter
 
-    def galerie_senden(_a: dict | None = None) -> None:
+    galerie_n = {"n": AT.GALERIE_SEITE}           # so viele zeigt die Galerie (wächst beim Nachladen)
+
+    def galerie_senden(a: dict | None = None) -> None:
+        """Die neuesten Bilder; `anzahl` (Nachladen beim Rollen) in Schritten von GALERIE_SEITE – ein neues Bild
+        lädt danach so viele wie zuletzt gezeigt."""
         try:
-            senden("galerie", bilder=AT.galerie())
+            if (a or {}).get("anzahl"):
+                galerie_n["n"] = max(AT.GALERIE_SEITE, int(a["anzahl"]))
+            n = galerie_n["n"]
+            bilder = AT.galerie(n)
+            senden("galerie", bilder=bilder, mehr=len(bilder) >= n)
         except Exception as e:
             senden("hinweis", text=f"Galerie: {type(e).__name__}: {e}")
 
@@ -2388,14 +2632,25 @@ async def start_atelier(ctx: "Ctx"):
             senden("fortschritt", text="⏹ wird angehalten …", schritt=0, von=0)
 
     def urteil(a: dict) -> None:
+        """👍/👎 des Nutzers; mit Gründen (angeklickt oder geschrieben) wird es auch eine Geschmacks-Notiz, die die
+        KI vor dem Malen sieht – wie das Werkzeug bild_bewerten."""
         import promptschmied
         pfad, wertung = str(a.get("pfad") or ""), str(a.get("wertung") or "")
         if not AT.bild_ok(pfad) or wertung not in ("gut", "schlecht"):
             return
-        ok = promptschmied.urteil(pfad, wertung)
-        senden("hinweis", text=("👍 Gemerkt – der Prompt-Schmied lernt daraus." if wertung == "gut" else
-                                "👎 Gemerkt – der Prompt-Schmied lernt daraus.") if ok else
-               "Dieses Bild kann der Prompt-Schmied nicht zuordnen.")
+        warum = AT.urteil_warum(a.get("gruende"), a.get("text"))
+        if warum:
+            import actions
+            r = actions._bild_bewerten({"warum": warum, "urteil": wertung, "bild": pfad})
+            ok = getattr(r, "ok", True) is not False
+            senden("hinweis", text=(("👍" if wertung == "gut" else "👎") + " Gemerkt mit Grund – die KI sieht es vor "
+                                    "dem nächsten Malen, der Prompt-Schmied lernt mit.") if ok
+                   else str(getattr(r, "text", r)))
+        else:
+            ok = promptschmied.urteil(pfad, wertung)
+            senden("hinweis", text=("👍 Gemerkt – der Prompt-Schmied lernt daraus." if wertung == "gut" else
+                                    "👎 Gemerkt – der Prompt-Schmied lernt daraus.") if ok else
+                   "Dieses Bild kann der Prompt-Schmied nicht zuordnen.")
         if ok:
             senden("bewertet", pfad=pfad, urteil=wertung)          # Zeichen auf dem Vorschaubild der Galerie
 
@@ -2536,6 +2791,21 @@ async def start_atelier(ctx: "Ctx"):
     return bruecke
 
 
+def _holt_turn_lock(befehl: str, zusatz: str) -> bool:
+    """Holt dieser Befehl TURN_LOCK selbst? Dann darf der Aufrufer ihn nicht schon halten – asyncio.Lock ist
+    nicht wiedereintrittsfähig, der Befehl wartete sonst für immer."""
+    import commands as _C
+    befehl, zusatz = _C.weiterleiten(befehl, zusatz)
+    z = " ".join(str(zusatz or "").split()).lower()
+    if befehl in ("/compact", "/kompakt"):
+        return z in ("", "jetzt")
+    if befehl == "/uebung":
+        return z in ("jetzt", "now")
+    if befehl == "/code":
+        return z not in ("", "status", "?", "end", "ende", "aus", "stop", "off", "frei", "vorsicht")
+    return False
+
+
 FENSTER_FRAGE_S = 600                  # so lange wartet eine Rückfrage im Controllcenter auf die Antwort
 GESUNDHEIT_NETZ_S = 600                # Gesundheit im Controllcenter fragt das Netz höchstens so oft
 
@@ -2635,7 +2905,8 @@ async def start_control(ctx: "Ctx"):
         ok, text, ausgabe = True, "", []
         marken = (_CONF.UMLEITUNG.set(frage_ans_fenster), OHNE_MENUE.set(True))
         try:
-            async with TURN_LOCK:                       # nie mitten in einem Zug umstellen
+            sperre = contextlib.nullcontext() if _holt_turn_lock(befehl, zusatz) else TURN_LOCK
+            async with sperre:                        # nie mitten in einem Zug umstellen
                 ui.info(f"🎛 Controllcenter: {zeile}")
                 with ui.mitschrift() as ausgabe:
                     await handle_line(ctx, zeile)

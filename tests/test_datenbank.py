@@ -110,6 +110,28 @@ class DatenbankTest(_Ordner):
                          [("Name", "text"), ("Alter", "zahl"), ("Seit", "datum"), ("Aktiv", "janein"),
                           ("Name 2", "text")])
 
+    def test_telefon_und_plz_bleiben_text(self):
+        self.assertEqual(D.art_raten(["0123 456789", "0987654"]), "text")
+        self.assertEqual(D.art_raten(["01234", "12345"]), "text")
+        self.assertEqual(D.art_raten(["+49 123 4567"]), "text")
+        self.assertEqual(D.art_raten(["0,5", "12", "3"]), "zahl")
+        db = D.aus_zeilen(self.ordner / "t.nemidb", [["Telefon"], ["0123 456789"]])
+        self.addCleanup(db.schliessen)
+        f = db.feld("Telefon")
+        self.assertEqual(f.art, "text")
+        self.assertEqual(db.eintraege()[0][1][f.id], "0123 456789")
+
+    def test_suche_findet_kein_none(self):
+        nr = self.db.eintrag_dazu({"Name": "Brot"})
+        self.assertEqual([n for n, _w in self.db.auswahl("none")], [])
+        self.assertIn(nr, [n for n, _w in self.db.auswahl("brot")])
+
+    def test_unveraendert_kein_rueckgaengig_schritt(self):
+        nr = self.db.eintrag_dazu({"Name": "Brot"})
+        schritte = len(self.db.rueck)
+        self.db.eintrag_setzen(nr, {"Name": "Brot"})
+        self.assertEqual(len(self.db.rueck), schritte)
+
     def test_fremde_dateien_werden_nicht_geoeffnet(self):
         (self.ordner / "kaputt.nemidb").write_bytes(b"kein sqlite")
         with self.assertRaises(FormatFehler):

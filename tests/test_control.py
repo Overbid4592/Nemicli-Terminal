@@ -69,7 +69,8 @@ class Terminal(_Config):
         baum = ast.parse(main_quelle.text())
         f = next(n for n in baum.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "handle_line")
         quelle = ast.unparse(f)
-        self.assertIn("von_nutzer and cmd in _C._BEKANNT and (not _C.im_terminal(cmd))", quelle)
+        self.assertIn("von_nutzer and (not gewaehlt) and (cmd in _C._BEKANNT) and (not _C.im_terminal(cmd))", quelle)
+        self.assertIn("gewaehlt = ablauf.aus_menue()", quelle)          # Kachel/Strg+K: Menü-Wahl, nicht getippt
 
 
 class Baum(_Config):

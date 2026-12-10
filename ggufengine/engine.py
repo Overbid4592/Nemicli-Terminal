@@ -1077,6 +1077,114 @@ class Engine:
         self.checkpoint_new = False
         return True
 
+    ABLAGE_FORMAT = 1
+
+    def kontext_sichern(self) -> Optional[dict]:
+        """Der ganze Cache zum Ablegen (Kontext-Ordner): KV der vollen Caches bis zur aktuellen Position
+        (unrotiert, wie save_prefix) und der Modellzustand an jeder Stelle, an der weitergelesen werden kann –
+        Ende, vor der letzten Antwort, nach der Anleitung. None ohne Inhalt, mit Bildern oder ausgelagert.
+        {"kopf", "nutzlast" (safetensors-Bytes), "ids", "zustaende", "frei"}."""
+        from safetensors.torch import save
+        n = self._pos
+        keys = list(self._keys[:n])
+        if (n <= 0 or len(keys) != n or len(self._own) < n or self.offloaded or self.geleert
+                or any(not isinstance(k, int) or isinstance(k, bool) for k in keys)):
+            return None
+        tensors = {"keys": torch.tensor(keys, dtype=torch.int64),
+                   "own": torch.tensor([bool(x) for x in self._own[:n]], dtype=torch.bool)}
+        punkte = {"ende": (n, self.model.checkpoint_state())}
+        for name, cp in (("antwort", getattr(self, "_answer_checkpoint", None)), ("system", self._checkpoint)):
+            if cp is not None and 0 < cp[0] < n and list(cp[1]) == keys[:cp[0]]:
+                punkte[name] = (cp[0], cp[2])
+
+        def flat(obj, name):
+            if obj is None:
+                return None
+            if isinstance(obj, torch.Tensor):
+                tensors[name] = obj.detach().contiguous().cpu()
+                return name
+            if isinstance(obj, (list, tuple)):
+                return [flat(x, f"{name}.{j}") for j, x in enumerate(obj)]
+            raise TypeError(f"cannot store {type(obj).__name__}")
+        with torch.inference_mode():
+            for i, c in enumerate(self._full_caches()):
+                k, v = c.kv_echt(n)
+                tensors[f"kv.{i}.k"] = k.contiguous().cpu()
+                tensors[f"kv.{i}.v"] = v.contiguous().cpu()
+            formen = {name: [pos, flat(st, f"state.{name}")] for name, (pos, st) in punkte.items()}
+        frei = punkte["ende"][1] is None
+        kopf = {"format": self.ABLAGE_FORMAT, "n": n, "caches": len(self._full_caches()), "punkte": formen}
+        return {"kopf": kopf, "nutzlast": save(tensors), "ids": keys, "frei": frei,
+                "zustaende": sorted({pos for pos, _ in punkte.values()})}
+
+    def kontext_laden(self, kopf: dict, nutzlast: bytes, pos: int, ids: Optional[List[int]] = None) -> int:
+        """Einen mit kontext_sichern abgelegten Cache bis `pos` übernehmen: an einer Stelle mit Zustand, ohne
+        Zustand (Modell ohne Ringe und Rekurrenz) an jeder. `ids`: der Prompt – die abgelegten Token müssen bis
+        `pos` genau seine sein. Passt etwas nicht (Token, Aufbau, Kontextlänge), bleibt alles, wie es war: 0.
+        Scheitert das Einfüllen selbst (z. B. Grafikspeicher), ist der Cache danach leer: 0. Sonst die Position."""
+        from safetensors.torch import load
+        try:
+            if kopf.get("format") != self.ABLAGE_FORMAT:
+                return 0
+            n, punkte = int(kopf["n"]), kopf["punkte"]
+            tensors = load(bytes(nutzlast))
+            keys = tensors["keys"].tolist()
+            own = tensors["own"].tolist()
+            caches = self._full_caches()
+            if (len(keys) != n or len(own) != n or not 0 < pos <= n or pos >= self.n_ctx - 1
+                    or int(kopf.get("caches", -1)) != len(caches)
+                    or (ids is not None and list(ids[:pos]) != keys[:pos])):
+                return 0
+
+            def build(form):
+                if form is None:
+                    return None
+                if isinstance(form, str):
+                    return tensors[form].to(self.device)
+                return [build(x) for x in form]
+            soll = self.model.checkpoint_state()
+            staende = {}
+            for name, (p, form) in punkte.items():
+                st = build(form)
+                if not 0 < int(p) <= n or not _gleiche_form(st, soll, self.n_ctx):
+                    return 0
+                staende[name] = (int(p), st)
+            ende = staende.get("ende")
+            frei = ende is not None and ende[1] is None
+            zustand = next((st for p, st in staende.values() if p == pos), None)
+            if zustand is None and not frei and not any(p == pos for p, _ in staende.values()):
+                return 0
+            kv = []
+            for i, c in enumerate(caches):
+                k, v = tensors[f"kv.{i}.k"], tensors[f"kv.{i}.v"]
+                want = (c.heads, n, c.head_dim)
+                if tuple(k.shape) != want or tuple(v.shape) != want:
+                    return 0
+                kv.append((k[:, :pos], v[:, :pos]))
+        except Exception:
+            return 0
+        self.reset()
+        self._vorrat = []
+        try:
+            self._kv_room(pos)
+            with torch.inference_mode():
+                for c, (k, v) in zip(caches, kv):
+                    c.fill(k, v)
+                if zustand is not None:
+                    self.model.restore_checkpoint(zustand)
+        except Exception:
+            self.reset()                             # nichts halb Gefülltes: der Prompt wird ganz gelesen
+            return 0
+        self._pos, self._history, self._keys, self._own = pos, keys[:pos], keys[:pos], own[:pos]
+        if self._mrope:
+            self._rope_state = (pos, 0)
+        sys_p = staende.get("system")
+        self._checkpoint = (sys_p[0], keys[:sys_p[0]], sys_p[1]) if sys_p and sys_p[0] <= pos else None
+        antw = staende.get("antwort")
+        self._answer_checkpoint = (antw[0], keys[:antw[0]], antw[1]) if antw and antw[0] <= pos else None
+        self.checkpoint_new = False
+        return pos
+
     # -- GPU <-> RAM ----------------------------------------------------------
     @property
     def offloaded(self) -> bool:

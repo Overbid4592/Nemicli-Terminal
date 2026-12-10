@@ -504,8 +504,9 @@ def delete(p: Persoenlichkeit) -> Path | None:
     Rückgabe: der neue Ort des Profil-Ordners oder None."""
     if p.path is None:
         raise ValueError("Die eingebaute Persönlichkeit kann nicht gelöscht werden.")
+    war_aktiv = str(config.load().get(CONFIG_KEY) or NEMI_KEY) == p.key    # vor dem Löschen: danach gilt Nemi
     p.path.unlink(missing_ok=True)
-    if active().key == p.key:
+    if war_aktiv:
         set_active(NEMI_KEY)
     beiseite = None
     try:

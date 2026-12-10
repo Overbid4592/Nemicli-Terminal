@@ -281,6 +281,50 @@ class KIHinweis(MitDatei):
         self.assertIn("Outfits: sport", hinweis)
         self.assertIn("bild_serie", hinweis)
 
+    def test_szene_mit_fuerwort(self):
+        """Die Szene nennt die Figur mit dem Fürwort aus ihrem kern – für jede Figur passend."""
+        import persona
+        for kern, fw, ist in (("an adult woman with long red hair", "She", "She is"),
+                              ("an adult man with a short beard", "He", "He is"),
+                              ("one adult person with short red hair", "They", "They are")):
+            self.schreiben(dict(FIGUR, kern=kern))
+            self.assertEqual(fw, charakter.fuerwort(charakter.laden()))
+            hinweis = persona._figur_hinweis()
+            self.assertIn(f"Sprich darin von dir als „{fw}“", hinweis)
+            self.assertIn(f'"prompt": "{ist} reading in a sunny cafe', hinweis)
+            self.assertIn("„an adult woman“", hinweis)
+            self.assertIn("40–80 Wörter", hinweis)
+        self.assertEqual("She", charakter.fuerwort({"kern": "a woman next to a man"}))   # das erste Wort zählt
+        self.assertEqual("They", charakter.fuerwort(None))
+
+    def test_schmied_bekommt_fuerwort(self):
+        self.schreiben(dict(FIGUR, kern="an adult woman with long red hair"))
+        szene = "She is reading in a cafe, soft light."
+        self.assertEqual(["She"], actions._schmied_figur([(szene, {"figur": True})]))
+        self.assertEqual(["She"], actions._schmied_figur([(szene, {"outfit": "sport"})]))
+        self.assertEqual([None], actions._schmied_figur([(szene, {})]))                         # nicht sie selbst
+        self.assertEqual([None], actions._schmied_figur([(szene, {"figur": True, "sicht": "meine"})]))   # Ich-Sicht
+        with mock.patch.object(charakter, "laden", return_value=None):                          # ohne Datei
+            self.assertEqual([None], actions._schmied_figur([(szene, {"figur": True})]))
+
+    def test_kern_wortlich_mit_vorrang(self):
+        """Die KI sieht ihren Kern selbst (ohne LoRA-Tag) und dass er allen anderen Angaben zum Aussehen vorgeht."""
+        import persona
+        self.schreiben(dict(FIGUR, kern="an adult woman with long red hair, <lora:koerper:1.5> full figure"))
+        with mock.patch.object(charakter, "kern_gesperrt", return_value=True):
+            hinweis = persona._kern_hinweis()
+            figur = persona._figur_hinweis()
+        self.assertIn("🔒 Dein Kern – für dein Aussehen gilt nur er", hinweis)
+        self.assertIn("an adult woman with long red hair, full figure", hinweis)
+        self.assertNotIn("<lora:", hinweis)
+        self.assertNotIn("koerper", hinweis)                       # nicht für die KI freigegeben: ungenannt
+        self.assertIn("Bild-Einstellungen des Nutzers", hinweis)
+        self.assertIn("nicht deine Persönlichkeitsdatei", hinweis)
+        self.assertIn("ändert nur der Nutzer", hinweis)
+        self.assertIn(hinweis, figur)
+        self.schreiben({"name": "x", "kern": ""})
+        self.assertEqual("", persona._kern_hinweis())
+
 
 class ImmerErwachsen(unittest.TestCase):
 

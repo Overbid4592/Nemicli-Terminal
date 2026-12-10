@@ -204,6 +204,8 @@ class ResponsesChat(CloudChat):
         return antwort
 
     async def ask_once(self, prompt: str, system: str) -> str:
+        import persona
+        system = persona.mit_gesetzbuch(system)
         antwort, abgeschnitten = await self._einmal([{"role": "system", "content": system},
                                                      {"role": "user", "content": prompt}])
         if abgeschnitten:
@@ -212,9 +214,13 @@ class ResponsesChat(CloudChat):
 
     async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
         """Einzel-Antwort für Arbeits-Agenten (Office): abgeschnitten ergibt (Text, True) statt eines Fehlers."""
+        import persona
+        system = persona.mit_gesetzbuch(system)
         return await self._einmal([{"role": "system", "content": system}, {"role": "user", "content": prompt}])
 
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
+        import persona
+        system = persona.mit_gesetzbuch(system)
         antwort, abgeschnitten = await self._einmal([{"role": "system", "content": system}] + messages)
         if abgeschnitten:
             antwort = (antwort.rstrip() + "\n\n[System] Antwort abgeschnitten – Tokenbudget erreicht. "

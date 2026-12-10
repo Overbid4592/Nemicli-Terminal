@@ -362,8 +362,8 @@ def _ist_mmproj(p: Path) -> bool:
 
 
 def _ist_beiwerk(p: Path) -> bool:
-    """Keine Sprachmodell-Datei: Bild-Teil, Wichtigkeits-Matrix der Quantisierung (imatrix…gguf),
-    eigener MTP-Kopf (mtp-….gguf, der Motor nimmt den aus der Modelldatei), Hilfskopf (…assistant….gguf)."""
+    """Keine Sprachmodell-Datei: Bild-Teil, Wichtigkeits-Matrix der Quantisierung (imatrix…gguf), MTP-Kopf
+    (mtp-….gguf: als Hilfskopf über hilfskopf_datei), Hilfskopf (…assistant….gguf)."""
     name = p.name.lower()
     return _ist_mmproj(p) or "imatrix" in name or name.startswith("mtp-") or _ist_hilfsname(p)
 
@@ -376,11 +376,13 @@ def _ist_hilfsname(p: Path) -> bool:
 
 
 def hilfskopf_datei(datei: Path) -> Path | None:
-    """Hilfskopf (MTP-Assistent) zum Modell: eine GGUF mit „assistant“ im Namen oder eine safetensors-Datei
-    im Modell-Ordner oder in einem Unterordner davon, die nach ihrem Inhalt ein Hilfskopf ist."""
+    """Hilfskopf (MTP-Assistent) zum Modell: eine GGUF mit „assistant“ im Namen oder „mtp-“ davor (im Modell-
+    Ordner oder dessen Unterordner MTP) oder eine safetensors-Datei im Modell-Ordner oder einem Unterordner davon,
+    die nach ihrem Inhalt ein Hilfskopf ist (GGUF: arch gemma4-assistant)."""
     from ggufengine.models.gemma4hilfe import ist_hilfskopf
     ordner = datei.parent
-    kandidaten = sorted(p for p in ordner.glob("*.gguf") if _ist_hilfsname(p))
+    kandidaten = sorted(p for p in [*ordner.glob("*.gguf"), *ordner.glob("MTP/*.gguf")]
+                        if _ist_hilfsname(p) or p.name.lower().startswith("mtp-"))
     kandidaten += sorted(ordner.glob("*.safetensors")) + sorted(ordner.glob("*/*.safetensors"))
     return next((p for p in kandidaten if ist_hilfskopf(p)), None)
 
@@ -799,16 +801,21 @@ def _reserve_kv(name: str, datei: Path, ctx: int, mindest: int) -> str:
     return llamareserve.kv_stufe(llama_kv(), kv_bytes_pro_token(name, 16), ctx, platz, mindest)
 
 
-def _reserve_laden(name: str, datei: Path, ctx: int, abbruch=None):
+def _reserve_laden(name: str, datei: Path, ctx: int, abbruch=None, ablage: Path | None = None):
     """Das Modell über die festgenagelte llama.cpp-Reserve (llamamotor) laden; mit mmproj im Ordner sieht es.
     Kontext „max“ (nicht eingestellt): llama.cpp kürzt ihn selbst, bis Modell und Kontext in den Grafikspeicher
     passen (--fit), statt Schichten auf die CPU zu legen; ein eingestellter Kontext gilt genau.
-    `abbruch()` True beendet das Warten beim Start (Mal-Pause eines anderen Prozesses, Serverstart)."""
+    `abbruch()` True beendet das Warten beim Start (Mal-Pause eines anderen Prozesses, Serverstart).
+    `ablage`: Kontext-Ordner des Modells (Slot speichern und laden)."""
     import llamamotor
     import llamareserve
     bildteil = _mmproj(name) if sieht(name) else None
     voll = kontext_einstellung() <= 0
     kv = _reserve_kv(name, datei, ctx, min(llamareserve.FIT_CTX, ctx))
+    entwurf = None
+    if _config().get("gguf_hilfskopf", True) is not False:
+        kopf = hilfskopf_datei(datei)
+        entwurf = kopf if kopf is not None and kopf.suffix.lower() == ".gguf" else None   # llama.cpp liest nur GGUF
     _DBG.motor_log()
     _DBG.ereignis(f"Modell laden über {llamamotor.LlamaCppEngine.motor_name}: {name} (Kontext "
                   f"{'max ' + str(ctx) if voll else ctx}, KV {kv}"
@@ -817,7 +824,9 @@ def _reserve_laden(name: str, datei: Path, ctx: int, abbruch=None):
     try:
         engine = llamamotor.LlamaCppEngine(str(datei), n_ctx=0 if voll else ctx,
                                            bildteil=str(bildteil) if bildteil else None, kv=kv, n_ctx_max=ctx,
-                                           abbruch=abbruch, melden=_hinweis_setzen)
+                                           abbruch=abbruch, melden=_hinweis_setzen,
+                                           entwurf=str(entwurf) if entwurf else None,
+                                           ablage=str(ablage) if ablage else None)
     except Exception as e:
         meldung = str(e) or type(e).__name__
     if meldung is not None:
@@ -827,6 +836,10 @@ def _reserve_laden(name: str, datei: Path, ctx: int, abbruch=None):
                   f"{getattr(server, 'kv_wirksam', 'f16')}"
                   + (", Rückfall auf f16 nach Flash-Attention-Fehler)" if getattr(server, "kv_rueckfall", False)
                      else ")"))
+    if entwurf is not None:
+        _DBG.ereignis(f"MTP-Hilfskopf {entwurf.name}: "
+                      + ("aktiv" if getattr(server, "entwurf_wirksam", False)
+                         else f"aus – {getattr(server, 'entwurf_grund', '') or 'unbekannt'}"))
     return engine
 
 
@@ -885,13 +898,15 @@ def _motor_laden(name: str):
     if _motor is not None and _motor[0] == datei and _motor[1] == _schluessel(name):
         return _motor[2]
     gpuzustand.sicherstellen()
-    entladen()
+    entladen("Modellwechsel")
     auftrag = _abbestellt
     _torch_bereit()
+    ablage = _ablage_anlegen(name, datei)             # <Modell>_kontext neben der Modelldatei
     if motor_wahl(name) == LLAMACPP:
         _stimme_platz_machen()
         try:
-            engine = _reserve_laden(name, datei, ctx, abbruch=lambda: _abbestellt != auftrag or _esc())
+            engine = _reserve_laden(name, datei, ctx, abbruch=lambda: _abbestellt != auftrag or _esc(),
+                                    ablage=ablage)
         except RuntimeError:
             if _abbestellt != auftrag:
                 raise MotorWeg(f"{name} wurde während des Ladens abgewählt") from None
@@ -1187,6 +1202,7 @@ def entladen(grund: str = "") -> None:
                 experten_speichern(Path(datei).parent.name, engine)
             except Exception:                        # nur ein Vorteil fürs nächste Laden
                 pass
+            _ablegen(datei, engine, grund or "entladen")   # Gespräch in den Kontext-Ordner (fängt selbst ab)
             try:
                 engine.leeren()
             except Exception as exc:
@@ -1289,6 +1305,8 @@ def _bild_beginnt() -> None:
     with versucht_geliehen(engine) as da, _lock:
         if da:
             _ausgelagert = engine
+            if ist_fremd(engine) and _motor is not None:     # der Server endet fürs Bild: sein Cache auch
+                _ablegen(_motor[0], engine, "Bild")
             engine.offload()
     if da:
         _DBG.ereignis("Sprachmodell für das Bild in den RAM")
@@ -1552,6 +1570,10 @@ class GgufChat:
         self.rollen_anker = ""                       # Ich-Form/Sprechweise: ebenso, getrennt vom Denk-Hinweis
         self.denk_runde = _KEINE_RUNDE               # neue Nutzer-Runde (main): Denkwerk-Einschätzung, einmal abgeholt
         self._denkt_jetzt = False                    # eigenes Nachdenken in dieser Runde (denkweise.nativ)
+        self._anleitung: str | None = None           # Anleitung dieses Gesprächs, bleibt fest (_anleitung_fest)
+        self._anleitung_chat = None
+        self._nachtrag_zuletzt = ""                  # zuletzt mitgeschickter Nachtrag zur Anleitung
+        self.chat_kennung = _aktueller_chat          # wessen Gespräch (Kontext-Ordner); die Kugel hat ein eigenes
 
     @property
     def denkt_selbst(self) -> bool:
@@ -1584,8 +1606,41 @@ class GgufChat:
         if self._puffer is not None and not self._puffer.done():
             self._puffer.cancel()
         self._puffer, self._puffer_hinweis, self._puffer_system = None, "", ""
+        self._anleitung, self._anleitung_chat, self._nachtrag_zuletzt = None, None, ""
 
     # -- intern ---------------------------------------------------------------
+    def _anleitung_neu(self, system: str) -> None:
+        """Das Gespräch wird ohnehin ganz neu gelesen (/compact, Vorbereiten): ab jetzt gilt diese Anleitung."""
+        self._anleitung, self._anleitung_chat, self._nachtrag_zuletzt = system, self.chat_kennung(), ""
+
+    def _anleitung_beginn(self, engine, system: str) -> str:
+        """Die feste Anleitung dieses Gesprächs; beim ersten Mal (oder nach einem Chat-Wechsel) die des abgelegten
+        Gesprächs, sonst `system`."""
+        chat = self.chat_kennung()
+        if self._anleitung is None or self._anleitung_chat != chat:
+            alt = ablage_anleitung(self.name, engine, chat)
+            # nur, wenn sie zu diesem Gespräch passt – weicht sie stark ab, gilt die neue
+            self._anleitung = alt if alt and _abweichung(alt, system) <= NACHTRAG_MAX else system
+            self._anleitung_chat, self._nachtrag_zuletzt = chat, ""
+        return self._anleitung
+
+    def _anleitung_fest(self, engine, system: str) -> tuple[str, str]:
+        """Die Anleitung bleibt im ganzen Gespräch dieselbe – sonst liest das Modell nach jeder Änderung (Hinweis,
+        Hintergrund-Aufgabe, Todo …) das ganze Gespräch dahinter neu, und kein Cache passt mehr. Was sich seither
+        geändert hat, geht als Nachtrag mit dieser Nachricht; nach einem Neustart gilt die Anleitung des abgelegten
+        Gesprächs. Ist der Nachtrag zu groß, gilt einmal die neue Anleitung. (Anleitung, Nachtrag oder "")."""
+        nachtrag, abschnitte = anleitung_nachtrag(self._anleitung_beginn(engine, system), system)
+        if len(nachtrag) > NACHTRAG_MAX:
+            _DBG.ereignis(f"Anleitung: {len(abschnitte)} Abschnitte geändert – wird einmal ganz neu gelesen",
+                          speicher=False)
+            self._anleitung, nachtrag, self._nachtrag_zuletzt = system, "", ""
+        if nachtrag == self._nachtrag_zuletzt:
+            return self._anleitung, ""
+        if abschnitte:
+            _DBG.ereignis("Anleitung geändert, geht als Nachtrag mit: " + ", ".join(abschnitte), speicher=False)
+        vorher, self._nachtrag_zuletzt = self._nachtrag_zuletzt, nachtrag
+        return self._anleitung, nachtrag or (NACHTRAG_WIEDER if vorher else "")
+
     def _anleitungen_fuer(self, user_text: str) -> str:
         """Anleitungen, die zu dieser Nachricht passen und im Verlauf noch fehlen (gespraechsstand)."""
         return GS.anleitungen_fuer(user_text, [self._zusatz.get(m, "gesendet", "") for m in self.messages
@@ -1709,8 +1764,14 @@ class GgufChat:
                         or _bild_tiefe or engine.offloaded):                       # ein Bild entsteht gerade
                     return 0
                 engine.chat_format.thinking = self._denken_vorgabe(engine)
+                try:
+                    _holen(self.name, engine, anfang, wechsel=False)
+                except Exception as exc:                # dann eben lesen
+                    _fehler_melden("Kontext holen", exc, ist_fremd(engine))
                 with _DBG.messen("Doppelpuffer: vorlesen"):
-                    return engine.vorlesen(anfang, abbruch=_stopp.is_set)
+                    gelesen = engine.vorlesen(anfang, abbruch=_stopp.is_set)
+                _im_cache_setzen(engine, self._anleitung_chat, system)
+                return gelesen
         return await asyncio.to_thread(lesen)
 
     async def _aufraeumen(self, engine, system: str, behalten: float = PUFFER_BEHALTEN,
@@ -1757,7 +1818,12 @@ class GgufChat:
         with runde():
             engine = await self._laden()
             system = await persona.build_system_prompt_async("", kompakt_fuer_lokal=True, mit_gedaechtnis=False)
+            vorher = (self._anleitung, self._anleitung_chat, self._nachtrag_zuletzt)
+            self._anleitung_neu(system)
             n = await self._aufraeumen(engine, system, behalten=GS.KOMPAKT_BEHALTEN, kompakt=True)
+            if not n:                                # nichts neu gelesen: die feste Anleitung bleibt
+                self._anleitung, self._anleitung_chat, self._nachtrag_zuletzt = vorher
+                return ""
             self._puffer_system = system
         return f"📌 Zusammengefasst: {self._kompakt_text}" if n else ""
 
@@ -1824,6 +1890,7 @@ class GgufChat:
             try:
                 engine = await self._laden()
                 system = await persona.build_system_prompt_async("", kompakt_fuer_lokal=True, mit_gedaechtnis=False)
+                system = self._anleitung_beginn(engine, system)    # Änderungen gehen mit der nächsten Nachricht
                 await self._aufraeumen(engine, system)
                 self._puffer_system = system
             except (asyncio.CancelledError, MotorWeg):
@@ -2031,12 +2098,18 @@ class GgufChat:
 
     # -- Schnittstelle ----------------------------------------------------------
     async def ask_once(self, prompt: str, system: str) -> str:
+        import persona
+        system = persona.mit_gesetzbuch(system)
+        _im_cache_setzen()                           # der Cache hält gleich eine Einzelfrage, kein Gespräch
         try:
             return await self._einmal(system, [{"role": "user", "content": prompt}])
         finally:
             self._nach_nebenfrage()
 
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
+        import persona
+        system = persona.mit_gesetzbuch(system)
+        _im_cache_setzen()
         try:
             return await self._einmal(system, messages, max_tokens=4096)
         finally:
@@ -2090,6 +2163,7 @@ class GgufChat:
             # die Treffer und nachgereichte Anleitungen gehören zu dieser Nachricht.
             t = time.time()
             system = await persona.build_system_prompt_async("", kompakt_fuer_lokal=True, mit_gedaechtnis=False)
+            system, nachtrag = self._anleitung_fest(engine, system)
             treffer = await asyncio.to_thread(_gedaechtnis, user_text)
             zeiten["vorbereitung"] = time.time() - t
             denk, self.denk_hinweis = self.denk_hinweis, ""
@@ -2103,7 +2177,7 @@ class GgufChat:
                               f"{'an' if self._denkt_jetzt else 'aus'}", speicher=False)
             anker, self.rollen_anker = self.rollen_anker, ""
             denk = "\n\n".join(t for t in (denk, anker) if t)
-            vorsatz = [t.strip() for t in (treffer, self._anleitungen_fuer(user_text)) if t and t.strip()]
+            vorsatz = [t.strip() for t in (nachtrag, treffer, self._anleitungen_fuer(user_text)) if t and t.strip()]
             if vorsatz or denk:                          # Denkwerk-Hinweis hinter die Nachricht
                 gesendet = "\n\n".join(vorsatz + [NACHRICHT_MARKE + user_text]) if vorsatz else user_text
                 self._zusatz.von(frage)["gesendet"] = f"{gesendet}\n\n{denk}" if denk else gesendet
@@ -2127,6 +2201,12 @@ class GgufChat:
 
         abbruch = threading.Event()
         try:
+            nachrichten = self._nachrichten(system, self.messages, engine.chat_format.drops_old_thinking, stand=True,
+                                            dialekt=sprache(engine), getrennt=_getrennt(engine))
+            if meldung := await asyncio.to_thread(kontext_holen, self.name, engine, nachrichten,
+                                                  self._anleitung_chat):
+                for zeile in meldung.splitlines():
+                    yield {"type": "note", "text": zeile}
             t = time.time()
             if await asyncio.to_thread(prefix_laden, self.name, engine, system):
                 yield {"type": "note", "text": "⚡ Anleitung aus dem Zwischenspeicher – kein erneutes Einlesen."}
@@ -2137,11 +2217,7 @@ class GgufChat:
             trenner, voll = _trenner(engine, self._denkt_jetzt), ""
             gedacht = False
             t = time.time()
-            async for stueck in self._erzeugen(engine, self._nachrichten(system, self.messages,
-                                                                         engine.chat_format.drops_old_thinking,
-                                                                         stand=True, dialekt=sprache(engine),
-                                                                         getrennt=_getrennt(engine)),
-                                               MAX_ANTWORT, abbruch, sprache=sprache(engine),
+            async for stueck in self._erzeugen(engine, nachrichten, MAX_ANTWORT, abbruch, sprache=sprache(engine),
                                                denkt=self._denkt_jetzt):
                 zeiten.setdefault("erstes_token", time.time() - t)
                 for art, text in trenner(stueck):
@@ -2175,6 +2251,7 @@ class GgufChat:
             await asyncio.to_thread(prefix_speichern, self.name, engine)
         if _hat_lager(engine):
             await asyncio.to_thread(experten_speichern, self.name, engine)
+        _im_cache_setzen(engine, self._anleitung_chat, system)
         self._puffer_system = system
         self._hintergrund(engine, system, aufraeumen=True)
 
@@ -2301,6 +2378,306 @@ def prefix_speichern(name: str, engine) -> bool:
             return engine.save_prefix(str(pfad), _prefix_kennung(name, engine))
     except Exception:
         return False
+
+
+# -- Kontext-Ordner (kontextablage.py) ---------------------------------------------------
+
+def _de(x: float, stellen: int = 0) -> str:
+    """Zahl in deutscher Schreibweise (Tausenderpunkt, Dezimalkomma)."""
+    return f"{x:,.{stellen}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+def _name_von(datei) -> str | None:
+    return next((n for n, d in modelle().items() if d == datei), None)
+
+
+def ablage_ordner(name: str) -> Path | None:
+    """Der Kontext-Ordner von Modell `name` (auch wenn es ihn noch nicht gibt)."""
+    import kontextablage
+    datei = modelle().get(name)
+    return kontextablage.ordner(datei, name) if datei is not None else None
+
+
+def _ablage_anlegen(name: str, datei: Path) -> Path | None:
+    import kontextablage
+    if not kontextablage.an():
+        return None
+    pfad = kontextablage.anlegen(datei, name)
+    if pfad is None:
+        _DBG.ereignis(f"Kontext-Ordner für {name} ließ sich nicht anlegen")
+    return pfad
+
+
+def _ablage_kennung(name: str, engine) -> str:
+    """Wofür ein abgelegter Cache gilt: genau diese Modelldatei und dieser Motor samt Rechenweise."""
+    datei = modelle().get(name)
+    st = datei.stat()
+    if ist_fremd(engine):
+        return (f"llamacpp|1|{datei.name}|{st.st_size}|{st.st_mtime_ns}|{engine.server.kv_wirksam}"
+                f"|{engine.motor_name}")
+    return f"eigen|{engine.ABLAGE_FORMAT}|{engine.PREFIX_FORMAT}|{_prefix_kennung(name, engine)}"
+
+
+def _gemeinsam(a: list, b: list) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+# Wessen Gespräch der Cache des geladenen Modells hält (Chat-Kennung und Anleitung); id der Engine, damit eine
+# andere Engine nie einen fremden Eintrag erbt.
+_im_cache: dict = {"engine": None, "gespraech": None, "anleitung": None}
+
+
+def _im_cache_setzen(engine=None, gespraech=None, anleitung: str | None = None) -> None:
+    _im_cache.update(engine=None if engine is None else id(engine), gespraech=gespraech, anleitung=anleitung)
+
+
+def _cache_gespraech(engine) -> tuple:
+    """(Chat-Kennung, Anleitung) des Gesprächs im Cache von `engine`; (None, None), wenn unbekannt."""
+    if engine is None or _im_cache["engine"] != id(engine):
+        return None, None
+    return _im_cache["gespraech"], _im_cache["anleitung"]
+
+
+def _aktueller_chat():
+    try:
+        import chatstore
+        return chatstore.aktueller_chat()
+    except Exception:
+        return None
+
+
+def ablage_anleitung(name: str, engine, gespraech) -> str | None:
+    """Die Anleitung, mit der das abgelegte Gespräch `gespraech` begann (nach einem Neustart), oder None."""
+    import kontextablage
+    if gespraech is None or not kontextablage.an() or modelle().get(name) is None:
+        return None
+    try:
+        return kontextablage.anleitung(ablage_ordner(name), _ablage_kennung(name, engine), gespraech)
+    except Exception:
+        return None
+
+
+NACHTRAG_MAX = 8000                  # Zeichen; mehr geänderte Anleitung: einmal ganz neu lesen statt nachtragen
+NACHTRAG_KOPF = ("[Anleitung aktualisiert – diese Abschnitte gelten ab jetzt statt der gleichnamigen Abschnitte "
+                 "oben]")
+NACHTRAG_WIEDER = "[Anleitung aktualisiert – es gilt wieder die Anleitung oben, unverändert]"
+_ABSCHNITT = re.compile(r"(?m)^(?=# )")
+
+
+def _anleitung_abschnitte(text: str) -> dict[str, str]:
+    """Abschnitte der Anleitung nach Überschriften erster Ebene; "" = der Teil vor der ersten."""
+    raus: dict[str, str] = {}
+    for teil in _ABSCHNITT.split(text):
+        kopf = teil.split("\n", 1)[0].strip() if teil.startswith("# ") else ""
+        schluessel, n = kopf, 2
+        while schluessel in raus:
+            schluessel, n = f"{kopf} ({n})", n + 1
+        raus[schluessel] = teil
+    return raus
+
+
+def _zeilen_diff(alt: str, neu: str, beide: bool = False) -> list[tuple[str, str]]:
+    """Geänderte Zeilen eines Abschnitts: ("jetzt", Zeile) für neue oder geänderte, ("entfällt", Zeile) für
+    weggefallene – mit `beide` auch die ersetzten alten Zeilen."""
+    import difflib
+    a, b = alt.splitlines(), neu.splitlines()
+    raus = []
+    for art, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if art in ("replace", "insert"):
+            raus += [("jetzt", z) for z in b[j1:j2] if z.strip()]
+        if art == "delete" or (beide and art == "replace"):
+            raus += [("entfällt", z) for z in a[i1:i2] if z.strip()]
+    return raus
+
+
+def _abschnitt_nachtrag(kopf: str, alt: str | None, neu: str, alt_alle: set[str], neu_alle: set[str]) -> str:
+    """Nur was das Modell noch nicht kennt: Zeilen, die schon irgendwo in der alten Anleitung standen, und
+    verschobene Zeilen, die weiter gelten, gehen nicht mit."""
+    if alt is None:
+        kopfzeile, _, rest = neu.partition("\n")
+        zeilen = [z for z in rest.splitlines() if z.strip() and z not in alt_alle]
+        return "\n".join([kopfzeile.strip(), *zeilen]) if zeilen else ""
+    diff = [(art, z) for art, z in _zeilen_diff(alt, neu)
+            if not (art == "jetzt" and z in alt_alle) and not (art == "entfällt" and z in neu_alle)]
+    zeilen = "\n".join(f"{art}: {z}" for art, z in diff)
+    return f"{kopf or 'Anfang'} – nur diese Zeilen sind anders:\n{zeilen}" if zeilen else ""
+
+
+def anleitung_nachtrag(alt: str, neu: str) -> tuple[str, list[str]]:
+    """(Nachtrag, Namen der Abschnitte): was in `neu` anders ist als in `alt` – neue Abschnitte mit ihren neuen
+    Zeilen, geänderte nur mit ihren geänderten Zeilen, weggefallene beim Namen. ("", []) bei gleichem Inhalt."""
+    if alt == neu:
+        return "", []
+    a, b = _anleitung_abschnitte(alt), _anleitung_abschnitte(neu)
+    geaendert = [k for k in b if a.get(k) != b[k]]
+    weg = [k for k in a if k not in b and a[k].strip()]
+    if not geaendert and not weg:
+        return "", []
+    alt_alle, neu_alle = set(alt.splitlines()), set(neu.splitlines())
+    teile = [NACHTRAG_KOPF, *(t for k in geaendert
+                              if (t := _abschnitt_nachtrag(k, a.get(k), b[k], alt_alle, neu_alle)))]
+    if weg:
+        teile.append("Nicht mehr gültig: " + ", ".join(k or "Anfang" for k in weg))
+    if len(teile) == 1:                                # nur verschoben: nichts Neues für das Modell
+        return "", []
+    return "\n\n".join(teile), [k or "Anfang" for k in geaendert + weg]
+
+
+def _abweichung(alt: str, neu: str) -> int:
+    """Zeichen, in denen sich zwei Anleitungen unterscheiden: neue und weggefallene Abschnitte ganz, geänderte
+    mit ihren geänderten Zeilen."""
+    a, b = _anleitung_abschnitte(alt), _anleitung_abschnitte(neu)
+    summe = 0
+    for k in set(a) | set(b):
+        if a.get(k) == b.get(k):
+            continue
+        if k in a and k in b:
+            summe += sum(len(z) for _art, z in _zeilen_diff(a[k], b[k], beide=True))
+        else:
+            summe += len(a.get(k) or b.get(k) or "")
+    return summe
+
+
+def _ablegen(datei, engine, grund: str) -> str:
+    """Unter `_lock`: den Cache von `engine` in den Kontext-Ordner legen. Meldung oder ""."""
+    import kontextablage
+    name = _name_von(datei)
+    if (name is None or not kontextablage.an() or getattr(engine, "_pos", 0) < kontextablage.MIN_TOKEN
+            or getattr(engine, "geleert", False) or getattr(engine, "offloaded", False)
+            or (not ist_fremd(engine) and gpuzustand.kaputt())):
+        return ""
+    t0, inhalt, eintrag = time.time(), None, None
+    try:
+        kennung = _ablage_kennung(name, engine)
+        pfad = kontextablage.anlegen(datei, name)
+        if pfad is None or kontextablage.schon_da(pfad, kennung, list(engine._keys[:engine._pos])):
+            return ""
+        inhalt = engine.kontext_sichern()
+        if inhalt:
+            inhalt["kopf"]["kennung"] = kennung      # verschlüsselt mit drin: beim Holen geprüft
+            gespraech, anleitung = _cache_gespraech(engine)
+            eintrag = kontextablage.schreiben(pfad, kennung, inhalt["ids"], inhalt["zustaende"], inhalt["frei"],
+                                              inhalt["kopf"], inhalt["nutzlast"], gespraech=gespraech,
+                                              anleitung=anleitung)
+    except Exception as exc:
+        _fehler_melden("Kontext ablegen", exc, ist_fremd(engine))
+        return ""
+    finally:
+        roh = inhalt.get("nutzlast") if inhalt else None
+        if isinstance(roh, Path):                    # Zwischendatei des llama-servers
+            roh.unlink(missing_ok=True)
+    if eintrag is None:
+        return ""
+    text = (f"💾 Gespräch im Kontext-Ordner abgelegt ({grund}): {_de(len(inhalt['ids']))} Token, "
+            f"{_de(eintrag['bytes'] / 2**30, 1)} GB in {_de(time.time() - t0, 1)} s")
+    _DBG.ereignis(text)
+    return text
+
+
+def _holen(name: str, engine, nachrichten, wechsel: bool, chat=None) -> str:
+    """Unter `_lock`: beginnt der Prompt aus `nachrichten` mit einem abgelegten Gespräch, das mehr hält als der
+    Cache, den Cache von dort holen. `wechsel`: hält der Cache ein anderes langes Gespräch (andere Chat-Kennung;
+    unbekannt: weniger als die Hälfte gemeinsam), wird es vorher abgelegt. Meldungen (Zeilen) oder ""."""
+    import kontextablage
+    if (modelle().get(name) is None or not hasattr(engine, "chat_format") or not hasattr(engine, "_keys")
+            or any(getattr(m, "images", None) for m in nachrichten)):
+        return ""
+    pfad = ablage_ordner(name)
+    kennung = _ablage_kennung(name, engine)
+    alt = list(engine._keys[:engine._pos])
+    pruefen_wechsel = wechsel and len(alt) >= kontextablage.MIN_TOKEN
+    if not pruefen_wechsel and not kontextablage.hat_eintraege(pfad, kennung):
+        return ""                                    # nichts abgelegt: den Prompt gar nicht erst zerlegen
+    ids = engine.chat_format.encode(nachrichten, add_generation_prompt=False)
+    schon = _gemeinsam(alt, ids)
+    meldungen = []
+    if pruefen_wechsel:
+        bekannt, jetzt = _cache_gespraech(engine)[0], chat
+        anders = bekannt != jetzt if bekannt is not None and jetzt is not None else schon < len(alt) // 2
+        if anders:
+            meldungen.append(_ablegen(modelle().get(name), engine, "Gesprächswechsel"))
+    treffer = kontextablage.finden(pfad, kennung, ids, schon)
+    if treffer is not None:
+        t0, roh = time.time(), None
+        try:
+            if ist_fremd(engine):
+                roh = pfad / kontextablage.roh_name()
+                inhalt = kontextablage.lesen(pfad, treffer["eintrag"], ziel=roh)
+            else:
+                inhalt = kontextablage.lesen(pfad, treffer["eintrag"])
+            # Der Index ist nicht geschützt: erst der entschlüsselte Inhalt zählt – Kennung und Token bis zur Stelle
+            # müssen genau zu diesem Modell und diesem Prompt gehören, sonst fällt die Datei weg.
+            if inhalt is not None and inhalt[0].get("kennung") != kennung:
+                kontextablage.entfernen(pfad, [treffer["eintrag"]["datei"]])
+                inhalt = None
+            n = (engine.kontext_laden(inhalt[0], roh if roh is not None else inhalt[1], treffer["pos"], ids)
+                 if inhalt is not None else 0)
+            del inhalt
+        finally:
+            if roh is not None:
+                roh.unlink(missing_ok=True)
+        if n:
+            text = (f"💾 {_de(n)} Token aus dem Kontext-Ordner geholt in {_de(time.time() - t0, 1)} s – "
+                    "nicht neu gelesen.")
+            _DBG.ereignis(text)
+            meldungen.append(text)
+    return "\n".join(m for m in meldungen if m)
+
+
+def kontext_holen(name: str, engine, nachrichten, chat=None) -> str:
+    """Vor einer Antwort (eigener Thread): _holen unter der Sperre. Während eines Bildes wird nichts geholt und nie
+    gewartet – die Antwort wartet dann selbst und sagt es. Ein Fehler stört die Antwort nie – das Modell liest dann
+    wie bisher. Meldung oder ""."""
+    import kontextablage
+    if not kontextablage.an() or _bild_tiefe:
+        return ""
+    try:
+        with _rechnen(engine, lambda: _esc() or _bild_tiefe > 0):
+            if _bild_tiefe or _esc():
+                return ""
+            return _holen(name, engine, nachrichten, wechsel=True, chat=chat)
+    except MotorWeg:
+        return ""
+    except Exception as exc:
+        _fehler_melden("Kontext holen", exc, ist_fremd(engine))
+        return ""
+
+
+def beim_beenden(warten_s: float = 10.0) -> str:
+    """NemiCLI endet: den Cache des geladenen Modells ablegen (der llama-server endet mit dem Prozess).
+    Hintergrund-Arbeit hört auf; auf eine laufende Rechnung wird höchstens `warten_s` gewartet."""
+    m = _motor
+    if m is None:
+        return ""
+    _stopp.set()
+    try:
+        if not _lock.acquire(timeout=warten_s):
+            return ""
+        try:
+            return _ablegen(m[0], m[2], "Beenden") if _motor is m else ""
+        finally:
+            _lock.release()
+    finally:
+        _stopp.clear()
+
+
+def ablage_stand(name: str) -> tuple[Path | None, int, int]:
+    """(Kontext-Ordner, abgelegte Gespräche, Bytes) von Modell `name`."""
+    import kontextablage
+    pfad = ablage_ordner(name)
+    return (pfad, *kontextablage.stand(pfad))
+
+
+def ablage_leeren(name: str) -> int:
+    """Alle abgelegten Gespräche von Modell `name` löschen; gibt die Zahl zurück."""
+    import kontextablage
+    pfad = ablage_ordner(name)
+    return kontextablage.entfernen(pfad) if pfad is not None and pfad.is_dir() else 0
 
 
 VERGLEICH_TOKEN = 64

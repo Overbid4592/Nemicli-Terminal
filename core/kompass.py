@@ -130,6 +130,6 @@ def fenster_befehl() -> list[str]:
 
 
 def _fenster_starten(bruecke) -> None:
-    import subprocess
     env = dict(os.environ, NEMICLI_GUI_PIPE=bruecke.adresse, NEMICLI_GUI_KEY=bruecke.schluessel.hex())
-    subprocess.Popen(fenster_befehl(), env=env, cwd=os.getcwd())
+    import fensterprozess
+    fensterprozess.starten(fenster_befehl(), env=env, cwd=os.getcwd())

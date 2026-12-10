@@ -71,14 +71,16 @@ class Anleitung(_Db):
         self.assertIn("- Gesetz 1 ⚡⚡⚡ ABSOLUT: Keine Seitenansicht der Person in Bildern.", block)
         self.assertIn("- Gesetz 3 ⚡⚡ WICHTIG: Nie raten.", block)
         self.assertIn("- Gesetz 2 ⚡ Kurze Sätze.", block)
-        erinnerung = GB.erinnerung()
-        self.assertIn("Keine Seitenansicht", erinnerung)
-        self.assertNotIn("Kurze Sätze", erinnerung)                                    # erst ab ⚡⚡⚡
+        erinnerung = GB.erinnerung()                                                   # alle, die schweren zuerst
+        self.assertLess(erinnerung.index("Keine Seitenansicht"), erinnerung.index("Kurze Sätze"))
+        self.assertLess(erinnerung.index("Gesetz 3 ⚡⚡ WICHTIG"), erinnerung.index("Gesetz 2 ⚡ Kurze"))
+        self.assertIn("Vom Nutzer für euch beide festgelegt", erinnerung)
 
     def test_voran(self):
         GB.hinzufuegen("Nie raten.")
         self.assertTrue(GB.voran(lambda: "Anleitung")().startswith(VOR))
-        self.assertTrue(GB.voran(lambda: "Anleitung")().endswith("Anleitung"))
+        self.assertIn("Anleitung\n\n# ⚖️ Vor jeder Antwort", GB.voran(lambda: "Anleitung")())   # Prüfauftrag am Ende
+        self.assertIn("Gesetz 1)", GB.voran(lambda: "Anleitung")())
         prompt, system = GB.voran(lambda: ("Frage", "System"))()
         self.assertEqual("Frage", prompt)
         self.assertTrue(system.startswith(VOR))

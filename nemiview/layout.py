@@ -239,6 +239,11 @@ class Layout:
         anzeige = s.get("display", "inline")
         k = Kasten(el, s, anzeige)
         k.schrift = schrift_von(s, eltern_kasten.schrift["size"] if eltern_kasten else 16, self.ctx)
+        # Kinder erben den berechneten Wert: em/% bezögen sich sonst erneut auf die schon umgerechnete Größe
+        s["font-size"] = f"{k.schrift['size']}px"
+        lh = s.get("line-height", "normal")
+        if lh != "normal" and not re.fullmatch(r"[\d.]+", lh):
+            s["line-height"] = f"{k.schrift['line']}px"
         el.box = None
         self.alle.append(k)
         for kind in el.kinder:
@@ -789,9 +794,10 @@ class Layout:
                     if a == "stretch" and c.stil.get("height") in (None, "auto"):
                         neu_h = quer - c.aussen[0] - c.aussen[2]
                         if abs(neu_h - c.h) > 0.5:
+                            # als feste Inhaltshöhe, nicht im Stil: ein weiterer Lauf streckt sonst nicht neu
                             fest = self._begrenzen(c, m[1], w)
-                            c.stil = dict(c.stil, height=f"{neu_h}px", **({"box-sizing": "border-box"}))
-                            self._block(c, 0, 0, w, h, fest_w=fest)
+                            innen_h = max(0.0, neu_h - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2])
+                            self._block(c, 0, 0, w, h, fest_w=fest, fest_h=innen_h)
                         ch = c.h + c.aussen[0] + c.aussen[2]
                     oy = (quer - ch) / 2 if a == "center" else (quer - ch) if a in ("flex-end", "end") else 0.0
                     self._verschieben(c, x + pos + c.aussen[3] - c.x, y + cy + oy + c.aussen[0] - c.y)

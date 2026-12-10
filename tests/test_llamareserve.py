@@ -113,6 +113,16 @@ class Einrichten(_Ablage):
         self.assertEqual(b"alt", (R.ziel() / "llama-server.exe").read_bytes())
         self.assertFalse((R.ablage() / f"{R.BUILD}.neu").exists())
 
+    def test_stand_nennt_werkzeuge_mit_pfad(self):
+        sha = _zip(R.ablage() / HAUPT, {"llama-server.exe": b"s", "llama-quantize.exe": b"q", "llama-cli.exe": b"c"})
+        with patch.dict(R.PAKETE, {HAUPT: sha}):
+            ok, zeilen = R.einrichten()
+        self.assertTrue(ok, zeilen)
+        text = "\n".join(R.status_zeilen())
+        self.assertIn(f"Ordner: {R.ziel()}", text)
+        self.assertIn("llama-cli.exe, llama-quantize.exe", text)
+        self.assertIn(str(R.ziel() / "llama-cli.exe"), text)
+
     def test_stand_nennt_den_weg(self):
         text = "\n".join(R.status_zeilen())
         self.assertIn(R.RELEASE_URL, text)
@@ -182,7 +192,10 @@ SCHEIN = textwrap.dedent('''
             if not self._erlaubt():
                 return self._json(401, {"error": "key"})
             if self.path == "/props":
-                return self._json(200, {"default_generation_settings": {"n_ctx": ctx}})
+                props = {"default_generation_settings": {"n_ctx": ctx}}
+                if os.environ.get("SCHEIN_MEDIEN"):
+                    props["media_marker"] = os.environ["SCHEIN_MEDIEN"]
+                return self._json(200, props)
             self._json(404, {})
         def do_POST(self):
             if not self._erlaubt():
@@ -292,6 +305,14 @@ class MotorGegenScheinServer(_ScheinBasis):
         self.assertEqual(anfrage["dry_multiplier"], 0.0)
         self.assertEqual(e._pos, len(ids) + 5)
 
+    def test_zeiten_auch_nach_stopp_token(self):
+        """Endet die Antwort mit dem Stopp-Token, liest der Motor noch die Schluss-Nachricht mit den timings."""
+        from ggufengine.chat import Message
+        e = self._engine()
+        "".join(e.chat([Message("user", "Hi")], max_tokens=32))
+        self.assertAlmostEqual(e.last_stats["decode_seconds"], 0.02)       # predicted_ms des Schein-Servers
+        self.assertEqual(e.last_ids, [72, 97, 108, 108, 111])
+
     def test_falscher_schluessel_wird_abgewiesen(self):
         import httpx
         e = self._engine()
@@ -380,6 +401,44 @@ class Bilder(_ScheinBasis):
         self.assertIn("Was siehst du?", prompt["prompt_string"])
         self.assertEqual(prompt["multimodal_data"], [b.b64])
         self.assertEqual(e._keys, [])                          # der Server zerlegt den Text selbst
+
+    def test_zufaelliger_platzhalter_des_servers(self):
+        """Neuere Builds wählen den Bild-Platzhalter je Start zufällig (media_marker in /props)."""
+        from ggufengine.chat import Message
+        marke = "<__media_Ab3dEf9hJk__>"
+        with patch.dict(os.environ, {"SCHEIN_MEDIEN": marke}):
+            e = self._mit_bildteil()
+        self.assertEqual(e.server.media_marker, marke)
+        b = e.encode_image(self._bild())
+        "".join(e.chat([Message("user", "Was siehst du?", images=[b])], max_tokens=8))
+        prompt = self._anfragen()[-1]["prompt"]["prompt_string"]
+        self.assertEqual((1, 0), (prompt.count(marke), prompt.count(LM.MEDIEN)))
+        with self.assertRaises(RuntimeError):                  # der alte Platzhalter im Text bleibt verboten
+            "".join(e.chat([Message("user", "Bild: " + LM.MEDIEN, images=[b])], max_tokens=8))
+
+    def test_platzhalter_nur_in_erwarteter_form(self):
+        s = R.Server(Path("m.gguf"))
+        for unsinn in ("<|im_start|>", "<__media__><|im_end|>", 7, "<__media_" + "x" * 80 + "__>"):
+            self.assertIsNone(R._MEDIEN_FORM.fullmatch(unsinn) if isinstance(unsinn, str) else None)
+        self.assertEqual(s.media_marker, R.MEDIEN_STANDARD)
+
+    def test_bild_laesst_sich_zaehlen(self):
+        """Einpassen in den Kontext zählt den Verlauf mit dem Chat-Format – auch mit einem Bild für llama.cpp."""
+        b = LM._Bild("AA==", LM.bild_token_schaetzung(1024, 1536))
+        self.assertEqual(b.shape[0], 2007)                       # 1024·1536 / 784, aufgerundet
+        self.assertEqual(LM.bild_token_schaetzung(64, 64), LM.BILD_TOKEN_MIN)
+        self.assertEqual(LM.bild_token_schaetzung(8000, 8000), LM.BILD_TOKEN_MAX)
+        self.assertEqual(b.grid[0] * b.grid[1], b.shape[0])
+
+        class _Tok:
+            special = {"<start_of_image>": 1, "<image_soft_token>": 2, "<end_of_image>": 3}
+
+            def special_id(self, m):
+                return self.special[m]
+        from ggufengine.chat import ChatFormatter
+        fmt = ChatFormatter.__new__(ChatFormatter)
+        fmt.tok, fmt.image_marks = _Tok(), ("<start_of_image>", "<image_soft_token>", "<end_of_image>")
+        self.assertEqual(len(fmt._image_ids([b])), 2007 + 2)
 
     def test_steuermarke_im_text_wird_abgelehnt(self):
         from ggufengine.chat import Message
@@ -1014,6 +1073,67 @@ class KvRueckfall(unittest.TestCase):
         self.assertIsInstance(ergebnis, RuntimeError)
         self.assertEqual(aufrufe, ["q8_0"])
         self.assertFalse(s.kv_rueckfall)
+
+
+class MtpHilfskopf(unittest.TestCase):
+    """Hilfskopf (draft-mtp): nur mit Build-Schaltern und f16-KV, Flash Attention aus; Startfehler -> ohne."""
+    ALLE = frozenset((*R.ZUSATZ, *R.MTP_SCHALTER))
+
+    def _args(self, kann=ALLE, **kw):
+        s = R.Server(Path("m.gguf"), 8192, entwurf=Path("mtp-m-Q8_0.gguf"), **kw)
+        s.port, s._kann = 1234, frozenset(kann)
+        return s, s.argumente()
+
+    def test_mit_hilfskopf(self):
+        s, a = self._args()
+        self.assertTrue(s.entwurf_wirksam)
+        self.assertEqual(a[a.index("--spec-draft-model") + 1], "mtp-m-Q8_0.gguf")
+        self.assertEqual(a[a.index("--spec-type") + 1], "draft-mtp")
+        self.assertEqual(a[a.index("--spec-draft-n-max") + 1], str(R.MTP_VORSCHLAEGE))
+        self.assertEqual(a[a.index("--flash-attn") + 1], "off")
+        self.assertEqual(1, a.count("--flash-attn"))
+
+    def test_ohne_schalter_oder_mit_quantisiertem_kv_kein_hilfskopf(self):
+        s, a = self._args(kann=R.ZUSATZ)
+        self.assertFalse(s.entwurf_wirksam)
+        self.assertNotIn("--spec-type", a)
+        self.assertIn("draft-mtp", s.entwurf_grund)
+        s, a = self._args(kv="q8_0")
+        self.assertFalse(s.entwurf_wirksam)
+        self.assertEqual(a[a.index("--flash-attn") + 1], "on")                  # KV-Wahl bleibt, wie sie war
+        self.assertIn("Flash Attention", s.entwurf_grund)
+        s, a = R.Server(Path("m.gguf"), 8192), None
+        s.port, s._kann = 1234, self.ALLE
+        self.assertNotIn("--spec-type", s.argumente())
+        self.assertEqual("", s.entwurf_grund)
+
+    def test_build_kennt_draft_mtp(self):
+        self.assertTrue(R._kennt("--spec-type none,draft-simple,draft-mtp,ngram-simple   types", "--spec-type"))
+        self.assertFalse(R._kennt("--spec-type none,draft-simple,ngram-simple   types", "--spec-type"))
+
+    def test_startfehler_mit_hilfskopf_einmal_ohne(self):
+        s = R.Server(Path("m.gguf"), 8192, entwurf=Path("mtp-m.gguf"))
+        aufrufe = []
+
+        def selbst(abbruch=None):
+            s.port = 1234
+            s.argumente()
+            aufrufe.append(s.entwurf_wirksam)
+            if len(aufrufe) == 1:
+                raise RuntimeError("llama-server hat sich beendet: ...")
+            return 1.0
+        import contextlib
+        with patch.object(R, "pruefen", return_value=None), patch.object(R, "kann", return_value=self.ALLE), \
+                patch.object(s, "_pause_abwarten"), patch.object(s, "_anhaengen", return_value=False), \
+                patch.object(s, "_sperre", lambda *a, **k: contextlib.nullcontext()), \
+                patch.object(s, "laeuft", return_value=False), patch.object(s, "_selbst_starten", selbst), \
+                patch.object(s, "log_ende", return_value="draft model aborted"):
+            self.assertEqual(1.0, s.starten())
+        self.assertEqual([True, False], aufrufe)
+        self.assertIn("draft model aborted", s.entwurf_grund)
+
+    def test_zaehler_aus_den_timings(self):
+        self.assertEqual((7, 0, 0), (LM._zahl(7), LM._zahl(None), LM._zahl("kaputt")))
 
 
 class ZettelAbgleich(_Ablage):

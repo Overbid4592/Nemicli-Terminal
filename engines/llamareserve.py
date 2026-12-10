@@ -14,7 +14,9 @@ schaltet ihn erst dann ein. Höchstens BEHALTEN Builds bleiben, ältere wandern 
 
 Der Server startet nur mit festen Schaltern (SCHALTER): 127.0.0.1, freier Port, zufälliger
 Schlüssel, ohne Web-Oberfläche, ohne Jinja-Vorlage, ohne Werkzeuge, ohne Slot-Endpunkt, ohne
-mmproj, offline. RPC, Slot-Speicher und Schlafmodus bleiben aus (Standard; mehrere CVEs dort).
+mmproj, offline. RPC und Schlafmodus bleiben aus (Standard; mehrere CVEs dort). Slot-Speicher nur in den
+Kontext-Ordner des Modells (`ablage`, kontextablage.py): erreichbar nur mit dem Schlüssel, und zurückgeladen
+wird nur, was NemiCLI selbst verschlüsselt abgelegt hat und die Echtheitsprüfung besteht.
 Kontext „max“: -c 0 mit --fit-ctx/--fit-target (llama.cpp kürzt den Kontext, statt Schichten auszulagern);
 Gesprächsspeicher f16, q8_0 oder q4_0 (`kv_stufe`), quantisiert mit Flash Attention. Schalter, die ein
 Build nicht kennt (ZUSATZ, laut --help), fallen weg – dann gilt das frühere Verhalten (Kontext höchstens
@@ -581,6 +583,25 @@ def ist_geprueft(exe) -> bool:
     return False
 
 
+WERKZEUGE = ("llama-cli.exe", "llama-quantize.exe", "llama-perplexity.exe", "llama-tokenize.exe",
+             "llama-bench.exe", "llama-gguf-split.exe", "llama-imatrix.exe")
+
+
+def werkzeug_zeilen(build: str | None = None) -> list[str]:
+    """Ordner und Kommandozeilen-Werkzeuge eines eingerichteten Builds – damit die KI für Quantisieren und
+    Probeläufe diese nimmt und nicht gleichnamige Programme anderer Installationen."""
+    ordner = server_pfad(build).parent
+    try:
+        da = [n for n in WERKZEUGE if (ordner / n).is_file()]
+    except OSError:
+        return []
+    if not da:
+        return []
+    return [f"Ordner: {ordner}",
+            f"Werkzeuge darin: {', '.join(da)} – mit vollem Pfad aufrufen (z. B. & \"{ordner / da[0]}\" --version); "
+            "gleichnamige Programme anderer Installationen (z. B. Ollama) sind andere Builds."]
+
+
 def status_zeilen() -> list[str]:
     build = aktiv()
     grund = pruefen()
@@ -588,6 +609,7 @@ def status_zeilen() -> list[str]:
     if grund is None:
         daten = _liste() or {}
         zeilen.append(f"✅ bereit · Pakete: {', '.join(daten.get('pakete', []))}")
+        zeilen += werkzeug_zeilen(build)
         andere = [b for b in installiert() if b != build]
         if andere:
             zeilen.append(f"Weitere eingerichtet: {', '.join(andere)} – /llamacpp wechseln <build>")
@@ -642,6 +664,12 @@ def neuester() -> tuple[str, dict[str, tuple[str, int]]]:
 # Schalter, die nur neuere Builds kennen: fehlen sie dem aktiven Build (--help), gilt das alte Verhalten
 # (-c mit der Modelllänge, höchstens OHNE_FIT_CTX; KV f16) statt eines Startfehlers.
 ZUSATZ = ("--fit-ctx", "--fit-target", "--cache-type-k", "--cache-type-v", "--flash-attn")
+# Hilfskopf (MTP-Entwurf, z. B. Gemma 4 „gemma4-assistant“): nur wenn der Build alle kennt – kein Pflichtschalter
+MTP_SCHALTER = ("--spec-type", "--spec-draft-model", "--spec-draft-n-max")
+ABLAGE_SCHALTER = ("--slot-save-path",)  # Kontext-Ordner: nur wenn der Build ihn kennt
+MTP_VORSCHLAEGE = 4                    # Token je Entwurf (Empfehlung der Modellautoren)
+MEDIEN_STANDARD = "<__media__>"        # Bild-Platzhalter älterer Builds (mtmd_default_marker)
+_MEDIEN_FORM = re.compile(r"<__media[A-Za-z0-9_-]{0,64}__>")
 # Was der Server laut --help kennen muss: die festen Schalter, die Startwerte und der Schlüssel aus der Umgebung
 PFLICHT = ("-m", "--port", "-c", "--mmproj", "LLAMA_API_KEY", *ZUSATZ)
 
@@ -659,6 +687,8 @@ def _kennt(text: str, schalter: str) -> bool:
         return False
     if schalter == "--flash-attn":           # ältere Builds: Schalter ohne Wert (on|off fehlt)
         return bool(re.search(r"--flash-attn\b[^\n]*on\|off", text))
+    if schalter == "--spec-type":            # die Art draft-mtp gibt es erst in neueren Builds
+        return bool(re.search(r"--spec-type\b[^\n]*draft-mtp", text))
     return True
 
 
@@ -678,7 +708,7 @@ _KANN: dict[tuple, frozenset] = {}
 
 
 def kann(build: str | None = None) -> frozenset:
-    """Die ZUSATZ-Schalter, die der Server dieses Builds laut --help kennt (je Server-Datei gemerkt, auch ein
+    """Die ZUSATZ- und MTP-Schalter, die der Server dieses Builds laut --help kennt (je Server-Datei gemerkt, auch ein
     Fehlschlag – sonst liefe vor jedem Start erneut --help bis zur Zeitgrenze). Ohne Antwort: keiner."""
     server = server_pfad(build)
     try:
@@ -691,7 +721,7 @@ def kann(build: str | None = None) -> frozenset:
             text = _hilfe(server)
         except (OSError, subprocess.SubprocessError):
             text = ""
-        _KANN[schluessel] = frozenset(s for s in ZUSATZ if _kennt(text, s))
+        _KANN[schluessel] = frozenset(s for s in (*ZUSATZ, *MTP_SCHALTER, *ABLAGE_SCHALTER) if _kennt(text, s))
     return _KANN[schluessel]
 
 
@@ -1128,12 +1158,21 @@ def _zettel_schreiben(modell: Path, z: dict) -> None:
 class Server:
     """llama-server für genau eine Modelldatei – eigener Prozess oder der eines anderen NemiCLI-Prozesses.
     n_ctx 0: Kontext „max“ (llama.cpp kürzt ihn per --fit bis `mindest`, statt Schichten auszulagern);
-    `n_ctx_max`: die Modelllänge für Builds ohne --fit-ctx. `kv`: f16, q8_0 oder q4_0."""
+    `n_ctx_max`: die Modelllänge für Builds ohne --fit-ctx. `kv`: f16, q8_0 oder q4_0. `entwurf`: Hilfskopf
+    (MTP), der Token vorschlägt – die Antwort bleibt gleich, nur schneller. Er braucht Flash Attention aus, gilt
+    also nur mit f16-KV; scheitert der Start damit, startet der Server einmal ohne. `ablage`: Kontext-Ordner
+    des Modells (--slot-save-path), None: kein Slot-Speicher."""
 
     def __init__(self, modell: Path, n_ctx: int = 0, bildteil: Path | None = None, kv: str = "f16",
-                 mindest: int = FIT_CTX, n_ctx_max: int = 0):
+                 mindest: int = FIT_CTX, n_ctx_max: int = 0, entwurf: Path | None = None,
+                 ablage: Path | None = None):
         self.modell = Path(modell)
+        self.ablage = Path(ablage) if ablage else None
         self.bildteil = Path(bildteil) if bildteil else None
+        self.entwurf = Path(entwurf) if entwurf else None
+        self.entwurf_wirksam = False           # läuft der Server mit Hilfskopf?
+        self.entwurf_grund = ""                # warum nicht (leer: keiner gewünscht oder er läuft)
+        self.media_marker = MEDIEN_STANDARD    # Bild-Platzhalter dieses Servers (neuere Builds: zufällig je Start)
         self.n_ctx_wunsch = max(0, int(n_ctx or 0))
         self.n_ctx_max = max(0, int(n_ctx_max or 0))
         self.mindest = max(256, int(mindest or FIT_CTX))
@@ -1185,21 +1224,39 @@ class Server:
         # Build ohne --fit-ctx: die Modelllänge, höchstens OHNE_FIT_CTX (-c 0 wäre die volle Modelllänge)
         return ["-c", str(min(self.n_ctx_max or OHNE_FIT_CTX, OHNE_FIT_CTX))]
 
+    def _entwurf_argumente(self, kann: frozenset) -> list[str]:
+        """Schalter für den Hilfskopf; setzt entwurf_wirksam/entwurf_grund."""
+        self.entwurf_wirksam, self.entwurf_grund = False, ""
+        if self.entwurf is None:
+            return []
+        if not set(MTP_SCHALTER) <= kann or "--flash-attn" not in kann:
+            self.entwurf_grund = f"llama.cpp {aktiv()} kennt keinen MTP-Hilfskopf (draft-mtp)"
+            return []
+        if self.kv_wirksam != "f16":
+            self.entwurf_grund = f"KV {self.kv_wirksam} braucht Flash Attention, der Hilfskopf läuft nur ohne"
+            return []
+        self.entwurf_wirksam = True
+        return ["--spec-draft-model", str(self.entwurf), "--spec-type", "draft-mtp",
+                "--spec-draft-n-max", str(MTP_VORSCHLAEGE), "--flash-attn", "off"]
+
     def argumente(self) -> list[str]:
         kann = self._kann or frozenset()
         bild = ["--mmproj", str(self.bildteil)] if self.bildteil else list(OHNE_BILDTEIL)
         kontext = self._kontext_argumente(kann)
         kv, self.kv_wirksam = self._kv_argumente(kann)
+        entwurf = self._entwurf_argumente(kann)
+        ablage = (["--slot-save-path", str(self.ablage)]
+                  if self.ablage is not None and set(ABLAGE_SCHALTER) <= kann else [])
         self.c_arg = kontext[1]
         return [str(server_pfad()), "-m", str(self.modell), "--port", str(self.port),
-                *kontext, *SCHALTER, *kv, *bild]
+                *kontext, *SCHALTER, *kv, *entwurf, *ablage, *bild]
 
     def _sperre(self, art: str, warten_s: float, abbruch=None) -> _Sperre:
         return _Sperre(_zettel_pfad(self.modell).with_suffix(f".{art}.lock"), warten_s, abbruch)
 
     def _props(self) -> int | None:
         """n_ctx des Servers, wenn er mit diesem Schlüssel antwortet – gefragt wird nur, wenn am Port der
-        erwartete Prozess lauscht."""
+        erwartete Prozess lauscht. Merkt sich dabei den Bild-Platzhalter (media_marker; ältere Builds: fest)."""
         import httpx
         if self.server_pid and _horcht(self.port, self.server_pid) is False:
             return None
@@ -1208,7 +1265,10 @@ class Server:
                 r = c.get(self.basis + "/props", headers=self.kopf)
             if r.status_code != 200:
                 return None
-            return int(((r.json() or {}).get("default_generation_settings") or {}).get("n_ctx") or 0)
+            daten = r.json() or {}
+            marke = daten.get("media_marker")
+            self.media_marker = marke if isinstance(marke, str) and _MEDIEN_FORM.fullmatch(marke) else MEDIEN_STANDARD
+            return int((daten.get("default_generation_settings") or {}).get("n_ctx") or 0)
         except Exception:
             return None
 
@@ -1242,6 +1302,7 @@ class Server:
         self.server_exe = exe or str(server_pfad())
         self.build = str(z.get("build"))
         self.kv_wirksam = z.get("kv") if z.get("kv") in KV_ARTEN else "f16"
+        self.entwurf_wirksam = bool(z.get("entwurf"))   # der Hilfskopf gehört zum Server, nicht zum Gast
         self.c_arg = str(z.get("c") or "")
         self.benutzt(sofort=True)
         return True
@@ -1311,8 +1372,16 @@ class Server:
             try:
                 return self._selbst_starten(abbruch)
             except RuntimeError:
-                if self.kv_wirksam == "f16" or (abbruch is not None and abbruch()) \
-                        or not _FA_FEHLER.search(self._log_seit_start()):
+                if abbruch is not None and abbruch():
+                    raise
+                if self.entwurf_wirksam:           # mit Hilfskopf gescheitert: einmal ohne
+                    ende = self.log_ende()
+                    self.entwurf = None
+                    try:
+                        return self._selbst_starten(abbruch)
+                    finally:
+                        self.entwurf_grund = f"Start mit Hilfskopf gescheitert: {ende[:200]}"
+                if self.kv_wirksam == "f16" or not _FA_FEHLER.search(self._log_seit_start()):
                     raise
             self.kv, self.kv_rueckfall = "f16", True
             return self._selbst_starten(abbruch)
@@ -1371,6 +1440,7 @@ class Server:
                     "server_start": self.server_start, "server_pfad": self.server_exe, "port": self.port,
                     "schluessel": verschluesselt, "n_ctx": self.n_ctx, "c": self.c_arg, "kv": self.kv_wirksam,
                     "bildteil": str(self.bildteil) if self.bildteil else None,
+                    "entwurf": str(self.entwurf) if self.entwurf_wirksam and self.entwurf else None,
                     "gaeste": {str(self.ich): time.time()}, "start": {str(self.ich): _startzeit(self.ich)},
                     "pause": False, "wechseln": False})
         self._gemeldet = time.monotonic()

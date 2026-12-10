@@ -66,5 +66,13 @@ def sperren(backend):
                 r = await _f(*a, **k)
                 return ohne(r) if isinstance(r, str) else r
             setattr(backend, name, _frage)
+    arbeit = getattr(backend, "ask_arbeit", None)        # Office: liefert (Text, abgeschnitten)
+    if callable(arbeit):
+        async def _arbeit(*a, **k):
+            r = await arbeit(*a, **k)
+            if isinstance(r, tuple) and r and isinstance(r[0], str):
+                return (ohne(r[0]), *r[1:])
+            return ohne(r) if isinstance(r, str) else r
+        backend.ask_arbeit = _arbeit
     backend._zeichensperre = True
     return backend

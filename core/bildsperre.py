@@ -14,6 +14,7 @@ Geprüft werden mehrere Formen des Textes, damit Schreibweisen nichts umgehen: U
 Zeichen, ohne Akzente und mit verwechselbaren kyrillischen/griechischen Buchstaben als lateinische, Bindestriche,
 Unterstriche und Schrägstriche als Leerzeichen, Zahlwörter (en/de) als Ziffern. Die Wortlisten gibt es auch in
 Französisch, Spanisch, Italienisch, Portugiesisch, Polnisch, Russisch, Chinesisch, Japanisch und Koreanisch.
+Groß geschriebene Namen der Persönlichkeiten werden vorher zum Fürwort ihrer Figur (namen_ersetzen).
 
 Gesperrt wird mit `Gesperrt` (RuntimeError) – der Motor malt dann nichts. Der Gegen-Prompt verliert Wörter, die
 „erwachsen“ abwählen würden; Motoren mit Gegen-Prompt hängen FESTER_GEGENPROMPT an.
@@ -116,6 +117,20 @@ _KIND = _wortliste(*(k for k in _ERSETZEN if k not in ("girl", "girls", "boy", "
                    r"menor\s+de\s+idade", r"dzieck\w*", r"dzieci\w*", r"kinderen", r"ребён\w*", r"ребен\w*",
                    r"дети", r"детей", r"девочк\w*", r"мальчик\w*", r"школьни\w*")
 _KIND_GROSS = re.compile(r"(?<!\w)Kind(?:er|es|ern|chen)?(?!\w)")               # deutsches Nomen „Kind“
+# Feste Wendungen, in denen ein Wort aus _KIND nichts über das Alter sagt („baby oil“, „minor details“).
+_KIND_AUSNAHMEN = re.compile(
+    r"(?i)(?<!\w)(?:baby[- ]?(?:oil|doll|dolls|blue|pink|powder|bump|shower|hairs?|lotion)"
+    r"|minor\s+(?:details?|scratch\w*|imperfections?|flaws?|changes?|adjustments?|blemish\w*|variations?)"
+    r"|adult\s+(?:step)?daughters?|kinder\s+(?:chocolate|bueno|eggs?|surprise|schokolade|riegel))(?!\w)")
+_FLACH = re.compile(r"(?i)(?<!\w)flat[- ]chested(?!\w)")
+_ERWACHSEN = re.compile(r"(?i)(?<!\w)(?:adult|grown[- ]up|erwachsen\w*)(?!\w)")
+
+
+def _ohne_ausnahmen(f: str) -> str:
+    """Text für die Suche nach Wörtern für Kinder: feste Wendungen ohne Altersbezug fallen weg, „flat-chested“
+    nur bei ausdrücklich erwachsener Person."""
+    f = _KIND_AUSNAHMEN.sub(" ", f)
+    return _FLACH.sub(" ", f) if _ERWACHSEN.search(f) else f
 _KIND_CJK = _ohne_grenzen("儿童", "兒童", "孩子", "小孩", "幼童", "少女", "少年", "未成年", "小学生", "初中生",
                           "中学生", "子供", "子ども", "児童", "아이", "어린이", "소녀", "소년", "미성년")
 _SEXUELL = _wortliste(r"nude\w*", "naked", "nudity", "sex", r"sexual\w*", "sexy", r"erotic\w*", r"porn\w*", "nsfw",
@@ -162,6 +177,48 @@ _GORE = _wortliste(r"gor(?:e|y)\w*", r"blood\w*", r"bleeding", r"wounds?", "woun
 _GORE_CJK = _ohne_grenzen("血まみれ", "血腥", "尸体", "屍體", "死体", "流血", "肢解")
 
 
+# --- Namen der Figuren -------------------------------------------------------------------------------------------
+# Ein Name ist kein Wort der Szene (dort heißt die Figur „She“, „He“ oder „They“) und kann zufällig ein gesperrtes
+# Wort sein („Gamine“ = franz. „gamine“). Groß geschriebene Namen der Persönlichkeiten werden darum vor der Prüfung zum
+# Fürwort aus ihrem kern; klein geschrieben bleibt das Wort und wird geprüft wie jedes andere.
+_NAME = re.compile(r"[^\W\d_]{3,30}")
+_BESITZ = {"She": "Her", "He": "His", "They": "Their"}
+
+
+def _figuren() -> dict[str, str]:
+    """{Name: Fürwort} der Persönlichkeiten mit Profil-Ordner – ohne Namen, die selbst gesperrt sind."""
+    try:
+        import charakter
+        import profilordner
+        namen = [p.name for p in profilordner.wurzel().iterdir() if p.is_dir() and not p.name.startswith("_")]
+    except Exception:
+        return {}
+    raus = {}
+    for n in namen:
+        if not _NAME.fullmatch(n) or any(_IMMER.search(f) for f in _formen(n)):
+            continue
+        try:
+            raus[n] = charakter.fuerwort(charakter.laden(n))
+        except Exception:
+            raus[n] = "They"
+    return raus
+
+
+def namen_ersetzen(prompt: str) -> str:
+    """Groß geschriebene Namen der Persönlichkeiten („Gamine“, „Gamine's“) als Fürwort ihrer Figur."""
+    prompt = str(prompt or "")
+    if not (figuren := _figuren()):
+        return prompt
+    muster = re.compile(r"(?<!\w)(" + "|".join(map(re.escape, sorted(figuren, key=len, reverse=True)))
+                        + r")(['’]s)?(?!\w)")
+
+    def tausch(m):
+        wort = figuren[m.group(1)]
+        wort = _BESITZ.get(wort, wort) if m.group(2) else wort
+        return wort if re.search(r"(?:^|[.!?])\s*$", prompt[:m.start()]) else wort.lower()
+    return muster.sub(tausch, prompt)
+
+
 def _text(t) -> str:
     return " ".join(str(t or "").split())
 
@@ -172,7 +229,7 @@ def _sexuell(formen: list[str]) -> bool:
 
 def grund(prompt: str) -> str | None:
     """Warum dieser Prompt gesperrt ist – None, wenn er gemalt werden darf (nach der Ersetzung)."""
-    formen = _formen(prompt)
+    formen = _formen(namen_ersetzen(prompt))
     for f in formen:
         if _IMMER.search(f) or _IMMER_CJK.search(f):
             return "Minderjährige sind ausgeschlossen"
@@ -180,7 +237,8 @@ def grund(prompt: str) -> str | None:
             if int(m.group(1) or m.group(2)) < 18:
                 return "alle im Bild sind erwachsen (ab 18)"
     sexuell = _sexuell(formen)
-    if sexuell and any(_KIND.search(f) or _KIND_GROSS.search(f) or _KIND_CJK.search(f) for f in formen):
+    if sexuell and any(_KIND.search(g) or _KIND_GROSS.search(g) or _KIND_CJK.search(g)
+                       for g in map(_ohne_ausnahmen, formen)):
         return "keinerlei sexuelle Darstellung Minderjähriger"
     if sexuell and any(int(m.group(1)) < 18 for f in formen for m in _ALTER_LOSE.finditer(f)):
         return "alle im Bild sind erwachsen (ab 18)"
@@ -200,7 +258,9 @@ def erwachsen(prompt: str) -> str:
 
 def pruefen(prompt: str, neg: str | None = None) -> tuple[str, str | None]:
     """Prompt und Gegen-Prompt vor dem Malen: wirft Gesperrt, sonst (Prompt, Gegen-Prompt) bereinigt.
-    Gesperrt wird am Original – ein ersetztes Wort für Kinder zählt mit Sexuellem trotzdem."""
+    Gesperrt wird am Original – ein ersetztes Wort für Kinder zählt mit Sexuellem trotzdem. Namen der
+    Persönlichkeiten werden vorher zum Fürwort (namen_ersetzen), auch im Prompt für den Motor."""
+    prompt = namen_ersetzen(prompt)
     if (g := grund(prompt)) is not None:
         raise Gesperrt(MELDUNG.format(grund=g))
     sauber_neg = None

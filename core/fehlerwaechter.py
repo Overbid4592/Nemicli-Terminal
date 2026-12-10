@@ -79,18 +79,53 @@ def befund(art: str, text: str, einzelheiten: str = "") -> None:
     D.ereignis(zeile, speicher=False)
     eintrag = {"zeit": datetime.now().isoformat(timespec="seconds"), "rolle": D._rolle, "pid": os.getpid(),
                "art": art, "text": text}
+    pfad = befunde_pfad()
     with _sperre:
-        liste = befunde() + [eintrag]
-        pfad = befunde_pfad()
-        teil = pfad.with_suffix(f".{os.getpid()}.tmp")             # Hauptprogramm und Wache schreiben hierher
+        sperrdatei = _datei_sperren(pfad)                          # Hauptprogramm und Wache schreiben hierher
         try:
-            teil.write_text(json.dumps(liste[-BEFUNDE_MAX:], ensure_ascii=False, indent=1), encoding="utf-8")
-            teil.replace(pfad)
-        except OSError:
+            liste = befunde() + [eintrag]
+            teil = pfad.with_suffix(f".{os.getpid()}.tmp")
             try:
-                teil.unlink(missing_ok=True)
+                teil.write_text(json.dumps(liste[-BEFUNDE_MAX:], ensure_ascii=False, indent=1), encoding="utf-8")
+                teil.replace(pfad)
+            except OSError:
+                try:
+                    teil.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        finally:
+            if sperrdatei is not None:
+                try:
+                    sperrdatei.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+SPERRE_WARTEN_S = 2.0
+SPERRE_ALT_S = 10.0           # so alte Sperrdateien stammen von einem abgebrochenen Lauf
+
+
+def _datei_sperren(pfad: Path) -> Path | None:
+    """Sperrdatei neben `pfad` über Prozesse hinweg (Lesen–Ändern–Schreiben). None: nicht zu bekommen – dann ohne
+    Sperre weiter, ein Befund geht sonst ganz verloren."""
+    sperre = pfad.with_name(pfad.name + ".lock")
+    ende = time.monotonic() + SPERRE_WARTEN_S
+    while True:
+        try:
+            os.close(os.open(sperre, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return sperre
+        except FileExistsError:
+            try:
+                if time.time() - sperre.stat().st_mtime > SPERRE_ALT_S:
+                    sperre.unlink(missing_ok=True)
+                    continue
             except OSError:
                 pass
+        except OSError:
+            return None
+        if time.monotonic() > ende:
+            return None
+        time.sleep(0.02)
 
 
 # ---------------------------------------------------------------------------

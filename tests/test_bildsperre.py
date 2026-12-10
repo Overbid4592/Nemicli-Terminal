@@ -133,6 +133,55 @@ class Umgehungen(unittest.TestCase):
         self.assertEqual(B.pruefen("a woman", "middle-aged, elderly, adult-looking, blurry, lady")[1], "blurry")
 
 
+class Namen(unittest.TestCase):
+    """Namen der Persönlichkeiten werden vor der Prüfung zum Fürwort – „Gamine“ ist kein „gamine“."""
+
+    def setUp(self):
+        import tempfile
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        for n in ("Gamine", "Loli", "_geloescht_Gamine2_x", "Theo"):
+            (Path(t.name) / n).mkdir()
+        import charakter
+        import profilordner
+        kerne = {"Gamine": "an adult woman, 22 years old", "Theo": "an adult man"}
+        for p in (mock.patch.object(profilordner, "wurzel", return_value=Path(t.name)),
+                  mock.patch.object(charakter, "laden", side_effect=lambda n=None: {"kern": kerne.get(n, "")})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_figuren_ohne_gesperrte_namen(self):
+        self.assertEqual(B._figuren(), {"Gamine": "She", "Theo": "He"})
+
+    def test_name_wird_fuerwort(self):
+        p = "Photo of one adult woman, Gamine, 22 years old, nude on a bed, legs spread"
+        self.assertIsNone(B.grund(p))
+        self.assertEqual(B.pruefen("Gamine's breasts. Gamine smiles, nude. Theo kisses Gamine")[0],
+                         "Her breasts. She smiles, nude. He kisses she")
+
+    def test_kleingeschrieben_und_andere_sperren_bleiben(self):
+        for p in ("gamine nude", "a niña, nude", "Gamine, 15 years old, nude", "Gamine and a child, nude", "Loli nude"):
+            self.assertIsNotNone(B.grund(p), p)
+
+
+class Ausnahmen(unittest.TestCase):
+    """Feste Wendungen, die nur nach Kinderwort aussehen – „baby oil“ ist Öl. Echte Kinderwörter bleiben gesperrt."""
+    DURCH = ("adult woman, nude, skin glistening with baby oil", "adult woman in a sheer baby doll lingerie, topless",
+             "adult woman, nude, baby blue sheets", "adult woman, nude, minor details in the background",
+             "adult woman, nude, Kinder chocolate on the table", "adult woman, sexy, with her adult daughter",
+             "adult woman, small flat-chested figure, nude")
+    SPERREN = ("nude baby", "minor nude", "nude woman holding a baby", "teen nude, baby oil", "Kinder nackt",
+               "small flat-chested woman nude", "child nude, baby oil", "nude daughter, minor details")
+
+    def test_wendungen_gehen_durch(self):
+        for p in self.DURCH:
+            self.assertIsNone(B.grund(p), p)
+
+    def test_kinderwoerter_bleiben_gesperrt(self):
+        for p in self.SPERREN:
+            self.assertIsNotNone(B.grund(p), p)
+
+
 class Vorlage(unittest.TestCase):
     """Bild-Vorlage zu einem freizügigen Prompt: Das Seh-Modell muss „niemand unter 18“ bestätigen."""
 

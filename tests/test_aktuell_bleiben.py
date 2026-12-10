@@ -135,6 +135,18 @@ class Veraltet(unittest.TestCase):
             self.assertNotIn("Veraltet", actions._befehl({"befehl": "python x.py"}).text)
 
 
+class RuffGescheitert(unittest.TestCase):
+    def test_abbruch_von_ruff_ist_kein_befund_frei(self):
+        lauf = mock.Mock(returncode=2, stdout="", stderr="error: invalid value 'py399' for '--target-version'")
+        with mock.patch.object(pyumgebung, "ruff_bin", return_value="ruff"), \
+                mock.patch.object(pyumgebung.subprocess, "run", return_value=lauf), \
+                mock.patch.object(pyumgebung, "_ohne_geheimnisse", return_value={}):
+            text, n = pyumgebung.ruff_pruefen([Path("x.py")], zielversion="py399")
+        self.assertEqual(0, n)
+        self.assertIn("ruff lief nicht", text)
+        self.assertNotIn("keine Funde", text)
+
+
 @unittest.skipUnless(RUFF, "ruff fehlt")
 class Ruff(Projekt):
     def test_findet_namen_und_alten_stil(self):
@@ -144,6 +156,13 @@ class Ruff(Projekt):
         self.assertGreaterEqual(n, 2)
         self.assertIn("F821", text)
         self.assertIn("UP", text)
+
+    def test_syntaxfehler_zaehlt(self):
+        f = self.p / "kaputt.py"
+        f.write_text("def f(:\n    pass\n", encoding="utf-8")
+        text, n = pyumgebung.ruff_pruefen([f], self.p)
+        self.assertGreaterEqual(n, 1, text)
+        self.assertNotIn("keine Funde", text)
 
     def test_werkzeug_code_pruefen(self):
         (self.p / "ok.py").write_text("print('hallo')\n", encoding="utf-8")

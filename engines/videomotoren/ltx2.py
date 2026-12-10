@@ -136,6 +136,9 @@ def malen(prompt: str, teile: dict, *, sekunden: float, breite: int, hoehe: int,
     """Rechnet Video und Ton. Gibt (Bilder (T, H, W, 3) uint8, Ton (2, Proben) oder None, Abtastrate) zurück."""
     import torch
     from . import ton_ltx2, vae_ltx2
+    fehlt = vae_ltx2.fehlende_teile(teile["vae"])          # vor dem Rechnen: Fehler erst am Ende kostet Minuten
+    if fehlt:
+        raise RuntimeError(f"Video-VAE passt nicht zu ihrem Aufbau (fehlt u. a. {fehlt[0]}).")
     k = konfig(teile["dit"])
     v = vorgaben(teile["dit"])
     cfg = float(einstellungen.get("cfg") or v.get("cfg", 1.0))

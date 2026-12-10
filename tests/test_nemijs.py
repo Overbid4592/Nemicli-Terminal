@@ -99,6 +99,11 @@ class SpracheTests(unittest.TestCase):
             parsen("let x = 1\nlet = = 2")
         self.assertEqual(2, kontext.exception.zeile)
 
+    def test_hochgestellte_ziffer_ist_syntaxfehler(self):
+        for code in ("let a = ²;", "let b = .³;"):
+            with self.subTest(code=code), self.assertRaises(SyntaxFehler):
+                parsen(code)
+
 
 class GrenzenTests(unittest.TestCase):
     def test_rechenbremse_tiefe_text(self):

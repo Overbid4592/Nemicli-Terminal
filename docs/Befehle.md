@@ -15,7 +15,7 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | Befehl | Zweck |
 |---|---|
 | `/model [name\|huggingface\|chatgpt\|ersatz]` | Modell wählen, Cloud-Schlüssel, Modell laden, Ersatzbank |
-| `/kontext [8k…128k\|max]` | Kontext ansehen, Größe für lokale Modelle |
+| `/kontext [8k…128k\|max\|ablage an\|aus\|leeren\|3 5gb]` | Kontext ansehen, Größe für lokale Modelle, Kontext-Ordner |
 | `/denken [auto\|an\|aus\|staerke\|autostark]` | ob und wie tief die KI nachdenkt · Denkstärke · Auto-Stark |
 | `/charakter` · `/name` | Charakter-Fenster: Charaktere wählen und anlegen, Kern, Aussehen · Angaben über dich |
 | `/reset` · `/clear` | neues Gespräch · Bildschirm leeren |
@@ -42,6 +42,7 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `/lora` | LoRA-Werkstatt |
 | `<lora:name:0.8>` im Bild-Prompt | LoRA aus der Ablage `KI-Modelle/KI-Bild/LoRA/<bauart>/` – freigeben im Controllcenter (🧩 LoRAs) |
 | `/charakter` | Charakter-Fenster: Galerie, Kern (der Körper, ohne Kleidung), Kopf-Editor, Aussehen |
+| `/gruppe` | Gruppenrunde: 2–4 Persönlichkeiten im Gruppenchat, mit Rollen, Passen und Bildern |
 | `/office` | Nemi Office |
 | `/kugel` | Schwebekugel |
 
@@ -60,6 +61,7 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `/backup` · `/undo` | Sicherung · Papierkorb |
 | `/freigaben [whitelist\|limit\|schluessel\|sandbox\|protokoll]` | Befehls-Whitelist · Lösch-Limit · Programm-Ordner auf Zeit · Sandbox · Aktions-Protokoll |
 | `/web` | Allowlist, eigene Seiten, Schutzliste |
+| `/cve` | CVE-Liste als Gefahrenwissen (aktuell über `/update`) |
 | `/vision` · `/voice` | Bildbeschreiber · Stimme |
 | `/start` | Daten-Ordner |
 | `/einrichten [modelle\|venv\|doku]` · `/update` | Einrichten, Arbeitsumgebung, Offline-Doku · aktualisieren |

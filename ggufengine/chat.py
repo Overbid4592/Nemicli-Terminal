@@ -118,9 +118,23 @@ def llmon_werkzeuge(teile) -> List[str]:
             and teile[i + 2] == ("<|:|>", True) and teile[i + 4] == ("<|close|>", True)]
 
 
+# Ohne Vorlage gilt das Format der Bauart. Fehlt dem Modell dessen Rollen-Zeichen (z. B. ein Grundmodell
+# mit Qwen3-Bauplan, aber eigenem Vokabular), entscheidet das Rollen-Zeichen, das es wirklich hat.
+_ROLLEN_ZEICHEN = (("chatml", "<|im_start|>"), ("gemma", "<start_of_turn>"))
+
+
+def format_ohne_vorlage(tok: Tokenizer, fmt: str) -> str:
+    eigenes = dict(_ROLLEN_ZEICHEN).get(fmt)
+    if eigenes is None or eigenes in tok.special:
+        return fmt
+    return next((f for f, zeichen in _ROLLEN_ZEICHEN if zeichen in tok.special), fmt)
+
+
 class ChatFormatter:
     def __init__(self, tok: Tokenizer, fmt: str, thinking: bool = False, template: Optional[str] = None):
         self.tok = tok
+        if not template:
+            fmt = format_ohne_vorlage(tok, fmt)
         self.fmt = fmt
         self.thinking = thinking
         self.image_marks = detect_image_marks(tok)

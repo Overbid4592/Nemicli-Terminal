@@ -1,8 +1,8 @@
 """
 providers.py - Anbieter: lokale Server (offline) und die gemeinsame Registry.
 
-Hier stehen die lokalen Server ohne Schlüssel – Ollama, LM Studio, Jan, llama.cpp-Server/LocalAI
-und vLLM: erkennen, Modelle abfragen, Kontextlänge auslesen, Grafikspeicher freigeben. Die
+Hier stehen die lokalen Server ohne Schlüssel – Ollama, LM Studio, Jan, llama.cpp-Server/LocalAI,
+vLLM, GPT4All, KoboldCpp und text-generation-webui: erkennen, Modelle abfragen, Kontextlänge auslesen, Grafikspeicher freigeben. Die
 Cloud-Anbieter mit API-Schlüssel stehen in cloudprovider.py; PROVIDERS führt beide zusammen,
 alle übrigen Module fragen nur hier.
 
@@ -54,6 +54,9 @@ LOKAL: dict[str, Provider] = {
     "jan": _lokal("jan", "Jan", 1337),
     "llamacpp": _lokal("llamacpp", "llama.cpp-Server / LocalAI", 8080),
     "vllm": _lokal("vllm", "vLLM", 8000),
+    "gpt4all": _lokal("gpt4all", "GPT4All", 4891),                   # Einstellung „Local API Server“
+    "koboldcpp": _lokal("koboldcpp", "KoboldCpp", 5001),
+    "textgen": _lokal("textgen", "text-generation-webui", 5000),     # Start mit --api
     "ollama": Provider(
         "ollama", "Ollama (lokal)", "OLLAMA_LOCAL_UNUSED",  # Platzhalter; kein Key nötig
         chat_base=None,                          # wird dynamisch gesetzt (ollama_host)
@@ -389,7 +392,8 @@ async def list_models(provider_id: str, limit: int = 40,
 # --- Kontextlänge ---------------------------------------------------------------
 # Cloud: wie der Anbieter sie in seiner Modell-Liste nennt (cloudprovider.kontext). Lokale Server: der
 # Kontext, mit dem das Modell gerade geladen ist – LM Studio `loaded_context_length` (/api/v0/models),
-# llama.cpp `n_ctx` (/props), vLLM `max_model_len` und Jan aus /v1/models. Lokal nur kurz gemerkt: ein
+# llama.cpp `n_ctx` (/props), KoboldCpp `/api/extra/true_max_context_length`, vLLM `max_model_len` und
+# Jan aus /v1/models. Lokal nur kurz gemerkt: ein
 # neu geladenes Modell kann einen anderen Kontext haben. Lokales Ollama misst cloud.py (ollama_kontext).
 _LOKAL_KONTEXT: dict[str, tuple[float, int]] = {}
 LOKAL_KONTEXT_TTL = 60.0
@@ -410,6 +414,13 @@ def _lokal_kontext_holen(p: Provider, model_id: str) -> bool:
             n = CP._zahl((daten.get("default_generation_settings") or {}).get("n_ctx")) or CP._zahl(daten.get("n_ctx"))
         except Exception:
             n = None                              # LocalAI kennt /props nicht: dann aus /v1/models
+    elif p.id == "koboldcpp":                     # der beim Start eingestellte Kontext
+        try:
+            daten = httpx.get(wurzel + "/api/extra/true_max_context_length", timeout=zeit,
+                              trust_env=proxy_erlaubt(wurzel)).json()
+            n = CP._zahl(daten.get("value")) if isinstance(daten, dict) else None
+        except Exception:
+            n = None
     if not n:
         daten = httpx.get(p.list_url, timeout=zeit, trust_env=proxy_erlaubt(p.list_url)).json()
         n = next((CP.kontext_aus_eintrag(m) for mid, m in CP._eintraege(p, daten) if mid == model_id), None)

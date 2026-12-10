@@ -209,6 +209,15 @@ def update(**kwargs) -> bool:
         return save(data)
 
 
+def aendern(fn) -> bool:
+    """Wie update, für verschachtelte Werte: fn(daten) ändert die geladene Config, gespeichert wird unter
+    denselben Sperren. False = nicht gespeichert."""
+    with _UPDATE_LOCK, _Dateisperre():
+        data = load()
+        fn(data)
+        return save(data)
+
+
 TRESOR_BEREICH = "schluessel"
 
 
@@ -283,9 +292,7 @@ def geheimnisse_laden() -> int:
         except OSError:
             umzug = {}
     if umzug:
-        b = t.bereich(TRESOR_BEREICH)
-        b.update(umzug)
-        t.bereich_setzen(TRESOR_BEREICH, b)
+        t.bereich_aendern(TRESOR_BEREICH, umzug)          # Lesen und Schreiben unter einer Sperre
         _env_zeilen_ohne(set(umzug))
     for name in list(os.environ):                     # was load_dotenv aus der alten .env geladen hatte
         if _is_secret(name) and keyvault.is_encrypted(os.environ[name]):

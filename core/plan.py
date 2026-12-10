@@ -12,6 +12,12 @@ Ausnahme: der Coding-Assistent, der seine eigene Todo-Liste führt (coding.py).
 Die Liste gilt, bis alle Punkte erledigt oder gestrichen sind – auch über mehrere Nutzer-Runden
 (lange Serien, „weiter“). Ein neuer Chat verwirft sie. Sie liegt nur im Speicher.
 
+Ziel: steht über der Liste und überdauert fertige oder ersetzte Teillisten, bis die KI es als erreicht
+meldet oder streicht. So geht der große Auftrag nicht verloren, wenn Zwischenaufgaben eigene Listen bekommen.
+
+Beleg: Punkte, die etwas prüfen oder testen, werden erst grün, wenn seit dem Anlegen der Liste eine passende
+Aktion geklappt hat, die noch keinen anderen Punkt belegt – zum Prüfen reicht Nachsehen, ein Test oder Probelauf braucht eine ausführende Aktion.
+
 Status eines Punktes:
     offen       🔴  noch nicht begonnen
     (aktuell)   🟠  der erste offene Punkt – daran wird gerade gearbeitet
@@ -22,6 +28,7 @@ Status eines Punktes:
 from __future__ import annotations
 
 import copy
+import re
 
 OFFEN, ERLEDIGT, GESTRICHEN = "offen", "erledigt", "gestrichen"
 ZEICHEN = {OFFEN: "🔴", ERLEDIGT: "🟢", GESTRICHEN: "⚪"}
@@ -60,7 +67,29 @@ NEU_TEXT = (
     "entscheidet. Zeig ihm, was du hast, und frag, ob er ein neues möchte. Mehrere Bilder auf einmal gehören in "
     "EINEN Zug (oder bild_serie); für eine lange Reihe leg vorher eine Todo-Liste mit plan an.")
 
+# Beleg-Punkte. LAUF vor PRUEF: „Probelauf und Binaries prüfen“ braucht eine ausführende Aktion.
+_LAUF = re.compile(r"(?i)probelauf|test(?:en|e|et|s|lauf)?\b|ausprobier|starten|laufen lassen|ausführ|ausfuehr|antwortet")
+_PRUEF = re.compile(r"(?i)prüf|pruef|kontroll|verifi|check|vergleich|nachseh")
+# Ausführende Werkzeuge: starten ein Programm oder Skript.
+LAUF_WERKZEUGE = {"befehl", "code_ausfuehren", "code_pruefen", "app_ansehen", "app_pruefen", "app_aufrufen",
+                  "llamacpp_holen", "selbstdiagnose", "stimme_probe"}
+
+BELEG_TEXT = {
+    "lauf": ("bleibt offen: Für einen Test oder Probelauf muss vorher wirklich etwas laufen (z. B. befehl) und "
+             "klappen – Nachsehen oder Suchen reicht nicht."),
+    "pruef": "bleibt offen: Zum Prüfen gehört vorher eine Aktion, die nachsieht (lesen, suchen, Befehl).",
+}
+BELEG_SCHLUSS = " Geht es nicht, streich den Punkt mit \"streichen\" + \"grund\"."
+
+ZIEL_OFFEN_NOTE = ("\n\n[System] Dein Ziel ist noch nicht erreicht: 🎯 {ziel}\n"
+                   "Mach dort weiter (nächste Schritte mit plan \"punkte\"). Ist es erreicht: plan \"ziel_erreicht\": "
+                   "true. Passt es nicht mehr zur neuen Nachricht: plan \"ziel_streichen\": true + \"grund\".")
+
 _liste: dict | None = None
+_ziel: str = ""
+_listen = 0                   # angelegte Listen in diesem Chat (Hinweis aufs Ziel ab der zweiten)
+_belege = {"lesen": 0, "lauf": 0}   # geklappte Aktionen seit dem Anlegen der Liste; je Beleg-Punkt eine
+_abgelehnt: list[str] = []    # über das Feld „abhaken“ abgelehnte Punkte, für die nächste Rückmeldung
 _gezeigt: tuple | None = None
 _ohne_liste = 0               # Arbeitsschritte dieser Nachricht ohne Liste
 _erster: str = ""             # der freie Arbeitsschritt dieser Nachricht (für die Sperr-Meldung)
@@ -83,12 +112,26 @@ def runde_neu() -> bool:
     return False
 
 
+def runden_hinweis() -> str:
+    """System-Notiz zu Beginn einer Nutzer-Runde (nach runde_neu): offene Liste bzw. offenes Ziel."""
+    if _liste is not None and aktuell() is not None:
+        return ("\n\n[System] Deine Todo-Liste aus der letzten Runde ist noch offen:\n" + text_fuer_modell() +
+                "\nArbeite sie weiter ab. Passt sie nicht mehr zur neuen Nachricht: neue Liste mit plan \"punkte\" "
+                "oder Punkte mit \"streichen\" + \"grund\" weglassen.")
+    return ZIEL_OFFEN_NOTE.format(ziel=_ziel) if _ziel else ""
+
+
+def ziel() -> str:
+    return _ziel
+
+
 def verwerfen() -> None:
-    """Neuer Chat: keine Liste mitnehmen."""
-    global _liste, _gezeigt
+    """Neuer Chat: keine Liste und kein Ziel mitnehmen."""
+    global _liste, _gezeigt, _ziel, _listen
     _zaehler_leeren()
-    _liste = None
-    _gezeigt = None
+    _liste, _gezeigt, _ziel, _listen = None, None, "", 0
+    _belege.update(lesen=0, lauf=0)
+    _abgelehnt.clear()
 
 
 def _zaehler_leeren() -> None:
@@ -108,6 +151,8 @@ def abhaken_nach(act: dict, ok) -> bool:
             _medien = max(0, _medien - medien_zahl(act))
     if ok is True and act.get("tool") in MEDIEN:
         _gemalt = True
+    if ok is True:
+        beleg_merken(str(act.get("tool") or ""))
     if ok is not True or _liste is None or act.get("tool") == "plan" or act.get("abhaken") in (None, ""):
         return False
     nrn = _nummern(act.get("abhaken"))
@@ -116,8 +161,39 @@ def abhaken_nach(act: dict, ok) -> bool:
     vorher = marke()
     for p in _liste["punkte"]:
         if p["nr"] in nrn and p["status"] == OFFEN:
+            if (fehlt := _beleg_fehlt(p)):
+                _abgelehnt.append(fehlt)
+                continue
             p["status"] = ERLEDIGT
     return marke() != vorher
+
+
+def beleg_merken(tool: str) -> None:
+    """Eine geklappte Aktion: Beleg für den nächsten Prüf- oder Test-Punkt."""
+    if not tool or tool in FREI or tool in BEGLEITEN or tool in MEDIEN:
+        return
+    _belege["lauf" if tool in LAUF_WERKZEUGE else "lesen"] += 1
+
+
+def beleg_art(text: str) -> str:
+    """'lauf' (Test, Probelauf), 'pruef' (prüfen, kontrollieren) oder '' (kein Beleg nötig)."""
+    if _LAUF.search(text or ""):
+        return "lauf"
+    return "pruef" if _PRUEF.search(text or "") else ""
+
+
+def _beleg_fehlt(p: dict) -> str:
+    """Leer, wenn der Punkt abgehakt werden darf (verbraucht dann seinen Beleg); sonst die Meldung."""
+    art = beleg_art(p["text"])
+    if not art:
+        return ""
+    if art == "lauf" and _belege["lauf"]:
+        _belege["lauf"] -= 1
+        return ""
+    if art == "pruef" and _belege["lesen"] + _belege["lauf"]:
+        _belege["lesen" if _belege["lesen"] else "lauf"] -= 1
+        return ""
+    return f"Punkt {p['nr']} „{p['text']}“ {BELEG_TEXT[art]}"
 
 
 def aktiv() -> bool:
@@ -125,7 +201,8 @@ def aktiv() -> bool:
 
 
 def daten() -> dict | None:
-    return copy.deepcopy(_liste) if _liste is not None else None
+    """Kopie der Liste für die Anzeige, mit dem Ziel (leer = keins)."""
+    return {**copy.deepcopy(_liste), "ziel": _ziel} if _liste is not None else None
 
 
 def aktuell(d: dict | None = None) -> dict | None:
@@ -155,7 +232,7 @@ def marke() -> tuple | None:
     """Fortschritts-Stand; ändert er sich, beginnt die Schrittbremse neu."""
     if _liste is None:
         return None
-    return tuple((p["text"], p["status"]) for p in _liste["punkte"])
+    return (_ziel, *((p["text"], p["status"]) for p in _liste["punkte"]))
 
 
 def neu_seit_anzeige() -> bool:
@@ -199,15 +276,34 @@ def _nummern(wert) -> list[int] | str:
 
 def ausfuehren(a: dict) -> tuple[str, bool]:
     """Werkzeug `plan`. Felder: punkte (neue Liste), neu (anhängen),
-    erledigt / streichen (Nummern oder "alle"), grund (zum Streichen)."""
-    global _liste
+    erledigt / streichen (Nummern oder "alle"), grund (zum Streichen),
+    ziel (Ziel über der Liste), ziel_erreicht / ziel_streichen (true; Streichen mit grund)."""
+    global _liste, _ziel, _listen
+    zusatz: list[str] = []
+    if _wahr(a.get("ziel_erreicht")) or _wahr(a.get("ziel_streichen")):
+        if _ziel:
+            zusatz.append(f"🎯 Ziel {'erreicht' if _wahr(a.get('ziel_erreicht')) else 'gestrichen'}: {_ziel}")
+        _ziel = ""
+    if (neues_ziel := " ".join(str(a.get("ziel") or "").split())[:MAX_TEXT]):
+        _ziel = neues_ziel
     punkte = _texte(a.get("punkte"))
     if punkte:
+        if _liste is not None and (offen := [p for p in _liste["punkte"] if p["status"] == OFFEN]):
+            zusatz.append("Ersetzt – aus der alten Liste noch offen: " +
+                          "; ".join(f"{p['nr']}. {p['text']}" for p in offen) +
+                          ". Gehört davon etwas noch zum Auftrag, nimm es in die neue Liste auf.")
+        _listen += 1
+        if _listen > 1 and not _ziel:
+            zusatz.append("Schon die zweite Liste in diesem Gespräch: Gehört sie zu einem größeren Auftrag, "
+                          "schreib ihn als \"ziel\" dazu – das Ziel bleibt stehen, wenn Teillisten fertig werden.")
         _liste = {"punkte": [{"nr": i, "text": t, "status": OFFEN, "notiz": ""}
                              for i, t in enumerate(punkte[:MAX_PUNKTE], 1)]}
+        _belege.update(lesen=0, lauf=0)
     elif a.get("punkte") is not None:
         return "Fehler: 'punkte' ist leer. Schreib die Schritte als Liste von kurzen Sätzen.", False
     if _liste is None:
+        if zusatz or neues_ziel:
+            return "\n".join([text_fuer_modell() or "(keine Todo-Liste)", *zusatz]), True
         return ("Fehler: Es gibt noch keine Todo-Liste. Leg sie an mit "
                 "{\"tool\": \"plan\", \"punkte\": [\"…\", \"…\"]}."), False
     for t in _texte(a.get("neu")):
@@ -215,7 +311,8 @@ def ausfuehren(a: dict) -> tuple[str, bool]:
             break
         _liste["punkte"].append({"nr": len(_liste["punkte"]) + 1, "text": t, "status": OFFEN, "notiz": ""})
 
-    unbekannt = []
+    unbekannt, ohne_beleg = [], []
+    vorher = marke()
     for feld, status in (("streichen", GESTRICHEN), ("erledigt", ERLEDIGT)):
         nrn = _nummern(a.get(feld))
         if nrn == "alle":
@@ -225,21 +322,34 @@ def ausfuehren(a: dict) -> tuple[str, bool]:
             if p is None:
                 unbekannt.append(str(nr))
                 continue
+            if status == ERLEDIGT and p["status"] == OFFEN and (fehlt := _beleg_fehlt(p)):
+                ohne_beleg.append(fehlt)
+                continue
             p["status"] = status
             if status == GESTRICHEN:
                 p["notiz"] = " ".join(str(a.get("grund") or "").split())[:MAX_TEXT]
-    text = text_fuer_modell()
+    text = "\n".join([text_fuer_modell(), *zusatz])
     if unbekannt:
         text += f"\n(Punkt {', '.join(unbekannt)} gibt es nicht.)"
+    if ohne_beleg:
+        text += "\n⚠ " + "\n⚠ ".join(ohne_beleg) + BELEG_SCHLUSS
+        if marke() == vorher and not punkte and not zusatz and not neues_ziel:
+            return text, False                    # nichts geändert: als Fehlschlag sichtbar
     return text, True
+
+
+def _wahr(wert) -> bool:
+    return wert is True or str(wert).strip().lower() in ("true", "ja", "1", "yes")
 
 
 def text_fuer_modell(d: dict | None = None) -> str:
     d = _liste if d is None else d
+    z = d.get("ziel", _ziel) if d else _ziel
+    kopf = [f"🎯 Ziel: {z}"] if z else []
     if not d:
-        return ""
+        return "\n".join(kopf)
     erl, ges = zaehlen(d)
-    zeilen = [f"🟨 Todo · {erl}/{ges} erledigt"]
+    zeilen = kopf + [f"🟨 Todo · {erl}/{ges} erledigt"]
     for p in d["punkte"]:
         z = f"{zeichen(p, d)} {p['nr']}. {p['text']}"
         if p["status"] == GESTRICHEN and p.get("notiz"):
@@ -249,15 +359,21 @@ def text_fuer_modell(d: dict | None = None) -> str:
 
 
 def kurzstand() -> str:
-    """Eine Zeile für die Rückmeldung an die KI nach ausgeführten Aktionen."""
-    if _liste is None:
-        return ""
-    erl, ges = zaehlen()
+    """Rückmeldung an die KI nach ausgeführten Aktionen: Stand der Liste, offenes Ziel, abgelehnte Haken."""
+    zeilen = ["⚠ " + t + BELEG_SCHLUSS for t in _abgelehnt]
+    _abgelehnt.clear()
     a = aktuell()
-    if a is None:
-        return f"🟨 Todo: {erl}/{ges} erledigt – alles abgehakt."
-    return (f"🟨 Todo: {erl}/{ges} erledigt · jetzt {a['nr']}. {a['text']} – "
-            "fertige Punkte mit plan \"erledigt\" abhaken.")
+    if _liste is not None:
+        erl, ges = zaehlen()
+        if a is None:
+            zeilen.append(f"🟨 Todo: {erl}/{ges} erledigt – alles abgehakt.")
+        else:
+            zeilen.append(f"🟨 Todo: {erl}/{ges} erledigt · jetzt {a['nr']}. {a['text']} – "
+                          "fertige Punkte mit plan \"erledigt\" abhaken.")
+    if _ziel and a is None:
+        zeilen.append(f"🎯 Ziel noch offen: {_ziel} – nächste Schritte mit plan \"punkte\", "
+                      "oder plan \"ziel_erreicht\": true, wenn es geschafft ist.")
+    return "\n".join(zeilen)
 
 
 def zurueckweisen(acts: list[dict], frei: bool = False) -> tuple[list[dict], list[dict]]:

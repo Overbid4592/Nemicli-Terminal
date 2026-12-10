@@ -127,6 +127,7 @@ class Chat:
 
     async def ask_once(self, prompt: str, system: str) -> str:
         """Eine fokussierte Einzel-Antwort (für Helfer-Agenten), ohne den Hauptverlauf."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.messages.create(
             model=self.model,
             system=system,
@@ -139,6 +140,7 @@ class Chat:
     async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
         """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` so viel wie der
         Haupt-Agent; abgeschnitten ergibt (Text, True) statt stillschweigend halber Aktionen."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.messages.create(
             model=self.model,
             system=system,
@@ -152,6 +154,7 @@ class Chat:
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         """Eine Antwort auf einen EIGENEN Verlauf (Helfer-Agent mit mehreren
         Schritten) – der Hauptverlauf bleibt unberührt."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.messages.create(
             model=self.model,
             system=system,

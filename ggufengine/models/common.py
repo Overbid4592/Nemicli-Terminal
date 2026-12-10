@@ -1401,9 +1401,11 @@ class GraphDecoder:
                 with GPU_SPERRE:
                     torch.cuda.synchronize()
                     self.leeren()
+            strom = torch.cuda.current_stream(dev)
             try:
                 self._capture(kv_len, L)
             except Exception as e:
+                torch.cuda.set_stream(strom)             # wie in __call__: der Aufnahme-Strom bliebe aktuell
                 self.mehrere_aus = True
                 dbg.event(f"CUDA-Graph für {L} Token nicht aufnehmbar, Prüfen ab jetzt ohne Graph: {e}")
                 return None

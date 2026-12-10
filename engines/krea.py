@@ -1899,7 +1899,7 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     import profilordner as _profil                   # Profile/<Persönlichkeit>/Bilder/<Name>_Datum_Uhrzeit.png
     out = _profil.bild_ziel(OUT_DIR, ".png")
     meta = PngImagePlugin.PngInfo()
-    meta.add_text("prompt", prompt)
+    meta.add_text("prompt", _ohne_loras(prompt))
     meta.add_text("model", ref)
     # cfg wie ComfyUI gezählt: 1 = ohne Gegen-Prompt; Krea-Raw-Stärke g entspricht 1 + g
     meta.add_text("params", f"steps={steps}, cfg={1 + cfg:g}, size={W}x{H}, seed={seed}, "
@@ -1910,8 +1910,6 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         meta.add_text("negative_prompt", gegen)
     if lora:
         meta.add_text("lora_datei", str(lora))       # das Gesicht-Nachmalen nimmt dieselbe LoRA
-    if loras:
-        meta.add_text("loras", ", ".join(f"{pf.stem}:{st:g}" for pf, st in loras))
     Image.fromarray(arr).save(out, pnginfo=meta)
     return str(out)
 
@@ -1980,6 +1978,15 @@ def _lora_orte() -> list[Path]:
     except Exception:
         pass
     return orte
+
+
+PROMPT_FELDER = ("prompt", "prompt_ki", "prompt_vorher")    # PNG-Felder mit Prompt-Text
+
+
+def _ohne_loras(text: str) -> str:
+    """Prompt für die Bild-Angaben: ohne LoRA-Tags und Auslösewörter (loraablage.ohne_loras)."""
+    import loraablage
+    return loraablage.ohne_loras(text)
 
 
 def _lora_erlaubt(pfad: Path) -> bool:
@@ -2106,7 +2113,8 @@ def gesicht_nachbessern(path, *, staerke: float | None = None, steps: int | None
     ziel.parent.mkdir(parents=True, exist_ok=True)
     info = PngImagePlugin.PngInfo()
     for k, v in meta.items():
-        info.add_text(k, str(v))
+        if k != "loras":
+            info.add_text(k, _ohne_loras(str(v)) if k in PROMPT_FELDER else str(v))
     info.add_text("nachgebessert", f"gesicht x{fertig}, staerke={staerke}, steps={steps}"
                                    + (f", lora={lora.stem}:{lora_staerke:g}" if lora else ""))
     Image.fromarray(arr).save(ziel, pnginfo=info)

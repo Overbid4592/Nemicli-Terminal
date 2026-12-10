@@ -107,7 +107,7 @@ class Uebernehmen(_Daten):
         self.assertEqual(KERN, charakter.kern_zurueck("PersonA"))
 
     def test_seed_setzen_prueft(self):
-        for falsch in (0, -5, True, "12", 2 ** 32):
+        for falsch in (0, -5, True, "12", 2 ** 32, 2 ** 31):
             with self.subTest(falsch), self.assertRaises(ValueError):
                 charakter.seed_setzen(falsch, "PersonA")
         with self.assertRaises(ValueError):

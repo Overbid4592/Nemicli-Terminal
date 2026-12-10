@@ -5,7 +5,7 @@ NemiCLI.spec - Bauplan für die NemiCLI.exe (PyInstaller).
 Bauen:   python build_exe.py        (empfohlen, prüft alles vorher)
 oder:    pyinstaller NemiCLI.spec --noconfirm
 
-Was NICHT mit reinkommt: torch, numpy, safetensors, opencv, Pillow, ruff.
+Was NICHT mit reinkommt: torch, numpy, safetensors, opencv, Pillow, rembg, onnxruntime, ruff.
 Die brauchen der GGUF-Motor, Krea 2 und das Gedächtnis, zusammen mehrere GB.
 NemiCLI holt sie sich zur Laufzeit aus dem venv (siehe engines/extlibs.py);
 welcher pip-Befehl dafür der richtige ist, sagt /systemcheck.
@@ -67,6 +67,8 @@ HIDDEN += [
     "pyte",                        # eigenes Terminal-Fenster (ui/terminal_fenster.py)
     "tkinter",                     # Ordner-Auswahl (core/reich.py, /start)
     "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",   # Wache: Kugel, Chat, Tray (oberflaeche.py)
+    "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtQuickWidgets",
+    "quickbasis", "control_quick", "gui_quick", "office_quick", "charakter_quick", "atelier_quick", "lora_quick", "zeitplan_quick", "cockpit_quick", "musik_quick", "entpacken_quick", "kompass_quick", "kopf_quick", "wache_quick", "termin_quick", "kern_quick",       # Fenster mit Qt Quick / QML
     "encodings.oem", "encodings.cp850", "encodings.cp1252",   # Konsolen-Ausgabe
 ]
 
@@ -118,6 +120,9 @@ DATAS.append((str(ROOT / "tools" / "unpackt_LICENSE.txt"), "tools"))
 for _vorlage in sorted((ROOT / "appstore_vorlagen").rglob("*")):                         # Beispiel-Apps des Appstores
     if _vorlage.is_file() and "__pycache__" not in _vorlage.parts:
         DATAS.append((str(_vorlage), str(_vorlage.parent.relative_to(ROOT)).replace("\\", "/")))
+for _qml in sorted((ROOT / "ui" / "qml").rglob("*")):                   # QML-Bausteine und -Fenster (quickbasis.py)
+    if _qml.is_file():
+        DATAS.append((str(_qml), str(_qml.parent.relative_to(ROOT)).replace("\\", "/")))
 for _db in sorted((ROOT / "ggufengine" / "daten").glob("*.json")):      # Modell-Datenbank
     DATAS.append((str(_db), "ggufengine/daten"))
 # LoRA des Gemma-Helfers + LIZENZ.txt: feste Liste statt Glob – eine dort abgelegte fremde oder aus Nutzerdaten
@@ -141,6 +146,9 @@ EXCLUDES = [
     "numpy", "scipy", "cv2", "PIL", "safetensors", "accelerate",
     "matplotlib", "pandas", "IPython", "pytest", "setuptools", "pip",
     "ruff",                        # Programm im venv; extlibs bindet es zur Laufzeit ein
+    # Freistellen (rembg) und Porträt (onnxruntime) brauchen numpy aus dem venv: ganz von dort, nicht gemischt
+    # (requirements.txt – /einrichten und /update holen sie ins venv)
+    "rembg", "onnxruntime", "pymatting", "numba", "llvmlite", "skimage",
 ] + EXCLUDES_HELFER
 
 a = Analysis(

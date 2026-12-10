@@ -200,6 +200,10 @@ class LokalTests(_Sauber):
         self.assertEqual(self._lauf("vllm", "Qwen/Qwen3-8B", {"/v1/models": {"data": [
             {"id": "Qwen/Qwen3-8B", "max_model_len": 40960}]}}), 40960)
 
+    def test_koboldcpp_eingestellter_kontext(self):
+        self.assertEqual(self._lauf("koboldcpp", "koboldcpp/modell",
+                                    {"/api/extra/true_max_context_length": {"value": 12288}}), 12288)
+
     def test_lokal_nur_kurz_gemerkt(self):
         P._LOKAL_KONTEXT["vllm:m"] = (time.monotonic() - P.LOKAL_KONTEXT_TTL - 1, 4096)
         with mock.patch.object(CP.httpx, "get", return_value=_antwort({"data": [{"id": "m", "max_model_len": 8192}]})):
@@ -221,7 +225,10 @@ class AufteilungTests(unittest.TestCase):
         self.assertTrue(all(p.keyless for p in P.LOKAL.values()))
         self.assertFalse(any(p.keyless for p in CP.CLOUD.values()))
         self.assertEqual(len(CP.CLOUD), 38)                       # 37 mit API-Schlüssel + ChatGPT-Konto
-        self.assertEqual(list(P.PROVIDERS)[-5:], ["lmstudio", "jan", "llamacpp", "vllm", "ollama"])
+        self.assertEqual(list(P.PROVIDERS)[-8:], ["lmstudio", "jan", "llamacpp", "vllm", "gpt4all", "koboldcpp",
+                                                  "textgen", "ollama"])
+        for pid, port in (("gpt4all", 4891), ("koboldcpp", 5001), ("textgen", 5000)):
+            self.assertEqual(P.LOKAL[pid].list_url, f"http://127.0.0.1:{port}/v1/models")
         for name in ("Provider", "KEY_URLS", "_parse_models", "_chat", "status_text", "cloud_name_vision",
                      "ollama_cloud_capabilities", "_cloud_caps_cache", "ollama_kontext", "ollama_models"):
             self.assertTrue(hasattr(P, name), name)

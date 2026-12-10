@@ -34,6 +34,20 @@ class LeerNichtLernbar(unittest.TestCase):
         self.assertFalse(FS.learn_folder(ordner, "leer"))
         self.assertFalse(FS.EXAMPLES_PATH.exists())
 
+    def test_modellordner_ist_kein_node_projekt(self):
+        ordner = self.tmp / "modell"
+        ordner.mkdir()
+        for name in ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json",
+                     "special_tokens_map.json", "added_tokens.json", "vocab.json", "merges.txt",
+                     "tokenizer.model", "model.safetensors", "README.md"):
+            (ordner / name).touch()
+        self.assertEqual("ki_modell", FS.classify(ordner)["label"])
+
+    def test_altes_modell_wird_neu_trainiert(self):
+        FS.MODEL_PATH.parent.mkdir(parents=True)
+        FS.MODEL_PATH.write_text('{"labels": {}, "vocab": [], "ndocs": 0}', encoding="utf-8")
+        self.assertIn("ki_modell", FS._get_model()["labels"])
+
 
 if __name__ == "__main__":
     unittest.main()

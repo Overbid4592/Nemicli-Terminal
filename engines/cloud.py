@@ -35,6 +35,34 @@ from vision import user_content as _user_content
 FRIST_S = 300.0              # Lesen/Schreiben je Schritt (lokale Server laden große Modelle erst bei der Anfrage)
 VERBINDEN_S = 15.0           # Verbindungsaufbau
 FILTER_TEXT = "Der Inhaltsfilter des Anbieters hat die Antwort angehalten."
+WERKZEUG_NUR_TEXT = ("\n\n[System] Dein letzter Werkzeugaufruf kam im eingebauten Tool-Call-Format des Modells "
+                     "und war nicht lesbar. Rufe Werkzeuge nur als ```aktion-Block im Text auf.")
+
+
+def _werkzeug_unlesbar(exc: Exception) -> bool:
+    """Der Server konnte einen Tool-Call im eingebauten Format des Modells nicht lesen (z. B. Ollama)."""
+    text = str(exc).lower()
+    return "tool call" in text and "pars" in text
+
+
+def _als_aktionen(aufrufe: dict[int, list[str]]) -> str:
+    """Native Tool-Calls (Name, JSON-Argumente) als ```aktion-Blöcke. NemiCLI schickt keine Tool-Definitionen;
+    manche Modelle rufen trotzdem in ihrem eingebauten Format auf, und der Server reicht das als tool_calls durch."""
+    import json
+    from chat import als_aktion
+    raus = ""
+    for name, argumente in aufrufe.values():
+        if not name:
+            continue
+        try:
+            eingabe = json.loads(argumente) if argumente.strip() else {}
+        except ValueError:
+            eingabe = None
+        if isinstance(eingabe, dict):
+            raus += als_aktion(name, eingabe)
+        else:
+            raus += f"\n\n⚠ Werkzeugaufruf '{name}' hatte unlesbare Angaben und wurde nicht ausgeführt.\n"
+    return raus
 
 
 def _zeiten_melden(zeiten: list[tuple[str, float]]) -> None:
@@ -359,6 +387,7 @@ class CloudChat:
 
     async def ask_once(self, prompt: str, system: str) -> str:
         """Fokussierte Einzel-Antwort (für Helfer-Agenten), ohne den Hauptverlauf."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.chat.completions.create(
             model=self.model_id,
             messages=[{"role": "system", "content": system},
@@ -378,6 +407,7 @@ class CloudChat:
     async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
         """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` die volle Länge.
         Abgeschnitten ergibt (Text, True) statt eines Fehlers – vollständige Aktionen darin bleiben nutzbar."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.chat.completions.create(
             model=self.model_id,
             messages=[{"role": "system", "content": system},
@@ -399,6 +429,7 @@ class CloudChat:
         Helfer-Budget (reasoning.HELPER_BUDGET, 4096): Helfer helfen kurz und
         berichten – Romane schreibt der Haupt-Agent. Reicht es nicht, kommt das
         Vorhandene mit Hinweis zurück statt eines Fehlers."""
+        system = persona.mit_gesetzbuch(system)
         r = await self.client.chat.completions.create(
             model=self.model_id,
             messages=[{"role": "system", "content": system}] + messages,
@@ -468,6 +499,10 @@ class CloudChat:
             refusal = getattr(d, "refusal", None)        # Ablehnung: als Text, sonst „(keine Antwort)“ ohne Grund
             if isinstance(refusal, str) and refusal:
                 yield {"type": "text", "text": refusal}
+            for aufruf in getattr(d, "tool_calls", None) or []:   # Stücke eines nativen Tool-Calls
+                f = getattr(aufruf, "function", None)
+                yield {"type": "werkzeug", "index": getattr(aufruf, "index", 0) or 0,
+                       "name": getattr(f, "name", None) or "", "argumente": getattr(f, "arguments", None) or ""}
 
     async def _ist_schwer(self, user_text: str) -> bool:
         """Fragt das LEICHTE Modell selbst, ob die Anfrage schwer ist. Ein kurzer
@@ -483,11 +518,13 @@ class CloudChat:
             "knifflige Erklärung.\n"
             "EINFACH = Smalltalk, Begrüßung, Gefühle, kurze Frage, kurze Fakten."
         )
+        # Ohne Denken: sonst verbraucht ein denkendes Modell die 4 Token, bevor es antwortet
+        extra = {"extra_body": {"think": False}} if self._lokal else {}
         try:
             r = await self.client.chat.completions.create(
                 model=self.model_id, temperature=0, max_tokens=4,
                 messages=[{"role": "system", "content": sys},
-                          {"role": "user", "content": text[:2000]}])
+                          {"role": "user", "content": text[:2000]}], **extra)
             ans = (r.choices[0].message.content or "").strip().lower()
             return "schwer" in ans or "hard" in ans or "komplex" in ans
         except Exception:
@@ -583,37 +620,57 @@ class CloudChat:
         # (DeepSeek & Co: reasoning_content) oder als <think>…</think> mitten im
         # Text (viele offene Modelle, auch über Ollama). Beides trennen wir ab,
         # damit im Verlauf nur die echte Antwort landet.
-        feed, flush = think_splitter()
         truncated = gefiltert = False
         self.abgeschnitten = False                   # für /staerke auto: die Hauptschleife schaltet dann höher
         try:
-            async for teil in self._auswerten(stream):
-                art = teil["type"]
-                if art == "usage":
-                    yield teil
-                    continue
-                if art == "length":
-                    truncated = True
-                    continue
-                if art == "filter":
-                    gefiltert = True
-                    continue
-                if art == "thinking":
-                    self._hat_gedacht = True
-                    yield teil
-                    continue
-                delta = teil["text"]
-                if delta:
-                    for kind, txt in feed(delta):
-                        if kind == "text":
-                            full += txt
-                        elif not gebeten and txt.strip():
+            for versuch in range(2):
+                feed, flush = think_splitter()
+                aufrufe: dict[int, list[str]] = {}
+                try:
+                    async for teil in self._auswerten(stream):
+                        art = teil["type"]
+                        if art == "usage":
+                            yield teil
+                            continue
+                        if art == "length":
+                            truncated = True
+                            continue
+                        if art == "filter":
+                            gefiltert = True
+                            continue
+                        if art == "werkzeug":
+                            a = aufrufe.setdefault(teil["index"], ["", ""])
+                            a[0] = a[0] or teil["name"]
+                            a[1] += teil["argumente"]
+                            continue
+                        if art == "thinking":
                             self._hat_gedacht = True
-                        yield {"type": kind, "text": txt}
+                            yield teil
+                            continue
+                        delta = teil["text"]
+                        if delta:
+                            for kind, txt in feed(delta):
+                                if kind == "text":
+                                    full += txt
+                                elif not gebeten and txt.strip():
+                                    self._hat_gedacht = True
+                                yield {"type": kind, "text": txt}
+                    break
+                except Exception as exc:
+                    # Server konnte einen nativen Tool-Call nicht lesen: einmal neu, mit Hinweis aufs Textformat.
+                    # Nur solange noch kein Antworttext da ist – sonst stünde er doppelt da.
+                    if versuch or full or not _werkzeug_unlesbar(exc):
+                        raise
+                    yield {"type": "note", "text": "🔧 Unlesbarer Werkzeugaufruf vom Modell – neuer Versuch …"}
+                    nochmal = dict(sys_msg, content=sys_msg["content"] + WERKZEUG_NUR_TEXT)
+                    stream = await self._open([nochmal] + self._senden_als(self.messages), model_id=use_model)
             for kind, txt in flush():
                 if kind == "text":
                     full += txt
                 yield {"type": kind, "text": txt}
+            if (aktionen := _als_aktionen(aufrufe)):
+                full += aktionen
+                yield {"type": "text", "text": aktionen}
             if truncated:
                 self.abgeschnitten = True
                 yield {"type": "note", "text": (

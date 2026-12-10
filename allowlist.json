@@ -740,6 +740,12 @@
       "note": "WolframAlpha"
     },
     {
+      "domain": "open-meteo.com",
+      "tier": 1,
+      "category": "reference",
+      "note": "Wetterdaten (Werkzeug wetter): Vorhersage und Ortssuche"
+    },
+    {
       "domain": "arxiv.org",
       "tier": 1,
       "category": "science",

@@ -156,7 +156,8 @@ def signieren(liste: list[Path] | None = None) -> str:
     ])
     # PSModulePath aus PowerShell 7 lässt Windows PowerShell fremde Module laden (-CodeSigningCert fehlt dann).
     umgebung = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", skript], env=umgebung,
+    from zertifikat import _powershell      # voller Pfad: ein bloßer Name würde zuerst im aktuellen Ordner gesucht
+    r = subprocess.run([_powershell(), "-NoProfile", "-Command", skript], env=umgebung,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return "\n".join(x.strip() for x in (r.stdout, r.stderr) if x and x.strip())
 

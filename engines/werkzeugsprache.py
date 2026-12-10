@@ -575,13 +575,14 @@ def erkennen(vorlage: str | None) -> Dialekt | None:
 
 
 def _text_felder(werkzeug: str) -> frozenset:
-    """Felder, die werkzeug_liste als Text erklärt (die Pflichtfelder): ihr Wert bleibt Text, auch wenn
-    er wie JSON aussieht (Dateiinhalt „{…}“, Suchtext „true“) – wie die Parser der Vorlagen."""
+    """Felder, die werkzeug_liste als Text erklärt (die Pflichtfelder ohne Listenfelder): ihr Wert bleibt Text,
+    auch wenn er wie JSON aussieht (Dateiinhalt „{…}“, Suchtext „true“) – wie die Parser der Vorlagen."""
     try:
         import actions
     except ImportError:
         return frozenset()
-    return frozenset((actions.ACTIONS.get(werkzeug) or {}).get("felder", ()))
+    spec = actions.ACTIONS.get(werkzeug) or {}
+    return frozenset(spec.get("felder", ())) - frozenset(spec.get("listen", ()))
 
 
 def werkzeug_liste() -> list[dict]:
@@ -594,7 +595,8 @@ def werkzeug_liste() -> list[dict]:
         felder = list(a.get("felder", []))
         funktion = {"name": name}
         if felder:
-            funktion["parameters"] = {"type": "object", "properties": {f: {"type": "string"} for f in felder},
-                                      "required": felder}
+            listen = set(a.get("listen", ()))
+            funktion["parameters"] = {"type": "object", "properties": {
+                f: {"type": "array" if f in listen else "string"} for f in felder}, "required": felder}
         liste.append({"type": "function", "function": funktion})
     return liste

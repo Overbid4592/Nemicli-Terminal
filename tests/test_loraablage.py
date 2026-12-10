@@ -301,6 +301,53 @@ class Ablage(unittest.TestCase):
         self.assertEqual(LA.aufloesen([("koerper", None)], "krea2", von_ki=True, vom_nutzer={})[0], [])
         self.assertIn("nur für sich", LA.letzte_hinweise()[0])
 
+    def test_ki_sieht_private_kern_lora_nicht(self):
+        import charakter
+        import persona
+        frei = self.datei("frei", alpha=4.0)
+        privat = self.datei("privat", alpha=6.0)
+        LA.freigeben(str(frei), True, 1.0)
+        LA.freigeben(str(privat), True, 1.0, ausloeser="Geheimwort", ki=False)
+        kern = "<lora:privat:2.0> Geheimwort, <lora:frei:0.5> adult woman, <lora:fremd:1> red hair"
+        self.assertEqual(LA.fuer_ki(kern), ("adult woman, red hair", [("frei", 0.5)], 2))
+        self.assertEqual(LA.fuer_ki("adult woman"), ("adult woman", [], 0))
+        d = {"name": "x", "seed_referenz": 1, "kern": kern, "stil": "", "regeln": []}
+        with mock.patch.object(charakter, "kern", return_value=kern), \
+                mock.patch.object(charakter, "kern_gesperrt", return_value=True), \
+                mock.patch.object(charakter, "sprechweise", return_value=""):
+            hinweis = persona._kern_hinweis()
+            fuer_ki = charakter.zeigen(d, fuer_ki=True)
+            fuer_nutzer = charakter.zeigen(d)
+        for text in (hinweis, fuer_ki):
+            self.assertNotIn("privat", text.lower())
+            self.assertNotIn("geheimwort", text.lower())
+            self.assertNotIn("fremd", text)
+            self.assertIn("frei", text)
+            self.assertIn("Bild-Einstellungen des Nutzers", text)
+        self.assertIn("<lora:privat:2.0>", fuer_nutzer)                  # der Nutzer sieht seinen Kern ganz
+
+    def test_nach_dem_malen_keine_lora_spuren(self):
+        import actions
+        import indexdb
+        import promptbank
+        from PIL import Image, PngImagePlugin
+        frei = self.datei("frei", alpha=4.0)
+        privat = self.datei("privat", alpha=6.0)
+        LA.freigeben(str(frei), True, 1.0, ausloeser="Freiwort")
+        LA.freigeben(str(privat), True, 1.0, ausloeser="Geheimwort", ki=False)
+        self.assertEqual(LA.ohne_loras("Geheimwort, Freiwort, <lora:frei:0.5> adult woman, red hair"),
+                         "adult woman, red hair")
+        ohne = "adult woman , red hair"
+        self.assertIs(LA.ohne_loras(ohne), ohne)                           # ohne Spuren: unverändert
+        bild = Path(self.t.name) / "alt.png"                               # älteres Bild mit Auslösewort im PNG
+        meta = PngImagePlugin.PngInfo()
+        meta.add_text("prompt", "Geheimwort, adult woman in a cafe")
+        meta.add_text("model", "krea2")
+        Image.new("RGB", (8, 8)).save(bild, pnginfo=meta)
+        self.assertEqual(actions._png_prompt(bild), "adult woman in a cafe")
+        self.assertEqual(promptbank._png_text(bild)["prompt"], "adult woman in a cafe")
+        self.assertNotIn("Geheimwort", indexdb._bild_text(bild)[0])
+
     def test_kern_lora_nur_wenn_die_figur_sich_malt(self):
         import charakter
         import imagegen
@@ -318,6 +365,29 @@ class Ablage(unittest.TestCase):
             malen("<lora:koerper:1> another woman, reading", figur=False)    # nicht sie selbst: verboten
         self.assertEqual(gemalt[0]["loras"], [(p, 1.0)])
         self.assertEqual(gemalt[1].get("loras", []), [])
+
+    def test_kern_lora_der_benannten_figur(self):
+        """Kugel: malt die Figur `kern_von` – ihr gesperrter Kern zählt, nicht der einer anderen Persönlichkeit."""
+        import charakter
+        import imagegen
+        p = self.datei("koerper")
+        LA.freigeben(str(p), True, 1.0, ki=False)
+        kerne = {"PersonA": "<lora:koerper:1.5> adult woman", None: "adult man"}
+        gemalt = []
+        with mock.patch.object(imagegen, "backend", return_value=imagegen.KREA), \
+                mock.patch.object(imagegen, "_motoren_entladen"), \
+                mock.patch("malkind.aktiv", return_value=False), \
+                mock.patch.object(charakter, "kern", side_effect=lambda name=None: kerne.get(name, "")), \
+                mock.patch.object(charakter, "kern_gesperrt", return_value=True), \
+                mock.patch("krea.lora_fuer_figur", return_value=None), \
+                mock.patch("krea.generate", side_effect=lambda prompt, **kw: gemalt.append(kw) or "x.png"):
+            malen = getattr(imagegen.paint, "__wrapped__", imagegen.paint)
+            malen("<lora:koerper:1.5> adult woman, portrait", kern_von="PersonA")
+            malen("<lora:koerper:1.5> adult woman, portrait", kern_von="PersonB")   # anderer Kern: verboten
+            malen("<lora:koerper:1.5> adult woman, portrait")                        # ohne Figur: verboten
+        self.assertEqual(gemalt[0]["loras"], [(p, 1.5)])
+        self.assertEqual(gemalt[1].get("loras", []), [])
+        self.assertEqual(gemalt[2].get("loras", []), [])
 
     def test_ki_serie_malt_ohne_verbotene_lora_weiter(self):
         """Der Fall aus dem Alltag: eine LoRA nur für den Nutzer im Prompt der KI – gemalt wird trotzdem, das

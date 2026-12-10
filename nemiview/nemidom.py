@@ -310,8 +310,10 @@ class Element(Knoten):
             d.aendern()
         elif key == "selectedIndex" and self.tag == "select":
             opts = [o for o in self.alle() if o.tag == "option"]
+            z = zu_zahl(wert)
+            nr = int(z) if z == z and abs(z) != float("inf") else -1      # NaN/Infinity: keine Auswahl
             for i, o in enumerate(opts):
-                if i == int(zu_zahl(wert)):
+                if i == nr:
                     o.attrs["selected"] = ""
                 else:
                     o.attrs.pop("selected", None)
@@ -761,8 +763,9 @@ class Dokument(Element):
             return UNDEF
         if el.tag == "input" and el.attrs.get("type") in ("checkbox", "radio"):
             if el.attrs.get("type") == "radio":
-                for r in self.alle():
-                    if r.tag == "input" and r.attrs.get("type") == "radio" and r.attrs.get("name") == el.attrs.get("name"):
+                gruppe = el.attrs.get("name")
+                for r in self.alle() if gruppe else ():          # ohne name: keine Gruppe
+                    if r.tag == "input" and r.attrs.get("type") == "radio" and r.attrs.get("name") == gruppe:
                         r.checked = False
                 el.checked = True
             else:

@@ -36,6 +36,10 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
 - **Gehärteter Leser:** jede Zahl aus der Datei wird geprüft, das Chat-Template der Datei nie ausgeführt.
 - **Sparsam:** MoE-Experten bei Bedarf im RAM, Gesprächsspeicher in 8/6/4 Bit, Präfix-Cache (auch auf der
   Platte), wachsender Kontext bis zur Grenze des Modells.
+- **Kontext-Ordner:** lange Gespräche liegen verschlüsselt in `<Modell>_kontext` neben der Modelldatei und
+  kommen nach Modellwechsel, Neustart oder Gesprächswechsel in Sekunden zurück, statt neu gelesen zu werden
+  (auch mit llama.cpp; `/kontext ablage`). Je Chat eine Datei, je Modell höchstens 3 Gespräche und 5 GB; die
+  Anleitung bleibt im Chat gleich, Änderungen gehen als Nachtrag mit der nächsten Nachricht.
 - **Sehen:** liegt eine `mmproj`-Datei daneben, sieht das Modell Bilder (Gemma 4, Qwen3.5/Qwen3-VL,
   Ministral 3). Für Modelle ohne Sehen gibt es einen lokalen **Bildbeschreiber** (`/vision`).
 - **llama.cpp als Reserve** (`/llamacpp`): ein festgelegter Build mit geprüften Prüfsummen, nur auf
@@ -45,11 +49,12 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
 
 - **Werkzeuge:** Dateien und Ordner, Suche, PowerShell (`befehl`, nach Freigabe, Esc beendet den ganzen
   Prozessbaum), PDF, Websuche über eine Allowlist, Fachquellen (arXiv, PubMed, OpenAlex, Stack Overflow),
-  feste nur lesende Systemabfragen ohne PowerShell.
+  Wetter (Open-Meteo), feste nur lesende Systemabfragen ohne PowerShell.
 - **Prüffenster:** jede Änderung vorher als Vorher/Nachher; **F8** gibt frei. Riskantes ist rot und fragt
   ohne „Immer“-Option.
 - **Todo-Liste vor jeder Aktion:** die KI schreibt erst auf, was sie vorhat (🔴 offen · 🟠 in Arbeit ·
-  🟢 erledigt).
+  🟢 erledigt). Ein 🎯 Ziel über der Liste bleibt stehen, auch wenn Zwischenaufgaben eigene Listen bekommen.
+  Prüf- und Test-Punkte werden nur grün, wenn vorher eine passende Aktion geklappt hat.
 - **Coding-Assistent** (`/code`): Auftrag → Recherche → Todo-Liste → Punkt für Punkt. Grün setzt nur eine
   bestandene Prüfung oder der Nutzer. Schlägt in der installierten Bibliothek nach, prüft jede Datei sofort.
 - **Sandbox** (`/sandbox`): Code der KI läuft in einem Windows-AppContainer – mit Internet, aber ohne Zugriff
@@ -123,6 +128,9 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
   Eingabefeld direkt an der Kugel, Antwort als Blase, Ring in der Farbe der Wache. Sie reagiert auf die Maus,
   zeigt passende Motive, spielt beim Arbeiten ihr bewegtes Porträt und kann beim Spielen zuschauen
   (`Strg+Alt+N`). Dieselbe lebendige Kugel sitzt in Office, Atelier, Controllcenter und Wache-Fenster.
+- **Gruppenrunde** (`/gruppe`): 2 bis 4 Persönlichkeiten im Gruppenchat – sie reden mit dem Nutzer und
+  untereinander, nehmen sich beim Planen Rollen (Ideen, Kritik, Plan, Protokoll) und malen sich selbst, auch zu
+  zweit. 🍿 Passen lässt sie ohne den Nutzer weiterreden, ESC hält an. Jede merkt sich die Runde.
 - **Figur im Terminal:** die Persönlichkeit sitzt rechts auf der Eingabe und zeigt mit zehn Posen, was passiert.
 
 ## Systemwache
@@ -131,6 +139,9 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
 
 - Sensoren für Prozesse, Netz und Dateien, Systeminventar, Regeln (MITRE ATT&CK), Sigma-Regeln und lernende
   Modelle; ein Vollscan auf Wunsch oder nach Zeitplan.
+- Schutzlage im Inventar (`/wache inventar schutz`): Firewall-Profile und eingehende Freigaben, Virenschutz,
+  Netzwerk-Typ, Fernzugriff (RDP, Remoteunterstützung), UAC, Secure Boot, Stammzertifikate, Konten, Freigaben,
+  USB-Geräte und Browser-Erweiterungen; Unsicheres und Neues melden die Regeln R025–R033.
 - Alarme bewertet die aktive Persönlichkeit mit einem Cloud-Modell; das Wache-Fenster (`/wache fenster`) zeigt
   ein Status-Schild mit 14 Tagen Verlauf, die Alarme nach Programm gruppiert und jeden Alarm in einem Satz; den
   lokalen Vorprüfer richtet ein Knopf ein.

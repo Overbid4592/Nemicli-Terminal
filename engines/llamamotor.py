@@ -12,10 +12,15 @@ während der Server den Prompt noch einliest und nichts schickt (return_progress
 Bei Abbruch wird die Verbindung geschlossen; der Server bricht die Aufgabe dann selbst ab.
 
 Bilder (mmproj im Modell-Ordner): llama-server nimmt sie nur mit einem Text-Prompt. Der entsteht aus den
-eigenen Token (Platzhalter MEDIEN je Bild); vorher wird geprüft, dass jede Sondermarke im Text ein echtes
-Sondertoken ist und jeder Platzhalter ein Bild – sonst wird die Anfrage abgelehnt.
+eigenen Token, je Bild mit dem Platzhalter des Servers (neuere Builds wählen ihn je Start zufällig und nennen
+ihn in /props; ältere: MEDIEN). Vorher wird geprüft, dass jede Sondermarke im Text ein echtes Sondertoken ist
+und jeder Platzhalter ein Bild – sonst wird die Anfrage abgelehnt.
 
-Nicht über llama.cpp: Experten-Lager, TensorRT, LoRA, Stand auf der Platte.
+Kontext-Ordner (kontextablage.py): der Server speichert den Slot dieses Prozesses (id_slot der letzten Antwort)
+als Zwischendatei im Ordner, sie wird verschlüsselt abgelegt und gelöscht; zurück geht es umgekehrt. Ob der
+Inhalt passt, prüft der Server beim nächsten Prompt selbst (er vergleicht seine gespeicherten Token).
+
+Nicht über llama.cpp: Experten-Lager, TensorRT, LoRA, Stand der Anleitung auf der Platte.
 """
 
 from __future__ import annotations
@@ -33,16 +38,40 @@ import llamareserve as R
 
 LESE_ZEIT_S = 3600.0                   # eine Antwort darf so lange dauern
 ABBRUCH_TAKT_S = 0.2                   # so oft wird abbruch() beim Lesen geprüft
-MEDIEN = "<__media__>"                 # Platzhalter für ein Bild im Text-Prompt (mtmd_default_marker)
+NACHLAUF_MAX = 4                       # nach dem Stopp-Token höchstens so viele Token-Nachrichten bis zum Schluss
+MEDIEN = R.MEDIEN_STANDARD              # Bild-Platzhalter älterer Builds (fest); neuere: Server.media_marker
+BILD_TOKEN_MIN = 280                   # Schätzung je Bild fürs Einpassen in den Kontext (Gemma: fest 280)
+BILD_TOKEN_MAX = 4096                  # Modelle mit dynamischer Auflösung: höchstens so viele
+BILD_PIXEL_JE_TOKEN = 28 * 28          # Patch 14 × Merge 2 (Qwen-VL u. a.)
+
+
+def bild_token_schaetzung(breite: int, hoehe: int) -> int:
+    """Wie viele Token ein Bild bei llama-server höchstens belegt – lieber zu viel als zu wenig, sonst läuft der
+    Kontext des Servers über. Die echte Zahl kennt nur der Server."""
+    return max(BILD_TOKEN_MIN, min(BILD_TOKEN_MAX, -(-int(breite) * int(hoehe) // BILD_PIXEL_JE_TOKEN)))
 
 
 class _Bild:
-    """Ein Bild für llama-server: PNG als base64 – den Bildteil rechnet der Server selbst."""
-    __slots__ = ("b64",)
+    """Ein Bild für llama-server: PNG als base64 – den Bildteil rechnet der Server selbst. `shape`/`grid` tragen
+    nur die Schätzung der Token, damit das Chat-Format den Verlauf zählen kann (wie die Embeddings im eigenen
+    Motor: Zeilen = Token)."""
+    __slots__ = ("b64", "grid", "shape")
 
-    def __init__(self, b64: str):
+    def __init__(self, b64: str, token: int = BILD_TOKEN_MIN):
         self.b64 = b64
+        self.shape = (int(token),)
+        self.grid = (1, int(token))
+
+
 LADE_PHASEN = {"file": "Datei", "tokenizer": "Tokenizer", "llamacpp": "llama.cpp"}
+
+
+def _zahl(wert) -> int:
+    """Zähler aus den timings des Servers (fehlt er oder ist er Unsinn: 0)."""
+    try:
+        return max(0, int(wert or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _sampler_werte(cfg) -> dict:
@@ -66,10 +95,13 @@ class LlamaCppEngine:
     motor_name = "llama.cpp"
 
     def __init__(self, path: str, n_ctx: int = 0, bildteil: str | None = None, kv: str = "f16",
-                 n_ctx_max: int = 0, abbruch=None, melden=None):
+                 n_ctx_max: int = 0, abbruch=None, melden=None, entwurf: str | None = None,
+                 ablage: str | None = None):
         """n_ctx 0: Kontext „max“ – llama.cpp passt ihn an den Grafikspeicher an (Wert danach aus /props);
         `n_ctx_max` ist die Modelllänge. `kv`: Typ des Gesprächsspeichers (f16, q8_0, q4_0).
         `abbruch()` True beendet das Warten beim Start, `melden(text)` erfährt, worauf gewartet wird.
+        `entwurf`: Hilfskopf-GGUF (MTP), der Token vorschlägt; ob er läuft, steht in server.entwurf_wirksam.
+        `ablage`: Kontext-Ordner des Modells (Slot speichern und laden).
         Unbekannte ggml-Typen lässt der Türsteher zu (fremde_typen): die Gewichte liest llama.cpp selbst."""
         from ggufengine.chat import ChatFormatter, detect_format
         from ggufengine.gguf import GGUFFile
@@ -88,16 +120,19 @@ class LlamaCppEngine:
                                              thinking=False, template=vorlage)
             if bildteil:
                 GGUFFile(bildteil, fremde_typen=True).close()   # auch der Bildteil geht durch den Türsteher
+            if entwurf:
+                GGUFFile(entwurf, fremde_typen=True).close()    # der Hilfskopf ebenso
             self.server = R.Server(Path(path), n_ctx, Path(bildteil) if bildteil else None, kv=kv,
                                    mindest=min(R.FIT_CTX, n_ctx_max) if n_ctx_max else R.FIT_CTX,
-                                   n_ctx_max=n_ctx_max)
+                                   n_ctx_max=n_ctx_max, entwurf=Path(entwurf) if entwurf else None,
+                                   ablage=Path(ablage) if ablage else None)
             self.load_phases["llamacpp"] = self.server.starten(abbruch, melden=melden)
         except BaseException:
             self.gg.close()                          # sonst bliebe die Modelldatei gesperrt
             raise
         self.n_ctx = self.server.n_ctx or n_ctx or n_ctx_max or R.FIT_CTX
         self.vision = "llama.cpp" if bildteil else None
-        self._marken_re = None
+        self._marken_re: tuple = ()
         self.dtype = "llamacpp"
         self.device = SimpleNamespace(type="llamacpp")
         self.kv_im_vram = None
@@ -110,6 +145,8 @@ class LlamaCppEngine:
         self.last_stats: dict = {}
         self._keys: list[int] = []
         self._pos = 0
+        self._slot: int | None = None        # Slot des Servers mit dem Gespräch dieses Prozesses
+        self._slot_wunsch: int | None = None  # nach dem Zurückholen: die nächste Anfrage geht in diesen Slot
         self._aus = False
         self._geleert = False
 
@@ -124,6 +161,7 @@ class LlamaCppEngine:
 
     def reset(self) -> None:
         self._keys, self._pos = [], 0
+        self._slot = self._slot_wunsch = None
 
     def offload(self) -> float:
         """Für ein Bild: Server beenden (auch wenn ein anderer NemiCLI-Prozess ihn mitbenutzt – der wartet,
@@ -169,12 +207,58 @@ class LlamaCppEngine:
         self.motor_name = f"llama.cpp {self.server.build or R.aktiv()}"
         return sekunden
 
-    # nichts auf der Platte: der Server hält den Präfix selbst
+    # Stand der Anleitung: der Server hält den Präfix selbst
     def load_prefix(self, *a, **k) -> bool:
         return False
 
     def save_prefix(self, *a, **k) -> bool:
         return False
+
+    # -- Kontext-Ordner ---------------------------------------------------------------
+    def _slot_aktion(self, slot: int, aktion: str, datei: str) -> dict:
+        import httpx
+        with httpx.Client(timeout=httpx.Timeout(LESE_ZEIT_S, connect=10.0), trust_env=False) as c:
+            r = c.post(f"{self.server.basis}/slots/{int(slot)}?action={aktion}", json={"filename": datei},
+                       headers=self.server.kopf)
+        if r.status_code != 200:
+            raise RuntimeError(f"llama-server: Slot {aktion}: HTTP {r.status_code} {r.text[:200]}")
+        return r.json()
+
+    def kontext_sichern(self) -> dict | None:
+        """Den Slot dieses Gesprächs speichern: {"kopf", "nutzlast" (Zwischendatei im Kontext-Ordner – der Aufrufer
+        löscht sie), "ids", "zustaende", "frei"} oder None (leer, Bild im Prompt, Server ohne Slot-Speicher)."""
+        from kontextablage import roh_name
+        ablage = self.server.ablage
+        n, keys = self._pos, list(self._keys[:self._pos])
+        if (n <= 0 or len(keys) != n or self._slot is None or self._aus or self._geleert or ablage is None
+                or not self.server.laeuft()):
+            return None
+        name = roh_name()
+        try:
+            antwort = self._slot_aktion(self._slot, "save", name)
+        except Exception:
+            (ablage / name).unlink(missing_ok=True)
+            raise
+        return {"kopf": {"format": 1, "n": n, "tokens": keys, "gespeichert": _zahl(antwort.get("n_saved"))},
+                "nutzlast": ablage / name, "ids": keys, "zustaende": [n], "frei": True}
+
+    def kontext_laden(self, kopf: dict, roh: Path, pos: int, ids: list[int] | None = None) -> int:
+        """Den gespeicherten Slot (Zwischendatei `roh` im Kontext-Ordner) zurückladen; die nächste Anfrage geht in
+        diesen Slot. `ids`: der Prompt – die abgelegten Token müssen bis `pos` genau seine sein. Gibt die Zahl der
+        zurückgeholten Token zurück (0: ging nicht)."""
+        tokens = kopf.get("tokens")
+        if (kopf.get("format") != 1 or not isinstance(tokens, list) or self._aus or self._geleert
+                or (ids is not None and list(ids[:pos]) != tokens[:pos])):
+            return 0
+        self._sicher_laufend()
+        if self.server.ablage is None or Path(roh).parent != self.server.ablage:
+            return 0
+        slot = self._slot if self._slot is not None else 0
+        antwort = self._slot_aktion(slot, "restore", Path(roh).name)
+        n = min(len(tokens), _zahl(antwort.get("n_restored")) or len(tokens))
+        self._keys, self._pos = self._ids_pruefen(list(tokens[:n])), n
+        self._slot = self._slot_wunsch = slot
+        return min(n, pos)
 
     def enable_vision(self, *a, **k) -> None:
         raise RuntimeError("Den Bildteil gibt die Reserve beim Start an llama-server")
@@ -186,19 +270,25 @@ class LlamaCppEngine:
         import io
         puffer = io.BytesIO()
         image.convert("RGB").save(puffer, "PNG")
-        return _Bild(base64.b64encode(puffer.getvalue()).decode("ascii"))
+        return _Bild(base64.b64encode(puffer.getvalue()).decode("ascii"), bild_token_schaetzung(*image.size))
+
+    def _medien(self) -> str:
+        """Bild-Platzhalter des laufenden Servers (neuere Builds: zufällig je Start, aus /props)."""
+        return getattr(getattr(self, "server", None), "media_marker", None) or MEDIEN
 
     def _marken(self):
-        """Alle Sondermarken und der Bild-Platzhalter als ein Muster (einmal je Modell)."""
-        if self._marken_re is None:
-            marken = sorted({m for m in self.tokenizer.special if m} | {MEDIEN}, key=len, reverse=True)
-            self._marken_re = re.compile("|".join(map(re.escape, marken)))
-        return self._marken_re
+        """Alle Sondermarken und beide Bild-Platzhalter (der feste und der des Servers) als ein Muster."""
+        medien = self._medien()
+        if not self._marken_re or self._marken_re[0] != medien:
+            marken = sorted({m for m in self.tokenizer.special if m} | {MEDIEN, medien}, key=len, reverse=True)
+            self._marken_re = (medien, re.compile("|".join(map(re.escape, marken))))
+        return self._marken_re[1]
 
     def _bild_prompt(self, messages) -> tuple[list[int], dict]:
         """(eigene Token, Prompt für llama-server) für Nachrichten mit Bildern. Wirft, wenn im Text
         etwas stünde, das der Server als Sondermarke oder Bild-Platzhalter lesen würde."""
         from dataclasses import replace
+        medien = self._medien()
         bilder, neu = [], []
         for m in messages:
             imgs = getattr(m, "images", None) or []
@@ -206,7 +296,7 @@ class LlamaCppEngine:
                 if not all(isinstance(b, _Bild) for b in imgs):
                     raise RuntimeError("Bild nicht für llama.cpp vorbereitet")
                 bilder += [b.b64 for b in imgs]
-                platz = MEDIEN * len(imgs) + "\n"
+                platz = medien * len(imgs) + "\n"
                 teile = [(platz, False)] + list(m.teile) if getattr(m, "teile", None) else None
                 m = replace(m, images=None, content=platz + (m.content or ""), teile=teile)
             neu.append(m)
@@ -223,8 +313,8 @@ class LlamaCppEngine:
             if lauf:
                 stueck = tok.decode(lauf, skip_special=False)
                 treffer = self._marken().findall(stueck)
-                platzhalter += treffer.count(MEDIEN)
-                if any(x != MEDIEN for x in treffer):
+                platzhalter += treffer.count(medien)
+                if any(x != medien for x in treffer):
                     raise RuntimeError("Bild über llama.cpp abgelehnt: im Text steht eine Steuermarke des Modells")
                 lauf = []
         if platzhalter != len(bilder):
@@ -301,6 +391,8 @@ class LlamaCppEngine:
         self._timings = {}
         koerper = {"prompt": ids if isinstance(ids, dict) else list(ids), "n_predict": int(n), "stream": True,
                    "cache_prompt": True, "return_tokens": True, "return_progress": True, **werte, **(extra or {})}
+        if self._slot_wunsch is not None:
+            koerper["id_slot"] = self._slot_wunsch
         zeit = httpx.Timeout(LESE_ZEIT_S, connect=10.0)
         with httpx.Client(timeout=zeit, trust_env=False) as c, contextlib.ExitStack() as stapel:
             try:
@@ -326,6 +418,10 @@ class LlamaCppEngine:
                     yield t, daten
                 if daten.get("stop"):
                     self._timings = daten.get("timings") or {}
+                    slot = daten.get("id_slot")
+                    if isinstance(slot, int) and not isinstance(slot, bool) and 0 <= slot < 64:
+                        self._slot = slot
+                    self._slot_wunsch = None
                     return
 
     def _strom(self, ids: list[int], max_tokens: int, sampler=None, denk_budget=None, prompt=None, abbruch=None):
@@ -345,13 +441,20 @@ class LlamaCppEngine:
             rest = min(max_tokens - len(erzeugt), self.n_ctx - len(ids) - len(erzeugt) - 1)
             if rest <= 0:
                 break
-            budget_voll = False
+            budget_voll = gestoppt = False
+            nachlauf = 0
             ab = {} if abbruch is None else {"abbruch": abbruch}
             for tid, _ in self._anfrage(prompt if prompt is not None else ids + erzeugt, rest, werte, **ab):
+                if gestoppt:                         # bis zur Schluss-Nachricht lesen: dort stehen die timings –
+                    nachlauf += 1                    # schreibt der Server weiter (Stopp für ihn kein Ende): abbrechen
+                    if nachlauf > NACHLAUF_MAX:
+                        break
+                    continue
                 if self._erstes is None:
                     self._erstes = time.time() - t0
                 if tid in stop:
-                    return erzeugt
+                    gestoppt = True
+                    continue
                 erzeugt.append(tid)
                 self._keys = ids + erzeugt
                 yield tid
@@ -366,7 +469,7 @@ class LlamaCppEngine:
                         if gedacht >= grenze:
                             budget_voll = True
                             break
-            if not budget_voll or (abbruch is not None and abbruch()):
+            if gestoppt or not budget_voll or (abbruch is not None and abbruch()):
                 break
             for t in zu:                             # Denken schließen, dann geht die Antwort weiter
                 erzeugt.append(t)
@@ -413,7 +516,8 @@ class LlamaCppEngine:
             self.last_stats = dict(prompt_tokens=len(ids), generated=len(self.last_ids), seconds=gesamt,
                                    prefill_seconds=float(zeiten.get("prompt_ms", 0)) / 1000,
                                    decode_seconds=max(float(zeiten.get("predicted_ms", 0)) / 1000, 1e-9),
-                                   vorgeschlagen=0, angenommen=0)
+                                   vorgeschlagen=_zahl(zeiten.get("draft_n")),
+                                   angenommen=_zahl(zeiten.get("draft_n_accepted")))
 
     def vorlesen(self, messages, abbruch=None) -> int:
         """Liest `messages` in den Cache des Servers (n_predict 0), ohne zu antworten."""

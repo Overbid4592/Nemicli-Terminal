@@ -163,7 +163,7 @@ class TextTests(unittest.TestCase):
 
     def test_grundton_und_verstehen(self):
         basis = persona.base_prompt()
-        self.assertIn("Warmherzig und zugewandt", basis)
+        self.assertIn("Liebevoll und zugewandt", basis)
         self.assertIn("versteh sie sinngemäß", basis)
         self.assertIn("(P18+)", basis)
         self.assertNotIn("NSFW", basis)
@@ -189,3 +189,44 @@ class TextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelteneAbschnitteTests(unittest.TestCase):
+    """Seltene Abschnitte, Motiv- und Todo-Regeln: schlank nur kurz, ganz über anleitung(thema)."""
+
+    LANG = "\n\n# Probe-Abschnitt\n" + "Ausführliche Erklärung. " * 40 + "\n"
+
+    def test_kurz_mit_verweis_und_ganz_auf_abruf(self):
+        eintrag = (lambda: self.LANG, "Kurz: probe_werkzeug.", ("probe_werkzeug",), ("probestichwort",))
+        with patch.dict(persona.HINWEIS_THEMEN, {"probe": eintrag}):
+            kurz = persona._hinweis("probe", True)
+            self.assertIn("# Probe-Abschnitt", kurz)
+            self.assertIn('anleitung_lesen mit thema "probe"', kurz)
+            self.assertLess(len(kurz), len(self.LANG) / 3)
+            self.assertEqual(self.LANG, persona._hinweis("probe", False))        # volle Anleitung bleibt ganz
+            self.assertEqual(self.LANG.strip(), persona.anleitung("probe"))
+            self.assertEqual("probe", persona.thema_fuer_werkzeug("probe_werkzeug"))
+            self.assertIn("probe", persona.passende_anleitungen("ein probestichwort"))
+
+    def test_leerer_abschnitt_bleibt_leer(self):
+        with patch.dict(persona.HINWEIS_THEMEN, {"probe": (lambda: "", "Kurz.", (), ())}):
+            self.assertEqual("", persona._hinweis("probe", True))
+
+    def test_motiv_und_todo_regeln(self):
+        voll = persona.base_prompt()
+        klein = persona.kompakt(voll)
+        for lang, kurz in (("Wessen Augen?", "Feste Motiv-Regeln für jedes Bild"),
+                           ("ziel_erreicht", "**Todo-Liste:**")):
+            self.assertIn(lang, voll)
+            self.assertNotIn(lang, klein)
+            self.assertIn(kurz, klein)
+        self.assertIn("Wessen Augen?", persona.anleitung("bilder"))
+        self.assertIn("ziel_erreicht", persona.anleitung("plan"))
+        self.assertEqual("plan", persona.thema_fuer_werkzeug("plan"))
+        self.assertIn("Bildsperre", klein)                                     # feste Grenzen bleiben immer
+        self.assertIn("erwachsen", klein)
+
+    def test_jedes_thema_ist_lesbar(self):
+        r = A._anleitung_lesen({"thema": "gibtsnicht"})
+        for thema in ("plan", "orte", "debugbericht"):
+            self.assertIn(thema, r.text)

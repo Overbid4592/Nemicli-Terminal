@@ -382,5 +382,167 @@ class Kindprozess(_Tmp):
         self.assertEqual(str(os.getpid()), b[-1])
 
 
+def paket(*eintraege) -> bytes:
+    """Tagespaket wie bei cvelistV5: ZIP mit deltaCves/<ID>.json; Einträge (Name, Inhalt) oder CVE-Daten."""
+    import io
+    import zipfile
+    puffer = io.BytesIO()
+    with zipfile.ZipFile(puffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for e in eintraege:
+            if isinstance(e, dict):
+                zf.writestr(f"deltaCves/{e['cveMetadata']['cveId']}.json", json.dumps(e))
+            else:
+                zf.writestr(*e)
+    return puffer.getvalue()
+
+
+class Tagespakete(_Tmp):
+    def setUp(self):
+        super().setUp()
+        ablegen(self.liste, cve_json("CVE-2026-0001", updated="2026-12-02T08:00:00Z"))
+        ablegen(self.liste, cve_json("CVE-2026-0009", updated="2026-12-01T08:00:00Z"))
+        self.laden()
+
+    def test_nur_neueres_und_fremdes_bleibt_draussen(self):
+        z = G.importieren_pakete([paket(
+            cve_json("CVE-2026-0001", updated="2026-12-03T10:00:00Z", titel="Neuer Titel"),
+            cve_json("CVE-2026-0002", updated="2026-12-03T11:00:00Z"),
+            cve_json("CVE-2026-0009", state="REJECTED", updated="2026-12-03T12:00:00Z"),
+            ("deltaCves/../../boese.json", "{}"), ("deltaCves/sub/CVE-2026-0003.json", "{}"),
+            ("deltaCves/CVE-2026-0004.json", "{ kaputt"),
+            ("deltaCves/CVE-2026-0005.json", json.dumps(cve_json("CVE-2026-0006"))))])
+        self.assertEqual((1, 1, 1, 1), (z["neu"], z["aktualisiert"], z["entfernt"], z["kaputt"]))
+        self.assertEqual((3, "tagespakete"), (z["fremd"], z["art"]))
+        self.assertEqual("Neuer Titel", G.suchen(cve_id="CVE-2026-0001")["treffer"][0]["titel"])
+        self.assertFalse(G.suchen(cve_id="CVE-2026-0009")["treffer"])
+        self.assertTrue(G.status()["quelle_stand"].startswith("2026-12-03T11:00"))
+        self.assertEqual([], list(self.tmp.rglob("boese.json")))
+        z = G.importieren_pakete([paket(cve_json("CVE-2026-0002", updated="2026-12-03T11:00:00Z"))])
+        self.assertEqual((0, 1), (z["neu"], z["unveraendert"]))
+
+    def test_grenze_je_datei(self):
+        with mock.patch.object(G, "MAX_DATEI", 3000):
+            z = G.importieren_pakete([paket(cve_json("CVE-2026-0002", text="x" * 5000))])
+        self.assertEqual((0, 1), (z["neu"], z["zu_gross"]))
+
+    def test_ohne_liste_nichts(self):
+        self.db.unlink()
+        with self.assertRaises(ValueError):
+            G.importieren_pakete([paket(cve_json("CVE-2026-0002"))])
+
+    def test_stand_im_werkzeug(self):
+        text, _ = G.werkzeug_text({"id": "CVE-2026-0001"})
+        self.assertIn("Liste vom 02.12.2026", text)
+        self.assertIn("Liste vom 02.12.2026", G.werkzeug_text({"id": "CVE-2026-7777"})[0])
+
+
+class CveUpdate(_Tmp):
+    """/update holt fehlende Tagespakete: nur GitHub, Größe und SHA-256 geprüft, Lücken gemeldet."""
+
+    def setUp(self):
+        super().setUp()
+        import hashlib
+
+        import cveupdate
+        self.U = cveupdate
+        ablegen(self.liste, cve_json("CVE-2026-0001", updated="2026-12-02T08:00:00Z"))
+        self.laden()
+        self.pakete = {"2026-12-02_delta_CVEs_at_end_of_day.zip": paket(cve_json("CVE-2026-0002",
+                                                                                updated="2026-12-02T20:00:00Z")),
+                       "2026-12-03_delta_CVEs_at_end_of_day.zip": paket(cve_json("CVE-2026-0004",
+                                                                                updated="2026-12-03T20:00:00Z")),
+                       "2026-12-04_delta_CVEs_at_1200Z.zip": paket(cve_json("CVE-2026-0003",
+                                                                           updated="2026-12-04T11:00:00Z"))}
+        self.sha = {n: hashlib.sha256(d).hexdigest() for n, d in self.pakete.items()}
+        self.umleitung = "https://release-assets.githubusercontent.com/"
+        self.abrufe = []
+        self.fehlt = set()
+        for ziel, wert in ((G, "wache_abgleich"), (G, "laeuft")):
+            p = mock.patch.object(ziel, wert, return_value={} if wert == "wache_abgleich" else False)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _release(self, tag, name):
+        import httpx
+        return httpx.Response(200, json={"tag_name": tag, "assets": [
+            {"name": name, "size": len(self.pakete[name]), "digest": "sha256:" + self.sha[name],
+             "browser_download_url": f"https://github.com/CVEProject/cvelistV5/releases/download/{tag}/{name}"}]})
+
+    def _antwort(self, request):
+        import httpx
+        url = str(request.url)
+        self.abrufe.append(url)
+        for tag in ("2026-12-02", "2026-12-03"):
+            if url.endswith(f"/tags/cve_{tag}_at_end_of_day") and tag not in self.fehlt:
+                return self._release(f"cve_{tag}_at_end_of_day", f"{tag}_delta_CVEs_at_end_of_day.zip")
+        if url.endswith("/releases/latest"):
+            return self._release("cve_2026-12-04_1200Z", "2026-12-04_delta_CVEs_at_1200Z.zip")
+        if url.startswith("https://github.com/"):
+            return httpx.Response(302, headers={"location": self.umleitung + url.rsplit("/", 1)[1]})
+        if url.startswith("https://release-assets.githubusercontent.com/"):
+            return httpx.Response(200, content=self.pakete[url.rsplit("/", 1)[1]])
+        return httpx.Response(404)
+
+    def _lauf(self, heute="2026-12-04"):
+        import httpx
+        from datetime import date
+        with httpx.Client(transport=httpx.MockTransport(self._antwort), follow_redirects=False) as c:
+            return self.U.aktualisieren(client=c, heute=date.fromisoformat(heute))
+
+    def test_holt_alle_tagespakete_und_heute(self):
+        erg = self._lauf()
+        self.assertEqual((3, [], 0), (erg["pakete"], erg["fehlen"], erg["rest"]))
+        self.assertEqual(3, erg["zaehler"]["neu"])
+        self.assertTrue(erg["stand"].startswith("2026-12-04T11:00"))
+        self.assertTrue(G.suchen(cve_id="CVE-2026-0003")["treffer"])
+        G.wache_abgleich.assert_called_once()
+        ok, zeilen = self.U.zeilen(erg)
+        self.assertTrue(ok)
+        self.assertIn("3 neu", zeilen[0])
+        self.assertIn("02.12.2026 → 04.12.2026", zeilen[0])
+        self.assertTrue(all(u.startswith(("https://api.github.com/", "https://github.com/", self.umleitung))
+                            for u in self.abrufe))
+        self.abrufe.clear()
+        self.assertEqual(0, self._lauf()["zaehler"].get("neu", 0))       # zweiter Lauf: nur noch heute
+
+    def test_fehlender_tag_haelt_an(self):
+        self.fehlt.add("2026-12-03")
+        erg = self._lauf()
+        self.assertEqual((1, ["2026-12-03"]), (erg["pakete"], erg["fehlen"]))
+        self.assertTrue(erg["stand"].startswith("2026-12-02T20:00"))     # Stand bleibt vor der Lücke
+        self.assertFalse(G.suchen(cve_id="CVE-2026-0003")["treffer"])
+        self.assertFalse(any(u.endswith("/releases/latest") for u in self.abrufe))
+        self.assertIn("03.12.2026", self.U.zeilen(erg)[1][1])
+        self.fehlt.clear()
+        erg = self._lauf()                                                # nächster Lauf holt nach
+        self.assertEqual((3, 2), (erg["pakete"], erg["zaehler"]["neu"]))   # Tag des Stands kommt erneut
+
+    def test_falscher_hash_spielt_nichts_ein(self):
+        self.sha["2026-12-02_delta_CVEs_at_end_of_day.zip"] = "0" * 64
+        with self.assertRaises(OSError):
+            self._lauf()
+        self.assertFalse(G.suchen(cve_id="CVE-2026-0002")["treffer"])
+        self.assertFalse(G.suchen(cve_id="CVE-2026-0003")["treffer"])
+
+    def test_fremde_umleitung_abgebrochen(self):
+        self.umleitung = "https://example.org/"
+        with self.assertRaises(OSError):
+            self._lauf()
+        self.assertFalse(any(u.startswith("https://example.org/") for u in self.abrufe))
+
+    def test_ohne_liste_nur_hinweis(self):
+        self.db.unlink()
+        erg = self._lauf()
+        self.assertEqual("nicht geladen", erg["hinweis"])
+        self.assertEqual([], self.abrufe)
+        self.assertIn("/cve laden", self.U.zeilen(erg)[1][0])
+
+    def test_hoechstens_max_tage_je_lauf(self):
+        from datetime import date
+        tage, rest = self.U.tage("2026-01-01T00:00:00Z", date(2026, 3, 1))
+        self.assertEqual((self.U.MAX_TAGE, 59 - self.U.MAX_TAGE), (len(tage), rest))
+        self.assertEqual(([], 0), self.U.tage("2026-03-01T05:00:00Z", date(2026, 3, 1)))
+
+
 if __name__ == "__main__":
     unittest.main()

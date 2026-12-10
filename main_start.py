@@ -981,13 +981,15 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
     return cmd, text
 
 
-async def _antwort_einfuegen(ctx: "Ctx", hwnd: int, n_vorher: int) -> None:
+async def _antwort_einfuegen(ctx: "Ctx", hwnd: int, vorher: list) -> None:
     """Letzte Assistenten-Antwort dieser Runde säubern und ins Zielfenster tippen
-    (hwnd 0: nur Zwischenablage)."""
+    (hwnd 0: nur Zwischenablage). `vorher`: der Verlauf vor der Runde."""
     import kontextmenue
     if ctx.backend is None:
         return
-    neu = ctx.backend.messages[n_vorher:]
+    # Nach Objekten, nicht nach Stelle: das Backend kürzt den Verlauf während der Runde von vorne.
+    alt = {id(m) for m in vorher}
+    neu = [m for m in ctx.backend.messages if id(m) not in alt]
     antworten = [m.get("content") for m in neu
                  if m.get("role") == "assistant" and isinstance(m.get("content"), str)]
     if not antworten:
@@ -1167,8 +1169,14 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
         else:
             ui.warn("Nicht gespeichert – beim nächsten NemiCLI-Start läuft die Wache wieder an.")
     elif sub == "autostart":
-        an = rest.lower() in ("an", "on", "ein", "ja")
-        ui.info(Z.autostart_setzen(an, paths.INSTALL))
+        wort = rest.lower().strip()
+        if wort not in ("an", "on", "ein", "ja", "aus", "off", "nein"):     # ohne Angabe: Stand zeigen, dann fragen
+            jetzt = Z.autostart_aktiv()
+            wort = await ask_confirm(f"🚀 Autostart der Wache ist {'an' if jetzt else 'aus'}.",
+                                     [("an", "An – mit Windows starten"), ("aus", "Aus"), ("x", "Nichts ändern")])
+            if wort not in ("an", "aus"):
+                return
+        ui.info(Z.autostart_setzen(wort in ("an", "on", "ein", "ja"), paths.INSTALL))
     elif sub == "kugel":
         if rest.lower() in ("an", "aus", "on", "off"):
             an = rest.lower() in ("an", "on")
@@ -1369,22 +1377,23 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
         finally:
             notstopp.runde_aktiv(False)
     elif sub == "reset":
-        sicher = await ask_confirm("Wirklich Modell, Profile und Inventar der Wache löschen? "
-                                   "Ereignisse und Alarme bleiben.", [("ja", "Ja, von null lernen"), ("nein", "Nein")])
-        if sicher == "ja":
-            if Z.motor is not None:
-                Z.motor.lernen_zuruecksetzen()
+        from wache import zuruecksetzen as WR
+        art = (rest.split() or [""])[0].lower() if rest else ""
+        if art not in WR.ARTEN:
+            art = await ask_confirm("Was zurücksetzen?", [("teil", "🧠 Teil: nur die ML-Modelle"),
+                                                          ("voll", "🔄 Voll: die Wache komplett auf null"),
+                                                          ("nein", "Abbrechen")])
+        if art in WR.ARTEN:
+            ui.warn(WR.beschreibung(art))
+            eingabe = await ask_text(f"Bist du sicher? Zum Bestätigen genau {WR.erwartet()} eintippen:")
+            ok, text = await asyncio.to_thread(WR.ausfuehren, art, eingabe, paths.INSTALL)
+            if ok:
+                ui.success(text)
+                protokoll.schreibe("wache", f"Wache zurückgesetzt ({art}) – vom Nutzer bestätigt", "success",
+                                   veraendernd=True, wer="Nutzer")
+                wache_karte_auffrischen()
             else:
-                Z.speicher().lernen_zuruecksetzen()
-                from wache import MODELL_ORDNER
-                for p in [*MODELL_ORDNER.glob("*.json"), *MODELL_ORDNER.glob("*.pause")]:
-                    p.unlink(missing_ok=True)
-                for unter in ("folgen", "netzfolgen"):
-                    for p in [*(MODELL_ORDNER / unter).glob("*.json"), MODELL_ORDNER / unter / "aktuell.txt",
-                              MODELL_ORDNER / unter / "auto.pause"]:
-                        p.unlink(missing_ok=True)
-            ui.success("Wache lernt von null – Inventar beim nächsten Start neu.")
-            protokoll.schreibe("wache", "Lernen zurückgesetzt (Nutzer)", "success", veraendernd=True, wer="Nutzer")
+                ui.warn(text)
     else:
         ui.warn("Unbekannt. /wache zeigt die Möglichkeiten.")
 
@@ -1489,14 +1498,14 @@ def _folgen_befehl(rest: str, e: dict) -> None:
 
 def _termin_fenster() -> None:
     """Termin-Fenster (--termin) als eigenen Prozess öffnen."""
-    import subprocess
     if getattr(sys, "frozen", False):
         befehl = [str(paths.exe_ohne_fenster()), "--termin"]
     else:
         py = Path(sys.executable)
         fensterlos = py.with_name("pythonw.exe")
         befehl = [str(fensterlos if fensterlos.is_file() else py), str(Path(paths.INSTALL) / "main.py"), "--termin"]
-    subprocess.Popen(befehl, cwd=str(paths.INSTALL))
+    import fensterprozess
+    fensterprozess.starten(befehl, cwd=str(paths.INSTALL))
 
 
 async def _vollscan_befehl(rest: str) -> None:
@@ -1809,17 +1818,18 @@ def wache_lauf() -> int:
         print(f"[{time.strftime('%H:%M:%S')}] Weckruf: {len(alarme)} Alarme → {pfad.name}")
         return antwort
 
-    async def chat(text: str, bilder: list) -> tuple[str, list[str], str]:
+    async def chat(text: str, bilder: list, art: str = "kugel") -> tuple[str, list[str], str]:
         """Gespräch über die Schwebekugel: EIN Verlauf, gespeichert bis „+ Neu“.
         Bilder (Screenshots) gehen als Data-URIs mit; neue Bilder aus Bilder/
-        kommen als Pfade zurück, damit die Kugel sie zeigt, dazu die Todo-Liste der Runde."""
+        kommen als Pfade zurück, damit die Kugel sie zeigt, dazu die Todo-Liste der Runde.
+        `art` (kugel · zuschauen) steht im gemeinsamen Gedächtnis mit dem Terminal (erlebnisse)."""
         async with _lock():
             import debugbericht as _DBG
             _DBG.schleife(asyncio.get_running_loop())
             _DBG.ereignis("Wache: Kugel-Gespräch")
             _freigabe_absagen()
             try:
-                return await _kugel_gespraech(text, bilder)
+                return await _kugel_gespraech(text, bilder, art)
             finally:
                 _freigabe_planen(KUGEL_MODELL_HALTEN_S)       # auch nach Fehlern: nicht im VRAM hängen
 
@@ -1836,13 +1846,13 @@ def wache_lauf() -> int:
         frei = vonsichaus.vram_frei_mb()
         platz = frei is not None and frei >= vonsichaus.BILD_AB_MB
         if _modell_sieht(ref) and (platz or not lokal):
-            return await chat(text, [pfad])
+            return await chat(text, [pfad], "zuschauen")
         if platz and bildbeschreiber.zustaendig(ref) and bildbeschreiber.finden() is not None:
             try:
                 block = bildbeschreiber.block(Path(pfad), await asyncio.to_thread(bildbeschreiber.beschreiben, Path(pfad)))
             except Exception:
                 return "(still)", [], ""
-            return await chat(text + "\n\n" + block, [])
+            return await chat(text + "\n\n" + block, [], "zuschauen")
         return "(still)", [], ""
 
     async def chat_neu() -> None:
@@ -1855,7 +1865,7 @@ def wache_lauf() -> int:
             except OSError:
                 pass
 
-    async def _kugel_gespraech(text: str, bilder: list) -> tuple[str, list[str], str]:
+    async def _kugel_gespraech(text: str, bilder: list, art: str = "kugel") -> tuple[str, list[str], str]:
         if gespraech["persona"] != PS.active().key:      # Persönlichkeit gewechselt: ihr eigenes Gespräch
             gespraech["kugel_backend"], gespraech["persona"] = None, PS.active().key
         if (gespraech["kugel_backend"] is not None
@@ -1867,6 +1877,8 @@ def wache_lauf() -> int:
             except Exception as e:
                 return f"Ich kann gerade nicht antworten: {e}", [], ""
             backend.messages = _gespraech_laden()
+            if hasattr(backend, "chat_kennung"):        # Kontext-Ordner: eigenes Gespräch, nie der Terminal-Chat
+                backend.chat_kennung = lambda k=PS.active().key: f"kugel|{k}"
             gespraech["kugel_backend"] = (ref, backend)
         ref, backend = gespraech["kugel_backend"]
         name = PS.active().name
@@ -1893,6 +1905,12 @@ def wache_lauf() -> int:
         if (raus := ersatzbank.abholen()) is not None:
             gespraech["kugel_backend"] = None
             antwort = ersatzbank.meldung(raus["neu"])
+        elif not abgelehnt:
+            try:                                         # das Terminal soll davon wissen
+                import erlebnisse
+                erlebnisse.eintragen(art, text, antwort, spiel=erlebnisse.spiel_aus(text) if art == "zuschauen" else "")
+            except Exception:
+                pass
         import profilordner
 
         def neue_bilder() -> list[str]:
@@ -2248,6 +2266,11 @@ async def main():
         stats.end_session()       # gesammelte Zahlen sichern
         if CHROME_BRIDGE is not None:
             CHROME_BRIDGE.stop()
+        if (lokal := sys.modules.get("gguflokal")) is not None:
+            try:
+                lokal.beim_beenden()  # Gespräch des lokalen Modells in seinen Kontext-Ordner
+            except Exception:
+                pass
 
     if tui is not None:
         tui.uninstall()
@@ -2377,6 +2400,7 @@ if __name__ == "__main__":
     # Eigenes Terminal-Fenster: mit --fenster, oder NemiCLI.exe (Fenster-App) ohne Hintergrund-Auftrag.
     # Das Fenster startet NemiCLI selbst in einer Pseudokonsole – ohne Windows Terminal.
     from fensterstart import HINTERGRUND as _HINTERGRUND, NEBENFENSTER as _NEBENFENSTER
+    from fensterstart import sauber_beenden as _ENDE      # Nebenfenster: ohne Qt-Abbau beenden (Absturz beim Schließen)
     if "--vorpruefer-lernen" in sys.argv:    # LoRA des Wache-Vorprüfers lernen (eigener Prozess, nur auf Wunsch)
         from wache import vorpruefer_lernen as _VPL
         raise SystemExit(_VPL.hauptprogramm(sys.argv[sys.argv.index("--vorpruefer-lernen") + 1:]))
@@ -2390,8 +2414,8 @@ if __name__ == "__main__":
         import gefahren
         raise SystemExit(gefahren.hauptprogramm(sys.argv[sys.argv.index("--gefahren") + 1:]))
     if "--entpacken" in sys.argv:       # Archiv sichtbar entpacken in einem eigenen Fenster (tools/entpacken.py)
-        import entpacken_fenster
-        raise SystemExit(entpacken_fenster.hauptprogramm(sys.argv[sys.argv.index("--entpacken") + 1:]))
+        import entpacken_quick        # Qt Quick; bei Fehlern das bisherige Fenster
+        raise SystemExit(entpacken_quick.hauptprogramm(sys.argv[sys.argv.index("--entpacken") + 1:]))
     if "--kontext" in sys.argv:          # Rechtsklick-Menü: Screenshot / Bild / Antwort an NemiCLI
         import kontextmenue
         raise SystemExit(kontextmenue.main(sys.argv[sys.argv.index("--kontext") + 1:]))
@@ -2399,53 +2423,56 @@ if __name__ == "__main__":
         import debugbericht as _DBG_F
         _DBG_F.fenster_schutz("nebenfenster", "Nebenfenster")
     if "--gui" in sys.argv:              # GUI-Fenster (verbindet sich mit einer laufenden Sitzung)
-        import gui_fenster
-        raise SystemExit(gui_fenster.starten())
+        import gui_quick                 # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(gui_quick.starten())
     if "--nemiview" in sys.argv:         # NemiView: Appstore und Apps mit eigener Engine (/appstore)
         from nemiview.fenster import starten as nemiview_starten
-        raise SystemExit(nemiview_starten(sys.argv[sys.argv.index("--nemiview") + 1:]))
+        _ENDE(nemiview_starten(sys.argv[sys.argv.index("--nemiview") + 1:]))
     if "--seitenbild" in sys.argv:       # seite_ansehen: lokale Seite unsichtbar mit NemiView laden
         from nemiview.bild import main as seitenbild
         raise SystemExit(seitenbild(sys.argv[sys.argv.index("--seitenbild") + 1:]))
+    if "--gruppe" in sys.argv:           # Gruppenrunde (/gruppe): mehrere Persönlichkeiten im Gruppenchat
+        import gruppe_quick
+        _ENDE(gruppe_quick.starten())
     if "--musik" in sys.argv:            # Musik-Fenster (/musik, verbindet sich mit einer laufenden Sitzung)
-        import musik_fenster
-        raise SystemExit(musik_fenster.starten())
+        import musik_quick           # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(musik_quick.starten())
     if "--control" in sys.argv:          # Nemi Controllcenter (/control): Einstellungen, Gesundheit, KI-Helfer
-        import control_fenster
-        raise SystemExit(control_fenster.starten())
+        import control_quick         # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(control_quick.starten())
     if "--wachefenster" in sys.argv:     # Wache-Fenster (/wache fenster): Alarme, Steckbrief, Wache-KI
-        import wache_fenster
-        raise SystemExit(wache_fenster.starten())
+        import wache_quick            # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(wache_quick.starten())
     if "--atelier" in sys.argv:          # Krea-Atelier (/atelier, /pic): alle Einstellungen, Galerie, A/B-Vergleich
-        import atelier_fenster
-        raise SystemExit(atelier_fenster.starten())
+        import atelier_quick         # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(atelier_quick.starten())
     if "--office" in sys.argv:           # Nemi Office (/office): Schreiben und Tabelle, Nemi über die Sitzung
-        import office_fenster
-        raise SystemExit(office_fenster.starten(sys.argv[sys.argv.index("--office") + 1:]))
+        import office_quick          # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(office_quick.starten(sys.argv[sys.argv.index("--office") + 1:]))
     if "--lora" in sys.argv:             # LoRA-Werkstatt (/lora, verbindet sich mit einer laufenden Sitzung)
-        import lora_fenster
-        raise SystemExit(lora_fenster.starten())
+        import lora_quick            # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(lora_quick.starten())
     if "--charaktere" in sys.argv:       # Charakter-Galerie (/charaktere, verbindet sich mit einer laufenden Sitzung)
-        import charakter_fenster
-        raise SystemExit(charakter_fenster.starten())
+        import charakter_quick       # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(charakter_quick.starten())
     if "--termin" in sys.argv:           # Zeitplan des Auto-Vollscans (/wache termin)
-        import termin_fenster
-        raise SystemExit(termin_fenster.starten())
+        import termin_quick           # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(termin_quick.starten())
     if "--zeitplan" in sys.argv:         # Zeitplan-Aufträge (/zeitplan, Vorschläge der KI)
-        import zeitplan_fenster
-        raise SystemExit(zeitplan_fenster.starten())
+        import zeitplan_quick        # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(zeitplan_quick.starten())
     if "--kompass" in sys.argv:          # Kompass: Befehle neben dem Terminal (/kompass an, verbindet sich mit der Sitzung)
-        import kompass_fenster
-        raise SystemExit(kompass_fenster.starten())
+        import kompass_quick         # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(kompass_quick.starten())
     if "--kern" in sys.argv:             # Kern-Fenster (/kern → ändern, verbindet sich mit einer laufenden Sitzung)
-        import kern_fenster
-        raise SystemExit(kern_fenster.starten())
+        import kern_quick             # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(kern_quick.starten())
     if "--cockpit" in sys.argv:          # Cockpit-Fenster (F3, verbindet sich mit einer laufenden Sitzung)
-        import cockpit_fenster
-        raise SystemExit(cockpit_fenster.starten())
+        import cockpit_quick         # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(cockpit_quick.starten())
     if "--kopf" in sys.argv:             # Kopf-Editor (/charakter kopf, verbindet sich mit einer laufenden Sitzung)
-        import kopf_fenster
-        raise SystemExit(kopf_fenster.starten())
+        import kopf_quick            # Qt Quick; bei Fehlern das bisherige Fenster
+        _ENDE(kopf_quick.starten())
     if "--vorschau" in sys.argv:         # kleines Fenster mit bewegtem Porträt (portraet_bewegen)
         import vorschau_fenster
         _i = sys.argv.index("--vorschau")

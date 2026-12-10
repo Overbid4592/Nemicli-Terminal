@@ -311,14 +311,51 @@ def _verschmelzen_heap(word: List[str], ranks: Dict[Tuple[str, str], int]) -> Li
     return [sym[i] for i in range(n) if lebt[i]]
 
 
+def _spm_verschmelzen(sym: List[str], paar_wert) -> List[str]:
+    """SentencePiece (llama.cpp llm_tokenizer_spm): immer das Nachbarpaar verschmelzen, dessen Ergebnis
+    im Vokabular den höchsten Score hat; bei Gleichstand das linke. paar_wert(text) -> Score oder None."""
+    import heapq
+    n = len(sym)
+    links = list(range(-1, n - 1))
+    rechts = list(range(1, n + 1))
+    lebt = [True] * n
+    heap: list = []
+
+    def anbieten(i: int, j: int) -> None:
+        wert = paar_wert(sym[i] + sym[j])
+        if wert is not None:
+            heapq.heappush(heap, (-wert, i, sym[i], sym[j]))
+
+    for i in range(n - 1):
+        anbieten(i, i + 1)
+    while heap:
+        _w, i, a, b = heapq.heappop(heap)
+        j = rechts[i]
+        if not lebt[i] or j >= n or not lebt[j] or sym[i] != a or sym[j] != b:
+            continue                                  # veraltet: ein Nachbar wurde schon verschmolzen
+        sym[i] = a + b
+        lebt[j] = False
+        rechts[i] = rechts[j]
+        if rechts[i] < n:
+            links[rechts[i]] = i
+        if links[i] >= 0:
+            anbieten(links[i], i)
+        if rechts[i] < n:
+            anbieten(i, rechts[i])
+    return [sym[i] for i in range(n) if lebt[i]]
+
+
 class Tokenizer:
     def __init__(self, gg: GGUFFile):
         model = gg.get("tokenizer.ggml.model")
-        if model not in ("gpt2", "gemma4"):
-            raise GGUFError(f"tokenizer model {model!r} is not supported (gpt2 byte-level BPE or gemma4 SPM-BPE)")
+        if model not in ("gpt2", "gemma4", "llama"):
+            raise GGUFError(f"tokenizer model {model!r} is not supported "
+                            "(gpt2 byte-level BPE, gemma4 SPM-BPE or llama SentencePiece)")
         # gemma4: BPE im SentencePiece-Stil auf rohen Unicode-Zeichen mit U+2581 für Leerzeichen,
         # keine GPT-2-Byte-Kodierung, Byte-Rückfall über <0xXX>-Tokens (llama.cpp PRE_TYPE_GEMMA4)
-        self.spm_style = model == "gemma4"
+        # llama: klassisches SentencePiece (Llama 2, Mistral …) – Verschmelzen nach Score statt Merge-Liste,
+        # der ganze Text am Stück, auf Wunsch mit Leerzeichen davor (tokenizer.ggml.add_space_prefix)
+        self.spm_style = model in ("gemma4", "llama")
         self.pre = gg.get("tokenizer.ggml.pre", "gemma4" if self.spm_style else "default")
         tokens = gg.require("tokenizer.ggml.tokens")
         types = gg.get("tokenizer.ggml.token_type") or [TOKEN_NORMAL] * len(tokens)
@@ -344,6 +381,15 @@ class Tokenizer:
         self.special: Dict[str, int] = {
             t: i for i, t in enumerate(tokens) if self.types[i] in (TOKEN_CONTROL, TOKEN_USER_DEFINED)
         }
+        self.scores: List[float] | None = None
+        self.add_space_prefix = False
+        if model == "llama":
+            scores = gg.require("tokenizer.ggml.scores")
+            if (not isinstance(scores, list) or len(scores) != len(tokens)
+                    or not all(isinstance(s, (int, float)) for s in scores)):
+                raise GGUFError("tokenizer.ggml.scores must hold one number per token")
+            self.scores = [float(s) for s in scores]
+            self.add_space_prefix = bool(gg.get("tokenizer.ggml.add_space_prefix", True))   # wie llama.cpp
 
         def _id(key, default=None):
             v = gg.get(key, default)
@@ -444,8 +490,33 @@ class Tokenizer:
             self._bpe_cache[piece] = ids
         return ids
 
+    def _spm_paar(self, text: str):
+        """Score eines möglichen Verschmelzungs-Ergebnisses; Steuer-Tokens entstehen nie aus Text."""
+        tid = self.vocab.get(text)
+        if tid is None or self.types[tid] == TOKEN_CONTROL:
+            return None
+        return self.scores[tid]
+
+    def _spm_encode(self, text: str) -> List[int]:
+        if self.add_space_prefix:                    # je Textstück: am Anfang und nach jedem Spezial-Token
+            text = " " + text
+        ids: List[int] = []
+        for sym in _spm_verschmelzen(list(text.replace(" ", "▁")), self._spm_paar):
+            tid = self.vocab.get(sym)
+            if tid is not None and self.types[tid] != TOKEN_CONTROL:
+                ids.append(tid)
+                continue
+            for byte in sym.encode("utf-8"):         # Rückfall: Einzelbyte-Tokens, sonst <unk>
+                b = self.vocab.get(f"<0x{byte:02X}>", self.unk_id)
+                if b is None:
+                    raise GGUFError(f"vocabulary lacks byte token <0x{byte:02X}> and <unk>")
+                ids.append(b)
+        return ids
+
     def encode(self, text: str) -> List[int]:
         """Klartext kodieren.  Spezial-Tokens in `text` werden als gewöhnlicher Text behandelt."""
+        if self.scores is not None:
+            return self._spm_encode(text) if text else []
         ids: List[int] = []
         for piece in self._pretokenize(text):
             ids.extend(self._bpe(piece))

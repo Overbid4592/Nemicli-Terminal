@@ -197,6 +197,20 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(erwartet, write.call_args.args[0])
             self.assertEqual("", write.call_args.kwargs["newline"])
 
+    def test_loeschen_ohne_papierkorb_loescht_nichts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            datei = Path(tmp) / "synthetic.txt"
+            datei.write_text("Test", encoding="utf-8")
+            with patch.object(A, "_guard", return_value=None), \
+                    patch.object(A, "_darunter_meldung", return_value=None), \
+                    patch.object(A.sicherheit, "grenze_pruefen", return_value=None), \
+                    patch.object(A.snapshot, "sichern", return_value=None), \
+                    patch.object(A.snapshot, "im_papierkorb", return_value=False):
+                result = A._loeschen({"pfad": str(datei)})
+            self.assertIs(result.ok, False)
+            self.assertIn("nichts gelöscht", result.text)
+            self.assertTrue(datei.exists())
+
     def test_web_strings_have_unverified_status(self):
         for tool, function, fields in (("web_lesen", "fetch_ergebnis", {"url": "https://example.invalid"}),
                                        ("web_wiki", "wikipedia_ergebnis", {"suche": "Test"}),

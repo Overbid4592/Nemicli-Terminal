@@ -286,6 +286,25 @@ class DateiSuche(unittest.TestCase):
             self.assertEqual(G.hilfskopf_datei(modell), unter / "model.safetensors")
             self.assertEqual(G._gguf_in(ordner), modell)
 
+    def test_mtp_name_auch_im_unterordner(self):
+        """unsloth legt den Hilfskopf als MTP/mtp-<modell>-Q8_0.gguf ab; den Inhalt prüft ist_hilfskopf."""
+        import gguflokal as G
+        from ggufengine.models import gemma4hilfe
+        with tempfile.TemporaryDirectory() as d:
+            ordner = Path(d)
+            modell = ordner / "gemma-4-E4B-it-Q4_K_M.gguf"
+            modell.write_bytes(b"")
+            (ordner / "MTP").mkdir()
+            kopf = ordner / "MTP" / "mtp-gemma-4-E4B-it-Q8_0.gguf"
+            kopf.write_bytes(b"")
+            (ordner / "anderes-Q8_0.gguf").write_bytes(b"")
+            with mock.patch.object(gemma4hilfe, "ist_hilfskopf", side_effect=lambda p: p == kopf) as pruef:
+                self.assertEqual(G.hilfskopf_datei(modell), kopf)
+            self.assertNotIn(ordner / "anderes-Q8_0.gguf", [c.args[0] for c in pruef.call_args_list])
+            self.assertTrue(G._ist_beiwerk(kopf))
+            (ordner / "anderes-Q8_0.gguf").unlink()
+            self.assertEqual(G._gguf_in(ordner), modell)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,7 +75,7 @@ def lexen(quelle: str) -> list[Tok]:
             i = j + 2
             continue
         start = i
-        if c.isdigit() or (c == "." and i + 1 < n and quelle[i + 1].isdigit()):
+        if "0" <= c <= "9" or (c == "." and i + 1 < n and "0" <= quelle[i + 1] <= "9"):   # isdigit: auch „²“
             m = _ZAHL.match(quelle, i)
             roh = m.group(0).replace("_", "")
             i = m.end()

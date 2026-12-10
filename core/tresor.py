@@ -437,30 +437,66 @@ def bereich_setzen(name: str, werte: dict | None) -> None:
             _speicher.pop(name, None)
         return
     with _sperre():
-        daten = _lesen_ohne_sperre()
-        if werte:
-            daten[name] = dict(werte)
+        _bereich_setzen_ohne_sperre(name, werte)
+
+
+def _bereich_setzen_ohne_sperre(name: str, werte: dict | None) -> None:
+    daten = _lesen_ohne_sperre()
+    if werte:
+        daten[name] = dict(werte)
+    else:
+        daten.pop(name, None)
+    if daten:
+        _schreiben_ohne_sperre(daten)
+    elif _datei().is_file():
+        schreddern(_datei())
+        _siegel_schreiben([])
+        _merk.update(sha=None, daten=None)
+
+
+def _anwenden(b: dict, neu: dict) -> dict:
+    for schluessel, wert in neu.items():
+        if wert:
+            b[schluessel] = wert
         else:
-            daten.pop(name, None)
-        if daten:
-            _schreiben_ohne_sperre(daten)
-        elif _datei().is_file():
-            schreddern(_datei())
-            _siegel_schreiben([])
-            _merk.update(sha=None, daten=None)
+            b.pop(schluessel, None)
+    return b
+
+
+def bereich_aendern(name: str, neu: dict) -> None:
+    """Einzelne Werte eines Bereichs setzen (None/"": entfernen), der Rest bleibt. Lesen und Schreiben unter einer
+    Sperre – ein anderer Prozess kann dazwischen nichts schreiben, das dann verloren ginge."""
+    if not verfuegbar():
+        bereich_setzen(name, _anwenden(dict(_speicher.get(name) or {}), neu))
+        return
+    with _sperre():
+        alt = _lesen_ohne_sperre().get(name)
+        _bereich_setzen_ohne_sperre(name, _anwenden(dict(alt) if isinstance(alt, dict) else {}, neu))
+
+
+def wert_oder_neu(bereich_name: str, schluessel: str, neu) -> str:
+    """Wert aus einem Bereich; fehlt er, wird `neu()` eingetragen – unter einer Sperre, zwei Prozesse legen nie
+    zwei verschiedene Werte an."""
+    if not verfuegbar():
+        b = _speicher.setdefault(bereich_name, {})
+        return b.setdefault(schluessel, neu())
+    with _sperre():
+        alt = _lesen_ohne_sperre().get(bereich_name)
+        b = dict(alt) if isinstance(alt, dict) else {}
+        if not isinstance(b.get(schluessel), str) or not b[schluessel]:
+            b[schluessel] = neu()
+            _bereich_setzen_ohne_sperre(bereich_name, b)
+        return b[schluessel]
+
+
+def aes_gcm(schluessel: bytes, nonce: bytes, daten: bytes, tag: bytes | None = None) -> tuple[bytes, bytes]:
+    """AES-256-GCM für andere Module (z. B. die Kontext-Ablage), siehe _aes_gcm."""
+    return _aes_gcm(schluessel, nonce, daten, tag)
 
 
 def setzen(bereich_name: str, schluessel: str, wert: str | None) -> None:
     """Einen Wert in einem Bereich setzen oder (None/"") entfernen."""
-    if not verfuegbar():
-        b = dict(_speicher.get(bereich_name) or {})
-    else:
-        b = bereich(bereich_name)
-    if wert:
-        b[schluessel] = wert
-    else:
-        b.pop(schluessel, None)
-    bereich_setzen(bereich_name, b)
+    bereich_aendern(bereich_name, {schluessel: wert})
 
 
 def stand() -> dict:

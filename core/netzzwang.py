@@ -7,6 +7,9 @@ Nach `installieren()` gilt für den ganzen Prozess:
   Dienste, die Einstellung `netz_lokale_ports` (/web lokal) und Ports, auf denen dieser Prozess selbst
   lauscht. „localhost“ zählt nicht – die hosts-Datei kann den Namen umbiegen.
 - 0.0.0.0 und :: sind weder Ziel noch Lausch-Adresse.
+- Bibliotheken (transformers, diffusers, huggingface_hub) laden nichts selbst nach: keine Modelle und keinen
+  Kernel-Code vom Hub. Modelle kommen nur über /einrichten.
+- Nach `ohne_netz()` verbindet sich der Prozess (samt Kindern) nur noch mit Loopback-IPs.
 
 Abgefangen werden httpx (auch in den Anbieter-Bibliotheken), http.client (urllib), urllib3 (requests)
 und socket.bind/connect. Befehle und Code der KI prüft `text_pruefen`: Dort steht nie http://; einen
@@ -23,15 +26,20 @@ import threading
 from pathlib import Path
 
 STANDARD = {11434: "Ollama", 1234: "LM Studio", 1337: "Jan", 8080: "llama.cpp-Server", 8000: "vLLM",
-            8188: "ComfyUI", 7860: "SD WebUI"}
+            4891: "GPT4All", 5001: "KoboldCpp", 5000: "text-generation-webui", 8188: "ComfyUI", 7860: "SD WebUI"}
 EINSTELLUNG = "netz_lokale_ports"
 LOKAL_IP = "127.0.0.1"
 UMGEBUNG_PORTS = "NEMICLI_NETZ_PORTS"
 KIND_ORDNER = "_netzzwang"
+UMGEBUNG_AUS = "NEMICLI_NETZ_AUS"
+# Fester Wert, kein setdefault: Hub-Kernels sind Code aus dem Netz, der ohne Rückfrage ausgeführt würde.
+BIBLIOTHEKEN_OFFLINE = {"USE_HUB_KERNELS": "NO", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+                        "HF_HUB_DISABLE_TELEMETRY": "1"}
 _SITECUSTOMIZE = ("# Netz-Zwang auch in Python-Programmen, die NemiCLI startet (angelegt von netzzwang.py).\n"
                   "try:\n    import netzzwang as _nz\n    _nz.installieren()\nexcept Exception:\n    pass\n")
 
 MELDUNG_NULL = "🔒 Netz-Zwang: 0.0.0.0 ist gesperrt – weder als Ziel noch zum Lauschen (nur 127.0.0.1)."
+MELDUNG_AUS = "🔒 Netz-Zwang: dieser Prozess arbeitet ohne Netz – nur 127.0.0.1."
 
 _eigene: dict[int, str] = {}
 _sperre = threading.Lock()
@@ -63,6 +71,21 @@ def loopback(host) -> bool:
         return ipaddress.ip_address(_rein(host)).is_loopback
     except ValueError:
         return False
+
+
+def bibliotheken_offline() -> None:
+    """Hugging-Face-Bibliotheken laden weder Modelle noch Kernel-Code selbst aus dem Netz."""
+    os.environ.update(BIBLIOTHEKEN_OFFLINE)
+
+
+def ohne_netz() -> None:
+    """Dieser Prozess und seine Kinder verbinden sich nur noch mit Loopback-IPs."""
+    os.environ[UMGEBUNG_AUS] = "1"
+    bibliotheken_offline()
+
+
+def netz_aus() -> bool:
+    return os.environ.get(UMGEBUNG_AUS) == "1"
 
 
 def lokal_erlauben(port: int, name: str = "eigener Dienst") -> None:
@@ -323,14 +346,19 @@ def _socket_patchen() -> None:
             except OSError:
                 pass
 
+    def ziel(self, adresse) -> None:
+        if self.family in inet and isinstance(adresse, tuple):
+            if unbestimmt(adresse[0]):
+                raise NetzGesperrt(MELDUNG_NULL)
+            if netz_aus() and not loopback(adresse[0]):
+                raise NetzGesperrt(MELDUNG_AUS)
+
     def connect(self, adresse):
-        if self.family in inet and isinstance(adresse, tuple) and unbestimmt(adresse[0]):
-            raise NetzGesperrt(MELDUNG_NULL)
+        ziel(self, adresse)
         return alt_connect(self, adresse)
 
     def connect_ex(self, adresse):
-        if self.family in inet and isinstance(adresse, tuple) and unbestimmt(adresse[0]):
-            raise NetzGesperrt(MELDUNG_NULL)
+        ziel(self, adresse)
         return alt_connect_ex(self, adresse)
 
     socket.socket.bind, socket.socket.connect, socket.socket.connect_ex = bind, connect, connect_ex
@@ -361,6 +389,7 @@ def _merken() -> None:
 def installieren() -> None:
     """Einmal je Prozess, so früh wie möglich."""
     global _installiert
+    bibliotheken_offline()
     with _sperre:
         if _installiert:
             return

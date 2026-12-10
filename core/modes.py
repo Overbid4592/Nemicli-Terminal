@@ -69,7 +69,7 @@ READ_TOOLS = {
     "charakter_zeigen", "cve_suchen",
     "api_nachschlagen", "code_pruefen", "paket_info", "seite_ansehen", "doku_suchen", "app_liste", "app_pruefen",
     "dateien_suchen", "inhalt_suchen",
-    "web_lesen", "web_wiki", "web_suche", "fach_suche", "ml_status",
+    "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
     "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "skill_laden", "bilder_suchen", "medien_suchen",
     "prompt_suchen",
     # feste Systemabfragen (systemabfrage.py) + Zeitplan ansehen
@@ -478,9 +478,7 @@ def _spontan_gesperrt(tool: str) -> bool:
 def block_message(action: dict) -> str:
     if (grund := _sperr_grund(action)):
         return grund
-    if _wache_dienst and action.get("tool") in WACHE_URTEIL_TOOLS:
-        return (f"Gesperrt: '{action.get('tool')}' – in diesem Gespräch kam Inhalt aus dem Netz, und im "
-                "Hintergrund kann niemand nachfragen. Sag dem Nutzer, was du tun wolltest; er macht es im Terminal.")
+    # Freier Moment und Kugel vor dem Wache-Zweig: dieselben Werkzeuge stehen auch in WACHE_URTEIL_TOOLS.
     if _spontan_gesperrt(action.get("tool", "")):
         import vonsichaus
         grund = (vonsichaus.bild_erlaubt()[1] if action.get("tool") == "bild_malen"
@@ -489,6 +487,9 @@ def block_message(action: dict) -> str:
     if _kugel_runde and action.get("tool") in KUGEL_NUR_TERMINAL:
         return (f"Abgelehnt: '{action.get('tool')}' läuft in der Kugel nicht, nur im Terminal. "
                 "Nicht erneut versuchen und kein anderes Werkzeug als Ersatz nehmen.")
+    if _wache_dienst and action.get("tool") in WACHE_URTEIL_TOOLS:
+        return (f"Gesperrt: '{action.get('tool')}' – in diesem Gespräch kam Inhalt aus dem Netz, und im "
+                "Hintergrund kann niemand nachfragen. Sag dem Nutzer, was du tun wolltest; er macht es im Terminal.")
     return (f"Im Modus {label('lesen')} ist '{action.get('tool', '?')}' gesperrt – "
             "hier wird nur gelesen, nichts angerührt. Schlag dem Nutzer vor, was du tun "
             "würdest; zum Ausführen schaltet er mit Shift+Tab auf Normal oder Auto.")

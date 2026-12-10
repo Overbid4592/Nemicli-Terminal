@@ -346,7 +346,7 @@ def _trainieren_krea(name, bilder, schritte, rang, lr, modell, ziel, text, on_st
             txt_v = dit.text(ctx_v) if ctx_v is not None else None
         del ctxs, ctx_v
         schichten = K.lora_anbringen(dit, rang, rang, device, torch.float32)
-        dit.bloecke = lambda z, vec, rope: _sparsam(dit.blocks, z, vec, rope)
+        dit.bloecke = lambda z, vec, rope: _sparsam(dit.blocks, z, vec, rope)  # noqa: F821 (Zelle, später del)
         opt = torch.optim.AdamW(L.parameter(schichten), lr=lr, weight_decay=0.0)
         info = {"ziel": KREA_ZIEL, "modell": ref, "familie": "krea2", "rang": rang, "schritte": schritte,
                 "bilder": len(bilder), "bilder_kennung": _bilder_kennung(bilder), "lr": lr, "beschreibung": text,

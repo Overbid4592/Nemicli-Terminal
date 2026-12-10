@@ -137,11 +137,11 @@ def check_all() -> list[dict]:
 
     # 6. Modelle – nur nachsehen, NICHT herunterladen
     stock = syscheck.model_stock()
+    sprache_ok, sprache_info = _sprachmodell(ollama, stock)
     schritte.append({
         "id": "sprachmodell", "titel": "Sprach-Modell (zum Reden)",
-        "ok": ollama, "machbar": False, "pflicht": True,
-        "info": ("Ollama läuft" if ollama
-                 else "fehlt – Cloud-Schlüssel oder Ollama"),
+        "ok": sprache_ok, "machbar": False, "pflicht": True,
+        "info": sprache_info,
     })
     try:
         import memory
@@ -161,6 +161,26 @@ def check_all() -> list[dict]:
                  else f"fehlt – Krea-2-Dateien nach {stock['bild_ordner']}"),
     })
     return schritte
+
+
+def _cloud_bereit() -> bool:
+    """Ist ein Cloud-Anbieter eingerichtet (Schlüssel da bzw. ChatGPT-Konto angemeldet)? Ohne Netzanfrage."""
+    try:
+        import cloudprovider
+        return any(p.available() for p in cloudprovider.CLOUD.values())
+    except Exception:
+        return False
+
+
+def _sprachmodell(ollama: bool, stock: dict) -> tuple[bool, str]:
+    """(ok, Info) für den Schritt Sprach-Modell: Ollama, ein Cloud-Anbieter oder ein lokales GGUF-Modell."""
+    if ollama:
+        return True, "Ollama läuft"
+    if _cloud_bereit():
+        return True, "Cloud-Anbieter eingerichtet"
+    if (n := int(stock.get("gguf") or 0)) > 0:
+        return True, f"{n} lokale(s) Modell(e) für den eigenen Motor"
+    return False, "fehlt – Cloud-Schlüssel, lokales Modell oder Ollama"
 
 
 def offene(schritte: list[dict]) -> list[dict]:

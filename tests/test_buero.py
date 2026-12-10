@@ -130,6 +130,24 @@ class FormelTest(unittest.TestCase):
         self.assertIsInstance(_wert(m, "A3"), F.Fehler)
         self.assertEqual(_wert(m, "A4"), 0.0)
 
+    def test_mathefehler_wird_zahl_fehler(self):
+        m = _mappe({"A1": "=(-8)^(1/3)", "A2": "=POTENZ(-2;0,5)", "A3": "=A1", "A4": "=1+1"})
+        self.assertEqual([_wert(m, f"A{i}") for i in range(1, 5)], [F.ZAHL, F.ZAHL, F.ZAHL, 2.0])
+
+    def test_einzelbezug_wie_bereich(self):
+        m = _mappe({"A1": "Text", "A2": '=WENN(1>2;5;"")', "A3": "4", "B1": "=SUMME(A1;A2;A3)",
+                    "B2": "=ANZAHL(A1;A3)", "B3": "=ANZAHL2(A1;C9)", "B4": "=MITTELWERT(A2;A3)"})
+        self.assertEqual([_wert(m, f"B{i}") for i in range(1, 5)], [4.0, 1.0, 1.0, 4.0])
+
+    def test_xlsx_formel_immer_englisch(self):
+        self.assertEqual(F.deutsch("=MAX(1,5)", de=False), "=MAX(1;5)")
+        self.assertEqual(F.deutsch("MIN(A1*2,10)", de=False), "=MIN(A1*2;10)")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "m.xlsx"
+            p.write_bytes(tabformate.xlsx_bytes(_mappe({"A1": "=MAX(1;5)"})))
+            m = tabformate.xlsx_lesen(p)
+            self.assertEqual(_wert(m, "A1"), 5.0)
+
     def test_kein_eval(self):
         m = _mappe({"A1": "=__import__('os')", "A2": "=A1.__class__"})
         self.assertIsInstance(_wert(m, "A1"), F.Fehler)
@@ -163,6 +181,19 @@ class MappeTest(unittest.TestCase):
         m.berechnen()
         self.assertEqual(m.roh(m.blaetter[0], 0, 2), "=#BEZUG!*10")
         self.assertEqual(m.wert(m.blaetter[0], 0, 2), F.BEZUG)
+
+    def test_bereichsrand_loeschen_verkleinert(self):
+        m = _mappe({"A1": "1", "A2": "2", "A3": "3", "C5": "=SUMME(A1:A3)"})
+        b = m.blaetter[0]
+        m.loeschen(b, "zeile", 2)                              # letzte Zeile des Bereichs
+        m.berechnen()
+        self.assertEqual((m.roh(b, 3, 2), m.wert(b, 3, 2)), ("=SUMME(A1:A2)", 3.0))
+        m.loeschen(b, "zeile", 0)                              # erste Zeile des Bereichs
+        m.berechnen()
+        self.assertEqual((m.roh(b, 2, 2), m.wert(b, 2, 2)), ("=SUMME(A1:A1)", 2.0))
+        m.loeschen(b, "zeile", 0)                              # der ganze Bereich
+        m.berechnen()
+        self.assertEqual(m.roh(b, 1, 2), "=SUMME(#BEZUG!)")
 
     def test_spalte_einfuegen(self):
         m = _mappe({"A1": "5", "B1": "=A1*2", "C1": "=$A$1+1"})

@@ -75,6 +75,7 @@ import learn
 import memory
 import indexdb
 import persona
+import erlebnisse
 import rolle
 import emoji
 import mascot
@@ -259,7 +260,7 @@ _FRAGE_HALT_NOTE =("\n\n[System] 🟠 Eine Frage ist offen. Stell sie dem Nutzer
 # Wiederholung in derselben Runde wird nicht ausgeführt, sondern nur angemerkt.
 # befehl/bild_malen/Helfer bewusst nicht – ein zweites `git status` kann Sinn haben.
 _DEDUPE_TOOLS = {"datei_lesen", "ordner_auflisten", "dateien_suchen", "inhalt_suchen",
-                 "ordner_erkennen", "web_lesen", "web_wiki", "web_suche", "fach_suche", "ml_status",
+                 "ordner_erkennen", "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
                  "wache_status", "wache_alarme", "wache_ereignisse", "wache_inventar", "wache_netz",
                  "gedaechtnis_suchen", "gedaechtnis_lesen", "bild_protokoll", "bilder_suchen", "medien_suchen",
                  "cve_suchen", "prompt_suchen"}
@@ -269,9 +270,6 @@ _STEP_LIMIT_NOTE = (
     "bisher herausgefunden hast, und sag klar, was noch offen ist. Der Nutzer kann mit "
     "„weiter“ die nächste Runde starten."
 )
-_TODO_OFFEN_NOTE = ("\n\n[System] Deine Todo-Liste aus der letzten Runde ist noch offen:\n{liste}\n"
-                    "Arbeite sie weiter ab. Passt sie nicht mehr zur neuen Nachricht: neue Liste mit "
-                    "plan \"punkte\" oder Punkte mit \"streichen\" + \"grund\" weglassen.")
 _STEP_LIMIT_WARN = ("⏸ Viele Aktionen am Stück – ich halte kurz an, damit nichts endlos "
                     "läuft. Sag „weiter“, dann mache ich da weiter.")
 
@@ -305,6 +303,7 @@ AUTO_ALLOW: set[str] = set()    # Werkzeuge, die diese Sitzung nicht mehr abgefr
 WEB_BRIDGE = None               # aktive WebUI-Brücke (None = kein /webui gestartet)
 GUI_BRUECKE = None              # Verbindung zum GUI-Fenster (None = kein /gui gestartet)
 MUSIK_BRUECKE = None            # Verbindung zum Musik-Fenster (/musik)
+GRUPPE_BRUECKE = None           # Verbindung zur Gruppenrunde (/gruppe)
 OFFICE_BRUECKE = None           # Verbindung zu Nemi Office (/office)
 CONTROL_BRUECKE = None          # Verbindung zum Nemi Controllcenter (/control)
 WACHE_FENSTER_BRUECKE = None    # Verbindung zum Wache-Fenster (/wache fenster)
@@ -322,7 +321,7 @@ CHAT_WERKZEUGE = frozenset({"plan", "bild_malen", "bild_serie", "portraet_bewege
                             "tagebuch", "lieblingsbild",
                             "profilbild",
                             "vorschau_schliessen",
-                            "skill_laden", "skill_schreiben", "skill_ausbessern"})
+                            "skill_laden", "skill_schreiben", "skill_ausbessern", "anleitung_lesen"})
 _CHAT_GESPERRT = ("Werkzeug „{tool}“ ist im Chat-Modus gesperrt (dort gibt es nur Bilder malen/ansehen, "
                   "das Gedächtnis und Skills). Antworte ohne dieses Werkzeug oder bitte den Nutzer, oben auf "
                   "„Work“ umzuschalten.")
@@ -334,7 +333,7 @@ APPSTORE_SERVER = None          # /appstore – Brücke zu NemiView (Store, Apps
 # Im Appstore (debugAI, ➕ Neue App): App-Dateien lesen, anlegen und ändern, Seiten ansehen, App-Funktionen nutzen.
 APP_WERKZEUGE = frozenset({"plan", "datei_lesen", "datei_bearbeiten", "datei_schreiben", "ordner_erstellen",
                            "ordner_auflisten",
-                           "seite_ansehen", "app_liste", "app_aufrufen", "app_pruefen"})
+                           "seite_ansehen", "app_liste", "app_aufrufen", "app_pruefen", "anleitung_lesen"})
 CHROME_BRIDGE = None            # Empfangsstelle für die Chrome-Erweiterung (127.0.0.1:9000)
 # Nur EIN Chat-Zug gleichzeitig – egal ob aus Terminal oder Browser. Schützt den
 # gemeinsamen Verlauf (backend.messages) vor Verschachtelung.
@@ -971,15 +970,20 @@ async def converse(backend, user_text: str, images: list[str] | None = None) -> 
     denk = None if stop else denkwerk.runde(user_text)   # wie viel nachgedacht wird, nach der Nachricht selbst
     offen = plan.runde_neu()         # offene Todo-Liste läuft weiter, sonst beginnt eine neue
     mitschrift.nutzer(user_text)     # F12 soll das ganze Gespräch sichern können
+    frage_nutzer, antwort_vorher = user_text, mitschrift.letzte_antwort()
     if offen:
         _plan_zeigen()
-        user_text += _TODO_OFFEN_NOTE.format(liste=plan.text_fuer_modell())
+    user_text += plan.runden_hinweis()  # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
     user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
     user_text += _neuigkeiten(PS.active().key)                       # nach einem Update: was neu ist
     user_text += await _runde_beobachten(ui.info)                    # was sich seit dem letzten Blick geändert hat
     user_text += kiwertung.notiz_abholen()                           # ➕/➖ des Nutzers zur letzten Antwort
-    user_text += gesetzbuch.erinnerung()                             # schwere Gesetze bei jeder Nachricht
+    try:                                                             # was sie an der anderen Stelle erlebte
+        user_text += erlebnisse.fuer_runde(not getattr(backend, "messages", None))
+    except Exception:
+        pass
+    user_text += gesetzbuch.erinnerung()                             # alle Gesetze bei jeder Nachricht
     if coding.aktiv() and coding.ist_ende_ansage(user_text):
         _coding_beenden()
     import debugbericht as _DBG
@@ -989,6 +993,11 @@ async def converse(backend, user_text: str, images: list[str] | None = None) -> 
         await _mit_notbremse(_schleife(backend, user_text, images, records, denk, _terminal_ausgabe()), backend)
         if notstopp.ausgeloest():
             await _nach_notstopp()
+        elif (antwort := mitschrift.letzte_antwort()) and antwort != antwort_vorher:
+            try:                                                     # die Kugel soll davon wissen
+                erlebnisse.nach_runde(frage_nutzer, antwort)
+            except Exception:
+                pass
     finally:
         notstopp.runde_aktiv(False)
         if hasattr(backend, "denk_hinweis"):
@@ -1260,6 +1269,14 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 _DBG.ereignis(f"Rolle: dritte Person – {stelle}", speicher=False)
                 next_input = rolle.stups(stelle, PS.active().name)
                 continue
+            if not letzter and not rolle_gestupst and (stelle := rolle.assistenten_ton(
+                    cleaned, user_text, siezen_erlaubt="siez" in str(getattr(PS.active(), "text", "") or "").lower())):
+                rolle_gestupst = True        # neutraler Assistenten-Ton: einmal neu in ihrer Rolle
+                aus["info"]("🎭 Assistenten-Ton statt ihrer Rolle – die KI schreibt die Antwort neu.")
+                import debugbericht as _DBG
+                _DBG.ereignis(f"Rolle: Assistenten-Ton – {stelle}", speicher=False)
+                next_input = rolle.stups_ton(stelle, PS.active().name)
+                continue
             if not letzter and not gegenprobe_gemacht and (gp := _gegenprobe(cleaned, records)):
                 gegenprobe_gemacht = True    # die KI sieht ihre Antwort noch einmal gegen die Ergebnisse
                 aus["info"]("🔎 Gegenprobe: " + gp[1][0])
@@ -1348,11 +1365,6 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 ergebnisse.append(await _helfer_lauf(act, backend, records, execute, **aus["helfer_lauf"]))
                 continue
 
-            # --- Recherche: planen → suchen → lesen → prüfen → Bericht ---
-            if tool == "recherche":
-                ergebnisse.append(await _recherche_lauf(act, backend, records, **aus["recherche"]))
-                continue
-
             frei_vorher = set(AUTO_ALLOW)
             lage, res = await _freigabe(act, frage=aus["frage"], pruefe=aus["pruefe"],
                                         zeige_aktion=aus["zeige_aktion"], wer=PS.active().name,
@@ -1371,6 +1383,10 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 continue
             if AUTO_ALLOW - frei_vorher:
                 aus["info"](f"Aktionen vom Typ '{tool}' frage ich diese Sitzung nicht mehr ab.")
+            # --- Recherche: planen → suchen → lesen → prüfen → Bericht (nach der Freigabe wie web_suche) ---
+            if tool == "recherche":
+                ergebnisse.append(await _recherche_lauf(act, backend, records, **aus["recherche"]))
+                continue
             record = {"tool": tool, "status": "running"}
             records.append(record)
             vorher = _vorher_stand(act) if aus["diff"] else None
@@ -1872,8 +1888,8 @@ async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, 
     stop = notstopp.ist_stop(user_text)
     notstopp.runde_beginnt(stop)                   # die Todo-Liste bleibt für „weiter“
     denk = None if stop else denkwerk.runde(user_text)
-    if plan.runde_neu():
-        user_text += _TODO_OFFEN_NOTE.format(liste=plan.text_fuer_modell())
+    plan.runde_neu()
+    user_text += plan.runden_hinweis()             # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
     user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
     user_text += _neuigkeiten(PS.active().key)                       # nach einem Update: was neu ist

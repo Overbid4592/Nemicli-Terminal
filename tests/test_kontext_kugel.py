@@ -117,7 +117,9 @@ class AnleitungAufAbruf(unittest.TestCase):
         self.assertNotIn("bilder", persona.passende_anleitungen("Wie geht es dir heute?"))
         self.assertEqual(persona.thema_fuer_werkzeug("bild_malen"), "bilder")
         with mock.patch.object(persona, "_bild_hinweis", return_value="\n# Malregeln\n- groß\n"):
-            self.assertEqual(persona.anleitung("bilder"), "# Malregeln\n- groß")
+            bilder = persona.anleitung("bilder")
+        self.assertTrue(bilder.endswith("# Malregeln\n- groß"))
+        self.assertIn("Wessen Augen?", bilder)                  # die ganzen Motiv-Regeln kommen mit
 
 
 class ErgebnisseUndStand(unittest.TestCase):
@@ -242,10 +244,30 @@ class KugelNachCharakter(unittest.TestCase):
             self.addCleanup(p.stop)
         self.datei = Path(tmp.name) / "Profile" / "Alpha" / "alpha.json"
 
-    def charakter(self, kern, stil="anime style", seed=42):
+    def charakter(self, kern, stil="anime style", seed=42, **mehr):
         self.datei.parent.mkdir(parents=True, exist_ok=True)
-        self.datei.write_text(json.dumps({"name": "Alpha", "kern": kern, "stil": stil, "seed_referenz": seed}),
+        self.datei.write_text(json.dumps({"name": "Alpha", "kern": kern, "stil": stil, "seed_referenz": seed, **mehr}),
                               encoding="utf-8")
+
+    def test_regeln_und_outfits_der_datei(self):
+        """Die Kugel nutzt die ganze Charakter-Datei wie bild_malen: Regeln im Aussehen, Outfits bei der Kleidung."""
+        self.charakter("a woman with long silver hair", outfits={"alltag": "a grey v-neck shirt and jeans"},
+                       regeln=["Every top has a deep V-neckline."])
+        beschreibung, _ = KB.charakter_aussehen("Alpha")
+        self.assertTrue(beschreibung.endswith("Every top has a deep V-neckline."))
+        system = KB.kleidung_system("Alpha", beschreibung)
+        self.assertIn("- alltag: a grey v-neck shirt and jeans", system)
+        self.assertIn("Regel: Every top has a deep V-neckline.", system)
+        self.assertNotIn("keine Vorgabe", system)
+        self.charakter("a woman with long silver hair")                     # ohne Outfits: freie Wahl
+        self.assertIn("keine Vorgabe", KB.kleidung_system("Alpha", "x"))
+
+    def test_kugel_nennt_ihre_figur_beim_malen(self):
+        with mock.patch.object(KB, "_lora", return_value=(None, {})):
+            self.assertEqual(KB._mit_lora("Alpha", "a woman")[1], {"kern_von": "Alpha"})
+        with mock.patch.object(KB, "_lora", return_value=("trigger", {"lora": "x.safetensors"})):
+            self.assertEqual(KB._mit_lora("Alpha", "a woman"),
+                             ("a woman. trigger", {"lora": "x.safetensors", "kern_von": "Alpha"}))
 
     def test_ohne_datei_frei(self):
         self.assertIsNone(KB.charakter_aussehen("Alpha"))
@@ -265,6 +287,15 @@ class KugelNachCharakter(unittest.TestCase):
         self.assertTrue(KB.veraltet("Alpha"))
         with self.assertRaises(RuntimeError):
             KB.motive_malen("Alpha", ["x"])
+
+    def test_eigene_beschreibung_veraltet_nicht(self):
+        self.charakter("a girl with long silver hair")
+        KB._figur_merken("Alpha", "a small round robot", 7, aus_datei=False)
+        self.assertFalse(KB.veraltet("Alpha"))
+        self.charakter("a girl with short red hair")
+        self.assertFalse(KB.veraltet("Alpha"))
+        KB._figur_merken("Alpha", "a small round robot", 7)                 # ältere figur.json ohne Feld
+        self.assertTrue(KB.veraltet("Alpha"))
 
 
 if __name__ == "__main__":

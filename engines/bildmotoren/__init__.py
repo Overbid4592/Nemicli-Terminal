@@ -464,14 +464,13 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     import profilordner as _profil
     out = _profil.bild_ziel(_ROOT / "Bilder", ".png")
     meta = PngImagePlugin.PngInfo()
-    meta.add_text("prompt", prompt)
+    import loraablage
+    meta.add_text("prompt", loraablage.ohne_loras(prompt))        # LoRA-Spuren nur im Malprompt
     meta.add_text("model", t["name"])
     if neg and getattr(modul, "NEGATIV", False):
         meta.add_text("neg", " ".join(str(neg).split())[:2000])
     meta.add_text("params", f"steps={n}, size={W}x{H}, seed={seed}, backend={t['bauart']}"
                   + (f", cfg={float(cfg):g}" if "cfg" in extra else ""))
-    if loras:
-        meta.add_text("loras", ", ".join(f"{pf.stem}:{st:g}" for pf, st in loras))
     Image.fromarray(arr).save(out, pnginfo=meta)
     return str(out)
 

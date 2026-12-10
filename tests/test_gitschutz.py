@@ -51,6 +51,13 @@ class Umgebung(unittest.TestCase):
         for cmd in ("Get-Date", "gitk", "legit status", r"C:\x\git-hilfe.ps1"):
             self.assertFalse(G.ruft_git(cmd), cmd)
 
+    def test_ruft_git_mit_vollem_pfad(self):
+        for cmd in (r"C:\Programme\Git\cmd\git.exe status", r'& "C:\Programme\Git\cmd\git.exe" log',
+                    "/usr/bin/git diff", r"D:\werkzeuge\git status"):
+            self.assertTrue(G.ruft_git(cmd), cmd)
+        for cmd in (r"C:\git\projekt\lauf.ps1", r"Set-Location C:\Programme\Git\cmd"):
+            self.assertFalse(G.ruft_git(cmd), cmd)
+
 
 class Fremd(unittest.TestCase):
     def test_ordner_oder_pfad_im_befehl(self):

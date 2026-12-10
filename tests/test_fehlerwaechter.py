@@ -57,6 +57,18 @@ class Befunde(Grundlage):
         self.assertIn("BEFUND probe", sicht)
         self.assertIn("Zeile zwei", sicht)
 
+    def test_befund_wartet_auf_die_sperre_des_anderen_prozesses(self):
+        self.starten()
+        sperre = FW.befunde_pfad().with_name(FW.BEFUNDE_DATEI + ".lock")
+        sperre.write_text("", encoding="utf-8")                       # ein anderer Prozess schreibt gerade
+        with mock.patch.object(FW, "SPERRE_WARTEN_S", 0.1):
+            FW.befund("probe", "trotz Sperre")                         # Zeit um: ohne Sperre, nichts geht verloren
+        self.assertEqual(FW.befunde()[-1]["text"], "trotz Sperre")
+        sperre.unlink()
+        FW.befund("probe", "frei")
+        self.assertFalse(sperre.exists())                              # eigene Sperre wieder weg
+        self.assertEqual([b["text"] for b in FW.befunde()][-2:], ["trotz Sperre", "frei"])
+
     def test_ohne_bericht_nichts(self):
         FW.befund("probe", "still")
         self.assertFalse(self.ordner.exists())

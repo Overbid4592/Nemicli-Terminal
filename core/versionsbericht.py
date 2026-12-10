@@ -13,6 +13,161 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("10.66", "🛡 Die Wache liest die Schutzlage des Rechners",
+     "Das Systeminventar der Wache liest jetzt auch, wie offen der Rechner ist – nur lesend, ohne Adminrechte: "
+     "Windows-Firewall (Profile und jede Regel, die eingehend zulässt), Virenschutz und Firewall-Produkt laut "
+     "Security Center, Netzwerk-Typ, Remotedesktop, Remoteunterstützung, UAC, Secure Boot, LSA-Schutz, SmartScreen, "
+     "Stammzertifikate, lokale Konten und Administratoren, Netzwerkfreigaben, USB-Geräte, Browser-Erweiterungen und "
+     "UDP-Ports für alle Netze. Ändert Windows die Firewall, den Netzwerk-Typ oder richtet ein USB-Gerät ein, "
+     "gleicht die Wache sofort neu ab. Neue Regeln: R025 Firewall-Freigabe nach innen, R026 Schutzschalter "
+     "unsicher oder geändert, R027 neuer Port für alle Netze, R028 Stammzertifikat, R029 Konto/Administrator, "
+     "R030 Freigabe, R031 USB-Speicher oder Tastatur, R032 Browser-Erweiterung, R033 BITS-Download von einem "
+     "Skript-Werkzeug. Beim ersten Abgleich nimmt sie nur den Ausgangsstand auf und meldet nur, was jetzt schon "
+     "unsicher ist. Nachsehen: wache_inventar mit art schutz, firewall, zertifikat, konto, freigabe, geraet, "
+     "erweiterung oder udp. Das Sicherheitsprotokoll (Anmeldungen) und Virenschutz-Ausnahmen brauchen Adminrechte "
+     "und bleiben dem Virenschutz überlassen."),
+    ("10.65", "💾 Kontext-Ordner für lokale Modelle",
+     "Jedes lokale Modell (eigener Motor und llama.cpp) bekommt beim Laden neben seiner Datei einen Ordner "
+     "<Modell>_kontext. Geht ein langes Gespräch (ab 2.048 Token) aus deinem Gesprächsspeicher verloren – Modellwechsel, "
+     "Entladen, Beenden, Wechsel in ein anderes Gespräch, mit llama.cpp vor einem Bild –, legt NemiCLI ihn dort "
+     "verschlüsselt ab und holt ihn zurück, wenn das Gespräch weitergeht: du musst es dann nicht neu lesen, die Antwort "
+     "kommt nach Sekunden statt nach dem ganzen Einlesen, und sie ist dieselbe wie ohne Ablage. Je Chat eine Datei, "
+     "je Modell höchstens 3 Gespräche und 5 GB (/kontext ablage an · aus · leeren · 3 5gb). Deine Anleitung "
+     "bleibt im ganzen Chat gleich; ändert sich ein Abschnitt, steht die Änderung als „[Anleitung aktualisiert …]“ "
+     "vor der Nachricht des Nutzers und gilt statt des gleichnamigen Abschnitts oben."),
+    ("10.64", "✨ Todo-Liste mit Ziel und Beleg",
+     "plan kennt ein Ziel über der Liste: \"ziel\": \"…\" beim ersten plan eines größeren Auftrags. Es bleibt stehen, "
+     "wenn Zwischenaufgaben eigene Listen bekommen, und erinnert dich, solange es offen ist; \"ziel_erreicht\": true "
+     "oder \"ziel_streichen\": true + \"grund\" beenden es. Abhaken nur mit Beleg: Prüf-Punkte brauchen vorher eine "
+     "Aktion, die nachsieht, Test- und Probelauf-Punkte eine, die wirklich etwas ausführt (z. B. befehl) – sonst bleibt "
+     "der Punkt offen. llamacpp_stand nennt Ordner und Werkzeuge der Reserve (llama-quantize, llama-cli …) mit Pfad. "
+     "Der Ordner-Sinn erkennt KI-Modell-Ordner (Typ ki_modell)."),
+    ("10.63", "✨ Gruppenrunde (/gruppe)",
+     "/gruppe öffnet ein eigenes Fenster: Der Nutzer wählt 2 bis 4 Persönlichkeiten, die mit ihm und untereinander "
+     "chatten – jede mit ihrem eigenen Text, ihrer Sprechweise und auf Wunsch einer Rolle (Ideen, Kritik, Plan, "
+     "Protokoll). Öffnen kannst du es mit menue_oeffnen \"/gruppe\". Bist du Teil einer Runde, merkst du dir das als "
+     "Erlebnis (\"In der Gruppenrunde mit …\") und weißt es danach im Terminal und an der Kugel; das Protokoll liegt "
+     "in Profile/<Name>/Gespraeche/Gruppe_….md. In der Runde darfst du dich selbst malen, auch zusammen mit einer "
+     "anderen aus der Runde (höchstens zwei Personen, Szene englisch, Bildsperre wie immer)."),
+    ("10.62", "✨ CVE-Liste bleibt über /update aktuell",
+     "Ist die CVE-Liste einmal geladen, holt /update die fehlenden Tagespakete der offiziellen Liste von GitHub "
+     "(Größe und SHA-256 geprüft, nichts wird entpackt). cve_suchen nennt in jeder Antwort, wie weit die Liste "
+     "reicht („Liste vom …“) – Treffer sind nach CVSS sortiert, nicht nach Datum. wache_alarme ohne status zeigt "
+     "alles, was noch ein Urteil braucht (offen, gesehen, nicht voll prüfbar); status \"alle\" zeigt jeden."),
+    ("10.61", "✨ Wetter",
+     "Neues Werkzeug wetter: aktuelles Wetter und Vorhersage bis 7 Tage über Open-Meteo. ort ist ein Name oder "
+     "eine Postleitzahl, bei Postleitzahlen land mitgeben (DE, AT, CH …), tage 1–7. Der Ort geht dabei an "
+     "Open-Meteo – nimm nur einen, den der Nutzer nennt oder für das Wetter freigegeben hat."),
+    ("10.60", "✨ MTP-Hilfskopf für die llama.cpp-Reserve",
+     "Liegt bei einem lokalen Modell ein MTP-Hilfskopf (mtp-….gguf im Modellordner oder im Unterordner MTP), "
+     "schlägt er in der llama.cpp-Reserve (🦙) je Schritt bis zu 4 Token vor, die das Modell in einem Rutsch "
+     "prüft – gleiche Antwort, bei Code bis etwa doppelt so schnell, bei freiem Erzählen kaum. Läuft nur mit "
+     "Gesprächsspeicher f16; startet der Server damit nicht, läuft er ohne. Abschalten: Config "
+     "gguf_hilfskopf: false. Bilder über die Reserve funktionieren auch mit neueren llama.cpp-Builds."),
+    ("10.59", "✨ Weitere lokale KI-Server",
+     "Unter /model erscheinen jetzt auch GPT4All (Port 4891), KoboldCpp (5001) und text-generation-webui "
+     "(5000), sobald sie laufen – kein Key, wie Ollama, LM Studio und Jan. Die Wache prüft in ihrer "
+     "täglichen Gefahren-Runde auch die Sicherheitsmeldungen von KoboldCpp und text-generation-webui bei "
+     "GitHub und meldet neue schwere Lücken."),
+    ("10.58", "✨ Kugeln mit Glut und Funken",
+     "Die Desktop-Kugel und die Kugel in Office, Control, Atelier und Wache haben eine atmende Glut, und "
+     "ringsum kreisen kleine Funken – beim Arbeiten schneller, im Schlaf ruhen sie. Ohne Bild ist sie "
+     "eine echte leuchtende Kugel statt eines flachen Kreises."),
+    ("10.57", "✨ Terminal-Reiter in neuem Look",
+     "Die Reiter im Terminal sind jetzt Pillen, unter dem gewählten gleitet ein Strich in Lila und Cyan. "
+     "Ein Punkt im Reiter zeigt, dass NemiCLI im Hintergrund arbeitet (pulsiert) oder dass es dort Neues "
+     "gibt. Die Suche (Strg+F) hat ein rundes Feld und zeigt die Treffer als kleine Plakette."),
+    ("10.56", "✨ NemiCLI-Fenster in neuem Look",
+     "Das NemiCLI-Fenster (/gui) mit neuer Seitenleiste, Kopf und Seiten: die Auswahl gleitet zur Seite, "
+     "Chat | Work als Pille mit federndem Knopf, ein leerer Chat begrüßt mit Lichthof und drei "
+     "Vorschlag-Karten; Galerie, Persönlichkeiten, Skills und Einstellungen als Karten. Neu in der Leiste: "
+     "„Chat“ führt zurück, ohne das Gespräch zu leeren. Antworten mit Codeblöcken, Zitaten und Tabellen "
+     "sind besser lesbar. Altes Fenster: Config gui_fenster_alt: true."),
+    ("10.55", "✨ Controllcenter in neuem Look",
+     "Controllcenter (/control) mit neuer Kopfleiste, Leiste, Startseite und Bereichs-Karten: das Logo "
+     "atmet, die Suche leuchtet beim Tippen (Strg+K), die Auswahl gleitet in der Leiste zum Bereich, "
+     "Kippschalter federn, kurze Auswahlen stehen als Segment, Karten klappen mit Pfeil auf und blenden "
+     "weich ein, eine gesuchte Karte leuchtet kurz. A−/A+ vergrößert alles mit. Die Fachseiten "
+     "(Gesundheit, System, Tresor, Hugging Face, Krea, LoRAs …) und die KI-Kugel arbeiten wie bisher. "
+     "Altes Fenster: Config control_fenster_alt: true."),
+    ("10.54", "✨ Nemi Office in neuem Look",
+     "Office (/office) mit neuer Kopfleiste und Startseite: Reiter mit gleitendem Akzentstrich, "
+     "App-Kacheln im Farbverlauf, die sich heben und leuchten, „Zuletzt benutzt“ als Karten mit "
+     "Mini-Seite (Text, Tabelle oder Bild), die nacheinander einblenden; beim Hineinziehen leuchtet die "
+     "Seite. Hell, Dunkel und die Farbschemas gelten auch hier. Die Dokumente (Schreiben, Tabelle, Malen, "
+     "Datenbank, Planer) und die OfficeAI arbeiten wie bisher. Altes Fenster: Config office_fenster_alt: "
+     "true."),
+    ("10.53", "✨ Charakter-Galerie in neuem Look",
+     "Das Charakter-Fenster (/charakter) ist neu gezeichnet: Seiten gleiten ineinander, Karten heben sich "
+     "unter der Maus, gewählte Knöpfe leuchten im Verlauf, Farbtupfer federn, Porträts und Sprechblasen "
+     "blenden weich ein. Alles wie bisher: Übersicht mit den Funktionen für den aktiven Charakter, 🎲 "
+     "Zufall, ⚡ Selbst zusammenklicken mit Schritt-Leiste, Steckbrief und Gespräch, 💬 Frei mit der KI, "
+     "Ansehen und Verbessern, Namen. Altes Fenster: Config charakter_fenster_alt: true."),
+    ("10.52", "✨ Atelier in neuem Look",
+     "Das Krea-Atelier (/atelier, /pic) ist neu gezeichnet: Klappgruppen gleiten auf, Format-Kacheln, "
+     "Zahlenfelder mit Plus/Minus, Bilder blenden ein, Galerie mit Urteil-Zeichen und Mehrfachwahl "
+     "(Strg+Klick), Malbalken läuft. Die KI bedient das Atelier weiter sichtbar – der Zeiger fliegt zum "
+     "Feld. Behoben: ✕ und Stärke wirken jetzt auch auf die zweite LoRA im Prompt. Altes Fenster: Config "
+     "atelier_fenster_alt."),
+    ("10.51", "✨ LoRA-Werkstatt in neuem Look",
+     "Die LoRA-Werkstatt (/lora) ist neu gezeichnet: die Bilderfläche leuchtet beim Hineinziehen, Bilder "
+     "blenden als Kacheln ein, Häkchen federn, das Training läuft als Balken mit Schimmer, Test- und "
+     "Probebilder blenden ein. Ablauf wie vorher; angezeigt und geöffnet werden nur Bilddateien. Altes "
+     "Fenster: Config lora_fenster_alt."),
+    ("10.50", "✨ Zeitplan-Fenster in neuem Look",
+     "Das Zeitplan-Fenster (/zeitplan) ist neu gezeichnet: eigener Monatskalender mit leuchtenden Tagen, "
+     "an denen etwas läuft, Aufträge als Karten, die Art als Chips, die Uhrzeit mit Drehrädern. Ein "
+     "Vorschlag der KI wird weiter nur mit dem Klick des Nutzers eingetragen oder gelöscht. Altes "
+     "Fenster: Config zeitplan_fenster_alt."),
+    ("10.49", "✨ Cockpit in neuem Look",
+     "Das Cockpit (F3) ist neu gezeichnet: VRAM und Last der Grafikkarte als runde Anzeigen, alle Werte "
+     "und Balken gleiten weich zum neuen Stand, Karten blenden ein und aus. Verhalten wie vorher – kein "
+     "Fokus beim Öffnen, Lage und "),
+    ("10.48", "✨ Musik-Fenster in neuem Look",
+     "Das Musik-Fenster (/musik) ist neu gezeichnet: Länge und Nähe mit Plus/Minus, Gesang und "
+     "Song-Planer als Schalter, ein kleiner Equalizer tanzt, solange komponiert wird, die Songs leuchten "
+     "unter der Maus (Doppelklick spielt ab). Ablauf wie vorher. Altes Fenster: Config musik_fenster_alt."),
+    ("10.47", "✨ Entpacken-Fenster in neuem Look",
+     "Das Fenster zum Entpacken ist neu gezeichnet: Fortschritt als Balken mit Verlauf und Schimmer, das "
+     "Protokoll in Farben (mit Knopf zum Kopieren), am Ende eine Ergebnis-Karte. Die Arbeit ist dieselbe "
+     "wie vorher – Unpackt, Schutzfrage bei verdächtigen Archiven, Prüfung, Einlesen, Abbruch. Altes "
+     "Fenster: Config entpacken_fenster_alt."),
+    ("10.46", "✨ Kompass in neuem Look",
+     "Der Kompass (/kompass an) ist neu gezeichnet: der passende Befehl leuchtet cyan und atmet sanft, "
+     "die Karten gleiten beim Tippen herein, Unterpunkte leuchten unter der Maus. Verhalten wie vorher – "
+     "das Fenster nimmt nie den Fokus, ein Klick setzt den Befehl ins Terminal. Altes Fenster: Config "
+     "kompass_fenster_alt."),
+    ("10.45", "✨ Kopf-Editor in neuem Look",
+     "Der Kopf-Editor (/charakter kopf) ist neu gezeichnet: die Gesichter blenden weich ein, solange "
+     "gemalt wird, läuft ein Schimmer über die Karte, vorher/nachher der Gesichts-Korrektur blendet über, "
+     "das gewählte Gesicht leuchtet lila. Ablauf wie vorher – Übernehmen nur nach Rückfrage. Altes "
+     "Fenster: Config kopf_fenster_alt."),
+    ("10.44", "✨ Kern-Fenster in neuem Look",
+     "Das Kern-Fenster (/kern → ändern) ist neu gezeichnet: das JSON ist eingefärbt (Schlüssel, Texte, "
+     "Zahlen, true/false), oben eine Pille für gesperrt/offen, die Hilfe klappt auf. Bearbeiten und "
+     "Speichern (Strg+S) wie vorher – die Sitzung prüft und sichert. Altes Fenster: Config "
+     "kern_fenster_alt."),
+    ("10.43", "✨ Auto-Vollscan-Fenster in neuem Look",
+     "Das Fenster für den Zeitplan des Vollscans (/wache termin) ist neu gezeichnet: Tage als Kacheln, die Uhrzeit "
+     "mit zwei Drehrädern, Systemstart als Schalter, darunter die Vorschau mit dem nächsten Scan. Bedienung und "
+     "Speicherort wie vorher – den Plan stellt nur der Nutzer ein. Altes Fenster: Config `termin_fenster_alt`."),
+    ("10.42", "✨ Wache-Fenster in neuem Look (Qt Quick)",
+     "Das Wache-Fenster (/wache fenster) ist neu gezeichnet: über die Grafikkarte, mit weichen Animationen – das "
+     "Schild leuchtet, Alarm-Karten gleiten herein und klappen animiert auf, der Strich unter den Reitern federt. "
+     "Inhalt und Knöpfe sind dieselben wie vorher, Texte im Steckbrief lassen sich markieren und kopieren. Fragt der "
+     "Nutzer nach dem alten Fenster: In der Config `wache_fenster_alt` auf true setzen; lädt das neue nicht, öffnet "
+     "NemiCLI das alte von selbst."),
+    ("10.41", "♻ Wache zurücksetzen",     "Der Nutzer kann die Wache selbst zurücksetzen – im Wache-Fenster (Seite ♻) oder mit /wache reset teil|voll. "
+     "Teil setzt nur die ML-Modelle zurück, sie lernen aus den gespeicherten Ereignissen neu; Voll setzt die Wache "
+     "komplett auf null samt Sicherungen (Einstellungen und Kugel-Gespräche bleiben). Beides geht nur mit getipptem "
+     "„Confirm“ + heutigem Datum. Du hast dafür kein Werkzeug und schlägst es auch nicht als Lösung vor, wenn ein "
+     "Alarm nur lästig ist; wirkt die Wache wirklich verlernt, erklärst du dem Nutzer die beiden Wege."),
+    ("10.40", "🔥 Wache: tägliche Gefahren-Runde",
+     "Einmal am Tag holt die Wache die aktiv angegriffenen Lücken (CISA-KEV über die NVD) und prüft die "
+     "Python-Pakete bei OSV.dev; trifft es installierte Software sicher, meldet sie CVE-001 als kritisch („aktiv "
+     "angegriffen“), ein Schadpaket ebenfalls – nie harmlos, nur der Nutzer schließt es. Beim Alarm stehen jetzt "
+     "eine DNS-Gegenprobe (welcher Dienst steckt gerade hinter der Adresse) und bei NemiCLI.exe/NemiCLIc.exe der "
+     "Abgleich mit der SHA256SUMS.txt des Setups."),
     ("10.39", "🗃 Nemi Office: Datenbank und Planer",
      "Nemi Office (/office) hat zwei neue Apps. 🗃 Datenbank: eigene Felder (Text, Notiz, Zahl, Datum, Ja/Nein, "
      "Auswahl, Bild), Vorlagen wie Kontakte, Rezepte, Bücher & Filme; Liste mit Suche, Filter und Sortieren, "

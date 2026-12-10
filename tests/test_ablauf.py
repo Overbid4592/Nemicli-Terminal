@@ -233,7 +233,7 @@ class Einbindung(unittest.TestCase):
 
     def test_getippte_zeilen_markiert(self):
         for datei in ("ui/screen.py", "ui/screen_tx.py"):
-            self.assertIn("_nutzer_markieren()", (ROOT / datei).read_text(encoding="utf-8"), datei)
+            self.assertIn("_nutzer_markieren(", (ROOT / datei).read_text(encoding="utf-8"), datei)
         self.assertIn("await nutzer_zeile(ctx, text)", (ROOT / "main_start.py").read_text(encoding="utf-8"))
 
     def test_befehl_bekannt_und_fuer_die_ki_gesperrt(self):

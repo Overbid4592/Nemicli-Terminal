@@ -239,5 +239,55 @@ class LoraMotor(unittest.TestCase):
         self.assertEqual(antwort, "```javascript\nconst a\n```")
 
 
+@unittest.skipIf(torch is None, "torch fehlt")
+class AbgleichFehlschlag(unittest.TestCase):
+    """abgleich mit Attrappen: ein gescheitertes Anklinken wird nicht bei jeder Antwort wiederholt."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.lora = Path(self._tmp.name) / "test.safetensors"
+        self.lora.write_bytes(b"x")
+        self.zurueck = 0
+
+        def zuruecksetzen():
+            self.zurueck += 1
+        self.engine = SimpleNamespace(model=SimpleNamespace(), _checkpoint="alt", reset=zuruecksetzen)
+
+    def test_gescheitert_erst_bei_neuem_soll_wieder_versucht(self):
+        from loramotor import adapter as A
+        versuche = []
+
+        def scheitert(*a, **k):
+            versuche.append(a[3])
+            raise ValueError("passt nicht")
+        soll = {"wert": (self.lora, 1.0)}
+        with patch.object(A, "gewuenscht", lambda *a: soll["wert"]), patch.object(A, "anklinken", scheitert), \
+                patch.object(A, "_melden", lambda t: None):
+            self.assertFalse(A.abgleich(self.engine, "m.gguf"))         # nichts angeklinkt: Stand bleibt
+            self.assertFalse(A.abgleich(self.engine, "m.gguf"))         # gleiches Soll: kein neuer Versuch
+            self.assertEqual(versuche, [1.0])
+            soll["wert"] = (self.lora, 0.5)
+            self.assertFalse(A.abgleich(self.engine, "m.gguf"))         # neues Soll: genau ein neuer Versuch
+        self.assertEqual(versuche, [1.0, 0.5])
+        self.assertEqual(self.zurueck, 0)
+        self.assertEqual(self.engine._checkpoint, "alt")
+        self.assertEqual(self.engine._nemicli_lora_soll, "")
+
+    def test_gescheitert_nach_angeklinktem_verwirft_den_stand(self):
+        from loramotor import adapter as A
+        setattr(self.engine.model, A._MERKER, "alt.safetensors|1.0")
+
+        def scheitert(*a, **k):
+            raise ValueError("passt nicht")
+        with patch.object(A, "gewuenscht", lambda *a: (self.lora, 1.0)), patch.object(A, "anklinken", scheitert), \
+                patch.object(A, "_melden", lambda t: None):
+            self.assertTrue(A.abgleich(self.engine, "m.gguf"))          # vorher angeklinkt: Rechenweg geändert
+        self.assertEqual(A.angeklinkt(self.engine.model), "")
+        self.assertEqual(self.zurueck, 1)
+        self.assertIsNone(self.engine._checkpoint)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ for sub in ("core", "engines", "tools", "ui"):
         sys.path.insert(0, p)
 
 from wache import kitracker as K                         # noqa: E402
-from wache.ereignisse import KI, NETZ, PROZESS, Ereignis  # noqa: E402
+from wache.ereignisse import KI, NETZ, PROZESS, Ereignis, Schwere  # noqa: E402
 from wache.justierung import NIE_STUMM_KI                 # noqa: E402
 from wache.regeln import KI_LOESCHEN_AB, Regelwerk        # noqa: E402
 
@@ -221,6 +221,30 @@ class Regeln(unittest.TestCase):
         for zeile in ("cd" + " " * 30_000 + "x", "cd" + " %;cd" * 10_000 + " x", "cd " + "a " * 15_000):
             self.assertFalse(K.NUR_SUCHE.match(zeile))
         self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_autostart_einrichten_entfernen_unklar(self):
+        run = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+
+        def r021(cmd="", **kw):
+            treffer = [a for a in self.r.pruefen(tat(cmd=cmd, **kw)) if a.regel == "R021"]
+            return (treffer[0].titel, treffer[0].schwere) if treffer else None
+
+        titel, schwere = r021(f"Set-ItemProperty '{run}' -Name x -Value y")
+        self.assertIn("richtet", titel)
+        self.assertEqual(schwere, Schwere.HOCH)
+        titel, schwere = r021(f"Remove-ItemProperty '{run}' -Name x")
+        self.assertIn("entfernt", titel)
+        self.assertEqual(schwere, Schwere.MITTEL)
+        # Ort lesen, woanders hinschreiben: Ziel nicht eindeutig, bleibt hoch
+        titel, schwere = r021(f"$v=(Get-ItemProperty '{run}').x\nSet-Content -Path C:\\Sicherung\\a.reg -Value $v")
+        self.assertIn("schreibt im selben Befehl", titel)
+        self.assertEqual(schwere, Schwere.HOCH)
+        titel, _ = r021(f"$k='{run}'; Remove-ItemProperty $k -Name a; New-ItemProperty $k -Name b -Value c")
+        self.assertNotIn("entfernt", titel)                                  # über Variable: nicht verharmlosen
+        titel, _ = r021(datei="C:\\Users\\u\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+                              "\\x.lnk", art="loeschen")
+        self.assertIn("entfernt", titel)
+        self.assertIsNone(r021(f"Get-ItemProperty '{run}'; Remove-Item C:\\Temp\\x.txt"))
 
     def test_massenloeschen(self):
         treffer = [self.regeln(tat(cmd=f"Remove-Item C:\\Projekte\\x{i}.txt")) for i in range(KI_LOESCHEN_AB)]
