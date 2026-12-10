@@ -410,6 +410,9 @@ def _strom_kopf(pfad: str, name: str) -> bytes:
         return b""
 
 
+_STEUERZEICHEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
 def download_herkunft(pfad: str) -> str:
     """Zone.Identifier einer Datei in Kurzform: „Internet · <Adresse> · über <Seite>“."""
     try:
@@ -417,6 +420,7 @@ def download_herkunft(pfad: str) -> str:
             text = f.read(4096)
     except OSError:
         return ""
+    text = _STEUERZEICHEN.sub("", text)             # Entpacker hängen oft ein Null-Zeichen an
     werte = {k.strip().lower(): v.strip() for k, v in
              (z.split("=", 1) for z in text.splitlines() if "=" in z)}
     zone = werte.get("zoneid", "")
@@ -939,7 +943,28 @@ _ART_TITEL = [("autostart", "Autostart"), ("dienst", "Dienste"), ("aufgabe", "Ge
 
 VS_REGEL = "VS-001"
 _ART_NAME = {"autostart": "Autostart", "dienst": "Dienst", "aufgabe": "Geplante Aufgabe", "treiber": "Treiber",
-             "port": "Offener Port", "netz": "Verbindung", "hosts": "hosts-Eintrag", "dns": "DNS", "proxy": "Proxy"}
+             "port": "Offener Port", "netz": "Verbindung", "verbindung": "Verbindung", "hosts": "hosts-Eintrag",
+             "dns": "DNS", "proxy": "Proxy"}
+_BELEG_KOPF = re.compile(r"^(.+?) „(.*)“ – (.+)$")
+
+
+def alarm_beleg(text: str) -> dict:
+    """Art, Name, Pfad und Netzziele aus dem Text eines VS-001-Alarms (Aufbau: funde_als_alarme). Diese Alarme
+    haben kein Ereignis – der Pfad steht nur im Text. {} bei anderem Aufbau."""
+    zeilen = str(text or "").splitlines()
+    m = _BELEG_KOPF.match(zeilen[0].strip()) if zeilen else None
+    if not m:
+        return {}
+    pfad = m.group(3).strip()
+    d = {"art": m.group(1).strip(), "name": m.group(2), "pfad": "" if pfad == "ohne Pfad" else pfad, "ziele": []}
+    if d["art"].lower() in ("verbindung", "netz"):
+        detail = next((z for z in zeilen[1:] if z.startswith("Detail: ")), "")
+        for teil in detail.partition("Ziele: ")[2].split(","):
+            adresse, _, port = teil.strip().rpartition(":")
+            if adresse and port.isdigit():
+                d["ziele"].append((adresse.strip("[]"), int(port)))
+        d["ziele"] = d["ziele"][:10]
+    return d
 
 
 def _vs_stumm() -> tuple[bool, set]:
@@ -1366,8 +1391,10 @@ class Baseline:
             return treffer
         with self._lock:
             try:
-                d = self._c.execute("SELECT 1 FROM dateien WHERE pfad=?", (pfad,)).fetchone()
-                k = self._c.execute("SELECT status FROM code WHERE pfad=?", (pfad,)).fetchone()
+                # Nur der Stand bis zum fertigen Lauf: ein laufender Vollscan schreibt schon in dieselben Tabellen.
+                d = self._c.execute("SELECT 1 FROM dateien WHERE pfad=? AND erstmals <= ?",
+                                    (pfad, self.lauf)).fetchone()
+                k = self._c.execute("SELECT status FROM code WHERE pfad=? AND lauf <= ?", (pfad, self.lauf)).fetchone()
             except (sqlite3.Error, AttributeError):
                 return 0.0, 0.0, 0.0
         ergebnis = ((1.0, 0.0, 1.0 if k and k[0] == "Valid" else 0.0) if d else (0.0, 1.0, 0.0))
@@ -1386,8 +1413,8 @@ class Baseline:
             return treffer
         with self._lock:
             try:
-                d = self._c.execute("SELECT 1 FROM dateien WHERE pfad > ? AND pfad < ? LIMIT 1",
-                                    (ordner + "\\", ordner + "\\\uffff")).fetchone()
+                d = self._c.execute("SELECT 1 FROM dateien WHERE pfad > ? AND pfad < ? AND erstmals <= ? LIMIT 1",
+                                    (ordner + "\\", ordner + "\\\uffff", self.lauf)).fetchone()
             except (sqlite3.Error, AttributeError):
                 return 0.0
         ergebnis = 1.0 if d else 0.0

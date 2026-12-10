@@ -258,6 +258,23 @@ class Schreiben(_Basis):
         self.assertEqual(1, text.count("Inhalt\n"))
         self.assertIn("Kapitel  ·  1", text)
 
+    def test_text_nach_den_fussnoten_bleibt(self):
+        s = self.schreiben("Text eins.\n")
+        with mock.patch.object(OS.QInputDialog, "getText", return_value=("Quelle", True)):
+            c = QTextCursor(s.feld.document().begin())
+            c.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            s.feld.setTextCursor(c)
+            s.fussnote()
+        c = QTextCursor(s.feld.document())
+        c.movePosition(QTextCursor.MoveOperation.End)
+        c.insertBlock()                                   # erbt das Format des Fußnoten-Bereichs
+        c.insertText("Nachtrag")
+        s.neu_nummerieren()
+        text = s.feld.toPlainText()
+        self.assertIn("Nachtrag", text)
+        self.assertEqual(1, text.count("Fußnoten"))
+        self.assertEqual(1, text.count("1  Quelle"))
+
     def test_kopf_fuss_in_docx_und_pdf(self):
         s = self.schreiben("Hallo")
         s.eigenschaften.kopf.setText("Wochenplan")

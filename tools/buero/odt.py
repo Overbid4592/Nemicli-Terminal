@@ -417,12 +417,12 @@ class _Schreiber:
 
         def ebene_xml(ebene: int, j: int, art: str) -> tuple[str, int]:
             stil = "L_zahl" if art == "zahl" else "L_punkt"
-            teile = [f'<text:list text:style-name="{stil}">' if ebene == 0 else "<text:list>"]
+            teile = [f'<text:list text:style-name="{stil}">']          # auch Unterlisten: Punkt oder Zahl je Ebene
             while j < len(bloecke):
                 b = bloecke[j]
                 if not (isinstance(b, Absatz) and b.liste) or b.aufgabe or b.ebene < ebene:
                     break
-                if ebene == 0 and b.ebene == 0 and b.liste != art:
+                if b.ebene == ebene and b.liste != art:
                     break
                 if b.ebene > ebene:                       # tiefer: in den letzten Punkt hängen
                     inner, j = ebene_xml(ebene + 1, j, b.liste)

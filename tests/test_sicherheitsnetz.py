@@ -102,6 +102,16 @@ class Whitelist(unittest.TestCase):
         with mock.patch.object(S, "ausfuehrungsordner", return_value=None):
             self.assertFalse(S.befehl_harmlos("pip list; python -m unittest"))
 
+    def test_zuweisung_nur_an_eigene_variable(self):
+        liste = ["echo", "git status"]
+        self.assertTrue(S._segment_passt("$a = echo x", liste))
+        self.assertTrue(S._segment_passt("$wert_1=git status", liste))
+        for seg in ("$env:BEISPIEL_WERT = echo x", "$global:a = echo x", "${a} = echo x", "$a.b = echo x",
+                    "$a[0] = echo x", "$a += echo x"):
+            self.assertFalse(S._segment_passt(seg, liste), seg)
+        with mock.patch.object(S, "ausfuehrungsordner", return_value=Path(self._tmp.name)):
+            self.assertFalse(S.befehl_harmlos("$env:BEISPIEL_WERT = echo x; git status"))
+
     def test_nutzer_kann_erweitern_ki_nicht(self):
         S.WHITELIST_DATEI.write_text(json.dumps({"befehle": ["mein-tool"]}), encoding="utf-8")
         S.whitelist_neu_laden()
@@ -253,6 +263,25 @@ class Papierkorb(unittest.TestCase):
         self.assertEqual("v1", f.read_text(encoding="utf-8"))
         # v2 wurde vor dem Undo selbst gesichert
         self.assertEqual(["undo"], [e["werkzeug"] for e in SN.letzte()])
+
+    def test_undo_nur_aus_dem_papierkorb(self):
+        fremd = self.arbeit / "fremd.txt"
+        fremd.write_text("x", encoding="utf-8")
+        ziel = self.arbeit / "ziel.txt"
+        eintrag = {"zeit": "", "werkzeug": "loeschen", "original": str(ziel), "kopie": str(fremd)}
+        with self.assertRaises(OSError):
+            SN.wiederherstellen(eintrag)                       # Kopie außerhalb des Papierkorbs
+        self.assertTrue(fremd.exists())
+        self.assertFalse(ziel.exists())
+        SN.ORDNER.mkdir()
+        (SN.ORDNER / SN.INDEX_NAME).write_text("", encoding="utf-8")
+        with self.assertRaises(OSError):
+            SN.wiederherstellen({**eintrag, "kopie": str(SN.ORDNER / SN.INDEX_NAME)})
+        k = SN.ORDNER / "k.txt"
+        k.write_text("x", encoding="utf-8")
+        with self.assertRaises(OSError):
+            SN.wiederherstellen({**eintrag, "kopie": str(k), "original": "\\\\example\\share\\x.txt"})
+        self.assertTrue(k.exists())
 
     def test_ordner_wandert_komplett(self):
         d = self.arbeit / "ordner"
@@ -501,6 +530,10 @@ class DatenOrdnerFrei(unittest.TestCase):
         self.assertTrue(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "Notizen" / "a.md"), "alt": "a", "neu": "b"}))
         # Gedächtnis/Protokoll (learned/) und Wache/ sind kein Stift: dort wird gefragt
         self.assertFalse(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "learned" / "a.md"), "alt": "a", "neu": "b"}))
+        # Papierkorb: /undo folgt seinem Index – Änderungen dort entscheidet der Nutzer
+        papierkorb = {"tool": "datei_schreiben", "pfad": str(self.daten / "Papierkorb" / "_index.jsonl"), "inhalt": "{}"}
+        self.assertFalse(S.arbeitsbereich(papierkorb))
+        self.assertIsNotNone(S.steuerdatei_grund(papierkorb))
         self.assertTrue(S.arbeitsbereich({"tool": "ordner_erstellen", "pfad": str(self.daten / "Neu")}))
         self.assertTrue(S.arbeitsbereich({"tool": "verschieben", "von": str(self.daten / "a.txt"), "nach": str(self.daten / "b" / "a.txt")}))
 

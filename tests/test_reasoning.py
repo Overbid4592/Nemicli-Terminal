@@ -64,7 +64,8 @@ class ReasoningTests(unittest.IsolatedAsyncioTestCase):
         self.dependencies = patch.dict(sys.modules, {
             "reasoning": REASONING,
             "textproc": TEXTPROC,
-            "persona": NS(build_system_prompt_async=synthetic_system, anleitung_schlank=lambda: True),
+            "persona": NS(build_system_prompt_async=synthetic_system, anleitung_schlank=lambda: True,
+                          mit_gesetzbuch=lambda system: system),
             "pricing": NS(trim_history=lambda messages, ref: messages, kuerzen=lambda backend: None,
                           aufraeum_hinweis=lambda backend: None),
             "providers": NS(get=lambda pid: provider,

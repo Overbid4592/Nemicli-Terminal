@@ -268,6 +268,100 @@ class Inhaltsfilter(unittest.IsolatedAsyncioTestCase):
                 await c.ask_once("Kurz", "Du hilfst.")
 
 
+# --- Native Tool-Calls ohne Tool-Definitionen ------------------------------------------------------------
+
+UNLESBAR = "the model returned a tool call that could not be parsed; retry the request or try a different model"
+
+
+def _stueck(text=None, denken=None, aufrufe=None):
+    return NS(usage=None, choices=[NS(finish_reason=None, delta=NS(
+        content=text, reasoning_content=denken, reasoning=None, refusal=None, tool_calls=aufrufe))])
+
+
+def _aufruf(index, name=None, argumente=None):
+    return NS(index=index, function=NS(name=name, arguments=argumente))
+
+
+async def _kaputt():
+    yield _stueck(denken="Ich lese die Datei.")
+    raise RuntimeError(UNLESBAR)
+
+
+class _Oeffnen:
+    def __init__(self, *stroeme):
+        self.stroeme, self.systeme = list(stroeme), []
+
+    async def __call__(self, msgs, model_id=None):
+        self.systeme.append(msgs[0]["content"])
+        return self.stroeme.pop(0)
+
+
+class NativeWerkzeugaufrufe(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def anleitung(_text, **_k):
+            return "SYNTHETISCHE ANLEITUNG"
+        self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-synthetisch"}))
+        self.enterContext(mock.patch.object(persona, "build_system_prompt_async", anleitung))
+        self.c = cloud.CloudChat("openai", "gpt-test")
+
+    async def test_auswerten_liefert_werkzeugstuecke(self):
+        teile = await _sammeln(cloud.CloudChat._auswerten(None, _strom([
+            _stueck(aufrufe=[_aufruf(0, "datei_lesen", '{"pfad"')]), _stueck(aufrufe=[_aufruf(0, None, ': "a.txt"}')])])))
+        self.assertEqual([{"type": "werkzeug", "index": 0, "name": "datei_lesen", "argumente": '{"pfad"'},
+                          {"type": "werkzeug", "index": 0, "name": "", "argumente": ': "a.txt"}'}], teile)
+
+    def test_als_aktionen(self):
+        text = cloud._als_aktionen({0: ["datei_lesen", '{"pfad": "a.txt"}'], 1: ["plan", "{kaputt"], 2: ["", "{}"]})
+        self.assertIn('```aktion\n{"tool": "datei_lesen", "pfad": "a.txt"}\n```', text)
+        self.assertIn("'plan' hatte unlesbare Angaben", text)
+        self.assertEqual(1, text.count("```aktion"))
+        self.assertEqual("", cloud._als_aktionen({}))
+
+    async def test_nativer_aufruf_wird_aktion(self):
+        self.c._open = _Oeffnen(_strom([_stueck(denken="Erst lesen."),
+                                         _stueck(aufrufe=[_aufruf(0, "datei_lesen", '{"pfad": ')]),
+                                         _stueck(aufrufe=[_aufruf(0, None, '"a.txt"}')])]))
+        teile = await _sammeln(self.c.stream("Lies a.txt"))
+        antwort = self.c.messages[-1]["content"]
+        self.assertIn('{"tool": "datei_lesen", "pfad": "a.txt"}', antwort)
+        self.assertNotIn("(keine Antwort)", antwort)
+        self.assertTrue(any(t["type"] == "text" and "```aktion" in t["text"] for t in teile))
+
+    async def test_unlesbar_einmal_neu_mit_hinweis(self):
+        oeffnen = self.c._open = _Oeffnen(_kaputt(), _strom([_stueck(text="Fertig.")]))
+        teile = await _sammeln(self.c.stream("Lies a.txt"))
+        self.assertTrue(any(t["type"] == "note" and "neuer Versuch" in t["text"] for t in teile))
+        self.assertEqual(2, len(oeffnen.systeme))
+        self.assertNotIn("```aktion-Block", oeffnen.systeme[0])
+        self.assertIn("```aktion-Block", oeffnen.systeme[1])
+        self.assertEqual("Fertig.", self.c.messages[-1]["content"])
+        self.assertEqual("Lies a.txt", self.c.messages[-2]["content"])
+
+    async def test_zweimal_unlesbar_gibt_den_fehler(self):
+        self.c._open = _Oeffnen(_kaputt(), _kaputt())
+        with self.assertRaisesRegex(RuntimeError, "could not be parsed"):
+            await _sammeln(self.c.stream("Lies a.txt"))
+        self.assertEqual([], self.c.messages)            # Frage zurückgenommen wie bei jedem Fehler
+
+    async def test_anderer_fehler_ohne_neuen_versuch(self):
+        async def anders():
+            yield _stueck(denken="…")
+            raise RuntimeError("Verbindung getrennt")
+        oeffnen = self.c._open = _Oeffnen(anders(), _strom([_stueck(text="nie")]))
+        with self.assertRaisesRegex(RuntimeError, "Verbindung getrennt"):
+            await _sammeln(self.c.stream("Hallo"))
+        self.assertEqual(1, len(oeffnen.systeme))
+
+    async def test_nach_antworttext_kein_neuer_versuch(self):
+        async def halb():
+            yield _stueck(text="Ich schaue nach")
+            raise RuntimeError(UNLESBAR)
+        oeffnen = self.c._open = _Oeffnen(halb(), _strom([_stueck(text="doppelt")]))
+        with self.assertRaises(RuntimeError):
+            await _sammeln(self.c.stream("Hallo"))
+        self.assertEqual(1, len(oeffnen.systeme))
+
+
 # --- C-08: Preise kleiner Varianten ---------------------------------------------------------------------
 
 class Preise(unittest.TestCase):

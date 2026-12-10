@@ -77,6 +77,8 @@ class Eintrag:
 
     @property
     def id(self) -> str:
+        if self.extra.get("kennung"):                  # Schutzlage: eigene, von der Anzeige unabhängige Kennung
+            return eintrag_id(self.art, str(self.extra["kennung"]))
         name = dienstname(self.name) if self.art == DIENST else self.name
         return eintrag_id(self.art, f"{name}|{self.detail}")
 
@@ -107,6 +109,7 @@ class Inventar:
                  ("Nutzer", self.nutzer)]
         if self.mit_aufgaben:
             teile.append(("Aufgaben", self.aufgaben))
+        teile.append(("Schutzlage", self.schutzlage))
         for label, fn in teile:
             try:
                 out.extend(fn())
@@ -119,9 +122,20 @@ class Inventar:
             self.zaehlung[e.art] = self.zaehlung.get(e.art, 0) + 1
         return out
 
+    def schutzlage(self) -> list[Eintrag]:
+        """Firewall, Schalter, Zertifikate, Konten, Freigaben, Geräte, Erweiterungen, UDP (schutzlage.py)."""
+        from . import schutzlage
+        return schutzlage.scan(self.fehler)
+
+    @staticmethod
+    def nur_schutzlage(fehler: list[str]) -> list[Eintrag]:
+        """Nur die Schutzlage – nach einer Firewall- oder Geräte-Meldung, ohne den ganzen Scan."""
+        from . import schutzlage
+        return schutzlage.scan(fehler)
+
     def prozesse(self) -> list[Eintrag]:
         out = []
-        attrs = ["pid", "ppid", "name", "username", "exe", "cmdline", "memory_info"]
+        attrs =["pid", "ppid", "name", "username", "exe", "cmdline", "memory_info"]
         for p in psutil.process_iter(attrs, ad_value=None):
             try:
                 i = p.info
@@ -374,14 +388,42 @@ _LABEL = {AUTOSTART: "Neuer Autostart-Eintrag", DIENST: "Neuer Dienst",
           SCHNITTSTELLE: "Neue Netzwerkschnittstelle", NUTZER: "Neue Benutzersitzung"}
 
 
-def neue_als_ereignisse(eintraege: list[Eintrag], bekannt: set[str]) -> list[Ereignis]:
-    """Nur NEUE Funde werden Ereignisse (der erste Scan meldet nur eine Zusammenfassung)."""
+_STUFE = {"hoch": Schwere.HOCH, "mittel": Schwere.MITTEL}
+_LABEL_SCHUTZLAGE = {"schutz": "Schutzlage", "firewall": "Neue Firewall-Freigabe nach innen",
+                     "zertifikat": "Neues Stammzertifikat", "konto": "Konto", "freigabe": "Neue Netzwerkfreigabe",
+                     "geraet": "Neues USB-Gerät", "erweiterung": "Neue Browser-Erweiterung",
+                     "udp": "Neuer UDP-Port für alle Netze"}
+
+
+def neue_als_ereignisse(eintraege: list[Eintrag], bekannt: set[str],
+                        arten: set[str] | None = None, weg: set[str] | None = None) -> list[Ereignis]:
+    """Nur NEUE Funde werden Ereignisse (der erste Scan meldet nur eine Zusammenfassung).
+
+    `weg`: bekannte Einträge, die zuletzt fehlten. Kehrt ein unsicherer Zustand der Schutzlage zurück
+    (Firewall wieder aus, RDP wieder an), wird er erneut gemeldet.
+
+    `arten`: schon einmal inventarisierte Arten. Eine Art, die zum ersten Mal dabei ist, nimmt nur ihren
+    Ausgangsstand auf – gemeldet wird daraus nur ein unsicherer Zustand der Schutzlage (extra gut=False)."""
     from .systemstand import programmpfad
     out = []
+    weg = weg or set()
     for e in eintraege:
-        if e.id in bekannt:
+        if e.id in bekannt and not (e.id in weg and "stufe" in e.extra and not e.extra.get("gut", True)):
+            continue
+        if arten is not None and e.art not in arten and e.extra.get("gut", True):
             continue
         extra = {"art": e.art, **{k: v for k, v in e.extra.items() if isinstance(v, (str, int, float, bool))}}
+        if "stufe" in e.extra:                            # Schutzlage: Gewicht und Text aus schutzlage.py
+            unsicher = not e.extra.get("gut", True)
+            extra.update(name=e.name, detail=e.detail)
+            out.append(Ereignis(
+                SYSTEM, f"inventory_new_{e.art}",
+                f"{'Unsicher' if unsicher else _LABEL_SCHUTZLAGE.get(e.art, 'Neuer Eintrag')}: {e.name}"
+                + (f" ({e.detail})" if e.detail else ""),
+                schwere=_STUFE.get(str(e.extra.get("stufe")), Schwere.INFO),
+                prozess=os.path.basename(str(e.extra.get("exe") or "")), exe=str(e.extra.get("exe") or ""),
+                extra=extra))
+            continue
         if e.art in (AUTOSTART, DIENST):
             # Autostart und Dienst tragen eine Befehlszeile ("…\x.exe" --flag, svchost.exe -k …). Signatur und
             # Vollscan brauchen die Datei selbst – mit der ganzen Zeile meldeten sie „Datei nicht mehr vorhanden“.
@@ -392,6 +434,12 @@ def neue_als_ereignisse(eintraege: list[Eintrag], bekannt: set[str]) -> list[Ere
                 exe = programmpfad(e.detail) or e.detail
         elif e.art == PROZESS:
             exe = e.detail
+        elif e.art == AUFGABE:
+            from .systemstand import aufgabe_aufloesen
+            ziel = aufgabe_aufloesen(e.name)
+            exe = ziel.get("pfad", "")
+            if ziel:
+                extra["aktion"] = ziel["beschreibung"]
         else:
             # Ports tragen den Pfad in extra["exe"] – sonst stünde beim Alarm
             # „Neuer offener Port“ nur eine Portnummer ohne prüfbares Programm.

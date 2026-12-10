@@ -21,7 +21,7 @@ except Exception:
 
 PROMPT_MAX = 4000
 SEED_MAX = 2 ** 31 - 1
-GALERIE_MAX = 60
+GALERIE_SEITE = 60                      # so viele Bilder lädt die Galerie je Schritt nach
 VORLAGEN_SCHLUESSEL = "atelier_vorlagen"
 VORLAGEN_MAX, VORLAGE_NAME_MAX = 30, 40
 MAX_SCHRITTE = 8                        # Runden der KI je Frage
@@ -213,16 +213,16 @@ def loras() -> list[dict]:
         return []
 
 
-def galerie(n: int = GALERIE_MAX) -> list[dict]:
-    """Die neuesten Bilder der aktiven Persönlichkeit: [{pfad, zeit, urteil}] – urteil aus dem Prompt-Schmied
-    (gut · schlecht · gemischt) oder leer."""
+def galerie(n: int = GALERIE_SEITE) -> list[dict]:
+    """Die neuesten `n` Bilder der aktiven Persönlichkeit, auch aus Unterordnern (Gesichtszüge …):
+    [{pfad, zeit, urteil}] – urteil aus dem Prompt-Schmied (gut · schlecht · gemischt) oder leer."""
     import profilordner
     try:
         ordner = profilordner.ordner("Bilder", anlegen=False)
-        bilder = [p for p in ordner.glob("*.png") if p.is_file()] if ordner.is_dir() else []
+        bilder = [(p, p.stat().st_mtime) for p in ordner.rglob("*.png") if p.is_file()] if ordner.is_dir() else []
     except OSError:
         bilder = []
-    bilder.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    bilder = [p for p, _ in sorted(bilder, key=lambda x: x[1], reverse=True)]
     bilder = bilder[:n]
     try:
         import promptschmied
@@ -231,6 +231,18 @@ def galerie(n: int = GALERIE_MAX) -> list[dict]:
         urteile = {}
     return [{"pfad": str(p), "zeit": time.strftime("%d.%m. %H:%M", time.localtime(p.stat().st_mtime)),
              "urteil": urteile.get(str(p), "")} for p in bilder]
+
+
+URTEIL_GRUENDE = ("Gesicht", "Augen", "Hände", "Haare", "Körper", "Pose", "Kleidung", "Licht", "Farben",
+                  "Hintergrund", "Schärfe", "passt nicht zum Kern")
+URTEIL_TEXT_MAX = 400
+
+
+def urteil_warum(gruende, text) -> str:
+    """Begründung eines Urteils aus angeklickten Gründen (nur aus URTEIL_GRUENDE) und eigenem Text; leer ohne."""
+    gewaehlt = [g for g in URTEIL_GRUENDE if isinstance(gruende, (list, tuple)) and g in gruende]
+    eigen = " ".join(str(text or "").split())[:URTEIL_TEXT_MAX]
+    return " – ".join(t for t in (", ".join(gewaehlt), eigen) if t)
 
 
 _PARAM = re.compile(r"(\w+)=([^,]+)")
@@ -351,7 +363,9 @@ def system_prompt(name: str) -> str:
         "- Ein fester Seed hält Bildaufbau und Gesicht gleich; -1 malt jedes Mal neu. Ansicht klar wählen: von "
         "hinten und zugleich Brust oder Blick in die Kamera widerspricht sich.\n\n"
         "So arbeitest du:\n"
-        "1. Die Felder gehören dem Nutzer. Ändere nur, worum er bittet, und sag kurz, was du geändert hast.\n"
+        "1. Die Felder gehören dem Nutzer. Ändere nur, worum er bittet, und sag kurz, was du geändert hast. Den "
+        "prompt schreibst du immer englisch, auch wenn der Nutzer deutsch schreibt; LoRA-Tags <lora:…> bleiben "
+        "stehen, wie sie sind.\n"
         "2. Malen nur, wenn er ein Bild will (oder einen Vergleich). Die Bildsperre gilt immer.\n"
         "3. Nach malen oder vergleichen schaust du es dir mit anschauen an, wenn er eine Einschätzung will – und "
         "sagst ehrlich, was gelungen ist und was nicht.\n"
@@ -406,8 +420,21 @@ def aktion_pruefen(aktion: dict, wahl: dict | None = None) -> str | None:
         if tool == "vergleichen" and feld not in VERGLEICHBAR:
             return f"Vergleichen geht mit: {', '.join(VERGLEICHBAR)}."
         _wert, fehler = wert_pruefen(feld, aktion.get("wert"), wahl)
+        if fehler is None and feld == "prompt" and _deutsch(aktion.get("wert")):
+            return ("Der Prompt ist deutsch – schreib ihn englisch (Krea folgt englischen Sätzen am genauesten), "
+                    "LoRA-Tags bleiben, wie sie sind. Mit dem Nutzer sprichst du weiter deutsch.")
         return fehler
     return None
+
+
+def _deutsch(prompt) -> bool:
+    """Prompt der KI überwiegend deutsch? LoRA-Tags zählen nicht mit."""
+    try:
+        import loraablage
+        import promptschmied
+        return promptschmied.ist_deutsch(loraablage.prompt_lesen(str(prompt or ""))[0])
+    except Exception:
+        return False
 
 
 def antwort_sauber(text: str) -> str:

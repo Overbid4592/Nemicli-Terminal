@@ -206,6 +206,111 @@ class PlanTests(unittest.TestCase):
         self.assertIn("Todo · 1/2 erledigt", aus)
         self.assertIn("Katze malen", aus)
 
+    # --- Ziel über der Liste --------------------------------------------------
+    def test_ziel_ueberdauert_fertige_und_ersetzte_listen(self):
+        text, ok = plan.ausfuehren({"tool": "plan", "ziel": "Modell umwandeln", "punkte": ["Werkzeug holen"]})
+        self.assertTrue(ok)
+        self.assertIn("🎯 Ziel: Modell umwandeln", text)
+        plan.ausfuehren({"tool": "plan", "erledigt": 1})
+        self.assertIn("🎯 Ziel noch offen: Modell umwandeln", plan.kurzstand())
+        self.assertFalse(plan.runde_neu())                     # fertige Liste weicht …
+        self.assertEqual("Modell umwandeln", plan.ziel())      # … das Ziel bleibt
+        self.assertIn("Ziel ist noch nicht erreicht", plan.runden_hinweis())
+        plan.ausfuehren({"tool": "plan", "punkte": ["Umwandeln"]})
+        self.assertEqual("Modell umwandeln", plan.daten()["ziel"])
+        text, ok = plan.ausfuehren({"tool": "plan", "ziel_erreicht": True})
+        self.assertTrue(ok)
+        self.assertIn("Ziel erreicht", text)
+        self.assertEqual("", plan.ziel())
+        self.assertNotIn("🎯", plan.kurzstand())
+
+    def test_ziel_ohne_liste_und_streichen(self):
+        text, ok = plan.ausfuehren({"tool": "plan", "ziel": "Bericht schreiben"})
+        self.assertTrue(ok)
+        self.assertIn("🎯 Ziel: Bericht schreiben", text)
+        self.assertIn("Ziel noch offen", plan.kurzstand())
+        text, ok = plan.ausfuehren({"tool": "plan", "ziel_streichen": "true", "grund": "anderes Thema"})
+        self.assertTrue(ok)
+        self.assertIn("Ziel gestrichen", text)
+        self.assertEqual("", plan.runden_hinweis())
+
+    def test_neuer_chat_verwirft_das_ziel(self):
+        plan.ausfuehren({"tool": "plan", "ziel": "Z", "punkte": ["A"]})
+        plan.verwerfen()
+        self.assertEqual("", plan.ziel())
+
+    def test_ersetzen_nennt_offene_punkte_und_fragt_nach_ziel(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Umwandeln", "Testen"]})
+        text, _ = plan.ausfuehren({"tool": "plan", "punkte": ["Werkzeug installieren"]})
+        self.assertIn("aus der alten Liste noch offen: 1. Umwandeln; 2. Testen", text)
+        self.assertIn("\"ziel\"", text)
+
+    def test_ziel_im_gelben_kasten(self):
+        import io
+        from rich.console import Console
+        import ui
+        plan.ausfuehren({"tool": "plan", "ziel": "Großes Ziel", "punkte": ["A"]})
+        con = Console(file=io.StringIO(), width=80, color_system=None)
+        con.print(ui.plan_panel(plan.daten()))
+        self.assertIn("🎯 Großes Ziel", con.file.getvalue())
+
+    # --- Abhaken nur mit Beleg -------------------------------------------------
+    def test_beleg_art(self):
+        self.assertEqual("lauf", plan.beleg_art("Probelauf und Binaries prüfen"))
+        self.assertEqual("lauf", plan.beleg_art("Modell testen"))
+        self.assertEqual("pruef", plan.beleg_art("SHA-256 vergleichen"))
+        self.assertEqual("", plan.beleg_art("Ordner anlegen"))
+        self.assertEqual("", plan.beleg_art("Testdatei anlegen"))
+        self.assertEqual("lauf", plan.beleg_art("Härtetest"))
+
+    def test_probelauf_ohne_ausfuehrung_bleibt_offen(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Probelauf"]})
+        plan.abhaken_nach({"tool": "dateien_suchen"}, True)          # Nachsehen ist kein Probelauf
+        text, ok = plan.ausfuehren({"tool": "plan", "erledigt": 1})
+        self.assertFalse(ok)
+        self.assertIn("bleibt offen", text)
+        self.assertIn("streichen", text)
+        self.assertEqual((0, 1), plan.zaehlen())
+        plan.abhaken_nach({"tool": "befehl"}, True)
+        _, ok = plan.ausfuehren({"tool": "plan", "erledigt": 1})
+        self.assertTrue(ok)
+        self.assertEqual((1, 1), plan.zaehlen())
+
+    def test_abhaken_feld_an_lese_aktion_reicht_nicht_fuer_test(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Binaries testen", "Bericht"]})
+        self.assertFalse(plan.abhaken_nach({"tool": "dateien_suchen", "abhaken": 1}, True))
+        self.assertEqual((0, 2), plan.zaehlen())
+        stand = plan.kurzstand()
+        self.assertIn("⚠ Punkt 1", stand)
+        self.assertNotIn("⚠", plan.kurzstand())                     # nur einmal gemeldet
+        self.assertTrue(plan.abhaken_nach({"tool": "befehl", "abhaken": 1}, True))
+
+    def test_pruefen_reicht_nachsehen_und_jeder_beleg_zaehlt_einmal(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Datei prüfen", "Ordner prüfen"]})
+        plan.abhaken_nach({"tool": "datei_lesen"}, True)
+        text, ok = plan.ausfuehren({"tool": "plan", "erledigt": [1, 2]})
+        self.assertTrue(ok)
+        self.assertEqual((1, 2), plan.zaehlen())
+        self.assertIn("Punkt 2 „Ordner prüfen“ bleibt offen", text)
+
+    def test_fehlgeschlagene_aktion_und_begleiten_sind_kein_beleg(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Server testen"]})
+        plan.abhaken_nach({"tool": "befehl"}, False)
+        plan.abhaken_nach({"tool": "merken"}, True)
+        _, ok = plan.ausfuehren({"tool": "plan", "erledigt": 1})
+        self.assertFalse(ok)
+
+    def test_streichen_braucht_keinen_beleg(self):
+        plan.ausfuehren({"tool": "plan", "punkte": ["Probelauf"]})
+        _, ok = plan.ausfuehren({"tool": "plan", "streichen": 1, "grund": "kein Programm da"})
+        self.assertTrue(ok)
+        self.assertEqual((0, 0), plan.zaehlen())
+
+    def test_regel_steht_im_prompt(self):
+        import persona
+        self.assertIn("Abhaken nur mit Beleg", persona._REGELN)
+        self.assertIn("ziel_erreicht", persona._REGELN)
+
     def test_helfer_bekommen_die_regel_nicht(self):
         import persona
         self.assertIn("Todo-Liste bei Aufgaben mit mehreren Schritten", persona._REGELN)

@@ -111,6 +111,14 @@ def _uhrzeit(text: str) -> tuple[int, int]:
     return h, mi
 
 
+def _datum(jahr: int, monat: int, tag: int, h: int, mi: int, text: str) -> datetime:
+    """Kalenderdatum prüfen: 31.02. oder Monat 13 sind ein Zeitfehler, keine Ausnahme."""
+    try:
+        return datetime(jahr, monat, tag, h, mi)
+    except ValueError:
+        raise Zeitfehler(f"Datum „{text}“ gibt es nicht.")
+
+
 def _um(text: str, jetzt: datetime) -> datetime:
     text = text.replace("um ", "").strip()
     for wort, tage in (("übermorgen", 2), ("uebermorgen", 2), ("morgen", 1), ("heute", 0)):
@@ -120,14 +128,14 @@ def _um(text: str, jetzt: datetime) -> datetime:
     m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})[ t](.+)", text)
     if m:
         h, mi = _uhrzeit(m.group(4))
-        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), h, mi)
+        return _datum(int(m.group(1)), int(m.group(2)), int(m.group(3)), h, mi, text)
     m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})?\s+(.+)", text)
     if m:
         h, mi = _uhrzeit(m.group(4))
         jahr = int(m.group(3) or jetzt.year)
-        ziel = datetime(jahr, int(m.group(2)), int(m.group(1)), h, mi)
+        ziel = _datum(jahr, int(m.group(2)), int(m.group(1)), h, mi, text)
         if not m.group(3) and ziel < jetzt:
-            ziel = ziel.replace(year=jahr + 1)
+            ziel = _datum(jahr + 1, ziel.month, ziel.day, h, mi, text)
         return ziel
     h, mi = _uhrzeit(text)
     ziel = jetzt.replace(hour=h, minute=mi, second=0, microsecond=0)

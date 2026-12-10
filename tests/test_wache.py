@@ -1990,6 +1990,22 @@ class UnpruefbarTests(unittest.TestCase):
         gelistet = self.W.alarme({"status": "nicht prüfbar"})
         self.assertTrue(all(a.id in gelistet for a in liste))
 
+    def test_ohne_status_alles_was_zu_tun_ist(self):
+        liste = self._alarme(6)
+        for a, st in zip(liste, ("offen", "gesehen", "unpruefbar", "harmlos", "echt", "erledigt"), strict=True):
+            if st != "offen":
+                self.assertTrue(self.sp.alarm_urteil(a.id, st, "Nutzer", "Test"))
+        zu_tun = {a.id for a in self.sp.alarme(status=self.W.ZU_TUN)}
+        self.assertEqual({a.id for a in liste[:3]}, zu_tun)
+        text = self.W.alarme({})
+        self.assertTrue(all(a.id in text for a in liste[:3]))
+        self.assertFalse(any(a.id in text for a in liste[3:]))
+        self.assertIn("zu tun", text)
+        alle = self.W.alarme({"status": "alle"})
+        self.assertTrue(all(a.id in alle for a in liste))
+        self.assertEqual([liste[3].id], [a.id for a in self.sp.alarme(status="harmlos")])
+        self.assertEqual(6, len(self.sp.alarme(status=())))                 # leeres Tupel = ohne Filter
+
     def test_weckruf_erklaert_das_urteil(self):
         al = self._alarme(1)
         text = WK.auftrag_text(al, self.sp, "Persönlichkeit")

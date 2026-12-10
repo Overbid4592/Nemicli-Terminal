@@ -40,6 +40,14 @@ class Einrichten(unittest.TestCase):
         self.assertEqual(torch["befehl"], NVIDIA_BEFEHL)
         self.assertIn("/venv", torch["info"])
 
+    def test_sprachmodell_auch_ohne_ollama(self):
+        with patch.object(wizard, "_cloud_bereit", lambda: False):
+            self.assertFalse(wizard._sprachmodell(False, {"gguf": 0})[0])
+            self.assertTrue(wizard._sprachmodell(False, {"gguf": 2})[0])     # eigener GGUF-Motor
+            self.assertTrue(wizard._sprachmodell(True, {})[0])
+        with patch.object(wizard, "_cloud_bereit", lambda: True):
+            self.assertTrue(wizard._sprachmodell(False, {"gguf": 0})[0])
+
     def test_venv_fenster(self):
         aufrufe = []
         py = Path(r"C:\x\venv\Scripts\python.exe")

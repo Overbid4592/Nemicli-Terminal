@@ -20,7 +20,7 @@ LEERER_BAUM = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 EINSTELLUNGEN = (("core.hooksPath", "NUL"), ("core.fsmonitor", "false"), ("core.attributesFile", "NUL"),
                  ("gpg.program", "NUL"), ("gpg.openpgp.program", "NUL"), ("gpg.x509.program", "NUL"),
                  ("gpg.ssh.program", "NUL"), ("log.showSignature", "false"), ("protocol.ext.allow", "never"))
-_GIT = re.compile(r"(?i)(?<![\w.\\/-])git(?:\.exe)?(?![\w.-])")
+_GIT = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?(?![\w.\\/-])")     # auch mit vollem Pfad davor
 _PFAD = re.compile(r"\"([^\"]+)\"|'([^']+)'|((?:[a-zA-Z]:)?[^\s\"';|&()]*[\\/][^\s\"';|&()]*)")
 # Ziele ohne Schrägstrich: git -C repo, --git-dir=x, --work-tree x, cd repo, Set-Location repo …
 _ZIEL = re.compile(r"(?i)(?:(?<![\w-])-C|--(?:git-dir|work-tree)|(?:^|[;|&(\r\n])\s*(?:cd|chdir|sl|set-location|"

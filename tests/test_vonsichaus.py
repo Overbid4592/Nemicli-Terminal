@@ -55,6 +55,17 @@ class RegelTests(unittest.TestCase):
             self.assertEqual("block", modes.decide({"tool": "bild_serie", "prompt": "x"}, False))
             self.assertNotEqual("block", modes.decide({"tool": "merken", "text": "x"}, False))
 
+    def test_wache_prozess_nennt_den_grafikspeicher(self):
+        bild = {"tool": "bild_malen", "prompt": "x"}
+        modes.wache_dienst(True)
+        self.addCleanup(modes.wache_dienst, False)
+        with self.frei(1 * GB):
+            V.runde(True)
+            self.assertEqual("block", modes.decide(bild, False))
+            text = modes.block_message(bild)
+        self.assertIn("1,0 GB", text)
+        self.assertNotIn("Netz", text)
+
     def test_cloud_braucht_keinen_grafikspeicher(self):
         with self.frei(0), mock.patch("config.load", return_value={"bild_backend": "cloud"}), \
              mock.patch("videobildcloud.available", return_value=True):

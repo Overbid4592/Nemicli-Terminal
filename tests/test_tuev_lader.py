@@ -517,7 +517,7 @@ class LadenUndZustand(unittest.TestCase):
         gesehen = {}
         engine = NS(fremd=True, n_ctx=4096, server=None)
 
-        def reserve(name, datei, ctx, abbruch=None):
+        def reserve(name, datei, ctx, abbruch=None, ablage=None):
             gesehen["abbruch"] = abbruch
             return engine
         self.addCleanup(setattr, G, "_motor", G._motor)

@@ -447,7 +447,10 @@ def ruff_pruefen(ziele: list[Path], cwd: Path | None = None, regeln: str = REGEL
                            env=_ohne_geheimnisse(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (subprocess.TimeoutExpired, OSError) as e:
         return f"ruff lief nicht: {e}", 0
-    funde = [z for z in r.stdout.splitlines() if re.search(r":\d+:\d+: [A-Z]+\d+", z)]
+    # Regelcode (F821 …) oder ein Name ohne Code: Syntaxfehler meldet ruff als „invalid-syntax:“ bzw. „SyntaxError:“.
+    funde = [z for z in r.stdout.splitlines() if re.search(r":\d+:\d+: (?:[A-Z]+\d+|[A-Za-z][\w-]*:)", z)]
+    if not funde and r.returncode >= 2:                # 2 = ruff selbst ist gescheitert, keine Prüfung gelaufen
+        return f"ruff lief nicht: {' '.join((r.stderr or r.stdout or '').split())[-500:]}", 0
     if cwd:
         funde = [z.replace(str(cwd) + "\\", "") for z in funde]
     if not funde:

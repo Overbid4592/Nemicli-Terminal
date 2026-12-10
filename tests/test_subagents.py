@@ -459,7 +459,9 @@ class CloudAskMessagesTests(unittest.TestCase):
         self.assertEqual(gesehen["max_tokens"], reasoning.CLOUD_HELPER_BUDGET)
         self.assertEqual(gesehen["reasoning_effort"], "low")
         self.assertEqual(reasoning.HELPER_BUDGET, 4096)          # unbekannte Modelle weiter knapp
-        self.assertEqual(gesehen["messages"][0], {"role": "system", "content": "sys"})
+        self.assertEqual("system", gesehen["messages"][0]["role"])
+        import textbaustein                                      # Gesetzbuch davor, Nachsatz dahinter (mit_gesetzbuch)
+        self.assertTrue(gesehen["messages"][0]["content"].endswith("sys" + textbaustein.ende()))
 
     def test_abgeschnitten_liefert_text_statt_fehler(self):
         be, _ = self._backend("length", "Halber Ber")

@@ -9,13 +9,15 @@ mit Netz-Marke (fremddaten.rahmen, netz=True); die Datei selbst sperrt actions._
 Import nur per Handstart des Nutzers (/cve laden <ordner>) in einem eigenen Prozess (`--gefahren`):
 je STAPEL Dateien eine Transaktion, Größengrenze je Datei, Links und Junctions werden nicht verfolgt,
 REJECTED fällt heraus. Wiederholt: nur neuere Stände (dateUpdated); deckt deltaLog.json den letzten Stand
-ab, werden nur die dort genannten Dateien gelesen. Kein Netzabruf.
+ab, werden nur die dort genannten Dateien gelesen. Kein Netzabruf: Tagespakete (importieren_pakete) holt
+cveupdate.py bei /update und reicht sie als ZIP-Daten aus dem Speicher herein.
 
 Abgleich mit installierter Software (Wache-Regel CVE-001) bewusst vorsichtig: betroffen nur, wenn
 Produkt und Hersteller eindeutig passen und die Version sicher im betroffenen Bereich liegt.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -27,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -619,6 +622,11 @@ def _datei_lesen(pfad: str, groesse: int, bekannt: str | None, alle: bool) -> tu
             roh = f.read(MAX_DATEI + 1)
     except OSError:
         return "kaputt", None
+    return _roh_lesen(roh, bekannt, alle)
+
+
+def _roh_lesen(roh: bytes, bekannt: str | None, alle: bool) -> tuple[str, dict | None]:
+    """Gelesene Bytes einer CVE-Datei auswerten (höchstens MAX_DATEI + 1 Bytes übergeben)."""
     if len(roh) > MAX_DATEI:
         return "zu_gross", None
     if bekannt is not None and not alle:                 # Vorab nur die Kopfdaten: unverändert = nicht parsen
@@ -648,9 +656,7 @@ def importieren(ordner, melden=None, stopp=None, *, voll: bool = False, db: Path
     stopp() → True bricht ab (Fertiges bleibt gespeichert). voll=True: alle Dateien lesen und neu schreiben."""
     t0 = time.time()
     _, cves, wurzel = ordner_pruefen(ordner)
-    z = {"dateien": 0, "gesamt": 0, "neu": 0, "aktualisiert": 0, "unveraendert": 0, "abgelehnt": 0,
-         "entfernt": 0, "zu_gross": 0, "kaputt": 0, "fremd": 0, "links": 0, "fehlt": 0, "status": 0,
-         "abgebrochen": False, "art": "", "sekunden": 0.0}
+    z = _zaehler("")
 
     def melde(phase: str) -> None:
         if melden is not None:
@@ -680,46 +686,8 @@ def importieren(ordner, melden=None, stopp=None, *, voll: bool = False, db: Path
             if halt():
                 z["abgebrochen"], liste = True, []
             melde("lesen")
-            c.execute("BEGIN")
-            im_stapel = 0
-            for pfad, groesse, cid in liste:
-                if z["dateien"] % 500 == 0 and halt():
-                    z["abgebrochen"] = True
-                    break
-                z["dateien"] += 1
-                art, d = _datei_lesen(pfad, groesse, bekannt.get(cid), voll)
-                if art != "ok":
-                    z[art] += 1
-                else:
-                    ergebnis, e = eintrag(d, cid, heute)
-                    if ergebnis == "abgelehnt":
-                        z["abgelehnt"] += 1
-                        if cid in bekannt and _loeschen(c, cid):
-                            z["entfernt"] += 1
-                            bekannt.pop(cid, None)
-                    elif ergebnis != "ok":
-                        z["fremd" if ergebnis == "id_falsch" else ergebnis] += 1
-                    elif not voll and cid in bekannt and e["aktualisiert"] and e["aktualisiert"] <= bekannt[cid]:
-                        z["unveraendert"] += 1
-                    else:
-                        z["aktualisiert" if cid in bekannt else "neu"] += 1
-                        _schreiben(c, e)
-                        bekannt[cid] = e["aktualisiert"]
-                im_stapel += 1
-                if im_stapel >= STAPEL:
-                    c.commit()
-                    c.execute("BEGIN")
-                    im_stapel = 0
-                    melde("lesen")
-            c.commit()
-            if not z["abgebrochen"]:
-                hoechst = c.execute("SELECT MAX(aktualisiert) FROM cve").fetchone()[0] or ""
-                if hoechst:
-                    _meta_setzen(c, "quelle_stand", hoechst)
-            z["sekunden"] = round(time.time() - t0, 1)
-            _meta_setzen(c, "letzter_import", datetime.now().strftime("%Y-%m-%d %H:%M"))
-            _meta_setzen(c, "letzter_lauf", json.dumps(z, ensure_ascii=False))
-            c.commit()
+            _einspielen(c, liste, _datei_lesen, bekannt, voll, z, halt, melde, heute)
+            _abschliessen(c, z, t0)
         except BaseException:
             try:
                 c.rollback()
@@ -728,6 +696,145 @@ def importieren(ordner, melden=None, stopp=None, *, voll: bool = False, db: Path
             raise
         finally:
             c.close()
+    melde("abgebrochen" if z["abgebrochen"] else "fertig")
+    return z
+
+
+def _zaehler(art: str) -> dict:
+    return {"dateien": 0, "gesamt": 0, "neu": 0, "aktualisiert": 0, "unveraendert": 0, "abgelehnt": 0,
+            "entfernt": 0, "zu_gross": 0, "kaputt": 0, "fremd": 0, "links": 0, "fehlt": 0, "status": 0,
+            "abgebrochen": False, "art": art, "sekunden": 0.0}
+
+
+def _einspielen(c: sqlite3.Connection, liste, lesen, bekannt: dict, voll: bool, z: dict, halt, melde,
+                heute: str) -> None:
+    """Einträge aus `liste` ((quelle, größe, CVE-ID), …) schreiben; `lesen(quelle, größe, bekannt, voll)` liefert
+    (Art, Daten) wie _datei_lesen. Je STAPEL Einträge eine Transaktion."""
+    c.execute("BEGIN")
+    im_stapel = 0
+    for quelle, groesse, cid in liste:
+        if z["dateien"] % 500 == 0 and halt():
+            z["abgebrochen"] = True
+            break
+        z["dateien"] += 1
+        art, d = lesen(quelle, groesse, bekannt.get(cid), voll)
+        if art != "ok":
+            z[art] += 1
+        else:
+            ergebnis, e = eintrag(d, cid, heute)
+            if ergebnis == "abgelehnt":
+                z["abgelehnt"] += 1
+                if cid in bekannt and _loeschen(c, cid):
+                    z["entfernt"] += 1
+                    bekannt.pop(cid, None)
+            elif ergebnis != "ok":
+                z["fremd" if ergebnis == "id_falsch" else ergebnis] += 1
+            elif not voll and cid in bekannt and e["aktualisiert"] and e["aktualisiert"] <= bekannt[cid]:
+                z["unveraendert"] += 1
+            else:
+                z["aktualisiert" if cid in bekannt else "neu"] += 1
+                _schreiben(c, e)
+                bekannt[cid] = e["aktualisiert"]
+        im_stapel += 1
+        if im_stapel >= STAPEL:
+            c.commit()
+            c.execute("BEGIN")
+            im_stapel = 0
+            melde("lesen")
+    c.commit()
+
+
+def _abschliessen(c: sqlite3.Connection, z: dict, t0: float) -> None:
+    """Stand der Quelle (nur ohne Abbruch), Zeit und Zähler des Laufs ablegen."""
+    if not z["abgebrochen"]:
+        hoechst = c.execute("SELECT MAX(aktualisiert) FROM cve").fetchone()[0] or ""
+        if hoechst:
+            _meta_setzen(c, "quelle_stand", hoechst)
+    z["sekunden"] = round(time.time() - t0, 1)
+    _meta_setzen(c, "letzter_import", datetime.now().strftime("%Y-%m-%d %H:%M"))
+    _meta_setzen(c, "letzter_lauf", json.dumps(z, ensure_ascii=False))
+    c.commit()
+
+
+# Tagespakete der Liste (cvelistV5-Releases): flach, eine Datei je CVE
+_PAKET_DATEI = re.compile(r"^deltaCves/(CVE-\d{4}-\d{4,7})\.json$")
+MAX_PAKET_DATEIEN = 200_000
+
+
+def _paket_liste(zf: zipfile.ZipFile, nr: int, z: dict) -> list[tuple[tuple[int, zipfile.ZipInfo], int, str]]:
+    """Einträge eines Tagespakets; Fremdes (andere Namen, Ordner) zählt als fremd und wird nicht gelesen."""
+    infos = zf.infolist()
+    if len(infos) > MAX_PAKET_DATEIEN:
+        raise ValueError(f"Tagespaket mit {len(infos)} Einträgen – mehr als erwartet, nicht eingelesen.")
+    out = []
+    for info in infos:
+        m = _PAKET_DATEI.match(info.filename)
+        cid = cve_id_norm(m.group(1)) if m else ""
+        if info.is_dir():
+            continue
+        if not cid:
+            z["fremd"] += 1
+            continue
+        out.append(((nr, info), info.file_size, cid))
+    return out
+
+
+def importieren_pakete(pakete: list[bytes], melden=None, stopp=None, *, db: Path | None = None) -> dict:
+    """Tagespakete (ZIP-Daten aus dem Speicher, älteste zuerst) einlesen – nur Neueres als die Liste. Entpackt wird
+    nichts auf die Platte; je Datei gelten dieselben Grenzen wie beim Ordner. Braucht eine geladene Liste."""
+    t0 = time.time()
+    z = _zaehler("tagespakete")
+
+    def melde(phase: str) -> None:
+        if melden is not None:
+            try:
+                melden({**z, "phase": phase})
+            except Exception:
+                pass
+
+    def halt() -> bool:
+        try:
+            return bool(stopp and stopp())
+        except Exception:
+            return False
+
+    archive = [zipfile.ZipFile(io.BytesIO(p)) for p in pakete]
+    try:
+        liste = [e for nr, zf in enumerate(archive) for e in _paket_liste(zf, nr, z)]
+        z["gesamt"] = len(liste)
+
+        def lesen(quelle, groesse: int, bekannt_wert, voll: bool) -> tuple[str, dict | None]:
+            nr, info = quelle
+            if groesse > MAX_DATEI:
+                return "zu_gross", None
+            try:
+                with archive[nr].open(info) as f:
+                    roh = f.read(MAX_DATEI + 1)
+            except (OSError, zipfile.BadZipFile, RuntimeError, EOFError):
+                return "kaputt", None
+            return _roh_lesen(roh, bekannt_wert, voll)
+
+        heute = datetime.now(UTC).strftime("%Y-%m-%d")
+        with _lock:
+            c = _verbinden(db)
+            try:
+                bekannt = {r[0]: r[1] or "" for r in c.execute("SELECT id, aktualisiert FROM cve")}
+                if not bekannt:
+                    raise ValueError("Die CVE-Liste ist noch nicht geladen – zuerst /cve laden <ordner>.")
+                melde("lesen")
+                _einspielen(c, liste, lesen, bekannt, False, z, halt, melde, heute)
+                _abschliessen(c, z, t0)
+            except BaseException:
+                try:
+                    c.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                c.close()
+    finally:
+        for zf in archive:
+            zf.close()
     melde("abgebrochen" if z["abgebrochen"] else "fertig")
     return z
 
@@ -936,6 +1043,23 @@ def treffer_zeilen(erg: dict, beschreibung: int = 600) -> list[str]:
     return zeilen
 
 
+def liste_vom(db: Path | None = None) -> str:
+    """„Liste vom TT.MM.JJJJ“ (jüngste Änderung in der Liste) – leer ohne Liste oder Stand."""
+    c = lesen_verbindung(db)
+    if c is None:
+        return ""
+    try:
+        s = _meta(c, "quelle_stand")
+    except sqlite3.Error:
+        s = ""
+    finally:
+        c.close()
+    try:
+        return f"Liste vom {datetime.fromisoformat(s[:10]).strftime('%d.%m.%Y')}" if s else ""
+    except ValueError:
+        return ""
+
+
 def werkzeug_text(a: dict) -> tuple[str, int]:
     """Antwort des Werkzeugs cve_suchen: (Text, Zahl der Treffer). Treffer immer gerahmt mit Netz-Marke."""
     g = a.get
@@ -949,10 +1073,13 @@ def werkzeug_text(a: dict) -> tuple[str, int]:
                  limit=g("anzahl") or g("limit") or 10, hersteller=g("hersteller"))
     if not erg["geladen"]:
         return ("Die CVE-Liste ist noch nicht geladen. Der Nutzer lädt sie mit /cve laden <ordner>.", 0)
+    vom = liste_vom()
     if not erg["treffer"]:
-        return ("Keine Treffer in der CVE-Liste." + (f" ({erg['hinweis']})" if erg.get("hinweis") else ""), 0)
+        return ("Keine Treffer in der CVE-Liste" + (f" ({vom})" if vom else "") + "."
+                + (f" ({erg['hinweis']})" if erg.get("hinweis") else ""), 0)
     import fremddaten
     zeilen = [f"{erg['gesamt']} Treffer, gezeigt {len(erg['treffer'])} (höchste CVSS zuerst)."
+              + (f" {vom} – neuere Lücken fehlen darin." if vom else "")
               + (f" {erg['hinweis']}." if erg.get("hinweis") else "")] + treffer_zeilen(erg)
     rahmen = fremddaten.rahmen("\n".join(zeilen), "suche", "CVE-Liste (Gefahrenwissen)", netz=True)
     return (f"{KOPF}\n{rahmen}\nBekannte Schwachstellen sind Gefahrenwissen: nie als harmlos oder normal werten.",

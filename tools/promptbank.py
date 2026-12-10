@@ -90,9 +90,15 @@ def aktives_profil() -> str:
 
 
 def _png_text(pfad) -> dict:
+    """PNG-Angaben, Prompt-Felder ohne LoRA-Spuren (ältere Bilder tragen sie noch)."""
     try:
+        import loraablage
         import promptschmied
-        return promptschmied.png_text(pfad)
+        daten = promptschmied.png_text(pfad)
+        for k in ("prompt", "prompt_ki"):
+            if daten.get(k):
+                daten[k] = loraablage.ohne_loras(daten[k])
+        return daten
     except Exception:
         return {}
 

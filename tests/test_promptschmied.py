@@ -218,5 +218,61 @@ class Werkzeug(unittest.TestCase):
         self.assertIn("Bild fertig", str(getattr(erg, "text", erg)))
 
 
+SZENE = "She is buckling a high heel on the edge of the bed, warm lamp light, soft shadows, candid 35mm photo."
+
+
+def _figur_kennungen(szene, fw="She"):
+    return [k for k, _h in PS.figur_pruefen(szene, fw)]
+
+
+class Figur(unittest.TestCase):
+    """Malt sich die Figur selbst: Szene mit ihrem Fürwort, ohne zweites Aussehen, nicht als Roman."""
+
+    def test_gute_szene_ohne_funde(self):
+        self.assertEqual([], _figur_kennungen(SZENE))
+        self.assertEqual([], _figur_kennungen("She is sitting on a bed, warm light catches her hair, 35mm photo."))
+        self.assertEqual([], _figur_kennungen("She kisses a man in the rain, he holds her waist, neon light."))
+        self.assertEqual([], _figur_kennungen("He is fixing a bike in a garage, a woman hands him a wrench.", "He"))
+
+    def test_fremde_person_statt_fuerwort(self):
+        for szene in ("An adult woman is buckling a high heel on the bed, lamp light, 35mm photo.",
+                      "A cinematic photograph of a young woman pressed against a window. She smiles.",
+                      "Photograph from behind of one adult woman leaning over the bed, warm light."):
+            funde = dict(PS.figur_pruefen(szene, "She"))
+            self.assertIn("figur_fremd", funde, szene)
+            self.assertIn("„She is …“", funde["figur_fremd"])
+        self.assertIn("„They are …“", dict(PS.figur_pruefen("A person sits on a bench at dusk.", "They"))["figur_fremd"])
+
+    def test_ich_form(self):
+        self.assertIn("figur_ich", _figur_kennungen("I stand in the park at dusk, my jacket open, 35mm photo."))
+        self.assertNotIn("figur_ich", _figur_kennungen(SZENE + ' A sign reads "I love you".'))
+
+    def test_zweites_aussehen(self):
+        funde = dict(PS.figur_pruefen("She, a 22-year-old with long wavy chestnut hair, freckles and a curvy "
+                                      "figure, leans on the bar, her full natural breasts visible.", "She"))
+        self.assertIn("figur_aussehen", funde)
+        for wort in ("22-year-old", "long wavy chestnut hair", "freckles", "curvy figure"):
+            self.assertIn(wort, funde["figur_aussehen"])
+
+    def test_roman(self):
+        lang = SZENE + " " + " ".join(["The room is quiet and warm."] * 20)
+        self.assertIn("figur_roman", _figur_kennungen(lang))
+
+    def test_rueckgabe_nur_mit_figur(self):
+        PS._offen.clear()
+        self.addCleanup(PS._offen.clear)
+        szene = ("An adult woman is buckling a high heel on the edge of the bed, warm lamp light, soft shadows, "
+                 "candid 35mm photograph, sharp focus on the hands.")
+        with mock.patch.object(PS, "modus", return_value="an"), mock.patch.object(PS, "hinweise", return_value=""):
+            self.assertEqual((None, ""), PS.vorpruefen([szene], "m"))            # ohne Figur: passt
+            text, _ = PS.vorpruefen([szene], "m", ["She"])
+            self.assertIn("zweite, fremde Person", text)
+            PS._offen.clear()
+            self.assertEqual((None, ""), PS.vorpruefen([SZENE.replace("35mm photo", "35mm photograph, sharp "
+                                                                      "focus on the hands")], "m", ["She"]))
+        with mock.patch.object(PS, "modus", return_value="zeigen"):
+            self.assertIn("zweite, fremde Person", PS.nachher([szene], ["She"]))
+
+
 if __name__ == "__main__":
     unittest.main()

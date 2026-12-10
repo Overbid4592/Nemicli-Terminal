@@ -157,6 +157,9 @@ RUHIG_NACH = 120.0          # so lange ohne Fehler = wieder in Ordnung
 MAX_STAPEL = 5000           # nicht schreibbare Ereignisse höchstens so viele zurückhalten
 MAX_BELASTET = 5000         # so viele Prozess-Ketten mit Alarm merkt sich der Motor
 ML_LERN_MAX = 100_000       # Isolation Forest: höchstens so viele Ereignisse, gleichmäßig über das Lern-Fenster
+# Ohne Modell (Neuinstallation, Zurücksetzen) höchstens so oft ein neuer Versuch: gelernt wird nur, was älter als
+# ml_karenz_h ist – vorher fände jeder Versuch nichts, und 200 neue Ereignisse kommen alle paar Minuten.
+KALTSTART_ABSTAND_S = 1800.0
 
 
 KI_SCHATTEN = "ki_schatten.log"
@@ -269,6 +272,9 @@ class Motor:
         self.ki_burst, self.ki_burst_nach = Burst(), Burst()
         self.ki_auffaellig = 0
         self._inventar_angestossen = 0.0
+        self._schutzlage_angestossen = 0.0
+        self.schutzlage_laeuft = False
+        self._inventar_lock = threading.Lock()           # Inventar und Schutzlage gleichen nacheinander ab
         self.sensoren: list[SensorThread] = []
 
         self._stopp = threading.Event()
@@ -317,6 +323,7 @@ class Motor:
         # Ereignis aus den gespeicherten Ereignissen neu lernen, nicht erst nach 200 neuen.
         if not self.detektor.trainiert and self.detektor.pfad.exists():
             self._seit_training = max(self._seit_training, self.e["min_training"])
+            self._training_sofort = True
 
     # --------------------------------------------------------------- Lebenslauf
 
@@ -508,9 +515,11 @@ class Motor:
         if e.aktion.startswith("evtlog_"):
             # Aus den Ereignisprotokollen: nur die festen Regeln. Für die gelernten Modelle sind das
             # unbekannte Ereignisarten – sie wären allein deshalb „ungewöhnlich“.
-            from .protokolle import INSTALLATION
+            from .protokolle import INSTALLATION, SCHUTZLAGE
             if e.aktion in INSTALLATION:
                 self._inventar_anstossen()
+            elif e.aktion in SCHUTZLAGE:
+                self._schutzlage_anstossen()
             alarme.extend(self.regeln.pruefen(e))
             return
         # NemiCLIs eigener llama-server (geprüfter Build): die gelernten Modelle schlagen bei jedem Neustart an
@@ -695,13 +704,18 @@ class Motor:
                 except Exception as exc:
                     self._sensor_fehler("alarm-meldung", f"{type(exc).__name__}: {exc}")
             alarme.clear()
-        if (self.e["ml"] and self.e["lernen"] and not self.detektor.pausiert and (
-                (self._seit_training >= self.e["training_alle"] and self._training_abstand_um(jetzt))
-                or (not self.detektor.trainiert and self._seit_training >= self.e["min_training"]))
-                and not self._ml_training):
+        if self._training_faellig(jetzt):
             self._seit_training = 0
             self._training_starten()
         return zuletzt
+
+    def _training_faellig(self, jetzt: float) -> bool:
+        if not (self.e["ml"] and self.e["lernen"]) or self.detektor.pausiert or self._ml_training:
+            return False
+        if self._seit_training >= self.e["training_alle"] and self._training_abstand_um(jetzt):
+            return True
+        return (not self.detektor.trainiert and self._seit_training >= self.e["min_training"]
+                and (self._training_sofort or jetzt - self._training_zuletzt >= KALTSTART_ABSTAND_S))
 
     def _training_starten(self) -> bool:
         """Automatisches Training im eigenen Faden: die Bewertung läuft derweil mit den bisherigen Modellen
@@ -1061,34 +1075,49 @@ class Motor:
         _protokoll("wache", "ML-Modell zurückgedreht", ergebnis=" · ".join(texte))
         return "\n".join(texte)
 
-    def lernen_zuruecksetzen(self) -> None:
-        with self._lock:
-            self.speicher.lernen_zuruecksetzen()
-            self.detektor.zuruecksetzen()
-            self.datei_detektor.zuruecksetzen()
-            self.folgen.zuruecksetzen()
-            self.netz_detektor.zuruecksetzen()
-            self.ki_detektor.zuruecksetzen()
-            self.netz_folgen.zuruecksetzen()
-            self.neue_profile = 0
-            self._seit_training = 0
-            self._profile_spiegeln()
-        _log("Lernen zurückgesetzt (Modell, Profile, Inventar)")
-        _protokoll("wache", "Lernen zurückgesetzt – Modell, Profile und Inventar gelöscht")
-
     # --------------------------------------------------------------- Inventar
 
     def inventar_scannen(self) -> dict:
         eintraege = self.inventar.scan()
-        bekannt = self.speicher.inventar_ids()
+        with self._inventar_lock:
+            bekannt = self.speicher.inventar_ids()
+            weg = self.speicher.inventar_weg_ids()
+            arten = self.speicher.inventar_arten()
+            ergebnis = self.speicher.inventar_abgleichen(eintraege)
         erster = not bekannt
-        ergebnis = self.speicher.inventar_abgleichen(eintraege)
         ergebnis["erster"] = erster
         ergebnis["sekunden"] = round(self.inventar.dauer, 2)
         ergebnis["zaehlung"] = dict(self.inventar.zaehlung)
         ergebnis["fehler"] = list(self.inventar.fehler)
+        for f in ergebnis["fehler"]:                       # sichtbar in der Statuszeile „Fehler: …“
+            self._sensor_fehler("inventar", str(f))
+        ergebnis["gefahrenrunde"] = self._gefahrenrunde()
         ergebnis["cve"] = self._schwachstellen_pruefen()
         stunde = datetime.now().hour
+        gelernt = 0
+        try:                       # Profile lernen darf die Meldung der Funde nicht kosten (Abgleich ist gespeichert)
+            gelernt = self._profile_aus_inventar(eintraege, stunde)
+            self._profile_spiegeln()
+        except Exception as exc:
+            self._fehler("inventar-profile", exc)
+        ergebnis["profile"] = gelernt
+        self.letztes_inventar = ergebnis
+        ereignisse: list[Ereignis] = []
+        if erster:
+            zusammen = ", ".join(f"{n} {art}" for art, n in sorted(ergebnis["zaehlung"].items()))
+            ereignisse.append(Ereignis(SYSTEM, "inventory_baseline",
+                                       f"Systeminventar aufgenommen: {ergebnis['gesamt']} Einträge ({zusammen})",
+                                       extra={"erster": True, **ergebnis["zaehlung"]}))
+        # Erster Scan oder neue Art: nur der Ausgangsstand, gemeldet wird daraus nur Unsicheres der Schutzlage
+        ereignisse += neue_als_ereignisse(eintraege, bekannt, arten, weg)
+        self._inventar_melden(ereignisse)
+        _protokoll("wache_inventar", "Systeminventar gescannt",
+                   ergebnis=f"{ergebnis['gesamt']} Einträge, {ergebnis['neu']} neu, "
+                            f"{ergebnis['verschwunden']} verschwunden, {ergebnis['sekunden']}s")
+        return ergebnis
+
+    def _profile_aus_inventar(self, eintraege: list, stunde: int) -> int:
+        """Prozess-Profile aus dem Inventar fortschreiben; Anzahl der gelernten Prozesse."""
         gelernt = 0
         for e in eintraege:
             if e.art != INV_PROZESS:
@@ -1103,35 +1132,22 @@ class Motor:
             if e.extra.get("eltern"):
                 self.speicher.profil_fortschreiben(e.extra["eltern"], stunde=stunde, kind=e.name)
             gelernt += 1
-        ergebnis["profile"] = gelernt
-        self._profile_spiegeln()
-        self.letztes_inventar = ergebnis
-        ereignisse: list[Ereignis] = []
-        if erster:
-            zusammen = ", ".join(f"{n} {art}" for art, n in sorted(ergebnis["zaehlung"].items()))
-            ereignisse.append(Ereignis(SYSTEM, "inventory_baseline",
-                                       f"Systeminventar aufgenommen: {ergebnis['gesamt']} Einträge ({zusammen})",
-                                       extra={"erster": True, **ergebnis["zaehlung"]}))
-        else:
-            ereignisse = neue_als_ereignisse(eintraege, bekannt)
-        if ereignisse:
-            self.speicher.ereignisse_schreiben(ereignisse)
-            neue_alarme = []
-            for ev in ereignisse:
-                neue_alarme.extend(self.regeln.pruefen(ev))
-            if neue_alarme:
-                self.speicher.alarme_schreiben(neue_alarme)
-                schnappschuss_planen(self.speicher, neue_alarme)
-                self.alarme += len(neue_alarme)
-                for cb in self.bei_alarm:
-                    try:
-                        cb(list(neue_alarme))
-                    except Exception as exc:
-                        self._sensor_fehler("alarm-meldung", f"{type(exc).__name__}: {exc}")
-        _protokoll("wache_inventar", "Systeminventar gescannt",
-                   ergebnis=f"{ergebnis['gesamt']} Einträge, {ergebnis['neu']} neu, "
-                            f"{ergebnis['verschwunden']} verschwunden, {ergebnis['sekunden']}s")
-        return ergebnis
+        return gelernt
+
+    def _gefahrenrunde(self) -> dict:
+        """Einmal am Tag (im Inventar-Faden, braucht Netz): aktiv angegriffene Lücken und Python-Pakete."""
+        if not self.e.get("gefahrenrunde", True):
+            return {}
+        try:
+            from .gefahrenrunde import runde
+            erg = runde()
+        except Exception as exc:
+            self._sensor_fehler("gefahrenrunde", f"{type(exc).__name__}: {exc}")
+            return {}
+        if erg:
+            _protokoll("wache_gefahrenrunde", "Gefahren-Runde (CISA-KEV über NVD, Python-Pakete über OSV.dev, KI-Server über GitHub)",
+                       ergebnis="; ".join(erg.get("fehler") or []) or "ok")
+        return erg
 
     def _schwachstellen_pruefen(self) -> dict:
         """CVE-001 nach dem Inventar: Software-Inventar gegen die CVE-Liste (ohne Liste: nichts)."""
@@ -1154,6 +1170,68 @@ class Motor:
         except Exception as exc:
             self._fehler("cve", exc)
         return erg
+
+    def _inventar_melden(self, ereignisse: list[Ereignis]) -> None:
+        if not ereignisse:
+            return
+        self.speicher.ereignisse_schreiben(ereignisse)
+        neue_alarme = []
+        for ev in ereignisse:
+            neue_alarme.extend(self.regeln.pruefen(ev))
+        if neue_alarme:
+            self.speicher.alarme_schreiben(neue_alarme)
+            schnappschuss_planen(self.speicher, neue_alarme)
+            self.alarme += len(neue_alarme)
+            for cb in self.bei_alarm:
+                try:
+                    cb(list(neue_alarme))
+                except Exception as exc:
+                    self._sensor_fehler("alarm-meldung", f"{type(exc).__name__}: {exc}")
+
+    def schutzlage_scannen(self) -> dict:
+        """Nur die Schutzlage abgleichen (schutzlage.py): Firewall, Schalter, Zertifikate, Konten, Freigaben,
+        Geräte, Erweiterungen, UDP. Der übrige Inventar-Stand bleibt unberührt."""
+        from .schutzlage import ARTEN
+        fehler: list[str] = []
+        eintraege = self.inventar.nur_schutzlage(fehler)
+        with self._inventar_lock:
+            bekannt = self.speicher.inventar_ids()
+            weg = self.speicher.inventar_weg_ids()
+            arten = self.speicher.inventar_arten()
+            ergebnis = self.speicher.inventar_abgleichen(eintraege, set(ARTEN))
+        # Ohne jedes Inventar fehlt der Ausgangsstand der übrigen Arten: dann nur die Schutzlage aufnehmen
+        self._inventar_melden(neue_als_ereignisse(eintraege, bekannt, arten, weg))
+        for f in fehler:                                   # sichtbar in der Statuszeile „Fehler: …“
+            self._sensor_fehler("schutzlage", str(f))
+        ergebnis["fehler"] = fehler
+        return ergebnis
+
+    def _schutzlage_anstossen(self, warten_s: float = 10.0) -> None:
+        """Firewall, Netzwerk-Typ oder ein neues Gerät laut Protokoll geändert: Schutzlage gleich neu abgleichen.
+        Höchstens einmal je Minute; Windows schreibt Firewall-Regeln oft in Schüben."""
+        jetzt = time.time()
+        if jetzt - self._schutzlage_angestossen < 60:
+            return
+        self._schutzlage_angestossen = jetzt
+        t = threading.Timer(warten_s, self.schutzlage_starten)
+        t.daemon = True
+        t.start()
+
+    def schutzlage_starten(self) -> bool:
+        if self.schutzlage_laeuft or self.inventar_laeuft:     # der volle Scan liest die Schutzlage mit
+            return False
+        self.schutzlage_laeuft = True
+
+        def _lauf():
+            try:
+                self.schutzlage_scannen()
+            except Exception as exc:
+                self._sensor_fehler("schutzlage", repr(exc))
+            finally:
+                self.schutzlage_laeuft = False
+
+        threading.Thread(target=_lauf, daemon=True, name="wache-schutzlage").start()
+        return True
 
     def _inventar_anstossen(self, warten_s: float = 15.0) -> None:
         """Ein Dienst oder eine Aufgabe wurde laut Protokoll gerade installiert: Inventar gleich neu statt

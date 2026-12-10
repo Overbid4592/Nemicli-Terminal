@@ -38,6 +38,7 @@ LEARN_DIR = _ROOT / "learned"
 MODEL_PATH = LEARN_DIR / "folder_model.json"
 EXAMPLES_PATH = LEARN_DIR / "folder_examples.json"   # selbst dazugelernte Beispiele
 
+SEED_STAND = 2           # bei Änderung der Seed-Beispiele erhöhen: gespeichertes Modell wird neu trainiert
 MAX_ENTRIES = 800        # so viele Einträge schauen wir pro Ordner an (Performance)
 
 # ---------------------------------------------------------------------------
@@ -56,6 +57,7 @@ LABEL_DE = {
     "downloads":      "Downloads-Ordner (gemischt)",
     "code_generic":   "Entwicklungs-/Code-Ordner",
     "system":         "System-/Programm-Ordner",
+    "ki_modell":      "KI-Modell-Ordner (Gewichte, Tokenizer)",
     "leer":           "leerer oder unscheinbarer Ordner",
 }
 
@@ -64,7 +66,7 @@ LABEL_SHORT = {
     "python_project": "py", "node_project": "js", "web_project": "web",
     "rust_project": "rs", "documents": "doc", "bilder": "img", "musik": "mus",
     "video": "vid", "downloads": "dl", "code_generic": "code", "system": "sys",
-    "leer": "—",
+    "ki_modell": "ki", "leer": "—",
 }
 
 # Dateinamen, die ein starkes Signal sind (Projekt-Marker)
@@ -74,6 +76,8 @@ MARK_FILES = {
     "cargo.toml", "go.mod", "pom.xml", "build.gradle", "gemfile",
     "composer.json", "dockerfile", "makefile", "index.html",
     ".gitignore", "readme.md",
+    "config.json", "tokenizer.json", "tokenizer_config.json", "tokenizer.model",
+    "generation_config.json", "special_tokens_map.json", "model.safetensors.index.json",
 }
 # Unterordner-Namen, die ein starkes Signal sind
 MARK_DIRS = {
@@ -301,8 +305,9 @@ def _get_model() -> dict:
         if MODEL_PATH.exists():
             try:
                 _MODEL_CACHE = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
-                if not all(k in _MODEL_CACHE for k in ("labels", "vocab", "ndocs")):
-                    _MODEL_CACHE = None              # unvollständig → aus den Beispielen neu bauen
+                if (not all(k in _MODEL_CACHE for k in ("labels", "vocab", "ndocs"))
+                        or _MODEL_CACHE.get("seed_stand") != SEED_STAND):
+                    _MODEL_CACHE = None              # unvollständig oder alte Seeds → neu bauen
             except Exception:
                 _MODEL_CACHE = None
         if _MODEL_CACHE is None:
@@ -316,7 +321,7 @@ def _rebuild() -> dict:
     examples = [(label, toks) for label, toks in _seed_examples()]
     for ex in _load_examples():
         examples.append((ex["label"], ex["tokens"]))      # _load_examples liefert nur gültige
-    model = _train(examples)
+    model = {**_train(examples), "seed_stand": SEED_STAND}
     LEARN_DIR.mkdir(parents=True, exist_ok=True)
     _save_json(MODEL_PATH, model)
     _MODEL_CACHE = model
@@ -443,6 +448,18 @@ def _seed_examples() -> list[tuple[str, list[str]]]:
             "ext:.ini", "ext:.cat")),
         ("system", _bag(("ext:.dll", 14), ("ext:.exe", 6), "ext:.config",
             "ext:.manifest")),
+
+        # ---- KI-Modell (Gewichte, Tokenizer) ---------------------------------
+        ("ki_modell", _bag("file:config.json", "file:generation_config.json", "file:tokenizer.json",
+            "file:tokenizer_config.json", "file:special_tokens_map.json", ("ext:.json", 6),
+            "ext:.safetensors", "file:readme.md", "ext:.md")),
+        ("ki_modell", _bag("file:model.safetensors.index.json", "file:config.json", "file:tokenizer.json",
+            ("ext:.safetensors", 4), ("ext:.json", 4), "ext:.txt")),
+        ("ki_modell", _bag("file:tokenizer.model", "file:config.json", ("ext:.json", 5), "ext:.model",
+            ("ext:.txt", 1), "ext:.safetensors")),
+        ("ki_modell", _bag(("ext:.gguf", 3), "file:readme.md", "ext:.md")),
+        ("ki_modell", _bag(("ext:.safetensors", 6), ("ext:.json", 2))),
+        ("ki_modell", _bag(("ext:.onnx", 2), "file:config.json", ("ext:.json", 2), "ext:.bin")),
     ]
     # Hinweis: „leer" ist KEINE gelernte Klasse, sondern eine Regel in classify()
     # (ein Ordner ohne aussagekräftige Merkmale gilt als leer/unscheinbar).

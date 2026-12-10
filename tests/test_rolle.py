@@ -94,6 +94,7 @@ class Sprechweise(_Daten):
 
     def test_anker_nimmt_name_und_sprechweise(self):
         self.assertIn("Du bist PersonA", persona.rollen_anker())
+        self.assertIn("liebevoll, herzlich", persona.rollen_anker())
         self.assertNotIn("Sprechweise", persona.rollen_anker())
         charakter.sprechweise_setzen("frech, duzt", "PersonA")
         self.assertIn("Sprechweise: frech, duzt", persona.rollen_anker())

@@ -1,7 +1,7 @@
 """Die Schwebekugel: die Persönlichkeit auf dem Desktop, wenn kein Terminal offen ist.
 
 Rahmenloses, durchsichtiges Qt-Fenster, immer oben, verschiebbar (Lage: Wache/kugel.json).
-Aussehen: Gesicht rund im Leuchtring. Ring: Türkis-Lila-Pink ruhig · orange offene Alarme · rot „echt“ ·
+Aussehen: Gesicht rund im Leuchtring, dahinter Glut, ringsum Funken (kugelglanz.py). Ring: Türkis-Lila-Pink ruhig · orange offene Alarme · rot „echt“ ·
 dreht sich, solange die Persönlichkeit im Hintergrund arbeitet; dann läuft auch ihr bewegtes Porträt in
 Schleife (ohne Porträt schwebt das Bild, mit Lichtschimmer und kreisenden Lichtpunkten). Maus kurz stillhalten oder Klick öffnet
 das Eingabefeld an der Kugel, die Antwort kommt als Blase; „Verlauf“ öffnet das Chatfenster (Verlauf je
@@ -33,6 +33,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor, QDesktopSe
                            QTextDocument)
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
+
+import kugelglanz as KG
 
 from . import ORDNER
 from . import lebendig as L
@@ -217,10 +219,16 @@ def _schirme_nativ() -> list[tuple]:
 def _logisch(x: int, y: int) -> QPoint:
     """Windows-Pixel (GetWindowRect) → Qt-Koordinaten. Qt behält je Bildschirm den Ursprung
     und teilt den Rest durch die Skalierung."""
-    for ursprung, dpr, g in _schirme_nativ():
-        if (ursprung.x() <= x < ursprung.x() + g.width() * dpr
-                and ursprung.y() <= y < ursprung.y() + g.height() * dpr):
-            return QPoint(int(ursprung.x() + (x - ursprung.x()) / dpr), int(ursprung.y() + (y - ursprung.y()) / dpr))
+    schirme = _schirme_nativ()
+    # Erst innen (Kante gehört zum Nachbarschirm), dann mit Kante: die rechte/untere Kante eines Fensters
+    # am Bildschirmrand liegt genau auf dem Ende des Schirms und braucht dieselbe Skalierung.
+    for mit_kante in (False, True):
+        for ursprung, dpr, g in schirme:
+            rechts, unten = ursprung.x() + g.width() * dpr, ursprung.y() + g.height() * dpr
+            if (ursprung.x() <= x and (x <= rechts if mit_kante else x < rechts)
+                    and ursprung.y() <= y and (y <= unten if mit_kante else y < unten)):
+                return QPoint(int(ursprung.x() + (x - ursprung.x()) / dpr),
+                              int(ursprung.y() + (y - ursprung.y()) / dpr))
     return QPoint(x, y)
 
 
@@ -514,6 +522,7 @@ class _Kugelfenster(QWidget):
         self._winkel = 0.0                          # Ring in Grad
         self._dreh = DREH_RUHE                      # Grad je Sekunde, gleitet zum Ziel
         self.arbeit = 0.0                           # 0 … 1: blendet Schweben, Schimmer und Lichtpunkte ein
+        self.funken_zeit = 0.0                      # Uhr der Funken: läuft beim Arbeiten schneller
         self._zuletzt = time.monotonic()
         self._rund = False
         self._alt_bild: QPixmap | None = None       # weicher Übergang: das vorige Bild blendet aus
@@ -674,24 +683,21 @@ class _Kugelfenster(QWidget):
         g = self.groesse
         farben = self._ring_farben()
         warn = self.farbe in ("gelb", "rot")
-        hof_farbe = QColor(farben[1])
-        a = 130 if self.farbe == "rot" else 95 if warn else 60
-        r_hof = g / 2 + RAND
-        hof = QRadialGradient(m, m, r_hof)
-        for pos, alpha in ((0.0, a), (g / 2 / r_hof, int(a * 0.55)), (1.0, 0)):
-            c = QColor(hof_farbe)
-            c.setAlpha(alpha)
-            hof.setColorAt(pos, c)
+        mitte = QPointF(m + self._blick[1], m - hoch)
+        glut = 0.7 + 0.3 * atem if self.farbe == "rot" else 0.55 + 0.2 * atem if warn else 0.38 + 0.22 * atem
+        glut = min(1.0, glut + 0.3 * self.arbeit + 0.15 * self._hebung) * (0.5 if self.schlaeft else 1.0)
+        KG.glut_malen(p, QPointF(m, m), g / 2, m, farben[1], glut)
+        dicke = max(3.0, g * 0.06) + (2.0 * atem if warn else 0.0)
+        bahn = (g / 2 + dicke + 2, m - 5)
+        funken = 0.0 if self.schlaeft else 0.6 + 0.4 * self.arbeit
+        KG.funken_malen(p, mitte, *bahn, self.funken_zeit, funken, vorn=False)    # hinter der Kugel
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(hof))
-        p.drawEllipse(QRectF(m - r_hof, m - r_hof, 2 * r_hof, 2 * r_hof))
         p.save()
         skala = 0.96 + 0.03 * atem + 0.05 * self._hebung
         p.translate(m + self._blick[1], m - hoch)
         p.rotate(dreh + self._blick[0])
         p.scale(skala * (1 + stauch * 0.4), skala * (1 - stauch))
         r = g / 2
-        dicke = max(3.0, g * 0.06) + (2.0 * atem if warn else 0.0)
         ring = QConicalGradient(QPointF(0, 0), -self._winkel % 360)
         for pos, c in ((0.0, farben[0]), (0.33, farben[1]), (0.66, farben[2]), (1.0, farben[0])):
             ring.setColorAt(pos, QColor(c))
@@ -701,10 +707,7 @@ class _Kugelfenster(QWidget):
         kreis = QPainterPath()
         kreis.addEllipse(QPointF(0, 0), r, r)
         p.setClipPath(kreis)
-        grund = QRadialGradient(QPointF(-r / 3, -r / 3), r * 1.4)
-        for pos, c in ((0.0, "#f472b6"), (0.45, "#8b5cf6"), (1.0, "#0ea5e9")):
-            grund.setColorAt(pos, QColor(c))
-        p.fillPath(kreis, QBrush(grund))
+        KG.kugel_malen(p, QPointF(0, 0), r)
         if self.bild is not None and not self.bild.isNull():
             deckung = p.opacity()
             t = (time.time() - self._wechsel) / WECHSEL_S
@@ -724,6 +727,7 @@ class _Kugelfenster(QWidget):
         if self.schwebt or self.ablage:
             p.fillPath(kreis, QColor(255, 255, 255, 60 if self.ablage else 30))
         p.restore()
+        KG.funken_malen(p, mitte, *bahn, self.funken_zeit, funken, vorn=True)
 
     def _schweben(self, r: float) -> tuple[float, float, float]:
         """(Zoom, dx, dy) des Standbilds beim Arbeiten: langsam rein und raus, leicht wandernd. Der Zoom ist
@@ -877,6 +881,7 @@ class _Kugelfenster(QWidget):
         self._zuletzt = jetzt
         self._dreh += ((DREH_ARBEIT if self.beschaeftigt else DREH_RUHE) - self._dreh) * min(1.0, dt * 2.5)
         self._winkel = (self._winkel + self._dreh * dt) % 360
+        self.funken_zeit += dt * (1.0 + (KG.ARBEIT_TEMPO - 1.0) * self.arbeit)
         ziel = 1.0 if self.beschaeftigt and not self.schlaeft else 0.0
         self.arbeit += (ziel - self.arbeit) * min(1.0, dt * 3.0)
         if ziel == 0.0 and self.arbeit < 0.01:

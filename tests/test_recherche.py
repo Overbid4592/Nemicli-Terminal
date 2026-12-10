@@ -248,6 +248,13 @@ class Lauf(unittest.TestCase):
         self.assertFalse(any(s == R.BERICHT_SYSTEM for _, s in self.prompts))   # kein Bericht mehr
         self.assertIn("abgebrochen (Esc)", stand.pfad.read_text(encoding="utf-8"))
 
+    def test_esc_auch_nach_zeitgrenze(self):
+        stand = R.Stand("X", abgebrochen="Zeitgrenze (20 min) erreicht")
+        self.assertFalse(R._halt(stand, R.Umgebung(ask=self.ask, abbruch=lambda: False)))
+        self.assertTrue(R._halt(stand, R.Umgebung(ask=self.ask, abbruch=lambda: True)))
+        self.assertIn("Zeitgrenze", stand.abgebrochen)
+        self.assertIn(R.ESC_TEXT, stand.abgebrochen)
+
     def test_json_liste(self):
         self.assertEqual(R._json_liste('Text [kein json] dann [{"frage": "a"}]'), [{"frage": "a"}])
         self.assertEqual(R._json_liste("nichts"), [])

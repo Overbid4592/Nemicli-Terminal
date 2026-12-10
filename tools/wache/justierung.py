@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from types import ModuleType
 
 from . import TRAINING_LOG
 from .regeln import BESCHREIBUNG, NIE_STUMM
@@ -35,6 +36,7 @@ STANDARD = {
     "netz_intervall": 5.0,
     "protokolle": True,                 # Windows-Ereignisprotokolle lesen (protokolle.py)
     "protokoll_intervall": 30.0,
+    "ki_intervall": 0.5,                # Takt des KI-Prozess-Sensors (Sekunden)
     "pfade": None,                     # None = Autostart, Temp, Downloads des Nutzers
     "endungen": None,                   # None = Standard-Liste
     "aufbewahrung_tage": 14,
@@ -53,8 +55,10 @@ STANDARD = {
     # meldet nicht mehr, wird nur gezählt. 0 = aus.
     "daempfen_ab": 3,
     "inventar_beim_start": True,
+    "vollscan_plan": True,              # Vollscan nach dem Zeitplan des Nutzers (termin.py)
     "inventar_stunden": 6.0,
     "inventar_aufgaben": True,
+    "gefahrenrunde": True,              # einmal am Tag: CISA-KEV (NVD), Python-Pakete (OSV.dev), KI-Server (GitHub) – braucht Netz
     "stumme_regeln": [],
     "stumme_paare": [],                 # einzelne (Regel, Subjekt)-Paare still: ["R008@chrome.exe", …]
     # Wann wird die aktive Persönlichkeit geweckt?  "mittel" | "hoch" | "kritisch" | "nie"
@@ -96,6 +100,8 @@ NIE_STUMM_KI = frozenset({"R001", "R002", "R003", "R005", "R006", "R007", "R009"
                           "R013", "R014", "R016", "R017", "R018", "SIGMA",
                           # KI-Tracker: eine KI schaltet nie die Regeln ab, die KIs beobachten
                           "R019", "R020", "R021", "R022", "R023", "R024",
+                          # Schutzlage: Firewall, Schalter, Zertifikate, Konten, Freigaben, Geräte, BITS
+                          "R025", "R026", "R027", "R028", "R029", "R030", "R031", "R032", "R033",
                           # bekannte Schwachstelle installierter Software (CVE-Liste)
                           "CVE-001"})
 
@@ -140,14 +146,19 @@ def einstellungen() -> dict:
 
 def speichern(neu: dict) -> bool:
     """Werte unter "wache" speichern. False, wenn die Config nicht geschrieben werden konnte."""
-    try:
-        cfg = _config()
-        daten = cfg.load()
+    def _einspielen(daten: dict) -> None:
         alt = daten.get("wache") or {}
         alt.update({k: v for k, v in neu.items() if k != "grenzen"})
         if "grenzen" in neu:
             alt["grenzen"] = {**(alt.get("grenzen") or {}), **neu["grenzen"]}
         daten["wache"] = alt
+
+    try:
+        cfg = _config()
+        if isinstance(cfg, ModuleType) and callable(getattr(cfg, "aendern", None)):
+            return cfg.aendern(_einspielen) is not False   # unter den Sperren von config.update (Hauptprogramm schreibt mit)
+        daten = cfg.load()
+        _einspielen(daten)
         return cfg.save(daten) is not False
     except Exception as exc:
         _vermerken(f"Speichern fehlgeschlagen: {type(exc).__name__}: {exc}")
@@ -346,13 +357,17 @@ def letzte_rueckgaengig(speicher, motor=None, wer: str = "Nutzer") -> str:
             break
     if j is None:
         return "Keine Justierung vorhanden."
-    import json
+    import ast
+    liste = j["was"] in ("stumme_regeln", "stumme_paare")
     try:
-        alt = json.loads(j["alt"].replace("'", '"')) if j["was"] in ("stumme_regeln", "stumme_paare") else \
+        # Gemerkt ist str(list): als Python-Literal lesen – Subjekte mit Apostroph stehen dort in "…".
+        alt = ast.literal_eval(j["alt"]) if liste else \
             (float(j["alt"]) if j["was"] == "schwelle" else
              int(j["alt"]) if j["was"] in ("cooldown", "pruefen_ab") else j["alt"])
-    except (ValueError, json.JSONDecodeError):
-        alt = j["alt"]
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        alt = None if liste else j["alt"]
+    if liste and not (isinstance(alt, list) and all(isinstance(x, str) for x in alt)):
+        return f"Nicht zurückgenommen: der alte Wert von {j['was']} ist nicht lesbar. {j['was']} bleibt {j['neu']}."
     if not speichern({j["was"]: alt}):
         return f"Nicht zurückgenommen: {_speicher_grund()}. {j['was']} bleibt {j['neu']}."
     _merken(speicher, wer, j["was"], j["neu"], alt, f"{_RUECKGAENGIG}{j['wer']}: {j['begruendung'][:80]})")

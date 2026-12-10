@@ -70,6 +70,21 @@ class LayoutNachbesserungTests(unittest.TestCase):
                             '<div id="d" style="height:5px"></div><textarea rows="abc"></textarea>')
         self.assertAlmostEqual(20, lz.dok.nach_id("d").box[1], delta=1)
 
+    def test_relative_schriftgroesse_vererbt_den_berechneten_wert(self):
+        lz, L = self.legen('<h1 id="h">a <span id="s">b</span></h1>'
+                           '<div style="font-size:10px;line-height:2em"><span id="z" style="font-size:20px">c</span></div>')
+        h1 = self.kasten(L, lz.dok.nach_id("h")).schrift["size"]
+        self.assertAlmostEqual(32, h1, delta=0.1)                     # 2em von 16px
+        self.assertAlmostEqual(h1, self.kasten(L, lz.dok.nach_id("s")).schrift["size"], delta=0.1)
+        self.assertAlmostEqual(20, self.kasten(L, lz.dok.nach_id("z")).schrift["line"], delta=0.1)
+
+    def test_verschachteltes_flex_streckt_im_zweiten_lauf_neu(self):
+        lz, _L = self.legen('<div style="display:flex"><div style="width:50px;height:100px"></div>'
+                            '<div id="innen" style="display:flex"><div id="a" style="width:20px"></div>'
+                            '<div style="width:20px;height:30px"></div></div></div>')
+        self.assertAlmostEqual(100, lz.dok.nach_id("innen").box[3], delta=1)
+        self.assertAlmostEqual(100, lz.dok.nach_id("a").box[3], delta=1)
+
 
 if __name__ == "__main__":
     unittest.main()

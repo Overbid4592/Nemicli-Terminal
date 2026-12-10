@@ -144,7 +144,8 @@ class MitSchluessel(Grundlage):
         self.assertEqual(await self.chat.ask_once("Fasse zusammen", "Du hilfst."), "Kurz.")
         a = self.responses.aufrufe[0]
         self.assertEqual(a["reasoning"], {"effort": "low"})
-        self.assertEqual(a["instructions"], "Du hilfst.")
+        import textbaustein                                      # Gesetzbuch davor, Nachsatz dahinter (mit_gesetzbuch)
+        self.assertTrue(a["instructions"].endswith("Du hilfst." + textbaustein.ende()))
         self.assertTrue(a["stream"])
 
     async def test_werkzeug_protokoll_bleibt(self):

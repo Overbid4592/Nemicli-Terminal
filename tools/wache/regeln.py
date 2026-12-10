@@ -1,4 +1,5 @@
-"""Regelwerk R001–R014 und R016–R024 (R015 kommt aus absolvierung.py; R019–R024 bewerten den KI-Tracker): bekannte Muster, zuverlässig – das Modell findet Unbekanntes.
+"""Regelwerk R001–R014 und R016–R033 (R015 kommt aus absolvierung.py; R019–R024 bewerten den KI-Tracker,
+R025–R032 die Schutzlage aus schutzlage.py): bekannte Muster, zuverlässig – das Modell findet Unbekanntes.
 
 Regeln können vom Nutzer oder – in seinen
 Grenzen – von der Persönlichkeit stumm geschaltet werden (`stumm`), nie gelöscht.
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import herkunft, kitracker
-from .ereignisse import DATEI, KI, NETZ, PROZESS, Alarm, Ereignis, Schwere
+from .ereignisse import DATEI, KI, NETZ, PROZESS, SYSTEM, Alarm, Ereignis, Schwere
 
 KI_LOESCHEN_AB = 10                 # R022: so viele Lösch-Taten einer KI im Fenster
 
@@ -27,6 +28,12 @@ _SYSTEM_KINDER = {"svchost.exe", "lsass.exe", "services.exe", "csrss.exe", "smss
 _SYSTEM_ELTERN = {"services.exe", "wininit.exe", "smss.exe", "winlogon.exe", "system",
                   "userinit.exe", ""}
 _LISTEN_AUFFAELLIG = {23, 445, 1433, 3306, 3389, 4444, 5432, 5900, 6667, 9001, 9050}
+# Schutzlage-Arten (schutzlage.py) → Regel
+SCHUTZLAGE_REGEL = {"firewall": "R025", "schutz": "R026", "udp": "R027", "zertifikat": "R028", "konto": "R029",
+                    "freigabe": "R030", "geraet": "R031", "erweiterung": "R032"}
+SCHUTZLAGE_TITEL = {"R025": "Neue Firewall-Freigabe nach innen", "R026": "Schutzlage geändert",
+                    "R027": "Neuer UDP-Port für alle Netze", "R028": "Neues Stammzertifikat", "R029": "Konto geändert",
+                    "R030": "Neue Netzwerkfreigabe", "R031": "Neues USB-Gerät", "R032": "Neue Browser-Erweiterung"}
 # Muster für Kodierung und verstecktes Fenster werden zur Laufzeit zusammengesetzt: so steht keins
 # ausgeschrieben im Quelltext (Schutzsoftware wertet solche Zeichenketten als verdächtig).
 _KODIER = "encoded" + "command"
@@ -218,14 +225,25 @@ BESCHREIBUNG = {
     "R018": "Programmstart aus einem Entpackt-Ordner von NemiCLI (Entpackt/, Profile/<Name>/Entpackt/, entpackt_*)",
     "R019": "KI greift auf Geheimnisse zu (Zugangsdaten, Schlüssel, Browser-Daten, fremde Persönlichkeiten)",
     "R020": "KI will Adminrechte",
-    "R021": "KI richtet Autostart, Dienst oder geplante Aufgabe ein",
+    "R021": "KI richtet Autostart, Dienst oder geplante Aufgabe ein oder entfernt einen Autostart-Eintrag",
     "R022": f"KI löscht massenhaft (≥ {KI_LOESCHEN_AB} Lösch-Taten in 5 min)",
     "R023": "Protokoll einer KI gekürzt oder gelöscht, obwohl es gerade benutzt wurde",
     "R024": "KI startet ein Programm, das in ihrem eigenen Protokoll fehlt (Gegencheck, erst im Schattenmodus)",
+    "R025": "Neue Firewall-Regel, die eingehend zulässt (Router-Durchgang, alle Ports, Programm im Benutzerordner)",
+    "R026": "Schutzschalter unsicher oder geändert (Firewall, Virenschutz, RDP, Remoteunterstützung, UAC, "
+            "Secure Boot, LSA-Schutz, SmartScreen, Netzwerk-Typ)",
+    "R027": "Neuer Port für alle Netze (0.0.0.0 oder ::, TCP oder UDP)",
+    "R028": "Neues Stammzertifikat (Benutzer, Richtlinie, Unternehmen oder Rechner)",
+    "R029": "Neues aktives Konto, Gast oder eingebauter Administrator aktiv, neues Mitglied der Administratoren",
+    "R030": "Neue Netzwerkfreigabe",
+    "R031": "Neues USB-Gerät: Speicher oder Tastatur",
+    "R032": "Neue Browser-Erweiterung (Chrome, Edge, Brave, Firefox)",
+    "R033": "BITS-Download-Auftrag von einem Skript-Werkzeug oder aus einem Benutzerordner",
     "VS-001": "Roter Eintrag im Systemstand des Vollscans (einmal je Fund und Dateistand)",
     "SIGMA": "Treffer einer Sigma-Regel (mitgeliefert oder aus dem Wache-Ordner sigma/)",
     "WS-001": "Wache-Dateien verändert (Modelldatei mit fremdem Stand, nicht geladen)",
-    "CVE-001": "Installierte Software mit bekannter Schwachstelle (CVE-Liste, Version sicher betroffen, CVSS ≥ 7.0)",
+    "CVE-001": "Installierte Software mit bekannter Schwachstelle (CVE-Liste: Version sicher betroffen, CVSS ≥ 7.0; "
+               "CISA-KEV: aktiv angegriffen) oder Schadpaket unter den Python-Paketen (OSV.dev)",
 }
 # Selbstschutz der Wache: weder der Nutzer noch die Persönlichkeit schalten sie stumm, nie gedämpft
 # (keine Mengen-Regel), der Vorprüfer schließt sie nicht (vorpruefer.ERLAUBT).
@@ -254,6 +272,15 @@ ATTACK = {
     "R022": "T1485 Datenvernichtung",
     "R023": "T1070 Spuren beseitigen",
     "R024": "T1564 Artefakte verbergen",
+    "R025": "T1562.004 Firewall abschalten oder ändern",
+    "R026": "T1562.001 Abwehr schwächen · T1021.001 Remotedesktop",
+    "R027": "T1571 Nicht übliche Ports · T1205 Verkehrssignale",
+    "R028": "T1553.004 Stammzertifikat einschleusen",
+    "R029": "T1136.001 Lokales Konto anlegen · T1098 Konto manipulieren",
+    "R030": "T1021.002 Windows-Freigaben",
+    "R031": "T1200 Hardware einschleusen · T1091 Wechseldatenträger",
+    "R032": "T1176 Browser-Erweiterungen",
+    "R033": "T1197 BITS-Aufträge",
     "WS-001": "T1562.001 Abwehr schwächen (Schutzwerkzeug verändern)",
     "CVE-001": "T1190 Ausnutzen öffentlich erreichbarer Anwendungen · T1203 Ausnutzen zur Ausführung beim Nutzer",
 }
@@ -373,7 +400,8 @@ class Regelwerk:
         self.regeln = [self._r001, self._r002, self._r003, self._r004, self._r005, self._r006,
                        self._r007, self._r008, self._r009, self._r010, self._r011, self._r012,
                        self._r013, self._r014, self._r016, self._r017, self._r018,
-                       self._r019, self._r020, self._r021, self._r022, self._r023, self._r024, self._sigma]
+                       self._r019, self._r020, self._r021, self._r022, self._r023, self._r024,
+                       self._schutzlage, self._r027, self._r033, self._sigma]
         self._ki_loeschen: dict[str, deque] = defaultdict(deque)
         self.sigma, self.sigma_uebersprungen = [], []
         self.sigma_laden()
@@ -670,7 +698,7 @@ class Regelwerk:
         if not self._ki_tat(e):
             return None
         ki = (e.extra or {}).get("ki", "")
-        text = kitracker.tat_text(e)
+        text = kitracker.pfade_normal(kitracker.tat_text(e))
         m = kitracker.GEHEIM.search(text) or (
             None if ki.startswith("NemiCLI") else kitracker.PERSOENLICHKEITEN.search(text))
         if not m:
@@ -688,12 +716,23 @@ class Regelwerk:
                        subjekt=f"{(e.extra or {}).get('ki', '')} · Adminrechte")
 
     def _r021(self, e):
-        if not self._ki_tat(e) or not (was := kitracker.autostart(e)):
+        if not self._ki_tat(e):
             return None
-        return Treffer("R021", "KI richtet Autostart, Dienst oder Aufgabe ein",
-                       f"{self._ki_wer(e)}: {e.text}\nGetroffen: „{was.strip()}“ – damit liefe etwas "
-                       "dauerhaft weiter, auch ohne die KI.", Schwere.HOCH,
-                       subjekt=f"{(e.extra or {}).get('ki', '')} · {was.strip().lower()}")
+        art, was = kitracker.autostart(e)
+        if not art:
+            return None
+        titel, folge, schwere = {
+            "einrichten": ("KI richtet Autostart, Dienst oder Aufgabe ein",
+                           "damit liefe etwas dauerhaft weiter, auch ohne die KI.", Schwere.HOCH),
+            "unklar": ("KI nennt einen Autostart-Ort und schreibt im selben Befehl",
+                       "geschrieben wird in einer anderen Anweisung; ob das Ziel der Autostart ist, zeigt nur "
+                       "der Befehl selbst.", Schwere.HOCH),
+            "entfernen": ("KI entfernt einen Autostart-Eintrag",
+                          "danach startet das Programm nicht mehr mit Windows.", Schwere.MITTEL),
+        }[art]
+        zusatz = "" if art == "einrichten" else f" · {art}"
+        return Treffer("R021", titel, f"{self._ki_wer(e)}: {e.text}\nGetroffen: „{was.strip()}“ – {folge}",
+                       schwere, subjekt=f"{(e.extra or {}).get('ki', '')} · {was.strip().lower()}{zusatz}")
 
     def _r022(self, e):
         if not self._ki_tat(e):
@@ -728,6 +767,60 @@ class Regelwerk:
                        f"{x.get('protokoll', '?')} steht in der halben Stunde davor kein Befehl, der dazu passt. "
                        "Entweder ein Helfer des Programms – oder etwas, das die KI nicht meldet.",
                        Schwere.MITTEL, subjekt=f"{x.get('ki', '')} · {e.prozess}")
+
+    # --- Schutzlage (schutzlage.py): Gewicht und Grund trägt der Inventar-Eintrag selbst
+
+    def _schutzlage(self, e):
+        if e.kategorie != SYSTEM or not e.aktion.startswith("inventory_new_"):
+            return None
+        x = e.extra or {}
+        regel = SCHUTZLAGE_REGEL.get(str(x.get("art")))
+        schwere = {"hoch": Schwere.HOCH, "mittel": Schwere.MITTEL}.get(str(x.get("stufe")))
+        if regel is None or schwere is None:
+            return None
+        unsicher = not x.get("gut", True)
+        titel = (f"Schutz geschwächt: {x.get('name', '?')}" if unsicher
+                 else f"{SCHUTZLAGE_TITEL[regel]}: {x.get('name', '?')}")
+        grund = f"\n{x['grund']}" if x.get("grund") else ""
+        return Treffer(regel, titel, f"{e.text}.{grund}", schwere,
+                       subjekt=f"{x.get('art')} · {x.get('name', '?')}")
+
+    def _r027(self, e):
+        # Ein Listener für alle Netze nimmt Verbindungen auch von außen an (die Firewall entscheidet dann allein).
+        # UDP kommt aus der Schutzlage; R012 meldet die bekannten Hintertür-Ports schon selbst.
+        if e.kategorie != SYSTEM or e.aktion != "inventory_new_port":
+            return None
+        ip, _, port = str((e.extra or {}).get("name") or e.text.split(": ", 1)[-1].split(" ", 1)[0]).rpartition(":")
+        try:
+            port = int(port)
+        except ValueError:
+            return None
+        if ip.strip("[]") not in ("0.0.0.0", "::") or port in _LISTEN_AUFFAELLIG:
+            return None
+        from .systemstand import _nutzerort
+        if e.exe and _nutzerort(e.exe):
+            schwere, grund = Schwere.HOCH, "Das Programm liegt in einem Benutzer- oder Temp-Ordner."
+        elif port < 49152:
+            schwere, grund = Schwere.MITTEL, "Ein Programm nimmt auf einem festen Port Verbindungen aus allen Netzen an."
+        else:
+            return None                                  # dynamischer Port eines installierten Programms
+        return Treffer("R027", "Neuer Port für alle Netze", f"{e.text}.\n{grund}", schwere,
+                       subjekt=f"port · {ip}:{port}")
+
+    def _r033(self, e):
+        # BITS lädt im Hintergrund herunter und überlebt Neustarts – beliebt, um Schadcode nachzuladen.
+        if e.aktion != "evtlog_bits_auftrag" or not e.exe:
+            return None
+        name = e.exe.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        from .systemstand import _nutzerort
+        if name in _SKRIPT_HOSTS or name in ("bitsadmin.exe",):
+            schwere, grund = Schwere.HOCH, f"{name} ist ein Windows-Werkzeug, mit dem Angreifer gern nachladen."
+        elif _nutzerort(e.exe):
+            schwere, grund = Schwere.MITTEL, "Das Programm liegt in einem Benutzer- oder Temp-Ordner."
+        else:
+            return None
+        return Treffer("R033", "BITS-Download-Auftrag", f"{e.text}.\n{grund}", schwere,
+                       subjekt=f"bits · {name}")
 
     def sigma_laden(self) -> None:
         """Sigma-Regeln (neu) laden: mitgelieferte und die *.yml im Wache-Ordner sigma/."""

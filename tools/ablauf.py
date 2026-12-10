@@ -49,6 +49,8 @@ UNTERBEFEHLE = frozenset({"liste", "speichern", "aufnehmen", "stopp", "stop", "l
 SCHALTER = "ablauf_vorschlaege"
 
 _NUTZER: contextvars.ContextVar[bool] = contextvars.ContextVar("ablauf_nutzer", default=False)
+# Aus einem Menü gewählt (Startseiten-Kachel, Strg+K): zählt als Eingabe, ist aber nicht getippt
+_MENUE: contextvars.ContextVar[bool] = contextvars.ContextVar("ablauf_menue", default=False)
 _sperre = threading.RLock()
 _zuletzt: dict = {}              # zuletzt abgespielt: {"name", "ende"} – für „danach“
 _vorschlag: dict = {}            # zuletzt vorgeschlagene Folge: {"schritte", "zeit"}
@@ -58,9 +60,19 @@ _vorschlag: dict = {}            # zuletzt vorgeschlagene Folge: {"schritte", "z
 # Kennzeichnung der Nutzereingabe
 # ---------------------------------------------------------------------------
 
-def markieren() -> None:
-    """Die nächste handle_line-Zeile in diesem Ablauf-Kontext ist eine Eingabe des Nutzers."""
+def markieren(menue: bool = False) -> None:
+    """Die nächste handle_line-Zeile in diesem Ablauf-Kontext ist eine Eingabe des Nutzers.
+    `menue`: aus einem Menü gewählt statt getippt (der Favoritenfilter des Terminals gilt dann nicht)."""
     _NUTZER.set(True)
+    _MENUE.set(menue)
+
+
+def aus_menue() -> bool:
+    """War die laufende Eingabe eine Menü-Wahl? Setzt die Marke zurück."""
+    wert = _MENUE.get()
+    if wert:
+        _MENUE.set(False)
+    return wert
 
 
 def nimm() -> bool:

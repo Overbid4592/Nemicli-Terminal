@@ -1716,8 +1716,10 @@ def _medien_text(art: str, p: Path) -> tuple[str, str, list]:
         prompt = ""
         try:
             from PIL import Image
-            with Image.open(p) as img:
-                prompt = " ".join(str(img.info.get("prompt") or "").split())[:_PROMPT_MAX]
+
+            import loraablage
+            with Image.open(p) as img:                   # ältere Bilder tragen LoRA-Spuren noch im PNG
+                prompt = loraablage.ohne_loras(" ".join(str(img.info.get("prompt") or "").split()))[:_PROMPT_MAX]
         except Exception:
             pass
         teile = [("bild", str(p)), ("text", " " + (prompt or _dateiname(p)))]

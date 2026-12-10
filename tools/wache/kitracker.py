@@ -39,6 +39,7 @@ KI_PROGRAMME = {
     "lm studio.exe": "LM Studio", "lms.exe": "LM Studio", "cursor.exe": "Cursor", "windsurf.exe": "Windsurf",
     "jan.exe": "Jan", "nemicli.exe": "NemiCLI", "nemiclic.exe": "NemiCLI", "llama-server.exe": "llama.cpp",
     "gemini.exe": "Gemini CLI", "aider.exe": "Aider", "goose.exe": "Goose",
+    "koboldcpp.exe": "KoboldCpp", "msty.exe": "Msty", "anythingllm.exe": "AnythingLLM",
 }
 # Schnittstellen der KI-Dienste (nicht ihre Webseiten – die besucht auch ein Mensch im Browser).
 KI_DIENSTE = {
@@ -66,7 +67,8 @@ _NEMI_ART = {"befehl": "befehl", "abfragen": "befehl", "code_ausfuehren": "befeh
              "ordner_auflisten": "suchen", "dateien_suchen": "suchen", "inhalt_suchen": "suchen",
              "datei_schreiben": "schreiben", "datei_bearbeiten": "schreiben", "datei_kopieren": "schreiben",
              "verschieben": "schreiben", "ordner_erstellen": "schreiben", "loeschen": "loeschen",
-             "web_lesen": "web", "web_suche": "websuche", "web_wiki": "websuche", "recherche": "websuche"}
+             "web_lesen": "web", "web_suche": "websuche", "web_wiki": "websuche", "recherche": "websuche",
+             "wetter": "websuche"}
 
 
 def _klein(name: str) -> str:
@@ -586,7 +588,7 @@ class KiProtokollSensor:
                     alt = {"pos": st.st_size if alt_genug else 0, "neu": self.erster_lauf}
                     self._stand[schluessel] = alt
                 if st.st_size < alt["pos"]:                # kürzer geworden: Rotation erlaubt, sonst melden
-                    if not (quelle == "nemicli" and pfad.with_suffix(".log.1").exists()):
+                    if not (quelle == "nemicli" and self._rotiert(pfad, alt)):
                         out.append(self._weg(quelle, pfad, "gekürzt", alt))
                     alt["pos"] = 0
                 if st.st_size == alt["pos"]:
@@ -606,6 +608,15 @@ class KiProtokollSensor:
                     self.gegencheck.gemeldet(e)
             out += self.gegencheck.pruefen()
         return out
+
+    @staticmethod
+    def _rotiert(pfad: Path, alt: dict) -> bool:
+        """Kürzer wegen Rotation? Nur, wenn die .1-Datei seit dem letzten Lesen entstand: beim Umbenennen behält
+        sie die Änderungszeit des alten Protokolls. Eine ältere .1 erklärt kein Kürzen."""
+        try:
+            return pfad.with_suffix(".log.1").stat().st_mtime >= float(alt.get("mtime") or 0)
+        except OSError:
+            return False
 
     def _quelle_von(self, schluessel: str) -> str:
         for quelle, wurzel, _m, _l in (self.quellen if self.quellen is not None else protokoll_quellen()):
@@ -649,7 +660,8 @@ def _muster(*teile: str) -> re.Pattern:
 
 _B = "\\\\"
 GEHEIM = _muster(
-    _B + "user data" + _B + r"[^\\]+" + _B + "(?:lo" + "gin data|coo" + "kies|web data)\\b",
+    # Profilordner, darunter höchstens ein Unterordner (neuere Browser legen die Sitzungsdaten eine Ebene tiefer)
+    _B + "user data" + _B + r"(?:[^\\]+" + _B + "){1,2}(?:lo" + "gin data|coo" + "kies|web data)\\b",
     _B + "user data" + _B + "lo" + "cal state\\b",
     _B + r"firefox\\profiles\\[^\\]+" + _B + "(?:lo" + "gins\\.json|ke" + "y4\\.db|coo" + "kies\\.sqlite)",
     _B + r"\.ssh(?:\\|$|\s)", _B + r"\.gnupg(?:\\|$|\s)", r"\.kd" + r"bx\b",
@@ -668,6 +680,9 @@ AUTOSTART_ORT = _muster(r"\\currentversion\\run(?:once)?\b", r"\\start menu\\pro
 SCHREIBEND = _muster(r"\b(?:set|new)-itemproperty\b", r"\breg(?:\.exe)?\s+add\b", r"\bnew-item\b", r"\bcopy-item\b",
                      r"\bmove-item\b", r"\bout-file\b", r"\b(?:set|add)-content\b", r"\bcopy\s", r"\bmove\s",
                      r"\bxcopy\b", r"\brobocopy\b", r"(?<![<>=-])>{1,2}\s*['\"]?[a-z]:\\")
+ENTFERNEND = _muster(r"\bremove-itemproperty\b", r"\breg(?:\.exe)?\s+delete\b", r"\bremove-item\b", r"\bdel\s",
+                     r"\berase\b")
+_ANWEISUNGEN = re.compile(r"\r?\n|;|&&|\|\|")
 # Befehle, die nur nach Text suchen: das Suchwort ist keine Absicht (für R020/R021, nicht für R019 –
 # wer in ~/.ssh sucht, greift darauf zu).
 # Ordnername beginnt mit einem Nicht-Leerzeichen: so gibt es nur eine Zerlegung (kein Rückverfolgen).
@@ -676,18 +691,32 @@ LOESCHEN = _muster(r"\bremove-item\b", r"\brm\s+-[a-z]*[rf]", r"\bdel\s", r"\ber
                    r"\brd\s+/s\b", r"shutil\.rmtree", r"\bos\.(?:remove|unlink)\b")
 
 
-def autostart(e: Ereignis) -> str:
-    """Was an der Tat einen Autostart, Dienst oder eine Aufgabe einrichtet – sonst ""."""
+def autostart(e: Ereignis) -> tuple[str, str]:
+    """(Art, Treffer) einer Tat an Autostart, Dienst oder Aufgabe – sonst ("", "").
+
+    Art: „einrichten“ (schreibt dorthin), „unklar“ (nennt einen Autostart-Ort und schreibt in einer anderen
+    Anweisung desselben Befehls – über eine Variable kann das Ziel trotzdem der Autostart sein) oder
+    „entfernen“ (löscht einen Eintrag am Autostart-Ort)."""
     cmd = e.cmdline or ""
     if cmd and NUR_SUCHE.match(cmd):
-        return ""
+        return "", ""
     if (m := AUTOSTART.search(cmd)):
-        return m.group(0)
-    if (m := AUTOSTART_ORT.search(e.datei or "")) and (e.extra or {}).get("art") == "schreiben":
-        return m.group(0)
-    if (m := AUTOSTART_ORT.search(cmd)) and SCHREIBEND.search(cmd):
-        return m.group(0)
-    return ""
+        return "einrichten", m.group(0)
+    art = (e.extra or {}).get("art")
+    if (m := AUTOSTART_ORT.search(pfade_normal(e.datei))) and art in ("schreiben", "loeschen"):
+        return ("einrichten" if art == "schreiben" else "entfernen"), m.group(0)
+    cmd = pfade_normal(cmd)                     # ab hier nur Orte und Verben, keine Schalter
+    if not (m := AUTOSTART_ORT.search(cmd)):
+        return "", ""
+    teile = [t for t in _ANWEISUNGEN.split(cmd) if t.strip()]
+    am_ort = [t for t in teile if AUTOSTART_ORT.search(t)]
+    if any(SCHREIBEND.search(t) for t in am_ort):
+        return "einrichten", m.group(0)
+    if any(SCHREIBEND.search(t) for t in teile):
+        return "unklar", m.group(0)
+    if any(ENTFERNEND.search(t) for t in am_ort):
+        return "entfernen", m.group(0)
+    return "", ""
 
 
 def admin(e: Ereignis) -> str:
@@ -702,3 +731,14 @@ def tat_text(e: Ereignis) -> str:
     """Wohin eine Tat greift (Befehl, Pfad, Adresse) – für die Muster der Regeln. Suchbegriffe zählen nicht:
     wer nach „.ssh“ sucht, greift noch nicht darauf zu."""
     return " ".join(t for t in (e.cmdline, e.datei, e.ziel) if t)
+
+
+# Punkt-Ordner am Wortanfang (relativ zum Arbeitsordner): bekommt das Trennzeichen davor, das die Muster erwarten.
+_PUNKT_ORDNER = re.compile(r"(^|[\s\"'=(,;])\.(?=[\w-])")
+
+
+def pfade_normal(text: str) -> str:
+    """Text für die Pfadmuster: „/“ zählt wie „\\“ (Git-Bash, ~/…, /c/…), relative Punkt-Ordner wie absolute.
+    Nur für die Suche – Schalter wie „/x“ werden dabei zu „\\x“, die Muster für Schalter sehen den Originaltext."""
+    t = str(text or "").replace("/", "\\")
+    return _PUNKT_ORDNER.sub(lambda m: m.group(1) + "\\.", t)

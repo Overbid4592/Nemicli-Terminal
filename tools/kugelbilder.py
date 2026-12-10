@@ -12,8 +12,9 @@ ABLAUF
      (kern + stil, Seed = seed_referenz – dieselbe Figur wie bei bild_malen), sonst
      beschreibt sich die Persönlichkeit selbst (main.py fragt sie per ask_once).
      Ändert sich die Charakter-Datei, gilt die Kugel als veraltet (`veraltet`).
-     Danach wählt die Persönlichkeit frei, was die Figur trägt (KLEIDUNG_SYSTEM, „-“ = nichts
-     dazu); das steht in figur.json und gilt für Grundbilder und Motive.
+     Danach wählt die Persönlichkeit, was die Figur trägt (KLEIDUNG_SYSTEM, „-“ = nichts dazu; mit
+     Charakter-Datei aus deren Outfits und nach deren Regeln, KLEIDUNG_DATEI); das steht in figur.json
+     und gilt für Grundbilder und Motive.
   2. Je Stimmung ein Bild über imagegen.paint (Krea 2, WebUI oder ComfyUI – was gerade
      aktiv ist), 1024×1024, gleicher Seed, ganze Sätze ohne Negativ-Prompt.
   3. rembg stellt frei; Rand knapp beschneiden, auf Quadrat auffüllen, 512 px.
@@ -114,7 +115,8 @@ def figur(name: str) -> dict | None:
 
 
 def charakter_aussehen(name: str) -> tuple[str, int | None] | None:
-    """(Beschreibung, Seed) aus der Charakter-Datei der Persönlichkeit – None ohne Datei."""
+    """(Beschreibung, Seed) aus der Charakter-Datei der Persönlichkeit – None ohne Datei. Beschreibung: Kern,
+    Stil und die Regeln der Datei (bild_malen gibt sie der KI mit; die Kugel schreibt sie in den Prompt)."""
     try:
         import charakter
         d = charakter.laden(name)
@@ -123,21 +125,39 @@ def charakter_aussehen(name: str) -> tuple[str, int | None] | None:
     if not d:
         return None
     beschreibung = " ".join(t for t in (charakter._satz(charakter.kern_erwachsen(d["kern"])),
-                                        charakter._satz(d["stil"])) if t)
+                                        charakter._satz(d["stil"]),
+                                        *(charakter._satz(r) for r in d.get("regeln") or [])) if t)
     return beschreibung, d.get("seed_referenz")
 
 
+def _gleich(a: str, b: str) -> bool:
+    return " ".join(str(a).split()) == " ".join(str(b).split())
+
+
 def veraltet(name: str) -> bool:
-    """Zeigt die Kugel ein anderes Aussehen als die Charakter-Datei?"""
+    """Zeigt die Kugel ein anderes Aussehen als die Charakter-Datei? Eine eigene Beschreibung (figur.json
+    „aus_datei“: false) veraltet nicht – außer der Kern ist gesperrt. Ohne das Feld (ältere figur.json) wird verglichen."""
     f, c = figur(name), charakter_aussehen(name)
-    return bool(f and c and " ".join(str(f["beschreibung"]).split()) != " ".join(c[0].split()))
+    if not (f and c):
+        return False
+    if f.get("aus_datei") is False:
+        try:
+            import charakter
+            if not charakter.kern_gesperrt(name):
+                return False
+        except Exception:
+            return False
+    return not _gleich(f["beschreibung"], c[0])
 
 
-def _figur_merken(name: str, beschreibung: str, seed: int, kleidung: str = "") -> None:
+def _figur_merken(name: str, beschreibung: str, seed: int, kleidung: str = "", aus_datei: bool | None = None) -> None:
+    """`aus_datei`: stammt die Beschreibung aus der Charakter-Datei (None = nicht vermerken)."""
     ziel = motiv_ordner(name)
     ziel.mkdir(parents=True, exist_ok=True)
-    (ziel / "figur.json").write_text(json.dumps({"beschreibung": beschreibung, "seed": seed, "kleidung": kleidung},
-                                                ensure_ascii=False, indent=1), encoding="utf-8")
+    daten = {"beschreibung": beschreibung, "seed": seed, "kleidung": kleidung}
+    if aus_datei is not None:
+        daten["aus_datei"] = bool(aus_datei)
+    (ziel / "figur.json").write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def vorhandene(name: str) -> dict[str, Path]:
@@ -212,10 +232,12 @@ def _basis(name: str, beschreibung: str) -> str:
 
 
 def _mit_lora(name: str, basis: str) -> tuple[str, dict]:
-    """Kern bzw. Beschreibung · Auslösewort der gebundenen Bild-LoRA (wenn es eine gültige gibt)."""
+    """Kern bzw. Beschreibung · Auslösewort der gebundenen Bild-LoRA (wenn es eine gültige gibt). Die Extras für
+    paint nennen die Figur (kern_von): LoRAs aus ihrem gesperrten Kern gelten wie bei bild_malen mit figur."""
     satz, extra = _lora(name)
+    extra = {**extra, "kern_von": name}
     if not satz:
-        return basis, {}
+        return basis, extra
     return (f"{basis.strip().rstrip(',.')}. {satz}" if basis.strip() else satz), extra
 
 
@@ -260,7 +282,8 @@ def malen(name: str, beschreibung: str, *, seed: int | None = None, on_status=No
     alt = figur(name)
     if alt and (alt.get("beschreibung"), alt.get("seed"), alt.get("kleidung") or "") != (beschreibung, seed, kleidung):
         _motive_weg(name)                             # neue Figur: alte Motive passen nicht mehr
-    _figur_merken(name, beschreibung, seed, kleidung)
+    c = charakter_aussehen(name)
+    _figur_merken(name, beschreibung, seed, kleidung, aus_datei=None if c is None else _gleich(beschreibung, c[0]))
     if on_status:
         on_status(f"Bild {len(stimmungen)}/{len(stimmungen)} · fertig (Seed {seed})")
     return fertig
@@ -509,7 +532,7 @@ _FORM_SATZ = "ein bis zwei ganze Sätze in EINER Zeile, 20–60 Wörter (keine S
 SELBSTBESCHREIBUNG_PROMPT = "Wie siehst du aus? Nur die eine Zeile."
 
 
-# Freie Wahl der Kleidung: ohne Beispiele und ohne Vorgabe – jede Antwort gilt, auch „nichts dazu“.
+# Ohne Charakter-Datei freie Wahl der Kleidung: ohne Beispiele und ohne Vorgabe – jede Antwort gilt, auch „nichts dazu“.
 KLEIDUNG_SYSTEM = (
     "Du bist {name}. Für deine Schwebekugel auf dem Desktop wird deine Figur gemalt – dieselbe Figur auf "
     "allen Bildern, nur der Gesichtsausdruck wechselt. Dein Aussehen: {beschreibung}\n"
@@ -518,12 +541,33 @@ KLEIDUNG_SYSTEM = (
     "Antworte mit EINER Zeile auf Englisch: nur das, was du trägst. Soll zum Aussehen nichts dazukommen, "
     "antworte nur mit -"
 )
+# Mit Charakter-Datei: ihre Outfits und Regeln gelten (wie bei bild_malen), frei nur innerhalb davon.
+KLEIDUNG_DATEI = (
+    "Du bist {name}. Für deine Schwebekugel auf dem Desktop wird deine Figur gemalt – dieselbe Figur auf "
+    "allen Bildern, nur der Gesichtsausdruck wechselt. Dein Aussehen: {beschreibung}\n"
+    "Deine Outfits aus deiner Charakter-Datei:\n{outfits}\n{regeln}"
+    "Wähle eines deiner Outfits – wortgetreu oder leicht abgewandelt, aber immer nach deinen Regeln. Später "
+    "kannst du jederzeit ein anderes wählen (kugel_anziehen).\n"
+    "Antworte mit EINER Zeile auf Englisch: nur das, was du trägst."
+)
 KLEIDUNG_PROMPT = "Was trägst du auf deinen Kugel-Bildern? Nur die eine Zeile."
 
 
 @_gesetzbuch
 def kleidung_system(name: str, beschreibung: str, persoenlichkeit: str = "") -> str:
-    text = KLEIDUNG_SYSTEM.format(name=name, beschreibung=beschreibung.strip())
+    """Auftrag „Was trägst du?“ – mit Outfits der Charakter-Datei KLEIDUNG_DATEI, sonst die freie Wahl."""
+    d = None
+    try:
+        import charakter
+        d = charakter.laden(name)
+    except Exception:
+        d = None
+    if d and d.get("outfits"):
+        outfits = "\n".join(f"- {k}: {v}" for k, v in d["outfits"].items())
+        regeln = "".join(f"Regel: {r}\n" for r in d.get("regeln") or [])
+        text = KLEIDUNG_DATEI.format(name=name, beschreibung=beschreibung.strip(), outfits=outfits, regeln=regeln)
+    else:
+        text = KLEIDUNG_SYSTEM.format(name=name, beschreibung=beschreibung.strip())
     if persoenlichkeit.strip():
         text += "\n\n# Deine Persönlichkeit\n" + persoenlichkeit.strip()
     return text

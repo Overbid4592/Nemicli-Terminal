@@ -344,6 +344,19 @@ class Hilfen(unittest.TestCase):
         self.assertEqual(VS.dateiart(".gguf"), "KI-Modelle")
         self.assertEqual(VS.dateiart(".xyz"), "Andere")
 
+    @unittest.skipUnless(os.name == "nt", "Zusatzdatenströme nur unter Windows/NTFS")
+    def test_download_herkunft_ohne_steuerzeichen(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            datei = os.path.join(tmp, "x.py")
+            open(datei, "w").close()
+            try:
+                with open(datei + ":Zone.Identifier", "w", encoding="utf-8") as f:
+                    f.write("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=C:\\Users\\user\\Downloads\\a.zip\x00\r\n")
+            except OSError:
+                self.skipTest("Dateisystem ohne Zusatzdatenströme")
+            self.assertEqual("Internet · über C:\\Users\\user\\Downloads\\a.zip", VS.download_herkunft(datei))
+
     def test_programmpfad(self):
         self.assertEqual(SY.programmpfad(r'"C:\Program Files\A B\a.exe" --start'), r"C:\Program Files\A B\a.exe")
         self.assertEqual(SY.programmpfad(r"C:\Program Files\A B\a.exe -x"), r"C:\Program Files\A B\a.exe")

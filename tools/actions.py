@@ -1763,7 +1763,7 @@ def _anleitung_lesen(a: dict) -> ActionResult:
     thema = str(a.get("thema") or "").strip().lower()
     text = persona.anleitung(thema)
     if not text:
-        return ActionResult(f"Unbekanntes Thema {thema!r}. Möglich: " + ", ".join(persona.ANLEITUNGEN), ok=False)
+        return ActionResult(f"Unbekanntes Thema {thema!r}. Möglich: " + ", ".join(persona.alle_themen()), ok=False)
     return ActionResult(text, ok=True)
 
 
@@ -2145,6 +2145,13 @@ def _fach_suche(a: dict) -> ActionResult:
     return ActionResult(text, ok=None, anzeige=anzeige)
 
 
+def _wetter(a: dict) -> ActionResult:
+    import wetter
+    text, ok = wetter.abfrage(a.get("ort") or a.get("plz") or "", a.get("land") or "",
+                              a.get("tage") or wetter.MAX_TAGE)
+    return ActionResult(text, ok=ok)
+
+
 def _recherche(a: dict) -> ActionResult:
     return ActionResult("Fehler: recherche läuft nur im Gespräch (Terminal oder /gui).", ok=False)
 
@@ -2425,6 +2432,11 @@ def _loeschen(a: dict) -> str | ActionResult:
     # /undo holt es zurück. Nur was schon im Papierkorb liegt, ist wirklich weg.
     kopie = snapshot.sichern(p, "loeschen", verschieben=True)
     if kopie is None:
+        if not os.path.exists(p):
+            return ActionResult(f"Fehler: {p} gibt es nicht – nichts gelöscht.", ok=False)
+        if not snapshot.im_papierkorb(p):     # Verschieben gescheitert: ohne Papierkorb-Kopie nie endgültig löschen
+            return ActionResult(f"Fehler: {p} ließ sich nicht in den Papierkorb verschieben – nichts gelöscht. "
+                                "Ist die Datei geöffnet oder der Speicher voll?", ok=False)
         if os.path.isdir(p):
             shutil.rmtree(p)
         else:
@@ -3551,8 +3563,23 @@ def _ohne_doppelt(szene: str, d: dict | None) -> tuple[str, str]:
     return szene, (DOPPELT_HINWEIS.format(n=weg) if weg else "")
 
 
-POV_HINWEIS = ("\n👁 Ich-Perspektive: deine Szene stand vorn, vom Kern nur die sichtbaren Körpermerkmale "
-               "(ohne Kopf, Gesicht, Haare), am Ende „keep the image POV“.")
+POV_HINWEIS = ("\n👁 Sicht: durch deine Augen (Ich-Perspektive) – deine Szene stand vorn, vom Kern nur die sichtbaren "
+               "Körpermerkmale (ohne Kopf, Gesicht, Haare), am Ende „keep the image POV“. Sollte dich der Nutzer sehen "
+               "(dein Gesicht im Bild), mal neu mit `sicht: deine`.")
+DEINE_HINWEIS = ("\n👁 Sicht: der Nutzer sieht dich – dein Gesicht ist im Bild. Für den Blick durch deine eigenen Augen "
+                 "mal neu mit `sicht: meine`.")
+_PERSPEKTIVE_WORT = re.compile(r"(?i)\bpov\b|first[- ]person|\bviewer|perspective|perspektive|\bcamera\b|\bsicht\b")
+
+
+def _sicht_hinweis(szene: str, a: dict) -> str:
+    """Welche Sicht genommen wurde – damit die KI einen Irrtum selbst merkt. Ohne Angabe und ohne Wort zur
+    Perspektive im Prompt bleibt es still."""
+    import charakter
+    if charakter.ich_perspektive(szene, a.get("sicht")):
+        return POV_HINWEIS
+    if charakter.sicht_wahl(a.get("sicht")) is not None or _PERSPEKTIVE_WORT.search(szene or ""):
+        return DEINE_HINWEIS
+    return ""
 
 
 def _weggelassene_loras() -> str:
@@ -3578,7 +3605,7 @@ def _lora_prompt(name: str, szene: str, d: dict | None, a: dict) -> str:
         kleidung = "" if charakter.ohne_kleidung(a.get("outfit")) else (a.get("outfit") or "")
         frisur = a.get("frisur") or ""
     return lorabild.prompt_bauen(name, szene, kleidung, (d.get("posen") or {}).get(pose, pose), d.get("stil") or "",
-                                 kern=d.get("kern") or "", frisur=frisur)
+                                 kern=d.get("kern") or "", frisur=frisur, sicht=a.get("sicht"))
 
 
 def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | ActionResult:
@@ -3615,7 +3642,7 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
         seed = charakter.seed(d, neues_gesicht) if d else None
         rest, doppelt = _ohne_doppelt(rest, d)
         return (_lora_prompt(name, rest, d, a), seed, str(pfad),
-                LORA_HINWEIS.format(name=name) + (POV_HINWEIS if charakter.ich_perspektive(rest) else "") + doppelt)
+                LORA_HINWEIS.format(name=name) + _sicht_hinweis(rest, a) + doppelt)
     if not _mit_figur(a):
         return szene, None, None, ""
     d = charakter.laden()
@@ -3625,8 +3652,7 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
                                                                          neues_gesicht)
         szene, doppelt = _ohne_doppelt(szene, d)
         return (_lora_prompt(bindung["name"], szene, d, a), seed, str(pfad),
-                LORA_HINWEIS.format(name=bindung["name"]) + (POV_HINWEIS if charakter.ich_perspektive(szene) else "")
-                + doppelt)
+                LORA_HINWEIS.format(name=bindung["name"]) + _sicht_hinweis(szene, a) + doppelt)
     if d is None:
         return ActionResult("Fehler: Es gibt noch keine Charakter-Datei für diese Persönlichkeit. "
                             "Erst mit charakter_aendern anlegen (kern, stil, outfits, posen).", ok=False)
@@ -3636,11 +3662,10 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
     elif pfad is not None:
         hinweis = ("\n⚠ Bild-LoRA nicht benutzt: sie wirkt nur mit Krea 2 – gemalt mit dem Aussehen aus der "
                    "Charakter-Datei.")
-    if charakter.ich_perspektive(szene):
-        hinweis += POV_HINWEIS
+    hinweis += _sicht_hinweis(szene, a)
     szene, doppelt = _ohne_doppelt(szene, d)
     hinweis += doppelt
-    return (charakter.prompt_bauen(d, szene, a.get("outfit"), a.get("pose"), a.get("frisur")),
+    return (charakter.prompt_bauen(d, szene, a.get("outfit"), a.get("pose"), a.get("frisur"), a.get("sicht")),
             charakter.seed(d, neues_gesicht), None, hinweis)
 
 
@@ -3656,7 +3681,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
         return ActionResult("Fehler: kein Prompt. Feld 'prompt' mit der Bildbeschreibung füllen.", ok=False)
     if (reason := imagegen.missing_reason_aktiv()):
         return ActionResult("Fehler: Der Bild-Motor kann gerade nicht malen. " + reason, ok=False)
-    vorher = _schmied_vor([prompt], a.get("model"))
+    schmied_figur = _schmied_figur([(prompt, a)])
+    vorher = _schmied_vor([prompt], a.get("model"), schmied_figur)
     if isinstance(vorher, ActionResult):
         return vorher
     prompt_ki = prompt
@@ -3722,7 +3748,7 @@ def _bild_malen(a: dict) -> str | ActionResult:
         path = besser
         text += f"\nGesicht nachgebessert: {besser}"
     _BILD_STATUS["msg"] = None                   # Balken beenden
-    text += _schmied_hinweis([prompt_ki])
+    text += _schmied_hinweis([prompt_ki], schmied_figur)
 
     try:
         os.startfile(path)                       # fertiges Bild anzeigen (Windows)
@@ -4080,7 +4106,10 @@ def _bild_serie(a: dict) -> ActionResult:
     if isinstance(kriterien, ActionResult):
         return kriterien
     szenen = [str((v.get("prompt") or v.get("szene") or "") if isinstance(v, dict) else v).strip() for v in varianten]
-    vorher = _schmied_vor(szenen, a.get("model"))
+    oben = {k: a.get(k) for k in ("figur", "outfit", "pose", "frisur", "sicht")}
+    schmied_figur = _schmied_figur([(s, oben | (v if isinstance(v, dict) else {}))
+                                    for s, v in zip(szenen, varianten, strict=True)])
+    vorher = _schmied_vor(szenen, a.get("model"), schmied_figur)
     if isinstance(vorher, ActionResult):
         return vorher
     erg = _serie_malen(dict(a, _schmied_vorher=vorher), varianten, anzeigen=True)
@@ -4092,7 +4121,7 @@ def _bild_serie(a: dict) -> ActionResult:
             "Serie teilweise fertig 🎨⚠" if fertig else "Serie gescheitert 🎨❌")
     text = (f"{kopf} {len(fertig)}/{n} Bilder, Seed {erg['seed']}{erg['hinweis']}:\n"
             + "\n".join(f"  {p}" for p in fertig) + ("\n" + "\n".join(fehler) if fehler else "")
-            + erg["gesicht_hinweis"] + erg["figur_hinweis"] + _schmied_hinweis(szenen))
+            + erg["gesicht_hinweis"] + erg["figur_hinweis"] + _schmied_hinweis(szenen, schmied_figur))
     if a.get("raster") not in (None, "", False, "nein", "false") and fertig:
         text += _serie_raster(fertig, a.get("raster"))
     if kriterien and fertig:
@@ -4209,16 +4238,33 @@ def _gesicht_urteil(pfad, punkte: list[tuple[int, str]]) -> dict[int, str]:
     return {i: u for i, u in _urteile_lesen(antwort).items() if i in erlaubt}
 
 
-def _schmied_vor(prompts: list[str], wunsch) -> ActionResult | str:
+def _schmied_figur(auftraege: list[tuple[str, dict]]) -> list[str | None]:
+    """Je (Szene, Felder) das Fürwort der Figur, wenn sie sich selbst malt (figur, outfit, pose, frisur oder von selbst
+    erkannt) – None ohne Figur, ohne Charakter-Datei und in der Ich-Sicht (dort ist „I“ richtig)."""
+    try:
+        import charakter
+        d = charakter.laden()
+        if not d:
+            return [None] * len(auftraege)
+        fw = charakter.fuerwort(d)
+        return [fw if (_mit_figur(f) or _figur_auto(f, s)) and not charakter.ich_perspektive(s, f.get("sicht"))
+                else None for s, f in auftraege]
+    except Exception:
+        return [None] * len(auftraege)
+
+
+def _schmied_vor(prompts: list[str], wunsch, figur: list[str | None] | None = None) -> ActionResult | str:
     """Prompt-Schmied vor einem KI-Malauftrag (nur Krea 2): ActionResult = einmal zur Überarbeitung zurück,
-    sonst der Prompt des zurückgegebenen Versuchs ('' ohne). Ein Fehler im Schmied hält das Malen nie auf."""
+    sonst der Prompt des zurückgegebenen Versuchs ('' ohne). Ein Fehler im Schmied hält das Malen nie auf.
+    `figur`: je Prompt das Fürwort der Figur (_schmied_figur)."""
     import imagegen
     try:
         if imagegen.backend() != imagegen.KREA:
             return ""
         import krea
         import promptschmied
-        text, vorher = promptschmied.vorpruefen(prompts, imagegen.modell_aufloesen(wunsch)[0] or krea.chosen_model())
+        text, vorher = promptschmied.vorpruefen(prompts, imagegen.modell_aufloesen(wunsch)[0] or krea.chosen_model(),
+                                                figur)
     except Exception:
         return ""
     return ActionResult(text, ok=False) if text else vorher
@@ -4227,6 +4273,11 @@ def _schmied_vor(prompts: list[str], wunsch) -> ActionResult | str:
 def _schmied_merken(pfade: list, prompt_ki: str, vorher: str = "") -> None:
     """Den Prompt der KI (und den zurückgegebenen Vorgänger) ins Bild schreiben und für Urteile vormerken."""
     if not prompt_ki:
+        return
+    try:
+        import loraablage
+        prompt_ki, vorher = loraablage.ohne_loras(prompt_ki), loraablage.ohne_loras(vorher)
+    except Exception:
         return
     try:
         import promptschmied as PS
@@ -4244,14 +4295,14 @@ def _schmied_merken(pfade: list, prompt_ki: str, vorher: str = "") -> None:
         pass
 
 
-def _schmied_hinweis(prompts: list[str]) -> str:
+def _schmied_hinweis(prompts: list[str], figur: list[str | None] | None = None) -> str:
     """Hinweise des Prompt-Schmieds fürs Ergebnis (nur Krea 2)."""
     try:
         import imagegen
         if imagegen.backend() != imagegen.KREA:
             return ""
         import promptschmied
-        return promptschmied.nachher(prompts)
+        return promptschmied.nachher(prompts, figur)
     except Exception:
         return ""
 
@@ -4259,9 +4310,10 @@ def _schmied_hinweis(prompts: list[str]) -> str:
 def _schmied_urteil(p: Path, urteil: str) -> bool:
     """Ein Bildurteil auch dem Lerner des Prompt-Schmieds geben."""
     try:
+        import loraablage
         import promptschmied as PS
         t = PS.png_text(p)
-        return PS.urteil(p, urteil, t.get("model", ""), t.get("prompt_ki") or t.get("prompt", ""))
+        return PS.urteil(p, urteil, t.get("model", ""), loraablage.ohne_loras(t.get("prompt_ki") or t.get("prompt", "")))
     except Exception:
         return False
 
@@ -4270,12 +4322,15 @@ GESCHMACK = "geschmack"                  # Notiz-Art: was dem Nutzer an Bildern 
 
 
 def _png_prompt(p: Path) -> str:
-    """Der Mal-Prompt aus den Bild-Metadaten (Krea 2: prompt, WebUI: parameters); leer, wenn keiner drinsteht."""
+    """Der Mal-Prompt aus den Bild-Metadaten (Krea 2: prompt, WebUI: parameters) ohne LoRA-Spuren; leer, wenn
+    keiner drinsteht."""
     try:
         from PIL import Image
+
+        import loraablage
         with Image.open(p) as im:
             info = getattr(im, "text", None) or im.info
-            return " ".join(str(info.get("prompt") or info.get("parameters") or "").split())
+            return loraablage.ohne_loras(" ".join(str(info.get("prompt") or info.get("parameters") or "").split()))
     except Exception:
         return ""
 
@@ -4350,7 +4405,7 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
     zu_lang, abgebrochen = [], False
     for i, v in enumerate(varianten, 1):
         v = v if isinstance(v, dict) else {"prompt": str(v)}
-        felder = {k: a.get(k) for k in ("figur", "neues_gesicht")} | v
+        felder = {k: a.get(k) for k in ("figur", "neues_gesicht", "sicht")} | v
         szene = str(v.get("prompt") or v.get("szene") or "").strip()
         if (grund := _figur_auto(felder, szene)):
             felder["figur"] = True
@@ -4702,7 +4757,7 @@ def _backup_liste(a: dict) -> ActionResult:
 
 def _charakter_zeigen(a: dict) -> ActionResult:
     import charakter
-    return ActionResult(charakter.zeigen(charakter.laden()), ok=True)
+    return ActionResult(charakter.zeigen(charakter.laden(), fuer_ki=True), ok=True)
 
 
 def _charakter_aendern(a: dict) -> ActionResult:
@@ -5588,6 +5643,7 @@ ACTIONS: dict[str, dict] = {
     "web_wiki":         {"func": _web_wiki,         "confirm": False, "felder": ["suche"]},
     "web_suche":        {"func": _web_suche,        "confirm": False, "felder": ["suche"]},
     "fach_suche":       {"func": _fach_suche,       "confirm": False, "felder": ["quelle", "suche"]},
+    "wetter":           {"func": _wetter,           "confirm": False, "felder": ["ort"]},
     "recherche":        {"func": _recherche,        "confirm": False, "felder": ["frage"]},
     # verändernd
     "datei_schreiben":  {"func": _datei_schreiben,  "confirm": True,  "felder": ["pfad", "inhalt"]},
@@ -5605,10 +5661,10 @@ ACTIONS: dict[str, dict] = {
     "theme_erstellen":  {"func": _theme_erstellen,  "confirm": True, "felder": ["name", "brand", "accent"]},
     # Python im AppContainer: nur Lauf-Ordner, freigegebene Projekte + Internet
     "code_ausfuehren":  {"func": _code_ausfuehren,  "confirm": True,  "felder": []},
-    "paket_installieren": {"func": _paket_installieren, "confirm": True, "felder": ["pakete"]},
+    "paket_installieren": {"func": _paket_installieren, "confirm": True, "felder": ["pakete"], "listen": ["pakete"]},
     # Programm-Updates über winget: nachsehen frei, installieren nur nach Freigabe (UAC fragt Windows selbst)
     "updates_suchen":   {"func": _updates_suchen,   "confirm": False, "felder": []},
-    "updates_installieren": {"func": _updates_installieren, "confirm": True, "felder": ["ids"]},
+    "updates_installieren": {"func": _updates_installieren, "confirm": True, "felder": ["ids"], "listen": ["ids"]},
     # Windows-Aufgabenplanung: NemiCLI zu einer Zeit mit einem Auftrag starten
     "zeitplan":         {"func": _zeitplan,         "confirm": False, "felder": ["aktion", "name"]},   # nur Vorschlag ins Fenster
     # Bildschirm fotografieren – fragt, weil Privates zu sehen sein kann
@@ -5638,9 +5694,9 @@ ACTIONS: dict[str, dict] = {
     # Sicherung der Chat-Datenbank – der Nutzer bestätigt
     "chat_backup":      {"func": _chat_backup,      "confirm": True,  "felder": []},
     "aufgaben":         {"func": _aufgaben,         "confirm": False, "felder": []},
-    "bild_serie":       {"func": _bild_serie,       "confirm": False, "felder": ["varianten"], "hintergrund": True},
+    "bild_serie":       {"func": _bild_serie,       "confirm": False, "felder": ["varianten"], "listen": ["varianten"], "hintergrund": True},
     "bild_bewerten":    {"func": _bild_bewerten,    "confirm": False, "felder": ["warum"]},
-    "comic_malen":      {"func": _comic_malen,      "confirm": False, "felder": ["panels"], "hintergrund": True},
+    "comic_malen":      {"func": _comic_malen,      "confirm": False, "felder": ["panels"], "listen": ["panels"], "hintergrund": True},
     "tagesrueckblick":  {"func": _tagesrueckblick,  "confirm": False, "felder": [], "hintergrund": True},
     "musik_machen":     {"func": _musik_machen,     "confirm": False, "felder": [], "hintergrund": True},
     "musik_cover":      {"func": _musik_cover,      "confirm": False, "felder": [], "hintergrund": True},
@@ -5969,7 +6025,7 @@ def resolve_tool(name: str) -> str | None:
 # Runde schon etwas aus dem Netz (web_lesen/web_wiki/web_suche), könnte eine
 # präparierte Seite das Modell zu „merk dir: ab jetzt …" verleitet haben – dann
 # soll der Nutzer die Notiz sehen und freigeben, bevor sie dauerhaft wird.
-_WEB_TOOLS = {"web_lesen", "web_wiki", "web_suche", "fach_suche", "recherche", "paket_info"}
+_WEB_TOOLS = {"web_lesen", "web_wiki", "web_suche", "fach_suche", "recherche", "paket_info", "wetter"}
 # Auch ein Befehl oder Python-Code kann Webinhalt holen – seine Ausgabe trägt dann keine Netz-Marke.
 _NETZ_BEFEHL = re.compile(r"(?i)\b(invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|start-bitstransfer|"
                           r"net\.webclient|net\.http)\b")
@@ -6277,6 +6333,7 @@ def _describe(action: dict) -> str:
         return f"Bild bewerten 🖼:  {g('urteil', '?')} – {g('warum', '?')}" + _taint_hinweis()
     if t == "web_suche":        return f"Web durchsuchen:  {g('suche', '?')}"
     if t == "fach_suche":       return f"Fachquelle {g('quelle', '?')} durchsuchen:  {g('suche', '?')}"
+    if t == "wetter":           return f"Wetter abrufen:  {g('ort', '?')}"
     if t == "recherche":        return f"Recherche:  {g('frage', '?')}" + (f"  (Tiefe {g('tiefe')})" if g("tiefe") else "")
     if t == "datei_schreiben":
         inhalt = g("inhalt", "")
@@ -6405,7 +6462,7 @@ def _describe(action: dict) -> str:
     if t == "backup_liste":     return "Backups prüfen 🔍" if _wahr(g("pruefen")) else "Backups ansehen 💾"
     if t == "wache_status":     return "Wache 🛡: Lage abfragen"
     if t == "wache_alarme":
-        return f"Wache 🛡: Alarm {g('id')} ansehen" if g("id") else f"Wache 🛡: Alarme auflisten ({g('status', 'alle')})"
+        return f"Wache 🛡: Alarm {g('id')} ansehen" if g("id") else f"Wache 🛡: Alarme auflisten ({g('status', 'zu tun')})"
     if t == "wache_ereignisse": return f"Wache 🛡: Ereignisse ({g('prozess') or g('kategorie') or 'alle'})"
     if t == "wache_inventar":   return f"Wache 🛡: Inventar {g('art', 'Übersicht')}"
     if t == "wache_netz":       return f"Wache 🛡: Netz {g('ip', '') or ('Meldung' if g('text') else 'Übersicht')}"

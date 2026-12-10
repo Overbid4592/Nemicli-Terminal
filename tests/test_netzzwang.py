@@ -78,6 +78,9 @@ class _Leise(http.server.BaseHTTPRequestHandler):
 
 class ImProzess(unittest.TestCase):
     def setUp(self):
+        umgebung = mock.patch.dict("os.environ")
+        umgebung.start()
+        self.addCleanup(umgebung.stop)
         Z.installieren()
         self.addCleanup(Z.entfernen)
 
@@ -157,6 +160,86 @@ class Adressen(unittest.TestCase):
             self.assertEqual(providers._norm_host("localhost:11500"), "http://127.0.0.1:11500")
             self.assertIn(11500, Z.ports())
         self.assertEqual(providers._norm_host("http://example.com:11434"), "https://example.com:11434")
+
+
+class OhneNachladen(unittest.TestCase):
+    """Bibliotheken laden nichts selbst aus dem Netz; ohne_netz() lässt nur Loopback-IPs zu."""
+
+    def setUp(self):
+        umgebung = mock.patch.dict("os.environ")
+        umgebung.start()
+        self.addCleanup(umgebung.stop)
+
+    def test_installieren_setzt_die_riegel_fest(self):
+        import os
+        os.environ["USE_HUB_KERNELS"] = "YES"                              # auch ein gesetzter Wert wird überschrieben
+        Z.installieren()
+        self.addCleanup(Z.entfernen)
+        for k, v in Z.BIBLIOTHEKEN_OFFLINE.items():
+            self.assertEqual(v, os.environ.get(k), k)
+        self.assertEqual("NO", os.environ["USE_HUB_KERNELS"])
+
+    def test_transformers_hub_kernels_aus(self):
+        """Frischer Prozess: ältere transformers lesen den Schalter beim Import, neuere bei jedem Aufruf."""
+        import importlib.util
+        import os
+        import subprocess
+        if importlib.util.find_spec("transformers") is None:
+            self.skipTest("transformers fehlt")
+        Z.bibliotheken_offline()
+        code = ("from transformers.integrations import hub_kernels as H\n"
+                "f = getattr(H, '_kernels_enabled', None)\n"
+                "print('FEHLT' if f is None else ('AN' if (f() if callable(f) else f) else 'AUS'))\n")
+        r = subprocess.run([sys.executable, "-c", code], env=dict(os.environ), capture_output=True, text=True,
+                           timeout=120)
+        if r.stdout.strip() == "FEHLT":
+            self.skipTest("transformers ohne Hub-Kernels")
+        self.assertEqual("AUS", r.stdout.strip(), r.stdout + r.stderr[-500:])
+
+    def test_ohne_netz_nur_loopback(self):
+        Z.ohne_netz()
+        Z.installieren()
+        self.addCleanup(Z.entfernen)
+        self.assertTrue(Z.netz_aus())
+        for ziel in (("93.184.216.34", 443), ("example.com", 443)):          # ohne Namensauflösung gesperrt
+            s = socket.socket()
+            self.addCleanup(s.close)
+            with self.assertRaises(Z.NetzGesperrt) as f:
+                s.connect(ziel)
+            self.assertIn("ohne Netz", str(f.exception))
+        with self.assertRaises(httpx.ConnectError):
+            httpx.get("https://93.184.216.34/", timeout=2)
+        lauscher = socket.socket()
+        self.addCleanup(lauscher.close)
+        lauscher.bind(("127.0.0.1", 0))
+        lauscher.listen(1)
+        s = socket.socket()
+        self.addCleanup(s.close)
+        s.connect(lauscher.getsockname())                                   # 127.0.0.1 bleibt erlaubt
+
+    def test_kind_erbt_ohne_netz(self):
+        import os
+        import subprocess
+        import tempfile
+        import paths
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        Z.ohne_netz()
+        code = ("import socket\ns = socket.socket()\n"
+                "try:\n    s.connect(('93.184.216.34', 443))\n    print('OFFEN')\n"
+                "except Exception as e:\n    print('GESPERRT' if 'ohne Netz' in str(e) else 'ANDERS ' + repr(e))\n")
+        with mock.patch.object(paths, "INSTALL", Path(tmp.name)):
+            env = Z.kind_umgebung({k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+        self.assertEqual("NO", env["USE_HUB_KERNELS"])
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(["GESPERRT"], r.stdout.split(), r.stdout + r.stderr)
+
+    def test_vorpruefer_lernt_nur_mit_riegel(self):
+        from wache import vorpruefer_lernen as VL
+        with mock.patch.object(Z, "ohne_netz", side_effect=RuntimeError("Riegel")), \
+                mock.patch.object(VL, "lauf_ordner", side_effect=AssertionError("lief ohne Riegel weiter")):
+            with self.assertRaises(RuntimeError):
+                VL.hauptprogramm([])
 
 
 class Kindprozess(unittest.TestCase):

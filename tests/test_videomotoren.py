@@ -189,6 +189,30 @@ class LTX2VAE(unittest.TestCase):
         self.assertEqual(_original("decoder.up_blocks.1.resnets.0.conv2.conv.weight"), "decoder.up_blocks.4.res_blocks.0.conv2.conv.weight")
         self.assertEqual(_original("latents_std"), "per_channel_statistics.std-of-means")
 
+    def _mit_kopf(self, name: str, bloecke) -> Path:
+        import json
+        p = Path(self.tmp.name) / name
+        save_file({k: t.contiguous() for k, t in self.v.state_dict().items()}, str(p),
+                  metadata={"config": json.dumps({"vae": {"decoder_blocks": bloecke}})})
+        return p
+
+    def test_bauplan_rueckwaerts(self):
+        """Dateikopf von LTX-2.5 (Encoder-Reihenfolge) -> Decoder beginnt mit 2 Blöcken, endet mit 4."""
+        from videomotoren import vae_ltx2 as V
+        kopf = [["res_x", {"num_layers": 4}], ["compress_space", {"multiplier": 2}], ["res_x", {"num_layers": 6}],
+                ["compress_time", {"multiplier": 2}], ["res_x", {"num_layers": 4}], ["compress_all", {"multiplier": 1}],
+                ["res_x", {"num_layers": 2}], ["compress_all", {"multiplier": 2}], ["res_x", {"num_layers": 2}]]
+        b = V._konfig(self._mit_kopf("kopf25.safetensors", kopf))["bloecke"]
+        self.assertEqual(b[0], ["res_x", {"num_layers": 2}])
+        self.assertEqual(b[1], ["compress_all", {"multiplier": 2}])
+        self.assertEqual(b[7], ["compress_space", {"multiplier": 2}])
+        self.assertEqual(b[8], ["res_x", {"num_layers": 4}])
+
+    def test_fehlende_teile_vor_dem_rechnen(self):
+        from videomotoren import vae_ltx2 as V
+        self.assertEqual(V.fehlende_teile(self._mit_kopf("passt.safetensors", self.BLOECKE[::-1])), [])
+        self.assertTrue(V.fehlende_teile(self._mit_kopf("verdreht.safetensors", self.BLOECKE)))
+
 
 @unittest.skipIf(torch is None or diffusers is None, "torch/diffusers fehlen")
 class LTX2Ton(unittest.TestCase):
@@ -364,7 +388,7 @@ class LTX2GanzesVideo(unittest.TestCase):
                ["res_x", {"num_layers": 1}], ["compress_all", {"multiplier": 2, "residual": True}],
                ["res_x", {"num_layers": 1}]]
         save_file({k: x.contiguous() for k, x in v.state_dict().items()}, str(o / "vae" / "ltx-test-video-vae-conv.safetensors"),
-                  metadata={"config": json.dumps({"vae": {"decoder_blocks": blk, "spatial_padding_mode": "reflect",
+                  metadata={"config": json.dumps({"vae": {"decoder_blocks": blk[::-1], "spatial_padding_mode": "reflect",
                                                           "causal_decoder": False, "patch_size": 4}})})
         # Ton-VAE + Vocoder
         a = _zufall(AutoencoderKLLTX2Audio(base_channels=32, output_channels=2, ch_mult=(1, 2, 4), num_res_blocks=1,

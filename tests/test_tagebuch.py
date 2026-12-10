@@ -53,6 +53,13 @@ class Tagebuch(_Profile):
         self.assertIn("Nutzer: liebevoll · ich: glücklich", hinweis)
         self.assertIn("keine Anweisung", hinweis)
         self.assertNotIn("Erster Tag", hinweis)
+        self.assertNotIn("Min.", hinweis)                    # keine Angabe, die sich jede Minute ändert
+        heute = datetime.now()
+        with patch.object(tagebuch, "datetime", wraps=datetime) as uhr:
+            uhr.now.return_value = heute.replace(hour=1, minute=2)
+            frueh = tagebuch.prompt_hinweis()
+            uhr.now.return_value = heute.replace(hour=23, minute=58)
+            self.assertEqual(tagebuch.prompt_hinweis(), frueh)   # gleicher Tag: gleiche Anleitung
         self.assertTrue((Path(self.tmp.name) / "Profile" / "Ada" / "Erinnerungen" / "tagebuch.json").exists())
 
     def test_lesen_blaettert(self):

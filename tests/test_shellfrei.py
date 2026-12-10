@@ -160,6 +160,9 @@ NIE_FREI = [
     "git log --oneline,--output=x.txt", "nvidia-smi -L,-r",
     # weitere Namen für den fremden Rechner
     "Get-HotFix -IPAddress server01", "Get-HotFix -__Server server01",
+    # Freigaben anderer Rechner auch außerhalb von Ordner-Listen
+    "Get-Counter '\\\\example\\Memory\\Available MBytes'", "Get-Command \\\\example\\share\\x",
+    "Get-Help \\\\example\\share\\x", "Get-Help -Name '//example/share/x'",
 ]
 
 
@@ -227,6 +230,27 @@ class Modi(unittest.TestCase):
     def test_nach_netz_inhalt_gilt_die_liste_nicht(self):
         with self._modus("normal"), mock.patch.object(actions, "_web_taint", True):
             self.assertEqual("ask", modes.decide(self.FREI, True))
+
+
+class NetzpfadOhneParser(unittest.TestCase):
+    """_ordner_grund auf fertigen Knoten: Freigaben anderer Rechner in jedem Befehl, Anbieter nur bei Ordner-Listen."""
+
+    @staticmethod
+    def _knoten(befehl: str, text: str, wert: str) -> list[dict]:
+        return [{"t": "CommandAst", "e": [{"t": "StringConstantExpressionAst", "v": befehl}]},
+                {"t": "StringConstantExpressionAst", "x": text, "v": wert}]
+
+    def test_freigabe_in_jedem_befehl(self):
+        self.assertIsNotNone(shellfrei._ordner_grund(self._knoten("get-counter", "'\\\\example\\Memory'",
+                                                                  "\\\\example\\Memory")))
+        self.assertIsNotNone(shellfrei._ordner_grund(self._knoten("get-command", "//example/share/x",
+                                                                  "//example/share/x")))
+
+    def test_lokale_werte_bleiben_frei(self):
+        self.assertIsNone(shellfrei._ordner_grund(self._knoten("get-counter", "'\\Memory\\Available MBytes'",
+                                                               "\\Memory\\Available MBytes")))
+        self.assertIsNone(shellfrei._ordner_grund(self._knoten("get-date", "HH:mm", "HH:mm")))
+        self.assertIsNotNone(shellfrei._ordner_grund(self._knoten("get-childitem", "Env:", "Env:")))
 
 
 class LueckeNurLesend(unittest.TestCase):

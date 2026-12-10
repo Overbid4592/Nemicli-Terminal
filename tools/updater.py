@@ -61,11 +61,15 @@ def _signaturen_pruefen() -> bool:
 
 
 def _git(*args: str, timeout: int = 120) -> tuple[int, str]:
-    """(Exit-Code, Ausgabe) eines Git-Befehls im Projektordner."""
+    """(Exit-Code, Ausgabe) eines Git-Befehls im Projektordner. Bei Erfolg nur stdout: Warnungen auf stderr
+    gehören nicht in Hashes, Dateilisten, Status oder Adressen. Bei einem Fehler beides, für die Meldung."""
     import prozesslauf
     try:
         code, aus, fehler = prozesslauf.laufen(["git", *args], timeout, cwd=INSTALL)
-        return code, (aus.decode("utf-8", "replace") + fehler.decode("utf-8", "replace")).strip()
+        aus_t = aus.decode("utf-8", "replace")
+        if code == 0:
+            return code, aus_t.strip()
+        return code, (aus_t + fehler.decode("utf-8", "replace")).strip()
     except FileNotFoundError:
         return 127, "git ist nicht installiert (oder nicht im PATH)."
     except subprocess.TimeoutExpired:

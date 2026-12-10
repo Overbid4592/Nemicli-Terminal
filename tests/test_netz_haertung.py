@@ -461,6 +461,13 @@ class UpdateQuellen(unittest.TestCase):
                 mock.patch.object(updater, "_signaturen_pruefen", return_value=signiert):
             return updater.run(lambda s: None), aufrufe
 
+    def test_git_warnungen_nicht_in_daten(self):
+        import prozesslauf
+        with mock.patch.object(prozesslauf, "laufen", return_value=(0, b"abc123\n", b"warning: beispiel\n")):
+            self.assertEqual((0, "abc123"), updater._git("rev-parse", "--short", "HEAD"))
+        with mock.patch.object(prozesslauf, "laufen", return_value=(1, b"", b"fatal: beispiel\n")):
+            self.assertEqual((1, "fatal: beispiel"), updater._git("rev-parse", "--short", "HEAD"))
+
     def test_unsicherer_remote_kein_pull(self):
         res, aufrufe = self._run("http://example.org/x.git")
         self.assertFalse(res["ok"])

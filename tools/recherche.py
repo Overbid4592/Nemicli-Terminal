@@ -117,9 +117,10 @@ ESC_TEXT = "abgebrochen (Esc) – Zwischenstand"
 
 
 def _halt(stand: Stand, umg: Umgebung) -> bool:
-    if not stand.abgebrochen and umg.abbruch():
-        stand.abgebrochen = ESC_TEXT
-    return stand.abgebrochen == ESC_TEXT
+    # Esc gilt auch, wenn schon ein anderer Grund (Zeitgrenze) vermerkt ist.
+    if ESC_TEXT not in stand.abgebrochen and umg.abbruch():
+        stand.abgebrochen = "; ".join(t for t in (stand.abgebrochen, ESC_TEXT) if t)
+    return ESC_TEXT in stand.abgebrochen
 
 
 def _json_liste(text: str) -> list:

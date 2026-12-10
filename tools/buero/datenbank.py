@@ -168,7 +168,7 @@ def _passt(f: Feld, wert, bedingung: str, vergleich) -> bool:
         ist = bool(wert)
         return (ist == soll) if bedingung != "nicht" else (ist != soll)
     if bedingung == "enthaelt":
-        return str(vergleich).casefold() in (text if f.art != "notiz" else str(wert).casefold())
+        return str(vergleich).casefold() in (text if f.art != "notiz" else str(wert or "").casefold())
     if bedingung in ("groesser", "kleiner"):
         if leer:
             return False
@@ -373,6 +373,8 @@ class Datenbank(SqlDatei):
         if alt is None:
             raise WertFehler(f"Eintrag #{nr} gibt es nicht")
         neu = {**alt, **self._werte(werte)}
+        if self._json(neu) == self._json(alt):              # nichts geändert: kein Schreiben, kein Rückgängig-Schritt
+            return
         self.aendern([("eintraege", nr, {"daten": self._json(neu), "geaendert": time.time()})])
 
     def eintraege_loeschen(self, nummern: list[int]) -> int:
@@ -420,7 +422,7 @@ class Datenbank(SqlDatei):
             bedingungen.append((f, bed, wert))
         raus = []
         for nr, werte in alle:
-            if s and not any(s in (str(werte.get(fid)) if f.art == "notiz" else anzeige(f, werte.get(fid))).casefold()
+            if s and not any(s in (str(werte.get(fid) or "") if f.art == "notiz" else anzeige(f, werte.get(fid))).casefold()
                              for fid, f in felder.items() if f.art != "bild"):
                 continue
             if all(_passt(f, werte.get(f.id), bed, wert) for f, bed, wert in bedingungen):
@@ -512,7 +514,8 @@ def art_raten(werte: list[str]) -> str:
         return "text"
     if all(F.datum_aus_text(w) is not None for w in voll):
         return "datum"
-    if all((z := F.zahl_aus_text(w)) is not None and not isinstance(z, F.Datum) for w in voll):
+    nummer = any(re.match(r"\+?0\d", w) or re.search(r"\d\s+\d", w) for w in voll)   # Telefon, PLZ: Text
+    if not nummer and all((z := F.zahl_aus_text(w)) is not None and not isinstance(z, F.Datum) for w in voll):
         return "zahl"
     if all(w.lower() in RATEN_JANEIN for w in voll) and len({w.lower() for w in voll}) <= 2:
         return "janein"

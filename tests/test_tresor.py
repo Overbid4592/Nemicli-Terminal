@@ -63,6 +63,19 @@ class Schloesser(_Basis):
         self.assertEqual(tresor.bereich("chatgpt")["refresh_token"], "rt-xyz")
         self.assertEqual(self.inhalt().parent.name, ".tresor")
 
+    def test_setzen_liest_und_schreibt_unter_einer_sperre(self):
+        tresor.setzen("schluessel", "A_API_KEY", "1")
+        echt, zaehler = tresor._sperre, []
+
+        def gezaehlt():
+            zaehler.append(1)
+            return echt()
+        with mock.patch.object(tresor, "_sperre", gezaehlt):
+            tresor.setzen("schluessel", "B_API_KEY", "2")
+        self.assertEqual(len(zaehler), 1)
+        tresor.bereich_aendern("schluessel", {"A_API_KEY": None, "C_API_KEY": "3"})
+        self.assertEqual(tresor.bereich("schluessel"), {"B_API_KEY": "2", "C_API_KEY": "3"})
+
     def test_entfernen_und_leer(self):
         tresor.setzen("schluessel", "A_API_KEY", "1")
         tresor.setzen("schluessel", "A_API_KEY", None)

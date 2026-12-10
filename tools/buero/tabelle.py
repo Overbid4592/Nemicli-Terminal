@@ -65,6 +65,8 @@ def zahl_formatieren(v, art: str) -> str | None:
     """Anzeige einer Zahl im Zahlenformat `art` – None, wenn es nicht passt (Text, Fehler, Wahrheitswert)."""
     if not isinstance(v, float) or isinstance(v, bool) or v != v or v in (float("inf"), float("-inf")):
         return None
+    if abs(v) >= 1e15 and art != "datum":            # zu viele Stellen für Decimal.quantize: normale Anzeige
+        return None
     if art == "zwei":
         return _deutsch_zahl(v, 2)
     if art == "tausend":
@@ -318,10 +320,26 @@ class Mappe:
                 pos += d
             return (bl, pos, s) if zeile else (bl, z, pos)
 
+        def bereich_anpassen(bl, a, b):
+            """Gelöschte Ränder auf die nächste bleibende Zeile/Spalte (alte Zählung); ganz gelöscht: None."""
+            if d >= 0 or (bl or "").lower() != name:
+                return a, b
+            i = 0 if zeile else 1
+            lo, hi = min(a[i], b[i]), max(a[i], b[i])
+            if ab <= lo and hi < ab - d:
+                return None
+            if ab <= lo < ab - d:
+                lo = ab - d
+            if ab <= hi < ab - d:
+                hi = ab - 1
+            neu_a, neu_b = list(a), list(b)
+            neu_a[i], neu_b[i] = (lo, hi) if a[i] <= b[i] else (hi, lo)
+            return tuple(neu_a), tuple(neu_b)
+
         for b in self.blaetter:
             for k, roh in list(b.zellen.items()):
                 if ist_formel(roh):
-                    b.zellen[k] = _bezuege_aendern(roh, b.name, anpassen)
+                    b.zellen[k] = _bezuege_aendern(roh, b.name, anpassen, bereich_anpassen)
 
     # -- Ausgabe ---------------------------------------------------------------------------
     def als_markdown(self, blatt: Blatt, max_zeilen: int = 200, max_spalten: int = 30,
@@ -353,9 +371,10 @@ class Mappe:
         return "\n".join(raus)
 
 
-def _bezuege_aendern(roh: str, eigenes_blatt: str, fn) -> str:
+def _bezuege_aendern(roh: str, eigenes_blatt: str, fn, bereich_fn=None) -> str:
     """Formel neu schreiben, Bezüge über fn(blatt, zeile, spalte) -> (blatt, zeile, spalte) geändert;
-    zeile None = Bezug weg (#BEZUG!)."""
+    zeile None = Bezug weg (#BEZUG!). bereich_fn(blatt, a, b) -> (a, b) | None verschiebt Bereiche als Ganzes
+    (ein gelöschter Rand verkleinert den Bereich, None = ganz gelöscht)."""
     try:
         toks = F.zerlegen(roh)
     except F._Abbruch:
@@ -367,7 +386,13 @@ def _bezuege_aendern(roh: str, eigenes_blatt: str, fn) -> str:
             stuecke = t.roh.split(":")
             neu = []
             weg = False
-            for st, (z, s) in zip(stuecke, t.wert[1:]):
+            ecken = t.wert[1:]
+            if t.art == "bereich" and bereich_fn is not None:
+                ecken = bereich_fn(blatt or eigenes_blatt, *ecken)
+                if ecken is None:
+                    teile.append("#BEZUG!")
+                    continue
+            for st, (z, s) in zip(stuecke, ecken):
                 bl, z2, s2 = fn(blatt or eigenes_blatt, z, s)
                 if z2 is None:
                     weg = True

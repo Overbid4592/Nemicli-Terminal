@@ -45,7 +45,7 @@ _AN_AUS = lambda basis, text: [(f"{basis} {w}".strip(), f"{text} {w}", None) for
 _SCHRIFT = (("fenster", "🪟 Ganze Oberfläche"), ("ki", "🤖 Antworten der KI"), ("du", "💬 Deine Nachrichten"),
             ("terminal", "🖥 Terminal-Fenster"), ("control", "🎛 Nemi Controllcenter"))
 EXTRA_AUSWAHL = {
-    "/update": [("", "📦 Alles prüfen: Programm, venv, Lücken, Updates", None),
+    "/update": [("", "📦 Alles prüfen: Programm, CVE-Liste, venv, Lücken, Updates", None),
                 ("torch", "🔥 Nur PyTorch auf den neuesten passenden Stand", None)],
     "/help": [("", "📖 Themen-Übersicht", None), ("oft", "⭐ Oft gebraucht", None),
               ("alle", "📚 Alle Befehle mit Beschreibung", None)],

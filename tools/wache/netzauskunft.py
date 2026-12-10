@@ -10,6 +10,7 @@ Drei Quellen, alle ohne Adminrechte:
             öffentliche Adressen, nur diese fünf Server, Ergebnis im Speicher der Wache gemerkt
             (BESITZER_TAGE).
   Zweck     für Dienste, die NemiCLI selbst nutzt (ZWECK).
+  Gegenprobe  der Name und die Hosts von NemiCLI jetzt neu aufgelöst (gegenprobe).
 
 Kein Urteil: Die Auskunft liefert Fakten, bewerten tut die Wache bzw. die Persönlichkeit.
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -57,12 +59,15 @@ ZWECK = [
     ("huggingface.co", "Hugging Face – Modelle herunterladen"),
     ("hf.co", "Hugging Face – Modelle herunterladen"),
     ("githubusercontent.com", "GitHub – Dateien und Updates herunterladen"),
-    ("github.com", "GitHub – Updates und Downloads"),
+    ("github.com", "GitHub – Updates, Downloads und Sicherheitsmeldungen (Gefahren-Runde der Wache)"),
     ("pypi.org", "Python-Pakete (/update)"),
     ("pythonhosted.org", "Python-Pakete (/update)"),
     ("pytorch.org", "PyTorch-Pakete (/update)"),
     ("wikipedia.org", "Wikipedia (web_wiki)"),
     ("ncbi.nlm.nih.gov", "PubMed (fach_suche)"),
+    ("open-meteo.com", "Open-Meteo – Wetter (wetter)"),
+    ("nvd.nist.gov", "NVD – aktiv angegriffene Lücken (Gefahren-Runde der Wache)"),
+    ("osv.dev", "OSV.dev – Lücken und Schadpakete der Python-Pakete"),
     ("rdap.arin.net", "Adressregister – Netz-Auskunft der Wache"),
     ("rdap.db.ripe.net", "Adressregister – Netz-Auskunft der Wache"),
     ("rdap.apnic.net", "Adressregister – Netz-Auskunft der Wache"),
@@ -292,6 +297,86 @@ class Auskunft:
                 "eigen_programm": eigen[1] if eigen else "", "geteilt": fremde,
                 "besitzer": self.besitzer(ip, abfragen),
                 "programme": programme}
+
+
+# ---------------------------------------------------------------- DNS-Gegenprobe
+
+GEGENPROBE_S = 3.0
+# Hosts, die NemiCLI wirklich anspricht (je mit Eintrag in ZWECK). Nicht die Namensenden selbst: manche
+# (githubusercontent.com) gibt es im DNS nicht, die Abfrage hinge Sekunden.
+GEGENPROBE_NAMEN = (
+    "ollama.com", "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "api.mistral.ai",
+    "api.cohere.com", "api.perplexity.ai", "api.deepseek.com", "api.x.ai", "api.groq.com", "openrouter.ai",
+    "huggingface.co", "router.huggingface.co", "cdn-lfs.hf.co", "github.com", "api.github.com",
+    "raw.githubusercontent.com", "objects.githubusercontent.com", "pypi.org", "files.pythonhosted.org",
+    "download.pytorch.org", "de.wikipedia.org", "en.wikipedia.org", "eutils.ncbi.nlm.nih.gov",
+    "services.nvd.nist.gov", "api.osv.dev",
+    *sorted(RDAP_SERVER),
+)
+_GEGEN_CACHE_S = 600.0
+_gegen_cache: dict[str, tuple[float, frozenset]] = {}
+_gegen_lock = threading.Lock()
+
+
+def _aufloesen(name: str) -> frozenset:
+    """Adressen eines Namens jetzt (A und AAAA), zwischengespeichert."""
+    with _gegen_lock:
+        t = _gegen_cache.get(name)
+        if t and time.time() - t[0] < _GEGEN_CACHE_S:
+            return t[1]
+    try:
+        ips = frozenset(str(ipaddress.ip_address(a[4][0].split("%")[0]))
+                        for a in socket.getaddrinfo(name, 443, proto=socket.IPPROTO_TCP))
+    except (OSError, ValueError, UnicodeError):
+        ips = frozenset()
+    with _gegen_lock:
+        if len(_gegen_cache) > 500:
+            _gegen_cache.clear()
+        _gegen_cache[name] = (time.time(), ips)
+    return ips
+
+
+def gegenprobe(ip: str, name: str = "", timeout: float = GEGENPROBE_S) -> list[str]:
+    """Löst den Namen zur Adresse und GEGENPROBE_NAMEN jetzt neu auf: Zeigt der Name noch auf diese
+    Adresse, und welcher Dienst von NemiCLI tut es? Namen aus DNS-Speicher, Register oder Recherche können
+    veraltet sein; der Besitzer laut Register ist bei gemieteten Servern nur der Hoster. Nur öffentliche
+    Adressen. Daemon-Fäden: ein hängender Resolver hält weder die Antwort noch das Programmende auf."""
+    if not oeffentlich(ip):
+        return []
+    ip = str(ipaddress.ip_address(ip))
+    eigen = (name or "").lower().rstrip(".")
+    kandidaten = list(dict.fromkeys([n for n in (eigen, registriert(eigen)) if n] + list(GEGENPROBE_NAMEN)))
+    erg: dict[str, frozenset] = {}
+
+    def los(n: str) -> None:
+        erg[n] = _aufloesen(n)
+
+    faeden = [threading.Thread(target=los, args=(n,), daemon=True) for n in kandidaten]
+    for f in faeden:
+        f.start()
+    ende = time.monotonic() + timeout
+    for f in faeden:
+        f.join(max(0.0, ende - time.monotonic()))
+    erg = dict(erg)
+    zeilen = []
+    if eigen and eigen in erg:
+        ips = erg[eigen]
+        if ip in ips:
+            zeilen.append(f"DNS-Gegenprobe (jetzt): {eigen} → {ip} ✓ – der Name zeigt auf diese Adresse")
+        elif ips:
+            zeilen.append(f"DNS-Gegenprobe (jetzt): {eigen} → {', '.join(sorted(ips)[:4])} – nicht auf diese Adresse "
+                          "(Name veraltet, wechselnde Adressen eines CDN oder geteilte Adresse)")
+        else:
+            zeilen.append(f"DNS-Gegenprobe (jetzt): {eigen} lässt sich nicht auflösen")
+    treffer = [n for n in kandidaten if n != eigen and zweck(n) and ip in erg.get(n, ())]
+    if treffer:
+        zeilen.append("DNS-Gegenprobe (jetzt): diese Adresse gehört gerade zu "
+                      + "; ".join(f"{n} ({zweck(n)})" for n in treffer[:4]))
+    elif not (eigen and ip in erg.get(eigen, ())):
+        zeilen.append("DNS-Gegenprobe (jetzt): keiner der Dienste, die NemiCLI selbst nutzt, zeigt auf diese Adresse")
+    if (fehlt := len(kandidaten) - len(erg)):
+        zeilen.append(f"({fehlt} Namen nicht rechtzeitig aufgelöst)")
+    return zeilen
 
 
 def bericht_text(b: dict) -> str:

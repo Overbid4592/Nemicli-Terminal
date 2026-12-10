@@ -121,6 +121,24 @@ class Daten(unittest.TestCase):
         self.assertEqual([], d["verlauf"])
         self.assertIsNone(WZ.steckbrief("gibtsnicht"))
 
+    def test_steckbrief_vollscan_mit_pfad_und_ziel(self):
+        exe = "C:\\Programme\\NemiCLI\\NemiCLIc.exe"
+        self.sp.alarme_schreiben([Alarm(
+            "Vollscan: Verbindung rot", f"verbindung „NemiCLIc.exe“ – {exe}\nAmpel rot: neu\nSignatur: Valid (NemiCLI)\n"
+            "Detail: 1 Ziele: 203.0.113.7:443", Schwere.MITTEL, "VS-001", id="a0000000vs01", quelle="vollscan",
+            subjekt=f"verbindung · nemiclic.exe · {exe.lower()}")])
+        with mock.patch.object(herkunft, "eigene_summe", return_value="SHA-256 stimmt"):
+            d = WZ.steckbrief("a0000000vs01")
+        felder = dict(d["felder"])
+        self.assertEqual((exe, "203.0.113.7:443", "SHA-256 stimmt"),
+                         (felder["Pfad"], felder["Netzziel"], felder["Prüfsumme"]))
+        kacheln = {t: (w, f) for t, w, f in d["kacheln"]}
+        self.assertEqual(("Programme", "ok"), kacheln["Ort"])
+        self.assertEqual(("Beispiel GmbH", "ok"), kacheln["Signatur"])
+        self.assertEqual("203.0.113.7:443", kacheln["Netz"][0])
+        self.assertIn(f"exe: {exe}", d["ki_text"])
+        self.assertIn("netzziel: 203.0.113.7:443", d["ki_text"])
+
     def test_ort_und_signatur_kurz(self):
         self.assertEqual("Temp-Ordner", WZ._ort(r"C:\Users\user\AppData\Local\Temp\x.exe")[0])
         self.assertEqual("Programme", WZ._ort(r"C:\Program Files\A\x.exe")[0])
@@ -222,8 +240,14 @@ class Daten(unittest.TestCase):
             self.assertEqual(0, WZ._schtasks_admin(("/Change", "/TN", r"\Test\Aufgabe Eins", "/Disable")))
         befehl = run.call_args[0][0][-1]
         self.assertIn("-Verb RunAs", befehl)
-        self.assertIn('"\\Test\\Aufgabe Eins"', befehl)
+        self.assertNotIn("Aufgabe Eins", befehl)                               # der Name steht nie im Befehlstext
+        self.assertIn('"\\Test\\Aufgabe Eins"', run.call_args[1]["env"][WZ._ARGUMENTE_VAR])
         self.assertTrue(run.call_args[0][0][0].lower().endswith("powershell.exe"))
+
+    def test_typografische_anfuehrungszeichen_im_namen(self):
+        for zeichen in ("‘", "’", "‚", "‛"):
+            self.assertEqual("", WZ.aufgabe_von(self._aufgabe_alarm(f"\\Test\\x{zeichen}y")), zeichen)
+            self.sp.alarm_loeschen("a00000000011")
 
     def test_steckbrief_mit_aufgabe(self):
         aid = self._aufgabe_alarm()
@@ -651,6 +675,31 @@ class Fenster(unittest.TestCase):
         f._ereignis({"t": "steckbrief", "alarm": {**brief, "aufgabe_zustand": None}})
         self.qt_warten()
         self.assertEqual([], knoepfe())                                         # gibt es nicht mehr
+
+    def test_lange_kommandozeile_sprengt_die_seite_nicht(self):
+        f = self.f
+        kodiert = "ZQBuAHYAOgBQAEEAVABIAD0AJABQAFMASABPAE0ARQA7ACQARQByAHIAbwByAEEAYwB0AGkAbwBuAFAA" * 40
+        brief = {"id": "a9", "symbol": "🟠", "titel": "Verdächtige Kommandozeile", "regel": "R001",
+                 "programm": "pwsh.exe", "satz": f"Start mit {kodiert[:300]}", "status": "offen",
+                 "felder": [["Kommandozeile", f"pwsh.exe -EncodedCommand {kodiert}"]],
+                 "kacheln": [["Signatur", "Microsoft Corporation", "ok"], ["Netz", kodiert[:120], "text"]]}
+        from PySide6.QtWidgets import QApplication
+        f.resize(1200, 800)
+        f.show()
+        f.gewaehlt = "a9"
+        kurz = {**brief, "satz": "Start", "felder": [["Kommandozeile", "pwsh.exe"]],
+                "kacheln": [["Signatur", "Microsoft Corporation", "ok"], ["Netz", "kein Ziel", "text"]]}
+        f._ereignis({"t": "steckbrief", "alarm": kurz})
+        QApplication.processEvents()
+        ohne = f.rechts.minimumSizeHint().width()
+        f._ereignis({"t": "steckbrief", "alarm": brief})
+        QApplication.processEvents()
+        self.assertLessEqual(f.rechts.minimumSizeHint().width(), ohne + 20)  # vorher: viele tausend Pixel breiter
+        werte = [w for w in f.rechts.findChildren(self.WF.Wert) if "EncodedCommand" in w.roh]
+        self.assertEqual(1, len(werte))
+        self.assertIn(self.WF.UMBRUCH, werte[0].text())
+        self.assertEqual(f"pwsh.exe -EncodedCommand {kodiert}", werte[0].kopiertext(alles=True))
+        self.assertEqual("C:\\Kurz\\pfad.exe", self.WF.umbrechbar("C:\\Kurz\\pfad.exe"))   # Kurzes bleibt
 
     def qt_warten(self):
         from PySide6.QtCore import QCoreApplication, QEvent

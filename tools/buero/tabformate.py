@@ -461,7 +461,7 @@ def _si_text(si) -> str:
 def _verschieben_relativ(formel: str, dz: int, ds: int) -> str:
     """Geteilte Excel-Formel für eine andere Zelle: Bezüge ohne $ um (dz, ds) versetzen."""
     try:
-        toks = F.zerlegen(formel)
+        toks = F.zerlegen(formel, de=False)
     except F._Abbruch:
         return formel
     teile = []
@@ -638,7 +638,7 @@ def _xlsx_blatt(wurzel, m: Mappe, b: Blatt, texte: list[str], datum_xf: set[int]
                         basis, bz, bs = geteilt[si]
                         text = _verschieben_relativ(basis, z - bz, s - bs)
                 if text:
-                    m.setzen(b, z, s, F.deutsch("=" + text))
+                    m.setzen(b, z, s, F.deutsch("=" + text, de=False))      # .xlsx: immer englisch
                     continue
             if art == "s" and v is not None:
                 try:

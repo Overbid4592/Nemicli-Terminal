@@ -40,6 +40,13 @@ def _methode(obj: c_void_p, nr: int, *argtypen):
     return ctypes.WINFUNCTYPE(ctypes.c_long, c_void_p, *argtypen)(vtable[nr])
 
 
+def _speicher_frei(zeiger: c_void_p) -> None:
+    """CoTaskMemFree gibt nichts zurück – nicht über oledll (das wertete den Rückgabewert als HRESULT)."""
+    frei = ctypes.windll.ole32.CoTaskMemFree
+    frei.argtypes, frei.restype = [c_void_p], None
+    frei(zeiger)
+
+
 def _freigeben(obj: c_void_p) -> None:
     if obj:
         _methode(obj, 2)(obj)                          # IUnknown::Release
@@ -123,7 +130,7 @@ class Pruefer:
                     if weiter(liste, 1, byref(zeiger), byref(geholt)) != _S_OK or not geholt.value:
                         break
                     raus.append(ctypes.wstring_at(zeiger.value))
-                    ctypes.oledll.ole32.CoTaskMemFree(zeiger)
+                    _speicher_frei(zeiger)
             finally:
                 _freigeben(liste)
         return raus

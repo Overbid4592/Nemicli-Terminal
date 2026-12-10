@@ -471,6 +471,11 @@ class SensorThread(threading.Thread):
                 if liste:
                     self.ereignisse += len(liste)
                     self._weiter(liste)
+                for text in (self.sensor.fehler_abholen() if hasattr(type(self.sensor), "fehler_abholen") else ()):
+                    self.fehler += 1
+                    self.letzter_fehler = text
+                    if self._fehler:
+                        self._fehler(self.sensor.name, text)
             except Exception:
                 self.fehler += 1
                 self.letzter_fehler = traceback.format_exc(limit=3)

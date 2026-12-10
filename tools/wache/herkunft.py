@@ -630,6 +630,37 @@ def stand_gleich(pfad: str, stand: dict, rechnen: bool = True) -> bool:
     return sha256_datei(pfad, rechnen=rechnen) == stand["sha256"]
 
 
+EIGENE_EXE = ("nemicli.exe", "nemiclic.exe")
+SUMMEN_DATEI = "SHA256SUMS.txt"            # legt das Setup neben die exe (installer/aufspielen.py)
+
+
+def eigene_summe(pfad: str) -> str:
+    """Abgleich einer NemiCLI-exe mit der SHA256SUMS.txt neben ihr. Leer bei anderen Dateien oder ohne Liste.
+    Liste und exe kommen aus demselben Setup: Der Abgleich belegt die installierte Fassung, die Echtheit belegt
+    die Signatur."""
+    p = Path(str(pfad or ""))
+    if p.name.lower() not in EIGENE_EXE:
+        return ""
+    try:
+        text = (p.parent / SUMMEN_DATEI).read_text("utf-8", errors="replace")[:20_000]
+    except OSError:
+        return ""
+    soll = ""
+    for zeile in text.splitlines():
+        teile = zeile.strip().split(None, 1)
+        if len(teile) == 2 and teile[1].strip().lstrip("*").lower() == p.name.lower() and len(teile[0]) == 64:
+            soll = teile[0].lower()
+            break
+    if not soll:
+        return f"{p.name} steht nicht in {SUMMEN_DATEI}"
+    ist = sha256_datei(str(p))
+    if not ist:
+        return "SHA-256 nicht berechenbar"
+    if ist == soll:
+        return f"SHA-256 stimmt mit {SUMMEN_DATEI} der Installation überein ({ist[:16]}…)"
+    return f"SHA-256 WEICHT AB von {SUMMEN_DATEI} der Installation: Datei {ist[:16]}…, Liste {soll[:16]}…"
+
+
 def signatur_zeile(exe: str) -> str:
     """Eine Zeile für den Alarm – das, was die Persönlichkeit lesen soll."""
     if not exe:

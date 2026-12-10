@@ -117,8 +117,9 @@ def _blatt_name(roh: str | None) -> str | None:
     return roh or None
 
 
-def zerlegen(formel: str) -> list[Tok]:
-    """Formel (mit oder ohne führendes = / of:=) in Teile zerlegen. Wirft _Abbruch(NAME) bei Unsinn."""
+def zerlegen(formel: str, de: bool | None = None) -> list[Tok]:
+    """Formel (mit oder ohne führendes = / of:=) in Teile zerlegen. Wirft _Abbruch(NAME) bei Unsinn.
+    de: Schreibweise fest vorgeben (False = englisch, wie in .xlsx); None = erkennen."""
     s = formel.strip()
     if s.lower().startswith("of:"):
         s = s[3:]
@@ -126,7 +127,7 @@ def zerlegen(formel: str) -> list[Tok]:
         s = s[1:]
     if len(s) > MAX_FORMEL:
         raise _Abbruch(WERT)
-    deutsch = _deutsch(s)
+    deutsch = _deutsch(s) if de is None else de
     toks: list[Tok] = []
     i = 0
     while i < len(s):
@@ -550,7 +551,7 @@ class Rechner:
             return 0.0 if v is None else v
         except _Abbruch as a:
             return a.fehler
-        except (OverflowError, ZeroDivisionError):
+        except (OverflowError, ZeroDivisionError, ValueError):     # z. B. math.pow(-8, 1/3), floor(nan)
             return ZAHL
         except RecursionError:
             return WERT
@@ -624,6 +625,8 @@ class Rechner:
         raus = []
         for a in args:
             v = self._w(a)
+            if a[0] == "ref":                             # Einzelbezug wie ein Bereich: Text und Leeres zählen nicht
+                v = [v]
             if isinstance(v, list):
                 for x in v:
                     if ist_fehler(x):
@@ -920,11 +923,11 @@ def _blatt_text(name: str | None, ziel: str) -> str:
     return (name if einfach else "'" + name.replace("'", "''") + "'") + "!"
 
 
-def uebersetzen(formel: str, ziel: str) -> str:
+def uebersetzen(formel: str, ziel: str, de: bool | None = None) -> str:
     """Formel in die Schreibweise von ziel: "de" (=SUMME(A1;2,5)), "excel" (SUM(A1,2.5) ohne =),
-    "ods" (of:=SUM([.A1];2.5)). Nicht zerlegbare Formeln kommen unverändert zurück."""
+    "ods" (of:=SUM([.A1];2.5)). Nicht zerlegbare Formeln kommen unverändert zurück. de: wie bei zerlegen."""
     try:
-        toks = zerlegen(formel)
+        toks = zerlegen(formel, de)
     except _Abbruch:
         rest = formel.strip()
         rest = rest[3:] if rest.lower().startswith("of:") else rest
@@ -967,5 +970,5 @@ def uebersetzen(formel: str, ziel: str) -> str:
     return "=" + text
 
 
-def deutsch(formel: str) -> str:
-    return uebersetzen(formel, "de")
+def deutsch(formel: str, de: bool | None = None) -> str:
+    return uebersetzen(formel, "de", de)

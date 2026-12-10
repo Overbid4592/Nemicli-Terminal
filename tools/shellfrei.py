@@ -71,6 +71,7 @@ _MATH_TYP = frozenset({"[math]", "[system.math]"})
 _MATH = frozenset({"round", "floor", "ceiling", "abs", "min", "max", "sqrt", "pow"})
 # Env:, HKLM:, Cert: …, Anbieter mit Modulnamen (…\Registry::…) und Netzwerk-Freigaben (\\, //, \/ …)
 _ANBIETER = re.compile(r"^[A-Za-z]{2,}:|^[\\/]{2}|::")
+_NETZPFAD = re.compile(r"^[\\/]{2}")
 
 MAX_LAENGE = 2000
 ZEITLIMIT_S = 10.0
@@ -220,18 +221,20 @@ def _befehl_grund(k: dict) -> str | None:
 
 
 def _ordner_grund(knoten: list[dict]) -> str | None:
-    """Bei Ordner-Listen jeden Text im ganzen Baum prüfen – auch Werte hinter `-Path:`, in Klammern
-    oder per Pipeline übergeben – damit nur Dateisystem-Pfade auf diesem Rechner gelesen werden."""
+    """Jeden Text im ganzen Baum prüfen – auch Werte hinter `-Path:`, in Klammern oder per Pipeline übergeben:
+    Freigaben anderer Rechner nie (auch nicht in Zählerpfaden oder bei Get-Command), bei Ordner-Listen
+    zusätzlich keine Anbieter, damit nur Dateisystem-Pfade auf diesem Rechner gelesen werden."""
     def name(k: dict) -> str:
         e = k.get("e") or []
         return str(e[0].get("v") or "").lower() if e else ""
-    if not any(k.get("t") == "CommandAst" and (name(k) in ORDNER_ALIASE or name(k) == "get-childitem")
-               for k in knoten):
-        return None
+    ordner = any(k.get("t") == "CommandAst" and (name(k) in ORDNER_ALIASE or name(k) == "get-childitem")
+                 for k in knoten)
     for k in knoten:
         if k.get("t") == "StringConstantExpressionAst":
-            text = str(k.get("x") or "").strip().strip("'\"").strip()
-            if _ANBIETER.search(text):
+            texte = (str(k.get("x") or "").strip().strip("'\"").strip(), str(k.get("v") or "").strip())
+            if any(_NETZPFAD.search(t) for t in texte):
+                return f"{k.get('x')} zeigt auf einen anderen Rechner"
+            if ordner and any(_ANBIETER.search(t) for t in texte):
                 return f"{k.get('x')} ist kein normaler Ordner"
     return None
 

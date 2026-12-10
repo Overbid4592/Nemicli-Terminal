@@ -280,6 +280,10 @@ def _in_ablage(pfad: Path) -> tuple[Path, str] | None:
     return None
 
 
+_AUSLOESER_ALLE: dict = {"zeit": 0.0, "woerter": ()}
+AUSLOESER_FRISCH_S = 60                        # Auslösewörter der Ablage so lange gemerkt (Index liest viele Bilder)
+
+
 def freigeben(pfad: str, an: bool, staerke=None, slider: bool = False, ausloeser: str = "",
               ki: bool = True, sha: str | None = None, schritte=0, cfg=0) -> str | None:
     """Freigabe setzen oder entziehen (nur der Nutzer, aus dem Controllcenter). `ki`: auch die KIs dürfen sie
@@ -293,6 +297,7 @@ def freigeben(pfad: str, an: bool, staerke=None, slider: bool = False, ausloeser
     echt, bauart = ort
     ist = sha256(echt)
     alle = dict(_freigaben())
+    _AUSLOESER_ALLE["zeit"] = 0.0                     # Auslösewörter beim nächsten Gebrauch neu lesen
     if not an:
         alle.pop(ist, None)
         if sha:
@@ -364,14 +369,14 @@ def neues_bild() -> None:
     _HINWEISE.clear()
 
 
-def aus_gesperrtem_kern() -> dict[str, float | None]:
-    """LoRAs im Kern der aktiven Figur, wenn der Kern gesperrt ist (dann ändert ihn nur der Nutzer):
-    {Name klein: Stärke aus dem Kern}. Sie gelten als Wahl des Nutzers, auch wenn die KI sich malt."""
+def aus_gesperrtem_kern(name: str | None = None) -> dict[str, float | None]:
+    """LoRAs im Kern der Figur `name` (None: die aktive), wenn der Kern gesperrt ist (dann ändert ihn nur der
+    Nutzer): {Name klein: Stärke aus dem Kern}. Sie gelten als Wahl des Nutzers, auch wenn die KI sich malt."""
     try:
         import charakter
-        if not charakter.kern_gesperrt():
+        if not charakter.kern_gesperrt(name):
             return {}
-        return {n.lower(): st for n, st in prompt_lesen(charakter.kern())[1]}
+        return {n.lower(): st for n, st in prompt_lesen(charakter.kern(name))[1]}
     except Exception:
         return {}
 
@@ -434,7 +439,55 @@ def mit_ausloesern(prompt: str, ausloeser: list[str]) -> str:
     return ", ".join([*fehlt, prompt]) if fehlt else prompt
 
 
-KI_ZEIGEN = 12                                 # so viele LoRAs je Liste stehen in der Anleitung der KI
+
+
+def _alle_ausloeser() -> tuple[str, ...]:
+    import time
+    if time.monotonic() - _AUSLOESER_ALLE["zeit"] > AUSLOESER_FRISCH_S:
+        try:
+            w = {" ".join(e["ausloeser"].split()) for e in eintraege() if e.get("ausloeser")}
+        except Exception:
+            w = set()
+        _AUSLOESER_ALLE.update(zeit=time.monotonic(), woerter=tuple(sorted((x for x in w if len(x) >= 3), key=len,
+                                                                            reverse=True)))
+    return _AUSLOESER_ALLE["woerter"]
+
+
+def ohne_loras(text: str) -> str:
+    """Text ohne LoRA-Spuren: Netz-Tags und Auslösewörter aller LoRAs der Ablage. Für alles, was nach dem Malen
+    gespeichert oder gezeigt wird (Bild-Angaben, Gedächtnis, Prompt-Bibliothek)."""
+    roh = str(text or "")
+    text = prompt_lesen(roh)[0]
+    for a in _alle_ausloeser():
+        text = re.sub(rf"(?i)(?<!\w){re.escape(a)}(?!\w)", " ", text)
+    if text == roh:
+        return roh
+    text = re.sub(r",(?:\s*,)+", ",", re.sub(r"\s+([,.;:])", r"\1", " ".join(text.split())))
+    return text.strip(" ,")
+
+
+def fuer_ki(prompt: str) -> tuple[str, list[tuple[str, float | None]], int]:
+    """Was die KI von einem Prompt mit LoRA-Tags (etwa ihrem Kern) sehen darf: (Text ohne Netz-Tags, die für sie
+    freigegebenen LoRAs daraus, Zahl der verdeckten). Nur für den Nutzer freigegebene, gesperrte und unbekannte
+    LoRAs bleiben ungenannt, ihre Auslösewörter fallen aus dem Text."""
+    text, loras = prompt_lesen(prompt)
+    if not loras:
+        return text, [], 0
+    try:
+        alle = {e["name"].lower(): e for e in eintraege()}
+    except Exception:
+        alle = {}
+    offen = [(n, st) for n, st in loras if (e := alle.get(n.lower())) and e["freigegeben"] and e["ki"]
+             and not e["gesperrt"]]
+    frei = {n.lower() for n, _ in offen}
+    for n, _ in loras:
+        if n.lower() not in frei and (a := (alle.get(n.lower()) or {}).get("ausloeser")):
+            text = re.sub(rf"(?i)(?<!\w){re.escape(a)}(?!\w)", " ", text)
+    text = re.sub(r",(?:\s*,)+", ",", re.sub(r"\s+([,.;:])", r"\1", " ".join(text.split())))
+    return text.strip(" ,"), offen, len(loras) - len(offen)
+
+
+KI_ZEIGEN = 12                                # so viele LoRAs je Liste stehen in der Anleitung der KI
 KI_TAGS = 6                                    # so viele Trainings-Tags je LoRA
 # Texte aus fremden Dateien (Tags, Auslösewörter, Namen) kommen in die Anleitung der KI: nur kurze, schlichte
 # Wörter – ein präparierter Dateikopf soll ihr keine Sätze unterschieben können.

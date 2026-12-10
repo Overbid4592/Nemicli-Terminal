@@ -186,6 +186,22 @@ class PersoenlichkeitenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PS.set_name(PS.NEMI, "x")
 
+    def test_loeschen_der_aktiven_setzt_die_config_zurueck(self):
+        pfad = PS.create("Probe Loeschen", "x")
+        p = PS.list_all()[pfad.stem]
+        PS.set_active(p.key)
+        PS.delete(p)
+        self.assertEqual(config.load().get(PS.CONFIG_KEY), PS.NEMI_KEY)
+        PS.create("Probe Loeschen", "y")                      # gleicher Name: wird nicht von selbst aktiv
+        self.assertIs(PS.active(), PS.NEMI)
+
+    def test_loeschen_einer_anderen_laesst_die_aktive(self):
+        eins, zwei = PS.create("Probe Eins", "x"), PS.create("Probe Zwei", "x")
+        a, b = PS.list_all()[eins.stem], PS.list_all()[zwei.stem]
+        PS.set_active(a.key)
+        PS.delete(b)
+        self.assertEqual(config.load().get(PS.CONFIG_KEY), a.key)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ Unpackt entpackt ein Archiv in einen neuen Ordner, sortiert nach Art und prüft 
 unverändert. Die Hülle setzt nach dem Laden nur die Abfrage des Virenschutz-Status über das
 Windows-Sicherheitscenter (wscapi.dll) ein – ohne Hilfsprozess. Die AMSI-Prüfung bleibt.
 
-Sichtbar läuft das Entpacken in einem eigenen Fensterprozess (`--entpacken`, ui/entpacken_fenster.py).
+Sichtbar läuft das Entpacken in einem eigenen Fensterprozess (`--entpacken`, ui/entpacken_quick.py; Rückfall ui/entpacken_fenster.py).
 Ergebnis über eine JSON-Datei, nur Zahlen und Status – nie Dateiinhalte.
 Entpackte Dateien werden nie geöffnet oder gestartet.
 """
@@ -19,7 +19,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -355,7 +354,8 @@ def fenster_starten(quelle: Path, ziel: Path, profil: str | None = None, einlese
     ergebnis = ablage / f"entpacken_{os.getpid()}_{time.time_ns()}.json"
     befehl = fenster_befehl(quelle, ziel, ergebnis, profil, einlesen)
     try:
-        prozess = subprocess.Popen(befehl, cwd=str(paths.INSTALL))
+        import fensterprozess
+        prozess = fensterprozess.starten(befehl, cwd=str(paths.INSTALL))
         while prozess.poll() is None and not ergebnis.exists():     # atomar geschrieben: da = vollständig
             time.sleep(0.2)
     except OSError:

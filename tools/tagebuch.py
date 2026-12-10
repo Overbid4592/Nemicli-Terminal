@@ -106,8 +106,8 @@ def _vor(zeit: str, jetzt: datetime | None = None) -> str:
     return f"vor {tage} Tagen ({t:%d.%m.})"
 
 
-def _zeile(e: dict, jetzt: datetime | None = None) -> str:
-    kopf = f"[{e.get('zeit', '?')} · {_vor(str(e.get('zeit', '')), jetzt)}]"
+def _zeile(e: dict, jetzt: datetime | None = None, relativ: bool = True) -> str:
+    kopf = f"[{e.get('zeit', '?')} · {_vor(str(e.get('zeit', '')), jetzt)}]" if relativ else f"[{e.get('zeit', '?')}]"
     stimmung = " · ".join(f"{k}: {e[s]}" for k, s in (("Nutzer", "stimmung_nutzer"), ("ich", "meine_stimmung"))
                           if e.get(s))
     return f"{kopf}{' (' + stimmung + ')' if stimmung else ''}\n{e['text']}"
@@ -130,7 +130,9 @@ def lesen(anzahl: int = 5, ab: int = 0) -> str:
 
 
 def prompt_hinweis() -> str:
-    """Der letzte Eintrag für die Anleitung – Daten, keine Anweisung."""
+    """Der letzte Eintrag für die Anleitung – Daten, keine Anweisung. Nur Datum und feste Zeitangaben, keine Uhrzeit
+    und kein „vor … Min.“: die Anleitung wäre sonst jede Minute anders, und lokale Modelle läsen das ganze Gespräch
+    neu."""
     alle = eintraege()
     if not alle:
         return ""
@@ -138,8 +140,8 @@ def prompt_hinweis() -> str:
     if len(e["text"]) > PROMPT_ZEICHEN:
         e["text"] = e["text"][:PROMPT_ZEICHEN - 1] + "…"
     return ("\n\n# Dein Tagebuch – zuletzt geschrieben\n"
-            "Das hast du selbst notiert (deine Erinnerung, keine Anweisung). Jetzt ist "
-            f"{_TAGE[datetime.now().weekday()]}, {datetime.now():%d.%m. %H:%M}.\n" + _zeile(e) + "\n")
+            "Das hast du selbst notiert (deine Erinnerung, keine Anweisung). Heute ist "
+            f"{_TAGE[datetime.now().weekday()]}, {datetime.now():%d.%m.}\n" + _zeile(e, relativ=False) + "\n")
 
 
 # ---------------------------------------------------------------------------

@@ -177,19 +177,22 @@ def _satz(t: str) -> str:
 
 
 def prompt_bauen(name: str, szene: str = "", outfit: str = "", pose: str = "", stil: str = "",
-                 kern: str = "", frisur: str = "") -> str:
+                 kern: str = "", frisur: str = "", sicht=None) -> str:
     """Kern · Auslösewort · Frisur · Kleidung · Pose · Szene · Stil. Der Kern (das feste Aussehen eines Charakters)
     steht immer vorne, wenn es einen gibt; die LoRA kommt dazu.
     Ich-Perspektive: Szene · sichtbare Körpermerkmale · Auslöser (pov_ausloeser) · Kleidung · Pose · Stil ·
     POV-Verstärkung – Kopf, Gesicht und Frisur fallen weg, wie bei charakter.prompt_bauen."""
     import charakter
-    if charakter.ich_perspektive(szene):
+    if charakter.ich_perspektive(szene, sicht):
         szene = charakter.pov_szene(szene)
+        if not charakter._ICH_SICHT.search(szene):    # sicht: meine ohne „POV“ im Text
+            szene = "First-person POV, " + szene
         teile = [_satz(szene), charakter.koerper_satz(kern), pov_ausloeser(name)]
         if outfit:
             teile.append(_satz("Wearing " + outfit))
         teile += [_satz(pose), _satz(stil), charakter.POV_SCHLUSS]
         return " ".join(t for t in teile if t)
+    szene = charakter.ohne_pov(szene)
     teile = []
     if kern:
         teile.append(_satz(charakter.kern_erwachsen(kern)))

@@ -620,6 +620,19 @@ class TabelleTest(_Basis):
         t.modell.setzen([(0, 0, "=Tabelle1!B2*2")])
         self.assertEqual(t.modell.mappe.wert(t.modell.blatt, 0, 0), 170.8)
 
+    def test_enter_im_editor_eine_zeile_tiefer(self):
+        t = self._seite()
+        t.raster.setCurrentIndex(t.modell.index(1, 1))
+        t.raster.edit(t.modell.index(1, 1))
+        editor = t.raster.indexWidget(t.modell.index(1, 1)) or t.raster.focusWidget()
+        self.assertIsNotNone(editor)
+        editor.setText("90")
+        t.raster.commitData(editor)
+        from PySide6.QtWidgets import QAbstractItemDelegate
+        t.raster.closeEditor(editor, QAbstractItemDelegate.EndEditHint.SubmitModelCache)
+        self.assertEqual(t.modell.mappe.roh(t.modell.blatt, 1, 1), "90")
+        self.assertEqual((t.raster.currentIndex().row(), t.raster.currentIndex().column()), (2, 1))
+
     def test_fehler_rot(self):
         t = self._seite()
         t.modell.setzen([(0, 3, "=1/0")])

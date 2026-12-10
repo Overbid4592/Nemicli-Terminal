@@ -12,6 +12,9 @@ im Prompt wirken kaum. Der Erkenner findet das vor dem Malen. Modus (Config `bil
 
 Prompts des Nutzers (/bild) werden nie geändert, dort gibt es nur Hinweise.
 
+Malt sich die Figur selbst (figur), prüft figur_pruefen die Szene dazu: Fürwort statt „an adult woman“ oder Ich-Form,
+kein zweites Aussehen neben dem kern, keine überlange Szene.
+
 Der Lerner hält je Bild Modell, Prompt und das spätere Urteil (bild_bewerten) in learned/promptschmied.db
 und zählt je Modell, welche Wortbausteine bei guten und schlechten Bildern standen.
 """
@@ -104,9 +107,64 @@ FUNDE = {
 }
 WEICH = frozenset({"licht", "fokus"})          # halten nicht auf, nur Hinweis
 
+# Malt sich die Figur selbst (figur), steht ihr Aussehen schon im kern davor. Die Szene nennt sie mit ihrem Fürwort;
+# „an adult woman …“ wäre für den Motor eine zweite Person, „I“ kennt er nicht, ein zweites Aussehen konkurriert.
+FIGUR_MAX_WOERTER = 120
+_PERSONEN = {"She": "woman|girl|lady", "He": "man|guy", "They": "woman|girl|lady|man|guy|person"}
+_FREMD_VORSATZ = (r"(?i)\b(?:an?|the|one)\s+(?:(?:young|adult|beautiful|gorgeous|pretty|attractive|sexy|curvy|slim|"
+                  r"single|stunning)\s+){0,3}")
+_FIGUR_SELBST = re.compile(r"(?i)\b(?:she|he|they|her|his|their|herself|himself|themselves)\b")
+_FIGUR_ICH = re.compile(r"\b(?:I|I'm|I've|I'd)\b|(?i:\b(?:my|myself|mine)\b)")
+_HAAR = (r"(?:long|short|shoulder-length|wavy|curly|straight|voluminous|blonde?|brunette|red|black|brown|chestnut|"
+         r"auburn|copper|pink|magenta|purple|blue|silver|platinum|dark|light|ginger)")
+_FIGUR_AUSSEHEN = re.compile(
+    rf"(?i)\b{_HAAR}(?:[\s,-]+(?:and\s+)?{_HAAR})*\s+hair\b"
+    r"|\b(?:brown|blue|green|hazel|grey|gray|amber|almond-shaped)\s+eyes\b|\bfreckle[sd]?\b"
+    r"|\btattoo(?:s|ed)?\b|\bpiercings?\b|\b(?:tanned|pale|fair|olive|porcelain|sun-kissed)\s+skin\b"
+    r"|\b(?:curvy|voluptuous|athletic|slim|slender|petite|thick|hourglass|toned)\s+(?:body|figure|build|frame|physique)\b"
+    r"|\b(?:large|big|huge|full|small|perky|round|heavy|[a-h]{1,2}-cup)\s+(?:(?:natural|round|firm|full)\s+)?"
+    r"(?:breasts|bust|boobs)\b|\b\d{2}[\s-]years?[\s-]old\b")
+
+FIGUR_FUNDE = {
+    "figur_fremd": "Die Szene nennt dich „{wort}“ – für den Bild-Motor ist das eine zweite, fremde Person neben deinem "
+                   "kern. Sprich von dir als „{fw}“, als wärst du selbst im Bild („{ist} …“).",
+    "figur_ich": "Ich-Form („{wort}“) – der Bild-Motor weiß nicht, wer „I“ ist. Schreib „{fw}“ statt I/my "
+                 "(Ich-Form nur mit sicht: meine).",
+    "figur_aussehen": "Dein Aussehen steht schon im kern und hier noch einmal ({worte}) – zwei Beschreibungen "
+                      "arbeiten gegeneinander. Weglassen; Kleidung gehört in outfit, die Frisur in frisur.",
+    "figur_roman": "Die Szene hat {n} Wörter – mit kern, Outfit und Stil davor wird das zu viel. Kurz halten "
+                   "(etwa 40–80 Wörter): was {fw} tut, wo, Licht, Kamera.",
+}
+
+
+def figur_pruefen(szene: str, fw: str) -> list[tuple[str, str]]:
+    """Funde einer Szene, in der sich die Figur selbst malt (`fw`: She · He · They). Nicht für die Ich-Sicht."""
+    text = _ohne_zitate(szene)
+    funde: list[tuple[str, str]] = []
+    selbst = _FIGUR_SELBST.search(text)
+    fremd = re.compile(_FREMD_VORSATZ + rf"(?:{_PERSONEN.get(fw, _PERSONEN['They'])})\b")
+    if (m := fremd.search(text)) and (selbst is None or m.start() < selbst.start()):
+        funde.append(("figur_fremd", FIGUR_FUNDE["figur_fremd"].format(
+            wort=" ".join(m.group(0).split()), fw=fw, ist=f"{fw} {'are' if fw == 'They' else 'is'}")))
+    if (m := _FIGUR_ICH.search(text)):
+        funde.append(("figur_ich", FIGUR_FUNDE["figur_ich"].format(wort=m.group(0), fw=fw)))
+    worte = list(dict.fromkeys(" ".join(m.group(0).split()).lower() for m in _FIGUR_AUSSEHEN.finditer(text)))
+    if worte:
+        funde.append(("figur_aussehen", FIGUR_FUNDE["figur_aussehen"].format(
+            worte=", ".join(f"„{w}“" for w in worte[:4]))))
+    if (n := len(_WORT.findall(text))) > FIGUR_MAX_WOERTER:
+        funde.append(("figur_roman", FIGUR_FUNDE["figur_roman"].format(n=n, fw=fw)))
+    return funde
+
 
 def _ohne_zitate(prompt: str) -> str:
     return _ZITAT.sub(" ", prompt or "")
+
+
+def ist_deutsch(text: str) -> bool:
+    """Ist der Prompt überwiegend deutsch (häufige deutsche Wörter)?"""
+    woerter = _WORT.findall(text or "")
+    return bool(woerter) and len(_DEUTSCH.findall(text)) >= max(3, len(woerter) // 8)
 
 
 def pruefen(prompt: str) -> list[tuple[str, str]]:
@@ -125,7 +183,7 @@ def pruefen(prompt: str) -> list[tuple[str, str]]:
         funde.append(("liste", FUNDE["liste"]))
     if len(woerter) < MIN_WOERTER:
         funde.append(("kurz", FUNDE["kurz"].format(n=len(woerter))))
-    if woerter and len(_DEUTSCH.findall(text)) >= max(3, len(woerter) // 8):
+    if ist_deutsch(text):
         funde.append(("sprache", FUNDE["sprache"]))
     if not _LICHT.search(text):
         funde.append(("licht", FUNDE["licht"]))
@@ -167,9 +225,11 @@ _lock = threading.Lock()
 _offen: dict = {}                # der zuletzt zurückgegebene Prompt: {"prompt", "zeit"}
 
 
-def vorpruefen(prompts: list[str], modell: str | None) -> tuple[str | None, str]:
+def vorpruefen(prompts: list[str], modell: str | None,
+               figur: list[str | None] | None = None) -> tuple[str | None, str]:
     """Vor einem KI-Malauftrag (Krea 2). Rückgabe (Rückgabetext oder None = malen, vorheriger Prompt).
-    Im Modus „an“ geht ein Auftrag mit harten Funden einmal zurück; der nächste Auftrag malt in jedem Fall."""
+    Im Modus „an“ geht ein Auftrag mit harten Funden einmal zurück; der nächste Auftrag malt in jedem Fall.
+    `figur`: je Prompt das Fürwort der Figur, die sich selbst malt (figur_pruefen) – None, wo nicht."""
     if modus() != "an":
         return None, ""
     jetzt = time.time()
@@ -178,7 +238,9 @@ def vorpruefen(prompts: list[str], modell: str | None) -> tuple[str | None, str]
         _offen.clear()
     if alt and jetzt - alt["zeit"] < OFFEN_S:
         return None, alt["prompt"]
-    funde = [(i, pruefen(p)) for i, p in enumerate(prompts, 1)]
+    fw = list(figur or []) + [None] * len(prompts)
+    funde = [(i, pruefen(p) + (figur_pruefen(p, fw[i - 1]) if fw[i - 1] else []))
+             for i, p in enumerate(prompts, 1)]
     funde = [(i, f) for i, f in funde if f]
     if not any(k not in WEICH for _i, f in funde for k, _h in f):
         return None, ""
@@ -195,15 +257,17 @@ def vorpruefen(prompts: list[str], modell: str | None) -> tuple[str | None, str]
     return "\n".join(zeilen), ""
 
 
-def nachher(prompts: list[str]) -> str:
+def nachher(prompts: list[str], figur: list[str | None] | None = None) -> str:
     """Hinweise fürs Ergebnis eines gemalten Auftrags: im Modus „an“ die weichen Funde, bei „zeigen“ alle."""
     m = modus()
     if m == "aus":
         return ""
+    fw = list(figur or []) + [None] * len(prompts)
     zeilen = []
     for i, p in enumerate(prompts, 1):
         kopf = f"Bild {i}: " if len(prompts) > 1 else ""
-        zeilen += [f"- {kopf}{h}" for k, h in pruefen(p) if m == "zeigen" or k in WEICH]
+        funde = pruefen(p) + (figur_pruefen(p, fw[i - 1]) if fw[i - 1] else [])
+        zeilen += [f"- {kopf}{h}" for k, h in funde if m == "zeigen" or k in WEICH]
     return ("\n💡 Prompt-Schmied – fürs nächste Bild:\n" + "\n".join(zeilen)) if zeilen else ""
 
 

@@ -592,7 +592,10 @@ def _segment_passt(segment: str, liste: list[str]) -> bool:
     if not s or s.startswith("#"):
         return True
     if s.startswith("$") and "=" in s:            # $x = <befehl>: rechts prüfen
-        s = s.split("=", 1)[1].strip()
+        links, s = (t.strip() for t in s.split("=", 1))
+        # Nur eine eigene Variable: Bereichs- oder Anbieter-Präfix (…:), ${…}, Felder und Indizes setzen mehr.
+        if not re.fullmatch(r"\$[a-z_][a-z0-9_]*", links):
+            return False
         if not s:
             return True
     for eintrag in liste:
@@ -766,7 +769,7 @@ _STEUERND_IMMER = ("zeitplan", "befehle")
 _WACHE_UND_PROTOKOLL = ("wache", "learned")
 _WACHE_FREI = {("wache", "gruesse.md")}       # die Grüße der Kugel schreibt die Persönlichkeit selbst
 _STEUERND_TEXT = ("persoenlichkeiten", "agenten")
-_SICHERUNGEN = ("backup",)                     # Sicherungen (auch Punkt B der Charakter-Dateien)
+_SICHERUNGEN = ("backup", "papierkorb")       # Sicherungen (auch Punkt B der Charakter-Dateien); /undo folgt dem Papierkorb-Index
 _MIN_REST = 0.4
 
 

@@ -155,16 +155,173 @@ def dienste() -> list[dict]:
     return raus
 
 
+# ---------------------------------------------------------------------------
+# Geplante Aufgaben: Aktion aus der Aufgaben-XML, COM-Handler bis zur Datei
+# ---------------------------------------------------------------------------
+# schtasks zeigt bei COM-Handler-Aufgaben kein Programm. Welche Datei läuft, steht erst hinter der
+# ClassId: klassisch in CLSID\…\InprocServer32/LocalServer32, bei Windows-Apps in PackagedCom.
+# Alles ohne Adminrechte lesbar.
+
+_TASK_NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
+_XML_KOPF = re.compile(r"<\?xml[^>]*\?>")
+_XML_NAME = re.compile(r"<!--\s*(\\[^\r\n]*?)\s*-->")
+_CLSID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
+_PAKET_ORDNER = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel"
+                 r"\Repository\Packages")
+AUFGABE_TEXT = "Neue geplante Aufgabe: "
+
+
+def aufgabe_aktion_aus_xml(xml: str) -> dict:
+    """Erste Aktion einer Aufgaben-XML: {"art": "programm", "befehl"} oder {"art": "com", "clsid"}, sonst {}."""
+    import xml.etree.ElementTree as ET
+    try:
+        wurzel = ET.fromstring(_XML_KOPF.sub("", str(xml or ""), count=1).strip())
+    except ET.ParseError:
+        return {}
+    aktionen = wurzel.find(f"{_TASK_NS}Actions")
+    for a in aktionen if aktionen is not None else ():
+        art = a.tag.split("}")[-1]
+        if art == "Exec":
+            befehl = (a.findtext(f"{_TASK_NS}Command") or "").strip().strip('"')
+            argumente = (a.findtext(f"{_TASK_NS}Arguments") or "").strip()
+            if befehl:
+                return {"art": "programm", "befehl": f'"{befehl}" {argumente}'.strip()}
+        elif art == "ComHandler":
+            clsid = (a.findtext(f"{_TASK_NS}ClassId") or "").strip()
+            if _CLSID.fullmatch(clsid):
+                return {"art": "com", "clsid": clsid.upper()}
+    return {}
+
+
+def _reg_wert(wurzel, pfad: str, name: str = "") -> str:
+    import winreg
+    try:
+        with winreg.OpenKey(wurzel, pfad) as k:
+            wert = winreg.QueryValueEx(k, name)[0]
+    except OSError:
+        return ""
+    return "" if wert is None else str(wert)
+
+
+def _unterschluessel(wurzel, pfad: str) -> list[str]:
+    import winreg
+    try:
+        with winreg.OpenKey(wurzel, pfad) as k:
+            return [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+    except OSError:
+        return []
+
+
+def _paket_version(paket: str) -> tuple:
+    teile = paket.split("_")
+    try:
+        return tuple(int(x) for x in teile[1].split("."))
+    except (IndexError, ValueError):
+        return ()
+
+
+def _paket_com(clsid: str) -> tuple[str, str]:
+    """COM-Klasse eines App-Pakets: Datei aus DllPath oder dem Server-Eintrag, Ordner aus dem Paket-Repository."""
+    import winreg
+    basis = r"Software\Classes\PackagedCom"
+    ersatz = ("", "")
+    for wurzel in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for paket in sorted(_unterschluessel(wurzel, rf"{basis}\ClassIndex\{clsid}"), key=_paket_version, reverse=True):
+            klasse = rf"{basis}\Package\{paket}\Class\{clsid}"
+            datei = _reg_wert(wurzel, klasse, "DllPath")
+            if not datei and (server := _reg_wert(wurzel, klasse, "ServerId")):
+                datei = _reg_wert(wurzel, rf"{basis}\Package\{paket}\Server\{server}", "Executable")
+            ordner = _reg_wert(winreg.HKEY_CURRENT_USER, rf"{_PAKET_ORDNER}\{paket}", "PackageRootFolder")
+            if datei and ordner:
+                pfad = os.path.join(ordner, datei)
+                if os.path.exists(pfad):
+                    return pfad, f"App-Paket {paket}"
+            ersatz = ersatz if ersatz[1] else ("", f"App-Paket {paket} (Datei nicht gefunden)")
+    return ersatz
+
+
+def com_ziel(clsid: str) -> tuple[str, str]:
+    """Datei hinter einer COM-Klasse und wo sie eingetragen ist; ("", "") wenn unbekannt.
+    Reihenfolge wie bei Windows: der Benutzerzweig (HKCU) überdeckt HKLM, danach App-Pakete."""
+    if os.name != "nt" or not _CLSID.fullmatch(str(clsid or "")):
+        return "", ""
+    import winreg
+    for wurzel, zweig in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+        for server in ("InprocServer32", "LocalServer32"):
+            wert = _reg_wert(wurzel, rf"Software\Classes\CLSID\{clsid}\{server}")
+            if wert:
+                return programmpfad(wert) or _normieren(wert), f"COM-Eintrag {zweig} ({server})"
+    # Klasse eines Windows-Dienstes: AppID → LocalService → Dienst-DLL bzw. Dienstprogramm.
+    appid = _reg_wert(winreg.HKEY_LOCAL_MACHINE, rf"Software\Classes\CLSID\{clsid}", "AppID")
+    dienst = _reg_wert(winreg.HKEY_LOCAL_MACHINE, rf"Software\Classes\AppID\{appid}", "LocalService") if appid else ""
+    if dienst and re.fullmatch(r"[\w.\- ]{1,80}", dienst):
+        bild = _reg_wert(winreg.HKEY_LOCAL_MACHINE, rf"SYSTEM\CurrentControlSet\Services\{dienst}", "ImagePath")
+        return _dienst_dll(dienst) or programmpfad(bild), f"COM-Dienst {dienst} (HKLM AppID)"
+    return _paket_com(clsid)
+
+
+def aufgabe_ziel(aktion: dict) -> dict:
+    """Aktion um "pfad" (ausgeführte Datei) und "beschreibung" (für Alarm und Bericht) ergänzt; {} ohne Aktion."""
+    if aktion.get("art") == "programm":
+        return {**aktion, "pfad": programmpfad(aktion["befehl"]), "beschreibung": aktion["befehl"][:300]}
+    if aktion.get("art") == "com":
+        pfad, wo = com_ziel(aktion["clsid"])
+        return {**aktion, "pfad": pfad, "beschreibung": f"COM-Handler {aktion['clsid']} → {wo or 'nicht registriert'}"}
+    return {}
+
+
+def _aufgaben_xml(*args: str, timeout: int) -> str:
+    try:
+        r = subprocess.run([_system32("schtasks.exe"), "/query", *args, "/xml"], capture_output=True, text=True,
+                           timeout=timeout, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def aufgabe_aufloesen(name: str, timeout: int = 15) -> dict:
+    """Was die geplante Aufgabe `name` (\\Ordner\\Name) ausführt – {} wenn es sie nicht (mehr) gibt."""
+    name = str(name or "").strip()
+    if not name.startswith("\\") or len(name) > 300:
+        return {}
+    return aufgabe_ziel(aufgabe_aktion_aus_xml(_aufgaben_xml("/tn", name, timeout=timeout)))
+
+
+def aufgabe_aus_ereignis(ev) -> str:
+    """Name der geplanten Aufgabe, die ein Ereignis meldet – "" bei anderen Ereignissen."""
+    if ev is None:
+        return ""
+    if ev.aktion == "evtlog_aufgabe_angelegt":
+        return str((ev.extra or {}).get("aufgabe") or "")
+    if ev.aktion == "inventory_new_aufgabe" and str(ev.text).startswith(AUFGABE_TEXT):
+        return str(ev.text)[len(AUFGABE_TEXT):].strip()
+    return ""
+
+
+def alle_aufgaben_aktionen(timeout: int = 60) -> dict[str, dict]:
+    """Name → Aktion für alle Aufgaben aus einem einzigen schtasks-Aufruf."""
+    text = _aufgaben_xml(timeout=timeout)
+    marken = list(_XML_NAME.finditer(text))
+    raus = {}
+    for i, m in enumerate(marken):
+        stueck = text[m.end():marken[i + 1].start() if i + 1 < len(marken) else len(text)]
+        anfang, ende = stueck.find("<Task"), stueck.rfind("</Task>")
+        if anfang >= 0 and ende > anfang:
+            raus[m.group(1)] = aufgabe_aktion_aus_xml(stueck[anfang:ende + len("</Task>")])
+    return raus
+
+
 def aufgaben(timeout: int = 60) -> list[dict]:
     """Aktivierte geplante Aufgaben mit ihrem Programm. Spalten nach Position
-    (die Überschriften sind übersetzt): 1 Name, 8 Programm, 11 Zustand, 14 Konto."""
+    (die Überschriften sind übersetzt): 1 Name, 8 Programm, 11 Zustand, 14 Konto.
+    COM-Handler-Aufgaben haben dort kein Programm – deren Datei kommt aus der Aufgaben-XML."""
     try:
         r = subprocess.run([_system32("schtasks.exe"), "/query", "/fo", "CSV", "/v", "/nh"], capture_output=True,
                            text=True, timeout=timeout, errors="replace",
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return []
-    raus, gesehen = [], set()
+    raus, gesehen, aktionen = [], set(), None
     for z in csv.reader(io.StringIO(r.stdout)):
         if len(z) < 15 or not z[1].startswith("\\"):
             continue
@@ -173,6 +330,14 @@ def aufgaben(timeout: int = 60) -> list[dict]:
             continue
         gesehen.add((name, programm))
         pfad = programmpfad(programm) if re.search(_ENDUNG, programm, re.IGNORECASE) else ""
+        if not pfad and programm.strip():
+            if aktionen is None:
+                aktionen = alle_aufgaben_aktionen(timeout)
+            ziel = aufgabe_ziel(aktionen.get(name) or {})
+            if ziel.get("art") == "com":
+                pfad, programm = ziel["pfad"], ziel["beschreibung"]
+            elif ziel.get("pfad"):                       # „Mehrere Aktionen“: die erste zählt
+                pfad, programm = ziel["pfad"], f"{programm}: {ziel['beschreibung']}"
         raus.append(_eintrag("aufgabe", name, pfad, f"{zustand} · {konto} · {programm}"[:300]))
     return raus
 

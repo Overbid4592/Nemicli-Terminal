@@ -423,10 +423,15 @@ class Speicher:
                 [a.zeile() for a in liste])
             self._c.commit()
 
-    def alarme(self, limit: int = 50, status: str = "", seit: float | None = None,
+    def alarme(self, limit: int = 50, status: str | tuple = "", seit: float | None = None,
                mindestens: int = 0) -> list[Alarm]:
+        """Neueste zuerst; `status` ein Status oder ein Tupel mehrerer."""
         sql, args = "SELECT * FROM alarme WHERE 1=1", []
-        if status:
+        if isinstance(status, (tuple, list, set, frozenset)):
+            werte = [str(s) for s in status if s]
+            if werte:
+                sql += f" AND status IN ({','.join('?' * len(werte))})"; args.extend(werte)
+        elif status:
             sql += " AND status = ?"; args.append(status)
         if seit is not None:
             sql += " AND zeit >= ?"; args.append(seit)
@@ -864,10 +869,26 @@ class Speicher:
         with self._lock:
             return {r["id"] for r in self._c.execute("SELECT id FROM inventar")}
 
-    def inventar_abgleichen(self, eintraege: list) -> dict:
-        """Ist-Zustand einspielen: neu / wieder da / verschwunden markieren."""
+    def inventar_weg_ids(self) -> set[str]:
+        """Bekannte Einträge, die beim letzten Abgleich fehlten (da=0)."""
+        with self._lock:
+            return {r["id"] for r in self._c.execute("SELECT id FROM inventar WHERE da=0")}
+
+    def inventar_arten(self) -> set[str]:
+        """Arten, die schon einmal inventarisiert wurden (auch wenn ihre Einträge verschwunden sind)."""
+        with self._lock:
+            return {r["art"] for r in self._c.execute("SELECT DISTINCT art FROM inventar")}
+
+    def inventar_abgleichen(self, eintraege: list, arten: set[str] | None = None) -> dict:
+        """Ist-Zustand einspielen: neu / wieder da / verschwunden markieren. Mit `arten` ein Teil-Scan:
+        als verschwunden gilt dann nur, was zu diesen Arten gehört."""
         jetzt = time.time()
-        bekannt = self.inventar_ids()
+        if arten is None:
+            bekannt = self.inventar_ids()
+        else:
+            with self._lock:
+                bekannt = {r["id"] for r in self._c.execute(
+                    f"SELECT id FROM inventar WHERE art IN ({','.join('?' * len(arten))})", tuple(arten))}
         aktuell = set()
         neu = 0
         with self._lock:
@@ -1034,13 +1055,6 @@ class Speicher:
                 n += zuviel
             self._c.commit()
         return n
-
-    def lernen_zuruecksetzen(self) -> None:
-        with self._lock:
-            self._c.execute("DELETE FROM profile")
-            self._c.execute("DELETE FROM inventar")
-            self._c.execute("DELETE FROM meta WHERE schluessel LIKE 'training%'")
-            self._c.commit()
 
     def verdichten(self) -> None:
         """WAL-Zwischendatei in die Datenbank übernehmen. SQLite kürzt sie von selbst nur, wenn

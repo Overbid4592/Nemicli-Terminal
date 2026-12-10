@@ -553,12 +553,57 @@ _KOPF = re.compile(r"(?i)\b(face|faces|facial|eyes?|eyebrows?|brows?|lashes|eyel
                    r"|lächeln|nase|haare?|frisur\w*|schminke)\b")
 _POV_SCHLUSS = re.compile(r"(?i)[\s,;.]*keep the image POV[\s.!]*$")
 POV_SCHLUSS = "Keep the image POV."
+# Die Sicht des Nutzers: er sieht die Figur an. „viewer's face not visible“ (Gegenüber ohne Kopf) zählt nicht.
+_DEINE_SICHT = re.compile(
+    r"(?i)\bviewer'?s\s+(?:perspective|point\s+of\s+view|pov|eyes|view)\b|\bfrom\s+the\s+viewer\b"
+    r"|\bpov\s+of\s+the\s+(?:viewer|user)\b|\bthrough\s+the\s+viewer\b"
+    r"|\blook(?:s|ing)?\s+(?:directly\s+|straight\s+)?(?:at|into)\s+(?:the\s+)?(?:viewer|camera|lens)\b"
+    r"|\blook(?:s|ing)?\s+at\s+you\b|\beye\s+contact\b|\bPOV\s*:\s*you\b"
+    r"|\byour\s+(?:pov|point\s+of\s+view|perspective)\b|\b(?:user|nutzer)'?s?\s+(?:pov|perspective|sicht)\b"
+    r"|\bsicht\s+des\s+(?:nutzers|betrachters)\b")
+_POV_VORN = re.compile(r"(?i)^\W*(?:an?\s+)?POV\b\s*[:,.-]?\s*")
+SICHT_MEINE = ("meine", "mein", "ich", "eigene", "figur", "pov")
+SICHT_DEINE = ("deine", "dein", "du", "nutzer", "betrachter", "viewer")
 
 
-def ich_perspektive(szene: str) -> bool:
-    """Zeigt die Szene den Blick durch die Augen der Figur (POV / first-person)?"""
+_GESCHLECHT = re.compile(r"(?i)\b(woman|girl|female|lady|man|guy|male|boy)\b")
+
+
+def fuerwort(d: dict | None = None) -> str:
+    """Wie die Szene die Figur nennt: „She“, „He“ oder „They“ – nach dem ersten Geschlechtswort im kern."""
+    m = _GESCHLECHT.search(str((d or {}).get("kern") or ""))
+    if not m:
+        return "They"
+    return "She" if m.group(1).lower() in ("woman", "girl", "female", "lady") else "He"
+
+
+def sicht_wahl(sicht) -> bool | None:
+    """Feld `sicht`: True = durch die Augen der Figur, False = der Nutzer sieht sie, None = nicht angegeben."""
+    s = str(sicht or "").strip().lower()
+    return True if s in SICHT_MEINE else False if s in SICHT_DEINE else None
+
+
+def deine_sicht(szene: str) -> bool:
+    """Beschreibt die Szene, wie der Nutzer die Figur sieht (viewer's perspective, looking at the camera …)?"""
+    return bool(_DEINE_SICHT.search(szene or ""))
+
+
+def ich_perspektive(szene: str, sicht=None) -> bool:
+    """Zeigt das Bild den Blick durch die Augen der Figur? `sicht` (meine · deine) hat Vorrang; ohne gilt POV oder
+    first-person – außer die Szene beschreibt die Sicht des Nutzers oder ein Selfie ohne Spiegel."""
+    if (wahl := sicht_wahl(sicht)) is not None:
+        return wahl
     szene = szene or ""
+    if deine_sicht(szene):
+        return False
     return bool(_ICH_SICHT.search(szene)) and not (_SELFIE.search(szene) and not _SPIEGEL.search(szene))
+
+
+def ohne_pov(szene: str) -> str:
+    """Die Szene für die Sicht des Nutzers: ein „POV“ am Anfang fällt weg, „first-person“ heißt dann „viewer's“ – sonst
+    malte der Motor den Blick einer fremden Person."""
+    szene = _POV_VORN.sub("", (szene or "").strip())
+    return re.sub(r"(?i)\bfirst[- ]person\b", "viewer's", szene)
 
 
 def sichtbarer_kern(kern: str) -> str:
@@ -583,6 +628,8 @@ def koerper_satz(kern: str) -> str:
 def _pov_prompt(d: dict, szene: str, outfit: str | None, pose: str | None) -> str:
     """Szene vorn (Perspektive zuerst) · sichtbare Körpermerkmale · Kleidung · Pose · Stil · POV-Verstärkung."""
     szene = pov_szene(szene)
+    if not _ICH_SICHT.search(szene):                 # sicht: meine ohne „POV“ im Text
+        szene = "First-person POV, " + szene
     teile = [_satz(szene), koerper_satz(d["kern"])]
     if (kleidung := kleidung_text(d, szene, outfit)):
         teile.append(_satz("Wearing " + kleidung))
@@ -593,12 +640,13 @@ def _pov_prompt(d: dict, szene: str, outfit: str | None, pose: str | None) -> st
 
 
 def prompt_bauen(d: dict, szene: str = "", outfit: str | None = None, pose: str | None = None,
-                 frisur: str | None = None) -> str:
+                 frisur: str | None = None, sicht=None) -> str:
     """Kern · Frisur · Kleidung · Pose · Szene · Stil – der Kern steht immer vorne.
-    Ausnahme Ich-Perspektive: dort steht die Szene vorn, Kopf, Gesicht und Frisur fallen weg (_pov_prompt).
-    Ein unbekannter Outfit-/Posen-/Frisuren-Schlüssel gilt als freier Text."""
-    if ich_perspektive(szene):
+    Ausnahme Ich-Perspektive (ich_perspektive, `sicht`): dort steht die Szene vorn, Kopf, Gesicht und Frisur fallen weg
+    (_pov_prompt). Ein unbekannter Outfit-/Posen-/Frisuren-Schlüssel gilt als freier Text."""
+    if ich_perspektive(szene, sicht):
         return _pov_prompt(d, szene, outfit, pose)
+    szene = ohne_pov(szene)
     teile = [_satz(kern_erwachsen(d["kern"]))]
     if (haare := frisur_text(d, frisur)):
         teile.append(_satz("Hair: " + haare))
@@ -635,8 +683,8 @@ def bausteine_einsetzen(text: str, bausteine: dict[str, str]) -> tuple[str, list
 
 def seed_setzen(wert: int, name: str | None = None, grund: str = "seed") -> Path:
     """Den Referenz-Seed setzen (Nutzer: Kopf-Fenster); alles andere in der Charakter-Datei bleibt."""
-    if not isinstance(wert, int) or isinstance(wert, bool) or not 1 <= wert < 2 ** 32:
-        raise ValueError("Der Seed ist eine ganze Zahl ab 1.")
+    if not isinstance(wert, int) or isinstance(wert, bool) or not 1 <= wert <= 2 ** 31 - 1:   # wie _sauber
+        raise ValueError(f"Der Seed ist eine ganze Zahl von 1 bis {2 ** 31 - 1}.")
     d = _lesen(name)
     if d is None:
         raise ValueError("Es gibt noch keine Charakter-Datei – erst einen Kern eintragen.")
@@ -727,12 +775,20 @@ def kern_ohne_kleidung(kern: str) -> str:
     return " ".join(saetze)
 
 
-def zeigen(d: dict | None, name: str | None = None) -> str:
+def zeigen(d: dict | None, name: str | None = None, fuer_ki: bool = False) -> str:
+    """Die Charakter-Datei als Text. `fuer_ki`: LoRAs im Kern nur, wenn sie für die KI freigegeben sind."""
     if d is None:
         return (f"Noch keine Charakter-Datei ({datei(name)}). Anlegen mit charakter_aendern "
                 "(kern Pflicht, dazu stil, outfits, posen, ausdruecke, regeln).")
+    kern = d["kern"]
+    if fuer_ki:
+        import loraablage
+        text, loras, verdeckt = loraablage.fuer_ki(kern)
+        kern = " ".join([*(f"<lora:{n}:{st:g}>" if st is not None else f"<lora:{n}>" for n, st in loras), text])
+        if verdeckt:
+            kern += "  (dazu Bild-Einstellungen des Nutzers, laufen von selbst mit)"
     zeilen = [f"Charakter {d['name'] or '?'} · Seed {d['seed_referenz']}",
-              f"kern: {d['kern']}", f"stil: {d['stil'] or '–'}"]
+              f"kern: {kern}", f"stil: {d['stil'] or '–'}"]
     if kern_gesperrt(name):
         zeilen[1] += "  🔒 gesperrt – ändert nur der Nutzer (/kern)"
     if (sw := sprechweise(name)):

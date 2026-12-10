@@ -133,6 +133,18 @@ class LaufzeitTests(Basis):
         self.assertEqual("weiter", lz.dok.titel)
         self.assertTrue(any("kaputt" in f for f in lz.fehler))
 
+    def test_optionsfelder_ohne_name_bilden_keine_gruppe(self):
+        lz = self.app("radio", html='<body><input type="radio" id="a"><input type="radio" id="b">'
+                                    '<input type="radio" name="g" id="c"><input type="radio" name="g" id="d">'
+                                    '<select id="s"><option>x</option><option>y</option></select></body>')
+        a, b, c, d = (lz.dok.nach_id(i) for i in "abcd")
+        for el in (a, b, c, d):
+            lz.sicher(lz.dok.klick, el)
+        self.assertEqual([True, True, False, True], [a.checked, b.checked, c.checked, d.checked])
+        s = lz.dok.nach_id("s")
+        s.js_set("selectedIndex", float("nan"), lz.js)                # NaN: keine Auswahl, kein Absturz
+        self.assertEqual(0.0, s.js_get("selectedIndex", lz.js))
+
     def test_fehler_in_der_app_bleiben_in_der_app(self):
         lz = self.app("kaputt", html="<body><script>while (true) {}</script><p>noch da</p></body>")
         self.assertTrue(any("Rechenbremse" in f for f in lz.fehler))

@@ -125,11 +125,26 @@ def letzte(n: int = 10) -> list[dict]:
     return out
 
 
+def _netzpfad_grund(pfad: str) -> str | None:
+    """actions.pfad_vorpruefen: Freigabe eines anderen Rechners oder Gerätepfad – vor jedem Dateizugriff."""
+    try:
+        import actions
+    except ImportError:
+        s = pfad.strip().replace("/", "\\")
+        return "Netzwerkpfad – nichts zurückgeholt." if s.startswith(("\\\\", "\\??\\")) else None
+    return actions.pfad_vorpruefen(pfad)
+
+
 def wiederherstellen(eintrag: dict) -> str:
     """Bringt eine Sicherung an ihren Ursprungsort zurück. Liegt dort inzwischen
     wieder etwas, wird DAS vorher gesichert – ein Undo darf nichts vernichten."""
     kopie = Path(eintrag["kopie"])
     original = Path(eintrag["original"])
+    # Der Index ist eine Datei: zurück kommt nur, was wirklich im Papierkorb liegt, und nie auf eine Freigabe.
+    if (grund := _netzpfad_grund(str(kopie)) or _netzpfad_grund(str(original))):
+        raise OSError(grund)
+    if not im_papierkorb(kopie) or kopie.name == INDEX_NAME or kopie.resolve() == ORDNER.resolve():
+        raise OSError(f"Die Sicherung liegt nicht im Papierkorb: {kopie} – nichts zurückgeholt.")
     if not kopie.exists():
         raise FileNotFoundError(f"Die Sicherung fehlt: {kopie}")
     if original.exists():

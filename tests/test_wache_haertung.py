@@ -582,6 +582,26 @@ class Faeden(unittest.TestCase):
         self.assertEqual([r"C:\Programme\x.exe"], aufrufe)
         self.assertEqual("NICHT signiert", sp.messwerte(alarme[-1].id)["herkunft"])
 
+    def test_ohne_modell_kein_versuch_jede_minute(self):
+        from types import SimpleNamespace
+        from wache import motor as MO
+        m = MO.Motor.__new__(MO.Motor)
+        m.e = {"ml": True, "lernen": True, "training_alle": 2000, "min_training": 200, "training_stunden": 6.0}
+        m.detektor = SimpleNamespace(pausiert=False, trainiert=False)
+        m._ml_training, m._training_sofort = False, False
+        m._seit_training, m._training_zuletzt = 200, 0.0
+        jetzt = 1_800_000_000.0
+        self.assertTrue(m._training_faellig(jetzt))                               # erster Versuch sofort
+        m._training_zuletzt = jetzt                                               # fand nichts (Karenz)
+        self.assertFalse(m._training_faellig(jetzt + 60))                         # vorher: jede Minute
+        self.assertTrue(m._training_faellig(jetzt + MO.KALTSTART_ABSTAND_S))
+        m._training_sofort = True
+        self.assertTrue(m._training_faellig(jetzt + 60))                          # Vollscan/kaputtes Modell
+        m._training_sofort, m.detektor.trainiert = False, True
+        self.assertFalse(m._training_faellig(jetzt + 60))                         # mit Modell: Takt wie bisher
+        m._seit_training = 2000
+        self.assertTrue(m._training_faellig(jetzt + 6 * 3600))
+
     def test_training_im_eigenen_faden_nur_einmal(self):
         from wache import motor as MO
         m = MO.Motor.__new__(MO.Motor)

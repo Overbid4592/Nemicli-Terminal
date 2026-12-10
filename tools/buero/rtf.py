@@ -334,20 +334,25 @@ def nach_bytes(dok: Dokument) -> bytes:
             zeilen += ("\\pard\\qc\\fs18 Seite {\\field{\\*\\fldinst PAGE}{\\fldrslt 1}} von "
                        "{\\field{\\*\\fldinst NUMPAGES}{\\fldrslt 1}}\\par")
         teile.append(f"{{\\footer{zeilen}}}\n")
-    zaehler = 0
+    zaehler: dict[int, int] = {}                       # Ebene -> laufende Nummer; tiefere Ebenen unterbrechen nicht
     for b in dok.bloecke:
         if isinstance(b, Absatz):
-            if b.liste == "zahl":
-                zaehler += 1
-                teile.append(_absatz(b, farben, schriften).replace("#\\tab ", f"{zaehler}.\\tab ", 1))
-                continue
-            zaehler = 0
+            if b.liste:
+                ebene = b.ebene
+                for e in [e for e in zaehler if e > ebene or (e == ebene and b.liste != "zahl")]:
+                    del zaehler[e]
+                if b.liste == "zahl":
+                    zaehler[ebene] = zaehler.get(ebene, 0) + 1
+                    teile.append(_absatz(b, farben, schriften).replace("#\\tab ", f"{zaehler[ebene]}.\\tab ", 1))
+                    continue
+            else:
+                zaehler.clear()
             teile.append(_absatz(b, farben, schriften))
         elif isinstance(b, Linie):
-            zaehler = 0
+            zaehler.clear()
             teile.append("\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\n")
         elif isinstance(b, Tabelle):
-            zaehler = 0
+            zaehler.clear()
             spalten = max(1, b.spalten)
             breite = 9000 // spalten
             raster = "".join(f"\\clbrdrt\\brdrs\\clbrdrl\\brdrs\\clbrdrb\\brdrs\\clbrdrr\\brdrs\\cellx{breite * (i + 1)}"
