@@ -1,5 +1,5 @@
-"""MP4 über Windows Media Foundation (engines/videodatei.py): NV12-Umrechnung, echte Datei, Vorab-Prüfung im
-Video-Motor – ohne OpenCV im Schreibweg."""
+"""MP4 über Windows Media Foundation (engines/videodatei.py): NV12-Umrechnung, echte Datei, Ton – ohne OpenCV
+im Schreibweg."""
 import importlib.util
 import sys
 import tempfile
@@ -15,7 +15,6 @@ for sub in ("", "core", "engines"):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import video as V          # noqa: E402
 import videodatei as VD    # noqa: E402
 
 
@@ -98,24 +97,11 @@ class Schreiben(unittest.TestCase):
         self.assertEqual(int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), 9)
         cap.release()
 
-    def test_motor_nimmt_windows(self):
-        self.assertEqual(V._mp4_weg(), "windows")
-
-    def test_motor_schreibt_ohne_opencv(self):
+    def test_schreibt_ohne_opencv(self):
         ziel = _ordner(self) / "ohne_cv2.mp4"
         with mock.patch.dict(sys.modules, {"cv2": None}):           # wie in der exe: kein OpenCV
-            V._mp4(np.random.randint(0, 255, (5, 64, 64, 3), dtype=np.uint8), ziel, 24)
+            VD.schreiben(np.random.randint(0, 255, (5, 64, 64, 3), dtype=np.uint8), ziel, 24)
         self.assertIn(b"avcC", ziel.read_bytes())
-
-
-class VorabPruefung(unittest.TestCase):
-    def test_ohne_schreiber_kein_rechnen(self):
-        with mock.patch.object(V, "missing_reason", return_value=None), \
-                mock.patch.object(V, "_mp4_weg", return_value=None), \
-                mock.patch.object(V, "teile", side_effect=AssertionError("darf nicht laden")):
-            with self.assertRaises(RuntimeError) as fehler:
-                V.generate("a test", sekunden=1)
-        self.assertIn("MP4", str(fehler.exception))
 
 
 if __name__ == "__main__":

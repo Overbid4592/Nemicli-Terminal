@@ -104,7 +104,7 @@ class GanzerCheckpoint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from safetensors.torch import save_file
-        import test_sdvideo as T
+        import test_sd_teile as T
         cls.tmp = tempfile.TemporaryDirectory()
         cls.o = Path(cls.tmp.name) / "Bildmodelle"
         (cls.o / "tokenizer_clip").mkdir(parents=True)
@@ -189,7 +189,7 @@ class GanzerCheckpoint(unittest.TestCase):
         nur einmal je Schritt."""
         import bildmotoren
         from bildmotoren import sd
-        from videomotoren import sd_netz
+        from bildmotoren import sd_netz
         aufrufe = []
         echt = sd_netz.Netz.__call__
 

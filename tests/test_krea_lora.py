@@ -166,8 +166,10 @@ class Weg(unittest.TestCase):
             self.assertIsNone(paint.call_args.kwargs["lora"])
 
     def test_motor_namen(self):
-        self.assertEqual(LT.motor_ziel(None), "wan22-5b")
+        self.assertEqual(LT.motor_ziel(None), "krea2")
         self.assertEqual(LT.motor_ziel("Bild"), "krea2")
+        with self.assertRaises(ValueError):
+            LT.motor_ziel("video")
         self.assertEqual(LT.motor_ziel("krea"), "krea2")
         with self.assertRaises(ValueError):
             LT.motor_ziel("ton")

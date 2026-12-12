@@ -166,7 +166,7 @@ class Kleinigkeiten(unittest.TestCase):
     def test_hintergrund_hinweis_bleibt_gleich(self):
         hintergrund._test_reset()
         self.addCleanup(hintergrund._test_reset)
-        hintergrund._AUFGABEN[1] = {"nr": 1, "tool": "video_erstellen", "titel": "🎬 Video", "start": time.time() - 5,
+        hintergrund._AUFGABEN[1] = {"nr": 1, "tool": "bild_serie", "titel": "🎨 Serie", "start": time.time() - 5,
                                     "ende": None}
         vorher = hintergrund.prompt_hinweis()
         with mock.patch.object(hintergrund.time, "time", return_value=time.time() + 125):

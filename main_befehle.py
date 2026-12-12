@@ -603,26 +603,6 @@ async def pick_model(current: str | None) -> str | None:
     return None if ref == "__cancel__" else ref
 
 
-def _video_opts(text: str) -> dict:
-    """`/video <prompt> [--sekunden 10] [--start pfad] [--figur] [--seed 1] [--steps 30] [--schaerfe mittel]`."""
-    opts: dict = {}
-    if re.search(r"(?<!\S)--figur(?!\S)", text):
-        opts["figur"] = True
-        text = re.sub(r"(?<!\S)--figur(?!\S)", "", text)
-    muster = re.compile(r'--(sekunden|start|seed|steps|schaerfe)\s+("[^"]+"|\S+)')
-    for m in muster.finditer(text):
-        wert = m.group(2).strip('"')
-        opts[m.group(1)] = wert
-    opts["prompt"] = muster.sub("", text).strip()
-    for k, art in (("sekunden", float), ("seed", int), ("steps", int)):
-        if k in opts:
-            try:
-                opts[k] = art(opts[k])
-            except ValueError:
-                del opts[k]
-    return opts
-
-
 async def ersatzbank_waehlen(ctx) -> None:
     """/model ersatz: bis zu zwei Cloud-Modelle, die einspringen, wenn das aktive herausgefiltert wird."""
     bank = ersatzbank.liste()
@@ -1400,37 +1380,6 @@ def _untermenue_eintraege(ctx: Ctx, cmd: str) -> list[tuple[str, str, str | None
     if cmd == "/staerke" and ctx.strength_active():
         return [(k, f"{haken(k == ctx.strength)}{k} – {text}", None)
                 for k, text in M.strength_menu(ctx.model).items()]
-    if cmd == "/video":
-        frage = "Was soll im Video passieren? (am besten englisch)"
-        eintraege = [("", "   🎬 Stand: Modell, Größe, Ordner", None),
-                     ("{}", "   🎬 Video erzeugen – 5 s", frage),
-                     ("{} --sekunden 10", "   🎬 Video erzeugen – 10 s", frage),
-                     ("{} --sekunden 20", "   🎬 Video erzeugen – 20 s", frage)]
-        try:
-            import video
-            import videomotoren
-            motor = videomotoren.gewaehlt() if videomotoren.aktiv() else None
-            eintraege += [(f"modell {n}", f"{haken(n == motor)}🎞 Modell: {n} ({videomotoren.merkmal(n)})", None)
-                          for n in videomotoren.modelle()]
-            akt = None if motor else video.gewaehlt()
-            eintraege += [(f"modell {n}", f"{haken(n == akt)}🎞 Modell: {n}", None) for n in video.modelle()]
-            if videomotoren.modelle():
-                eintraege.append(("einstellungen", "   ⚙ Video-Einstellungen (Auflösung, Ton, Kacheln …)", None))
-            eintraege.append(("motorordner", "   📂 Video-Modelle-Ordner (LTX-2.5, SD-Video … ablegen)", None))
-        except Exception:
-            pass
-        try:
-            import videobildcloud as VC
-            wolke = VC.gewaehlt("video") if VC.video_aktiv() else None
-            eintraege += [(f"cloud {a}", f"{haken(a == wolke)}☁ Cloud: {VC.VIDEO[a]['titel']}", None)
-                          for a in VC.bereit("video")]
-            if wolke:
-                eintraege.append(("cloud aus", "   💻 Zurück auf lokal (Wan 2.2)", None))
-            if VC.ohne_schluessel("video"):
-                eintraege.append(("cloud neu", "   ☁ Cloud-Anbieter hinzufügen · Key eintragen", None))
-        except Exception:
-            pass
-        return eintraege + [("ordner", "   📂 Video-Ordner öffnen", None)]
     if cmd == "/vision":
         import bildbeschreiber as BB
         akt = BB.aktiv()
@@ -2720,15 +2669,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
     elif cmd == "/kern":
         await kern_befehl(arg, ctx)
     elif cmd == "/lora":
-        global LORA_BRUECKE  # noqa: PLW0603
-        if LORA_BRUECKE is None:
-            LORA_BRUECKE = await start_lora(ctx)
-        if LORA_BRUECKE.verbunden():
-            LORA_BRUECKE.senden({"t": "vorne"})
-            ui.info("🧬 Die LoRA-Werkstatt ist schon offen.")
-        else:
-            gui_oeffnen(LORA_BRUECKE, "--lora")
-            ui.success("🧬 Die LoRA-Werkstatt öffnet sich: Bilder hineinziehen, prüfen, auswählen, trainieren.")
+        await bildwerkstatt_oeffnen(ctx, "lora")
     elif cmd in ("/charaktere", "/galerie"):
         await charakter_zentrale(ctx)
     elif cmd == "/web":

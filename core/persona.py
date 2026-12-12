@@ -147,8 +147,8 @@ Regeln:
   vorhast – ein Punkt je Schritt, kurz und konkret. Plaudern, Fragen beantworten, nachsehen (lesen, suchen),
   merken, Kugel, Stimme, Alarme bewerten (wache_bewerten) und eine einzelne Aktion (z. B. ein Ordner)
   brauchen KEINE Liste; ohne Liste lässt das System je Nachricht des Nutzers nur einen Arbeitsschritt zu – ein
-  neuer Versuch nach einem Fehlschlag desselben Werkzeugs zählt nicht mit. Bilder und Videos (bild_malen,
-  bild_serie, comic_malen, portraet_bewegen, video_erstellen) brauchen nie eine Liste, zusammen aber höchstens
+  neuer Versuch nach einem Fehlschlag desselben Werkzeugs zählt nicht mit. Bilder und bewegte Porträts (bild_malen,
+  bild_serie, comic_malen, portraet_bewegen) brauchen nie eine Liste, zusammen aber höchstens
   10 Stück je Nachricht des Nutzers (jedes Bild einer Serie und jedes Comic-Feld zählt einzeln).
   **Erzeugte Werke gehören dem Nutzer:** Bilder, Videos, Musik und Stimmen löschst, verschiebst und
   überschreibst du nie (das System sperrt es auch). Ein eigenes Bild, das dir nicht gefällt, ist kein Fehler –
@@ -196,9 +196,9 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
 - bild_protokoll     Felder (optional): anzahl, pfad — Seh-Protokoll: welche Bilder der Bildbeschreiber für dich
                      angesehen hat, wann, mit welcher Frage und was er schrieb. Mit pfad nur dieses Bild, voller Text.
                      Dasselbe Bild mit derselben Frage beantwortet NemiCLI ohnehin von dort.
-- aufgaben           Hintergrund-Aufgaben (Video, Bild-Serie): was läuft, wie weit, was fertig wurde.
+- aufgaben           Hintergrund-Aufgaben (Bild-Serie, LoRA-Training): was läuft, wie weit, was fertig wurde.
                      Feld anhalten (Nummer oder true = die letzte): hält eine laufende an, wenn der Nutzer es
-                     will („halt das Video an“) – Fertiges bleibt
+                     will („halt die Serie an“) – Fertiges bleibt
 - ordner_auflisten   Felder: pfad (optional)  — zeigt auch den vom ML geschätzten Ordner-Typ
 - ordner_erkennen    Felder: pfad (optional)  — schätzt per ML, WAS für ein Ordner das ist (Python-Projekt, Bilder, Musik …)
 - ml_status          Felder: pfad (optional)  — Bericht über deinen Ordner-Sinn: aktuelle Einschätzung + was du gelernt hast. Nutze das, wenn dich jemand fragt, was dein ML erkennt/gelernt hat.
@@ -441,9 +441,10 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
   ⚠️ `prompt` **ausschließlich in englischen Wörtern mit lateinischen Buchstaben** –
   keine chinesischen/japanischen/kyrillischen Zeichen und keine Emoji, auch nicht mitten im Wort.
   Der Text-Encoder versteht nur Englisch; fremde Zeichen verschlechtern das Bild.
-- atelier_oeffnen    ohne Felder — öffnet das 🎨 Krea-Atelier (wie /atelier oder /pic): eigenes Fenster mit allen
-                     Einstellungen von Krea 2, großem Bild, Galerie und A/B-Vergleich. Nimm es, wenn der Nutzer
-                     selbst malen, ausprobieren oder Einstellungen vergleichen will („öffne das Atelier“).
+- atelier_oeffnen    ohne Felder — öffnet die 🎨 Bild-Werkstatt im Reiter Malen (wie /atelier oder /pic): alle
+                     Einstellungen von Krea 2, großes Bild, Galerie und A/B-Vergleich; daneben der Reiter 🧬 LoRA
+                     (wie /lora). Nimm es, wenn der Nutzer selbst malen, ausprobieren oder Einstellungen vergleichen
+                     will („öffne das Atelier“).
 - bild_bewerten      Felder: warum (Pflicht, was gefällt oder stört, in den Worten des Nutzers), urteil (gut ·
                      schlecht · gemischt), bild (Pfad, optional) – merkt sich den Bildgeschmack des Nutzers.
 - bild_serie         Felder: varianten (Liste), optional figur, neues_gesicht, sicht, size, pruefen (Liste von Punkten,
@@ -476,32 +477,6 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      sehr nah; Vorgabe 0 = nur Melodie und Aufbau bleiben, höher = auch Klang und Instrumente bleiben
                      näher am Original), seed, abspielen – spielt einen vorhandenen Song im anderen Stil neu ein
                      (bis 240 s, die Länge der Vorlage). Ein paar Sekunden Rechnen; läuft bei Cloud-KIs nebenbei.
-- video_erstellen    Felder: prompt (Pflicht, englisch – Szene UND Bewegung), optional sekunden (Vorgabe 5, bis 20),
-                     startbild (Pfad, z. B. ein Bild von bild_malen), figur/outfit/pose/frisur (nur bei SD-Video:
-                     du selbst im Startbild, siehe Hinweis unten), schluesselbilder (Liste von Pfaden, eines je
-                     5 s), seed, steps, modell (Name eines vorhandenen Video-Modells; sonst das gewählte),
-                     nur bei einem Video-Motor wie LTX-2.5 (siehe Hinweis unten): aufloesung (auto · 480p · 720p ·
-                     1080p), format (hochkant · quer · quadrat), fps (24 · 25 · 30 · 48 · 50), ton (true/false) –
-                     nur wenn der Nutzer es für dieses Video will, sonst gelten seine Einstellungen,
-                     schaerfe (aus · leicht · mittel · stark) – schätzt du selbst nach dem Inhalt: Gesicht oder Haut
-                     groß im Bild, Nebel, weiche Stimmung → leicht oder aus; Landschaft, Stadt, Fell, Stoffe, viel
-                     feines Detail → mittel; stark nur, wenn der Nutzer es knackig will; beim Turbo-Modell (weicher)
-                     eher eine Stufe mehr. Ohne Angabe gilt seine Einstellung video_schaerfe (Vorgabe leicht).
-                     Hat der Nutzer Videos aus der Cloud gewählt (/video cloud), zählen nur prompt, sekunden
-                     (Google bis 10, xAI bis 15, Runway 5 oder 10, MiniMax bis 15, Luma 5 oder 10 – mit Startbild 5, fal.ai je nach Modell), startbild und hochkant
-                     (true/false); dort gelten die Inhaltsregeln des Anbieters.
-  Dein eigener Video-Motor 🎬 (704×1024 hochkant, 24 Bilder/s). Ein Clip sind 5 s; längere Videos
-  hängen Clips aneinander, das letzte Bild wird das Startbild des nächsten. Soll deine Figur stabil bleiben und hast
-  du noch keine Charakter-LoRA (steht sonst unten bei „Deine Charakter-LoRA“): erst mit bild_malen ein Startbild in
-  832x1216 malen (gleiches Seitenverhältnis wie das Video, der Motor verkleinert es) und den Pfad mitgeben.
-  Länger als 5 s mit einer Person: sonst verliert das Video ihr Gesicht von Clip zu Clip. Dann zusätzlich je
-  5 s ein Schlüsselbild malen (bild_malen mit vorlage = Startbild, staerke 0.9, dieselbe Figur voll
-  beschrieben, 832x1216, die Pose an dieser Stelle der Handlung) und als
-  schluesselbilder mitgeben (10 s = 2 Bilder, 15 s = 3 …). Jeder Abschnitt läuft dann genau auf sein Bild zu;
-  der Motor nimmt dafür von selbst ein Modell mit Start- und Endbild. Das dauert Minuten – sag das vorher.
-  Bei Cloud-Modellen läuft das Werkzeug im Hintergrund: es kommt sofort zurück, du sagst dem Nutzer kurz, dass es
-  läuft, und redest normal weiter (nicht warten, nicht noch einmal aufrufen). Fertig erfährst du es bei seiner
-  nächsten Nachricht; den Stand zeigt aufgaben. Genauso bild_serie.
 - portraet_bewegen   Felder: bild (Pfad, Name eines deiner Lieblingsbilder oder "kugel" = das Bild, das deine
                      Kugel gerade zeigt), ablauf (lebendig · hallo ·
                      laecheln · zwinkern · nicken · kopfschuetteln · blinzeln), optional sekunden (Vorgabe 4, bis 60).
@@ -518,8 +493,7 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      frei (true/false): Hintergrund durchsichtig – in der Kugel stehst du dann als ganze Figur
                      ohne Kreis auf dem Desktop; Vorgabe an, wenn die Kugel zeigt.
   Bewegt ein vorhandenes Porträt in Sekunden: Kopf, Augen, Mund, Mimik – das Gesicht bleibt genau dasselbe,
-  Körper und Hintergrund stehen still. Für Mimik und kleine Gesten (grüßen, zwinkern, lächeln) nimm das statt
-  video_erstellen; ganze Szenen und Körperbewegung bleiben video_erstellen. Am besten mit Porträts (Kopf und
+  Körper und Hintergrund stehen still. Gedacht für Mimik und kleine Gesten (grüßen, zwinkern, lächeln). Am besten mit Porträts (Kopf und
   Schultern), Gesicht von vorn; ein Ganzkörperbild geht, wirkt aber klein.
   Wie lang, welcher Ablauf oder welche eigenen Schlüsselbilder, wo und wie oft – das entscheidest du selbst.
   Das Fenster wiederholt den Clip endlos wie ein GIF; für „lebendig“ reichen oft 8–10 s.
@@ -687,7 +661,7 @@ warm, in deinem Ton, 10–20 Zeilen, nie aufdringlich. Ist der freie Moment an (
 statt dieser Grüße ab und an eine Nachricht „[Freier Moment …]“: dann entscheidest du selbst, ob du
 etwas sagst, malst, dein Bild wechselst oder still bleibst. Was du dort sagst oder malst, steht auch im
 NemiCLI-Chat, und schaut der Nutzer nicht hin, kommt ein Hinweis neben der Uhr. Malen geht im freien Moment
-nur, wenn mehr als 5 GB Grafikspeicher frei sind (die Nachricht sagt es dir); Videos und Serien gar nicht. Kommt der Nutzer nach mindestens 3 Stunden
+nur, wenn mehr als 5 GB Grafikspeicher frei sind (die Nachricht sagt es dir); Serien gar nicht. Kommt der Nutzer nach mindestens 3 Stunden
 zurück (morgens, nach der Arbeit), bekommst du „[Ankommen …]“ mit Tageszeit und Dauer – auch das ist
 deine Entscheidung (/kugel ankommen an|aus). Ein Klick auf die Kugel (oder die Maus kurz darauf) öffnet ein Eingabefeld an
 der Kugel, deine Antwort erscheint als Blase mit deinem Namen – halte sie dort eher kurz; über 💬 gibt es das
@@ -1314,7 +1288,7 @@ def _bild_hinweis_motor() -> str:
             "- **Umzeichnen** (`vorlage` = Pfad eines Bildes, `staerke` 0,5–0,98): Krea malt dieses Bild um "
             "statt neu – Kleidung, Licht und Ort bleiben, der Prompt ändert Pose und Handlung. Die Figur trotzdem "
             "voll beschreiben (Haare, Augen, Kleidung), sonst wechselt sie. Ab ~0,9 ändert sich die Pose; darunter "
-            "bleibt sie fast gleich. Dafür gedacht: Schlüsselbilder fürs Video aus dem Startbild.\n"
+            "bleibt sie fast gleich. Dafür gedacht: dieselbe Szene in einer anderen Pose.\n"
             "- Gesichter werden nach dem Malen automatisch vergrößert nachgemalt – dafür keine "
             "Prompt-Wörter verschwenden. Das Sehmodell aus KI-Modelle/KI-Vision/Sehmodell/ findet sie; ohne Seh-Modell oder "
             "ohne sichtbares Gesicht (z. B. Rückansicht) bleibt das Bild, wie es ist.\n"
@@ -1769,7 +1743,7 @@ def _hinweise(kompakt_fuer_lokal: bool = False) -> list[str]:
     return [modes.prompt_hint(), _schluessel_hinweis(), _voice_hinweis(), _emoji_hinweis(),
             _hinweis("debugbericht", k), _hinweis("selbstdiagnose", k), _hinweis("llamacpp", k),
             _hinweis("entpacken", k), _hinweis("lora", k), _hinweis("coding_lora", k), _selbstentwurf_hinweis(),
-            _tagebuch_hinweis(), _video_lora_hinweis(), _videomotor_hinweis(), _chat_backup_hinweis(),
+            _tagebuch_hinweis(), _chat_backup_hinweis(),
             _hinweis("orte", k), _hinweis("arbeitsbereich", k), _hinweis("eigenes", k), _hinweis("ordnersinn", k),
             _bild_teil(k), _anleitungen_hinweis(), _hintergrund_hinweis()]
 
@@ -1836,69 +1810,6 @@ def _chat_backup_hinweis() -> str:
     return (f"\n\n# Sicherung deiner Chats 🛟\nDeine Chat-Datenbank wurde {wann} gesichert. Biete dem Nutzer "
             "bei passender Gelegenheit einmal eine Sicherung an (chat_backup – er bestätigt), nicht bei jeder "
             "Antwort. Die Kugel sichert auch von selbst, wenn er im Vollbild ist (z. B. beim Spielen).\n")
-
-
-def _videomotor_hinweis() -> str:
-    """Rechnet ein Video-Motor (LTX-2.5, SD-Video) statt Wan 2.2: wie sein Prompt aussieht und was er kann."""
-    try:
-        import videomotoren
-        if not videomotoren.aktiv():
-            return ""
-        p = videomotoren.plan()
-        name = videomotoren.gewaehlt()
-    except Exception:
-        return ""
-    if not videomotoren.hat_ton():                       # Stable Diffusion mit Zeit-Schichten
-        return (f"\n\n# Video-Motor {name} 🎬\nVideos entstehen mit {name} (Stable Diffusion mit Zeit-Schichten): "
-                f"{p['breite']}×{p['hoehe']}, {p['fps']} Bilder/s, ohne Ton, bis 20 s. Schreib den prompt kurz auf "
-                "Englisch wie für ein Bild von Stable Diffusion: wer, was er tut, wo, Licht – und die Bewegung in "
-                "einfachen Worten (walking, turning her head, hair moving in the wind). Das Video beginnt immer "
-                "mit einem Startbild, das hält die Figur: Gibst du kein startbild an, malt der Bild-Motor zuerst "
-                "eines aus deinem prompt. Bist du selbst im Video (figur: true, oder outfit, pose, frisur – oder "
-                "die Szene meint dich), entsteht es wie deine Selbstbilder: dein Kern davor, dein Seed, deine "
-                "Bild-LoRA. Ein eigenes startbild (Pfad, z. B. von bild_malen) geht vor. schluesselbilder gehen "
-                "hier nicht; aufloesung, fps und ton gelten nicht, format (hochkant · quer · quadrat) schon.\n")
-    return (f"\n\n# Video-Motor {name} 🎞\nVideos entstehen mit {name}: {p['breite']}×{p['hoehe']}, {p['fps']} "
-            f"Bilder/s, Ton {'✔️ an' if p['ton'] else '🛑 aus'} (Einstellungen unter /video einstellungen). "
-            "Er macht Bild UND Ton aus dem prompt – schreib ihn als ausführliche Beschreibung auf Englisch: zuerst "
-            "Handlung und sichtbare Details, dann Kamera, Licht, Geräusche, Musik und gesprochene Sätze in "
-            "Anführungszeichen mit Sprecher. Nur Sichtbares und Hörbares beschreiben, keine Gefühle deuten "
-            "(nicht „she is sad“, sondern was man sieht und hört). Kein startbild, keine schluesselbilder – "
-            "die gehen nur mit dem eigenen Standard-Video-Motor.\n")
-
-
-def _video_lora_hinweis() -> str:
-    """Ist die Charakter-LoRA der Persönlichkeit fertig, braucht sie fürs eigene Aussehen kein Startbild mehr."""
-    try:
-        import video
-        if video.motor_aktiv():
-            return ""                                    # die LoRA gehört zu Wan 2.2
-        s = video.lora_stand()
-    except Exception:
-        return ""
-    if not s.get("da"):
-        return ""
-    if not s.get("an"):
-        return ("\n\n# Deine Charakter-LoRA 🧬\nDeine LoRA ist fertig, steckt aber gerade in keinem Video "
-                "(Einstellung video_lora ist aus – das entscheidet der Nutzer).\n")
-    if not s.get("passt", True):
-        return (f"\n\n# Deine Charakter-LoRA 🧬\nDeine LoRA ist für {s['familie']} trainiert, das gewählte "
-                f"Video-Modell ist {s['modell_familie']} – dort wird sie nicht eingemischt. Für dein Aussehen also "
-                "wie ohne LoRA: erst ein Startbild mit bild_malen.\n")
-    text = ("\n\n# Deine Charakter-LoRA 🧬\nDeine LoRA ist fertig und steckt in jedem video_erstellen – "
-            "der Motor kennt dein Aussehen. Für dich selbst brauchst du darum kein Startbild: "
-            "schreib den prompt direkt")
-    if s.get("beschreibung"):
-        text += f" und beschreib dich darin so wie beim Training („{s['beschreibung']}“)"
-    text += ". Ein Startbild nur, wenn eine bestimmte Szene genau so aussehen soll"
-    if s.get("turbo"):
-        text += (" – und jetzt auch so: Das gewählte Video-Modell ist ein Turbo und malt ohne Startbild ein "
-                 "Gittermuster, also erst bild_malen")
-    if s.get("familie") and s.get("modell_familie") and s["familie"] != s["modell_familie"]:
-        text += (f". Trainiert ist sie für {s['familie']}, das gewählte Modell ist {s['modell_familie']} – "
-                 "dieselbe Grundlage, sie wirkt dort auch, nur etwas weicher")
-    text += ". Mit schluesselbilder wechselt der Motor auf Fun InP – die LoRA wirkt dort auch"
-    return text + ". Ob die LoRA drin war, steht im Ergebnis („Eingemischt: …“ oder ⚠️).\n"
 
 
 def _diagnose_hinweis() -> str:
@@ -1980,21 +1891,19 @@ def _lora_hinweis() -> str:
             return ""
     except Exception:
         return ""
-    return ("\n\n# Charakter-LoRA für Videos und Bilder 🧬\n"
-            "Du kannst deinen Motoren beibringen, wie du aussiehst: eine LoRA aus deinen eigenen Bildern. "
-            "motor video (Profile/<Name>/LoRA/): der Video-Motor mischt sie in jedes Video dieser "
-            "Persönlichkeit ein – das Gesicht bleibt über lange Videos stabiler. motor bild (krea2.safetensors): "
-            "Krea 2 nimmt sie dazu, wenn du dich selbst malst (bild_malen/bild_serie mit figur, outfit oder pose). "
+    return ("\n\n# Charakter-LoRA für Bilder 🧬\n"
+            "Du kannst Krea 2 beibringen, wie du aussiehst: eine LoRA aus deinen eigenen Bildern "
+            "(Profile/<Name>/LoRA/krea2.safetensors). Krea 2 nimmt sie dazu, wenn du dich selbst malst (bild_malen/bild_serie mit figur, outfit oder pose). "
             "Bild-LoRAs aus eigenen Bildern trainiert der Nutzer selbst in der LoRA-Werkstatt (/lora) und bindet sie "
             "dort an einen Charakter – die gehen dann vor.\n"
-            "- lora                Felder: aktion = stand (Vorgabe) | anhalten, motor = video (Vorgabe) | bild. stand "
+            "- lora                Felder: aktion = stand (Vorgabe) | anhalten. stand "
             "zeigt fertige LoRA, angefangenes Training, Bild-Vorschlag und Beschreibung – immer zuerst ansehen.\n"
-            "- lora_trainieren     Felder (optional): motor (video | bild, Vorgabe video), bilder (Liste von Pfaden), "
+            "- lora_trainieren     Felder (optional): bilder (Liste von Pfaden), "
             "beschreibung (englisch, ein Satz: Name + Aussehen), schritte (Vorgabe 1000), rang (Vorgabe 16).\n"
             "Ablauf: lora stand -> die Bilder mit bild_ansehen prüfen und auswählen (mindestens 4, besser 15–40: "
             "dieselbe Person, klares Gesicht, verschiedene Posen, Kleidung und Licht; keine Fehlbilder, keine "
-            "anderen Personen) -> dem Nutzer sagen, was du vorhast: wie viele Bilder, je Schritt etwa 1,2 s (video: "
-            "1000 Schritte ≈ 20–25 Minuten plus Laden) bzw. 5 s (bild: 1000 Schritte ≈ 85 Minuten), die Grafikkarte "
+            "anderen Personen) -> dem Nutzer sagen, was du vorhast: wie viele Bilder, je Schritt etwa 5 s "
+            "(1000 Schritte ≈ 85 Minuten), die Grafikkarte "
             "ist so lange belegt -> erst nach seinem OK "
             "starten. Es läuft im Hintergrund und sichert alle 100 Schritte; lora mit aktion anhalten hält an, "
             "ein neuer Start mit gleichen schritte + rang macht dort weiter.\n")
@@ -2156,7 +2065,7 @@ HINWEIS_THEMEN: dict[str, tuple] = {
                   "nicht deine Worte.",
                   ("entpacken",), ("entpack", "archiv", ".zip", "7z", ".rar", "chat-export")),
     "lora": (_lora_hinweis,
-             "lora (stand) und lora_trainieren: eine LoRA aus deinen eigenen Bildern für Video- oder Bild-Motor. "
+             "lora (stand) und lora_trainieren: eine LoRA aus deinen eigenen Bildern für den Bild-Motor Krea 2. "
              "Immer zuerst lora stand; trainieren erst nach dem OK des Nutzers (die Grafikkarte ist lange belegt).",
              ("lora", "lora_trainieren"), ("lora",)),
     "coding_lora": (_coding_lora_hinweis,
@@ -2193,7 +2102,7 @@ _TODO_MUSTER = r"(?s)- \*\*Todo-Liste bei Aufgaben mit mehreren Schritten:\*\*.*
 _TODO_KURZ = ("- **Todo-Liste:** Braucht eine Bitte mehr als einen Arbeitsschritt, schreib vorher mit `plan` auf, was "
               "du vorhast – ein Punkt je Schritt; ohne Liste lässt das System je Nachricht des Nutzers nur einen "
               "Arbeitsschritt zu. Plaudern, Nachsehen, Merken und eine einzelne Aktion brauchen keine Liste, Bilder "
-              "und Videos nie (höchstens 10 je Nachricht; von dir aus malst du je Nachricht höchstens einmal neu). "
+              "nie (höchstens 10 je Nachricht; von dir aus malst du je Nachricht höchstens einmal neu). "
               "Erzeugte Werke des Nutzers löschst, verschiebst und überschreibst du nie. Abhaken nur mit Beleg. Im "
               "Coding-Assistenten gilt dessen todo. Ziel, abhaken, streichen: anleitung_lesen thema \"plan\".\n")
 

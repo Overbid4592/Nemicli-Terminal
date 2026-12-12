@@ -54,7 +54,7 @@ class HaltJeAufgabe(unittest.TestCase):
             return await asyncio.to_thread(schleife)
 
         async def ablauf():
-            nr = H.starten("video_erstellen", "🎬 Video", arbeit, "ada")
+            nr = H.starten("bild_serie", "🎨 Serie", arbeit, "ada")
             self.assertIn("Keine laufende Aufgabe", H.anhalten(nr, "bob"))    # fremde Persönlichkeit: nicht
             self.assertIn("hält beim nächsten", H.anhalten(nr, "ada"))
             self.assertIn("hält schon an", H.anhalten(None, "ada"))
@@ -76,7 +76,7 @@ class HaltJeAufgabe(unittest.TestCase):
             return types.SimpleNamespace(text="video.mp4", ok=True)
 
         async def ablauf():
-            nr = H.starten("video_erstellen", "🎬 Video", arbeit, "ada")
+            nr = H.starten("bild_serie", "🎨 Serie", arbeit, "ada")
             await H._AUFGABEN[nr]["task"]
             return H._AUFGABEN[nr]
 

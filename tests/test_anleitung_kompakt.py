@@ -183,7 +183,6 @@ class TextTests(unittest.TestCase):
 
     def test_absaetze_beim_richtigen_werkzeug(self):
         self.assertNotIn("Video-Motor", persona.werkzeug_anleitung("vorschau_schliessen"))
-        self.assertIn("Dein eigener Video-Motor", persona.werkzeug_anleitung("video_erstellen"))
         self.assertIn("Bewegt ein vorhandenes Porträt", persona.werkzeug_anleitung("portraet_bewegen"))
 
 

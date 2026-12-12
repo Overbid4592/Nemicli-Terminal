@@ -1,4 +1,4 @@
-"""Hintergrund-Aufgaben: lange Werkzeuge (Video, Bild-Serie) laufen nebenbei, der Nutzer redet weiter.
+"""Hintergrund-Aufgaben: lange Werkzeuge (Bild-Serie, LoRA-Training) laufen nebenbei, der Nutzer redet weiter.
 Ist eine Aufgabe fertig oder gescheitert, erfährt es die Persönlichkeit bei der nächsten Nachricht
 (Hinweise der Lern-Schleife) und der Nutzer sofort im Terminal; den Stand zeigt das Werkzeug `aufgaben`
 und die rechte Seite der Eingabezeile."""
@@ -134,7 +134,7 @@ def anhalten(nr: int | None = None, wer: str | None = None) -> str:
 
 # Werkzeuge, die die Grafikkarte belegen: neben einer laufenden Aufgabe starten sie nicht –
 # zwei Grafikkarten-Arbeiten zugleich können den Grafikspeicher sprengen.
-GPU_WERKZEUGE = {"bild_malen", "bild_serie", "comic_malen", "tagesrueckblick", "musik_machen", "musik_cover", "kugel_anziehen", "video_erstellen", "portraet_bewegen", "lora_trainieren",
+GPU_WERKZEUGE = {"bild_malen", "bild_serie", "comic_malen", "tagesrueckblick", "musik_machen", "musik_cover", "kugel_anziehen", "portraet_bewegen", "lora_trainieren",
                  "coding_lora_trainieren",
                  "stimme_probe", "stimme_festlegen", "vorlesen"}
 
@@ -170,7 +170,7 @@ def prompt_hinweis() -> str:
 
 
 def stand_text() -> str:
-    """Kurz für die Eingabezeile: „⏳ #3 Video: Schritt 12/30 (14.8s)“ – leer ohne laufende Aufgabe."""
+    """Kurz für die Eingabezeile: „⏳ #3 Serie: Bild 2/6 (14.8s)“ – leer ohne laufende Aufgabe."""
     l = laufend()
     if not l:
         return ""
@@ -179,11 +179,11 @@ def stand_text() -> str:
     return f"⏳ #{e['nr']} {f}" if f else f"⏳ #{e['nr']} {e['titel']} ({_dauer(e)})"
 
 
-_SYMBOL = {"video_erstellen": "🎬", "bild_serie": "🎨", "comic_malen": "📖", "tagesrueckblick": "🌙", "musik_machen": "🎵", "musik_cover": "🎵", "kugel_anziehen": "👗", "lora_trainieren": "🧬", "coding_lora_trainieren": "🧠"}
+_SYMBOL = {"bild_serie": "🎨", "comic_malen": "📖", "tagesrueckblick": "🌙", "musik_machen": "🎵", "musik_cover": "🎵", "kugel_anziehen": "👗", "lora_trainieren": "🧬", "coding_lora_trainieren": "🧠"}
 
 
 def plakette() -> tuple[str, str] | None:
-    """Kurz für die Kopfzeile über der Eingabe: („🎬“, „#2 Video 22/30 · noch 1:43“) – None ohne Aufgabe."""
+    """Kurz für die Kopfzeile über der Eingabe: („🎨“, „#2 Serie 2/6 · noch 1:43“) – None ohne Aufgabe."""
     import re
     l = laufend()
     if not l:

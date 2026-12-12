@@ -90,15 +90,6 @@ class JedeTuer(unittest.TestCase):
             self._sperrt(comfyui.generate, self.BOESE)
         with mock.patch.object(videobildcloud, "gewaehlt", side_effect=AssertionError("zu spät")):
             self._sperrt(videobildcloud.generate, self.BOESE)
-            self._sperrt(videobildcloud.video_generate, "a battlefield at dawn")
-
-    def test_video(self):
-        import video
-        import videomotoren
-        with mock.patch.object(video, "motor_aktiv", side_effect=AssertionError("zu spät")):
-            self._sperrt(video.generate, "a bloody corpse")
-        with mock.patch.object(videomotoren, "missing_reason", side_effect=AssertionError("zu spät")):
-            self._sperrt(videomotoren.generate, "16yo dancing")
 
     def test_stable_diffusion_haengt_den_festen_gegenprompt_an(self):
         quelle = (R / "engines" / "bildmotoren" / "sd.py").read_text(encoding="utf-8")

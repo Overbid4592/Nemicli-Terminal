@@ -40,7 +40,6 @@ WARTEN_429_S = 20.0
 ARTEN: dict[str, tuple[str, dict]] = {
     "chat": ("💬 Chat", {"filter": "gguf"}),
     "bild": ("🎨 Bild", {"pipeline_tag": "text-to-image"}),
-    "video": ("🎬 Video", {"pipeline_tag": "text-to-video"}),
     "sehen": ("👁 Sehen", {"pipeline_tag": "image-text-to-text"}),
     "stimme": ("🗣 Stimme", {"pipeline_tag": "text-to-speech"}),
     "musik": ("🎵 Musik", {"pipeline_tag": "text-to-audio"}),

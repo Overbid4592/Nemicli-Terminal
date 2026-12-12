@@ -20,7 +20,7 @@ for _d in ("", "core", "engines", "tools"):
 
 import torch                                       # noqa: E402
 
-from trtmotor import bild, chat, laufzeit, video   # noqa: E402
+from trtmotor import bild, chat, laufzeit   # noqa: E402
 
 _NETZ = laufzeit.Netz                              # die Klasse selbst (Holen ersetzt sie)
 
@@ -102,22 +102,6 @@ class EntladenWaehrendDesBaus(_Ohne):
             return _netz()
         self._bild(holen)
         self.assertEqual(neu, {})
-
-    def test_video_erfolg_nach_entladen(self):
-        pfad, gebaut = "probe.gguf", []
-        video._stand[pfad] = {"baut": True}
-        self.addCleanup(video._stand.clear)
-
-        def holen(*a, **k):
-            gebaut.append(_netz())
-            video.entladen()
-            return gebaut[0]
-        with mock.patch.object(laufzeit, "holen", side_effect=holen), \
-                mock.patch.object(video, "_teile", lambda *a: {}), mock.patch.object(laufzeit, "aufraeumen"):
-            video._laden_oder_bauen(pfad, {}, {}, {"x": 1.0}, "fp8")
-        self.assertNotIn(pfad, video._stand)
-        self.assertTrue(_abgebaut(gebaut[0]))
-        self.assertFalse(video.baut())
 
     def test_ohne_einmessung_wird_nicht_gebaut(self):
         uebergeben = []
@@ -301,21 +285,6 @@ class Rechenfehler(_Ohne):
         self.assertIsNone(bild.bloecke(pfad))
         self.assertTrue(issubclass(laufzeit.TrtFehler, RuntimeError))
 
-    def test_video_trtfehler(self):
-        pfad = "probe.gguf"
-        netz = mock.Mock(side_effect=RuntimeError("TensorRT: Ausführung fehlgeschlagen"))
-        video._stand[pfad] = {"netz": netz}
-        self.addCleanup(video._stand.clear)
-        rechnen = video.bloecke(pfad)
-        x, e0 = torch.zeros(1, 4, 8), torch.zeros(1, 6, 8)
-        freqs = torch.polar(torch.ones(4, 1, 2), torch.zeros(4, 1, 2))
-        with mock.patch.object(torch.cuda, "synchronize"), mock.patch.object(laufzeit, "stand_abbauen") as ab:
-            with self.assertRaises(laufzeit.TrtFehler):
-                rechnen(x, e0, torch.zeros(512, 8), freqs, 1)
-        self.assertTrue(video._stand[pfad]["fehler"])
-        ab.assert_called_once()
-        self.assertIsNone(video.bloecke(pfad))
-
     def test_chat_leser_faellt_auf_den_gguf_motor_zurueck(self):
         leser = object.__new__(chat.Leser)
         leser.netz = mock.Mock(side_effect=RuntimeError("TensorRT: kein Ausführungs-Kontext"))
@@ -381,25 +350,7 @@ class LadenUndMessen(_Ohne):
         for w in (1.0, -3.0, 2.0):
             m(torch.tensor([w]))
         self.assertEqual(bild._zahlen(werte), {"0.attn": 3.0})
-        v = video._Messer(lambda x: x, "0.ffn", werte)
-        for w in (0.5, 4.0, -1.0):
-            v(torch.tensor([w]))
-        self.assertEqual(bild._zahlen(werte)["0.ffn"], 4.0)
 
-    def test_video_braucht_jeden_eingang(self):
-        pfad = "probe.gguf"
-        self.addCleanup(video._stand.clear)
-        n = 2
-        video._stand[pfad] = {"mess": {f"{i}.{e}": 1.0 for i in range(n) for e in ("attn", "o", "cq", "ctx",
-                                                                                     "co", "ffn")}}
-        with mock.patch.object(laufzeit, "bereit", return_value=True), \
-                mock.patch.object(video, "gespeichert", return_value=False), \
-                mock.patch.object(video, "_laden_oder_bauen") as lauf:
-            video.vorbereiten(pfad, {"num_layers": n}, {}, warten=True)
-            lauf.assert_not_called()
-            video._stand[pfad]["mess"].update({f"{i}.ffn2": 1.0 for i in range(n)})
-            video.vorbereiten(pfad, {"num_layers": n}, {}, warten=True)
-            lauf.assert_called_once()
 
 
 # ----------------------------------------------------------------------------- T-06 Signaturen

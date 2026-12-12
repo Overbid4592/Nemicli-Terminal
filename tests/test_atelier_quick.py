@@ -189,16 +189,6 @@ class Fenster(unittest.TestCase):
         self.assertEqual((bf.property("zoom"), bf.property("dx"), bf.property("dy")), (1.0, 0.0, 0.0))
 
 
-class Start(unittest.TestCase):
-    def test_rueckfall(self):
-        with mock.patch.object(AQ.quickbasis, "rueckfall_gewuenscht", return_value=True), \
-                mock.patch.object(AQ.AF, "AtelierFenster") as alt, mock.patch.object(AQ.AF, "_leitung", return_value=None), \
-                mock.patch("gui_fenster.app_vorbereiten") as app, mock.patch("gui_fenster._dunkler_rahmen"):
-            app.return_value.exec.return_value = 0
-            self.assertEqual(AQ.starten(), 0)
-        alt.assert_called_once_with(None)
-
-
 def tearDownModule():
     qt_testhilfe.aufraeumen()
 

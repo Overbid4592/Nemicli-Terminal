@@ -83,7 +83,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([{"tool": "ordner_erstellen"}], plan.zurueckweisen([{"tool": "ordner_erstellen"}])[0])
 
     def test_bilder_und_videos_ohne_liste(self):
-        acts = [{"tool": t} for t in ("bild_malen", "portraet_bewegen", "video_erstellen", "bild_malen")]
+        acts = [{"tool": t} for t in ("bild_malen", "portraet_bewegen", "comic_malen", "bild_malen")]
         acts.append({"tool": "ordner_erstellen"})
         self.assertEqual((acts, []), plan.zurueckweisen(acts))       # der Ordner ist der eine freie Schritt
 
@@ -93,8 +93,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([serie, {"tool": "bild_malen"}, {"tool": "befehl"}], laufen)
         self.assertEqual([], zu_viel)
         comic = {"tool": "comic_malen", "panels": [{"szene": "x"}] * 2}
-        laufen, zu_viel = plan.medien_begrenzen([{"tool": "video_erstellen"}, comic])
-        self.assertEqual([{"tool": "video_erstellen"}], laufen)       # 10 erreicht
+        laufen, zu_viel = plan.medien_begrenzen([{"tool": "portraet_bewegen"}, comic])
+        self.assertEqual([{"tool": "portraet_bewegen"}], laufen)      # 10 erreicht
         self.assertEqual([comic], zu_viel)
         self.assertIn("höchstens 10", plan.medien_text(zu_viel))
         self.assertIn("comic_malen", plan.medien_text(zu_viel))

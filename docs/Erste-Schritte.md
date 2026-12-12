@@ -18,7 +18,7 @@
 - Nachrichten direkt eintippen, Befehle beginnen mit `/`. Beim Tippen von `/` erscheint die Befehlsliste,
   `Strg+K` sucht in allen Befehlen, Einstellungen und Modellen. Oder einfach die KI fragen.
 - Will die KI etwas ändern, zeigt ein **Prüffenster** die Änderung vorher; **F8** gibt sie frei.
-- **Esc** hält alles sofort an (Antwort, Werkzeug, Bild, Video) – gelöscht wird nichts, „weiter“ setzt fort.
+- **Esc** hält alles sofort an (Antwort, Werkzeug, Bild) – gelöscht wird nichts, „weiter“ setzt fort.
 - **Arbeitsmodus** mit `/modus` oder `Shift+Tab`:
 
 | Modus | Verhalten |

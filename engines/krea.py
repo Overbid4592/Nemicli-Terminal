@@ -1795,7 +1795,7 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
              loras: list | None = None) -> str:
     """Malt EIN Bild mit Krea 2 und gibt den Pfad zurück. Blockiert.
     Mit `vorlage` (Bildpfad) wird dieses Bild ab Rauschstärke `staerke` umgezeichnet statt neu gemalt:
-    Figur, Kleidung und Licht bleiben, der Prompt ändert Pose und Handlung (z. B. Schlüsselbilder fürs Video).
+    Figur, Kleidung und Licht bleiben, der Prompt ändert Pose und Handlung.
     `lora`: Charakter-LoRA (z. B. lora_fuer_figur()), Stärke aus `bild_lora_staerke` (Vorgabe 1.0).
     `loras`: freigegebene LoRAs aus der Ablage als [(Pfad, Stärke)] (loraablage.aufloesen), höchstens LORAS_MAX
     zusammen mit `lora`.
@@ -1878,8 +1878,9 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
             if vorlage:
                 import numpy as np
                 from PIL import Image, ImageOps
+                import bildstempel
                 with Image.open(vorlage) as im:
-                    bild = np.asarray(ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS))
+                    bild = np.asarray(ImageOps.fit(bildstempel.sauber(im).convert("RGB"), (W, H), Image.LANCZOS))
             arr = _male_mit_ersatz(prompt, ref, modelle[ref], t, steps, sampler, shift, W, H, seed,
                                    device, dtype, on_status, bild=bild, staerke=float(staerke), lora=lora,
                                    lora_staerke=lora_staerke, cfg=cfg, gegen=gegen, zeitplan=ein["zeitplan"],
@@ -1910,7 +1911,8 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         meta.add_text("negative_prompt", gegen)
     if lora:
         meta.add_text("lora_datei", str(lora))       # das Gesicht-Nachmalen nimmt dieselbe LoRA
-    Image.fromarray(arr).save(out, pnginfo=meta)
+    import bildstempel
+    bildstempel.speichern(arr, out, meta)
     return str(out)
 
 
@@ -2047,9 +2049,10 @@ def gesicht_nachbessern(path, *, staerke: float | None = None, steps: int | None
     import numpy as np
     from PIL import Image, PngImagePlugin
 
+    import bildstempel
     with Image.open(path) as im:
         meta = dict(getattr(im, "text", {}) or {})
-        arr = np.asarray(im.convert("RGB"))
+        arr = np.asarray(bildstempel.sauber(im).convert("RGB"))
     boxen = gesichter.finden(arr)
     if not boxen:
         return None
@@ -2113,9 +2116,9 @@ def gesicht_nachbessern(path, *, staerke: float | None = None, steps: int | None
     ziel.parent.mkdir(parents=True, exist_ok=True)
     info = PngImagePlugin.PngInfo()
     for k, v in meta.items():
-        if k != "loras":
+        if k != "loras" and k not in bildstempel.SCHLUESSEL:
             info.add_text(k, _ohne_loras(str(v)) if k in PROMPT_FELDER else str(v))
     info.add_text("nachgebessert", f"gesicht x{fertig}, staerke={staerke}, steps={steps}"
                                    + (f", lora={lora.stem}:{lora_staerke:g}" if lora else ""))
-    Image.fromarray(arr).save(ziel, pnginfo=info)
+    bildstempel.speichern(arr, ziel, info)
     return str(ziel)

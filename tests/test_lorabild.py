@@ -240,23 +240,19 @@ class BilderCheck(_Daten):
 
 
 class Trainer(unittest.TestCase):
-    def test_zusatz_nur_fuer_krea(self):
+    def test_zusatz_geht_an_krea(self):
         import lora_training as LT
         gerufen = {}
 
         def krea(*a, **kw):
             gerufen["krea"] = kw
             return Path("k")
-
-        def video(*a, **kw):
-            gerufen["video"] = (len(a), kw)
-            return Path("v")
-        with mock.patch.object(LT, "_trainieren_krea", krea), mock.patch.object(LT, "_trainieren", video):
-            LT.trainieren(motor="bild", fortschritt=print, vorschau={"alle": 200}, ausloeser="figur_a")
-            LT.trainieren(motor="video", fortschritt=print)
+        with mock.patch.object(LT, "_trainieren_krea", krea):
+            LT.trainieren(fortschritt=print, vorschau={"alle": 200}, ausloeser="figur_a")
+            with self.assertRaises(ValueError):
+                LT.trainieren(motor="video")
         self.assertEqual({"alle": 200}, gerufen["krea"]["vorschau"])
         self.assertEqual("figur_a", gerufen["krea"]["ausloeser"])
-        self.assertEqual((10, {}), gerufen["video"])
 
 
 try:

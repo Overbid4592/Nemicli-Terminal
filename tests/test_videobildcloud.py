@@ -1,5 +1,5 @@
-"""Bilder und Videos aus der Cloud (engines/videobildcloud.py): Anfragen und Antworten wie in den Dokus der
-Anbieter (OpenAI, Google Interactions, xAI), Wahl über die Config, Anschluss an imagegen und video_erstellen.
+"""Bilder aus der Cloud (engines/videobildcloud.py): Anfragen und Antworten wie in den Dokus der
+Anbieter (OpenAI, Google Interactions, xAI …), Wahl über die Config, Anschluss an imagegen.
 Gespielte Anbieter – ohne Netz, ohne echte Schlüssel."""
 import base64
 import sys
@@ -14,12 +14,10 @@ for _d in ("", "core", "engines", "tools", "ui"):
     if str(ROOT / _d) not in sys.path:
         sys.path.insert(0, str(ROOT / _d))
 
-import actions                                         # noqa: E402  (vor dem Nachspielen der Config)
 import imagegen                                        # noqa: E402
 import videobildcloud as VC                            # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
-MP4 = b"\x00\x00\x00\x18ftypmp42" + b"y" * 20
 
 
 class _Antwort:
@@ -73,7 +71,7 @@ class Basis(unittest.TestCase):
         self.ordner = Path(self._tmp.name)
         self.cfg = {}
         self.schluessel = {"openai": "sk-test", "google": "g-test", "xai": "x-test"}
-        profil = NS(bild_pfad=lambda e=".png": self.ordner / f"bild{e}", video_pfad=lambda e=".mp4": self.ordner / f"film{e}")
+        profil = NS(bild_pfad=lambda e=".png": self.ordner / f"bild{e}")
         self._p = [mock.patch.object(VC, "_schluessel", lambda a, t: self.schluessel.get(t[a].get("provider") or a)),
                    mock.patch.object(VC, "_config", lambda: self.cfg),
                    mock.patch.dict(sys.modules, {"profilordner": profil,
@@ -103,17 +101,13 @@ class WahlTests(Basis):
         with self.assertRaises(ValueError):
             VC.waehlen("bild", "openai")                                     # kein Schlüssel
         with self.assertRaises(ValueError):
-            VC.waehlen("video", "openai")                                    # OpenAI-Videos gibt es nicht mehr
-        self.assertNotIn("openai", VC.VIDEO)
+            VC.waehlen("video", "google")                                    # Cloud-Videos gibt es nicht mehr
+        self.assertFalse(hasattr(VC, "video_generate"))
 
     def test_waehlen_und_zurueck(self):
         VC.waehlen("bild", "xai")
         self.assertEqual(("cloud", "xai"), (self.cfg["bild_backend"], self.cfg["cloud_bild_anbieter"]))
         self.assertEqual("xai", VC.gewaehlt("bild"))
-        VC.waehlen("video", "google")
-        self.assertTrue(VC.video_aktiv())
-        VC.waehlen("video", None)
-        self.assertFalse(VC.video_aktiv())
         VC.waehlen("bild", None)
         self.assertEqual("krea", self.cfg["bild_backend"])
 
@@ -175,48 +169,6 @@ class BildTests(Basis):
             VC.generate("x")
 
 
-class VideoTests(Basis):
-    def test_google_mit_startbild(self):
-        start = self.ordner / "start.png"
-        start.write_bytes(PNG)
-        antwort = {"steps": [{"type": "model_output", "content": [
-            {"type": "video", "mime_type": "video/mp4", "data": base64.b64encode(MP4).decode()}]}]}
-        n = self.netz(_Antwort(daten=antwort))
-        pfad = VC.video_generate("waves", startbild=str(start), hochkant=True, anbieter="google")
-        self.assertEqual(MP4, Path(pfad).read_bytes())
-        eingabe = n.anfragen[0][2]["json"]["input"]
-        self.assertEqual(("image", "image/png"), (eingabe[0]["type"], eingabe[0]["mime_type"]))
-        self.assertEqual("waves", eingabe[1]["text"])
-        self.assertEqual("9:16", n.anfragen[0][2]["json"]["response_format"]["aspect_ratio"])
-
-    def test_xai_wartet_bis_fertig(self):
-        n = self.netz(_Antwort(daten={"request_id": "r1"}), _Antwort(daten={"status": "pending"}),
-                      _Antwort(daten={"status": "done", "video": {"url": "https://vidgen.example/v.mp4"}}),
-                      _Antwort(inhalt=MP4))
-        meldungen = []
-        pfad = VC.video_generate("rocket", sekunden=40, anbieter="xai", on_status=meldungen.append)
-        self.assertEqual(MP4, Path(pfad).read_bytes())
-        koerper = n.anfragen[0][2]["json"]
-        self.assertEqual((15, "grok-imagine-video-1.5", "16:9"), (koerper["duration"], koerper["model"],
-                                                                 koerper["aspect_ratio"]))
-        self.assertEqual("https://api.x.ai/v1/videos/r1", n.anfragen[1][1])
-        self.assertTrue(any("wartet" in m for m in meldungen))
-
-    def test_xai_fehlgeschlagen(self):
-        self.netz(_Antwort(daten={"request_id": "r1"}),
-                  _Antwort(daten={"status": "failed", "error": {"code": "permission_denied", "message": "nicht erlaubt"}}))
-        with self.assertRaises(VC.CloudFehler) as f:
-            VC.video_generate("x", anbieter="xai")
-        self.assertIn("nicht erlaubt", str(f.exception))
-
-    def test_xai_fehlgeschlagen_fehler_als_text(self):
-        self.netz(_Antwort(daten={"request_id": "r1"}),
-                  _Antwort(daten={"status": "failed", "error": "nicht erlaubt"}))
-        with self.assertRaises(VC.CloudFehler) as f:
-            VC.video_generate("x", anbieter="xai")
-        self.assertIn("nicht erlaubt", str(f.exception))
-
-
 class NeueAnbieterTests(Basis):
     """Black Forest Labs, Ideogram, Runway und fal.ai – Anfragen wie in den offiziellen Anleitungen (25.10.2026)."""
 
@@ -265,25 +217,6 @@ class NeueAnbieterTests(Basis):
         self.assertEqual({"model": "gen4_image", "promptText": "berg", "ratio": "1920:1080"}, kw["json"])
         self.assertEqual("https://api.dev.runwayml.com/v1/tasks/t1", n.anfragen[1][1])
 
-    def test_runway_video_mit_startbild(self):
-        bild = self.ordner / "start.png"
-        bild.write_bytes(PNG)
-        n = self.netz(_Antwort(daten={"id": "t2"}),
-                      _Antwort(daten={"status": "SUCCEEDED", "output": ["https://runway.example/v.mp4"]}),
-                      _Antwort(inhalt=MP4))
-        pfad = VC.video_generate("welle", sekunden=12, startbild=str(bild), hochkant=True, anbieter="runway")
-        self.assertEqual(MP4, Path(pfad).read_bytes())
-        koerper = n.anfragen[0][2]["json"]
-        self.assertEqual("https://api.dev.runwayml.com/v1/image_to_video", n.anfragen[0][1])
-        self.assertEqual((10, "720:1280", "gen4.5"), (koerper["duration"], koerper["ratio"], koerper["model"]))
-        self.assertTrue(koerper["promptImage"].startswith("data:image/png;base64,"))
-
-    def test_runway_fehler(self):
-        self.netz(_Antwort(daten={"id": "t3"}), _Antwort(daten={"status": "FAILED", "failure": "Inhalt abgelehnt"}))
-        with self.assertRaises(VC.CloudFehler) as f:
-            VC.video_generate("x", anbieter="runway")
-        self.assertIn("Inhalt abgelehnt", str(f.exception))
-
     def test_fal_warteschlange(self):
         einreichen = {"request_id": "q", "status_url": "https://queue.fal.run/fal-ai/flux/requests/q/status",
                       "response_url": "https://queue.fal.run/fal-ai/flux/requests/q"}
@@ -296,16 +229,6 @@ class NeueAnbieterTests(Basis):
         self.assertEqual("Key f-test", kw["headers"]["Authorization"])
         self.assertEqual({"width": 1024, "height": 1024}, kw["json"]["image_size"])
         self.assertEqual(einreichen["response_url"], n.anfragen[3][1])
-
-    def test_fal_video_mit_startbild_nimmt_image_to_video(self):
-        bild = self.ordner / "start.png"
-        bild.write_bytes(PNG)
-        einreichen = {"status_url": "https://queue.fal.run/s", "response_url": "https://queue.fal.run/r"}
-        n = self.netz(_Antwort(daten=einreichen), _Antwort(daten={"status": "COMPLETED"}),
-                      _Antwort(daten={"video": {"url": "https://fal.media/v.mp4"}}), _Antwort(inhalt=MP4))
-        VC.video_generate("tanz", startbild=str(bild), anbieter="fal")
-        self.assertEqual("https://queue.fal.run/fal-ai/veo3.1/image-to-video", n.anfragen[0][1])
-        self.assertIn("image_url", n.anfragen[0][2]["json"])
 
     def test_fal_fehler_im_ergebnis(self):
         einreichen = {"status_url": "https://queue.fal.run/s", "response_url": "https://queue.fal.run/r"}
@@ -357,19 +280,6 @@ class NeueAnbieterTests(Basis):
         self.assertEqual({"input": {"prompt": "berg"}}, kw["json"])
         self.assertEqual("Bearer rp-test", n.anfragen[3][2]["headers"]["Authorization"])   # Dateien nur mit Schlüssel
 
-    def test_minimax_video_v2(self):
-        bild = self.ordner / "start.png"
-        bild.write_bytes(PNG)
-        n = self.netz(_Antwort(daten={"task_id": "m1"}), _Antwort(daten={"status": "processing"}),
-                      _Antwort(daten={"status": "succeeded", "content": {"url": "https://minimax.example/v.mp4"}}),
-                      _Antwort(inhalt=MP4))
-        VC.video_generate("drohne", sekunden=30, startbild=str(bild), anbieter="minimax")
-        koerper = n.anfragen[0][2]["json"]
-        self.assertEqual("https://api.minimax.io/v2/video_generation", n.anfragen[0][1])
-        self.assertEqual((15, "MiniMax-H3"), (koerper["duration"], koerper["model"]))
-        self.assertEqual("first_frame", koerper["content"][1]["role"])
-        self.assertEqual("https://api.minimax.io/v2/query/video_generation/m1", n.anfragen[1][1])
-
     def test_luma_bild(self):
         n = self.netz(_Antwort(daten={"id": "g1", "state": "queued", "output": []}),
                       _Antwort(daten={"state": "processing"}),
@@ -383,35 +293,16 @@ class NeueAnbieterTests(Basis):
                           "aspect_ratio": "16:9"}, kw["json"])
         self.assertEqual("https://agents.lumalabs.ai/v1/generations/g1", n.anfragen[1][1])
 
-    def test_luma_video_mit_startbild_bleibt_bei_5_s(self):
-        bild = self.ordner / "start.png"
-        bild.write_bytes(PNG)
-        n = self.netz(_Antwort(daten={"id": "g2"}),
-                      _Antwort(daten={"state": "completed", "output": [{"type": "video", "url": "https://luma.example/v.mp4"}]}),
-                      _Antwort(inhalt=MP4))
-        VC.video_generate("nebel", sekunden=10, startbild=str(bild), hochkant=True, anbieter="luma")
-        koerper = n.anfragen[0][2]["json"]
-        self.assertEqual(("ray-3.2", "video", "9:16"), (koerper["model"], koerper["type"], koerper["aspect_ratio"]))
-        self.assertEqual("5s", koerper["video"]["duration"])                    # 10 s nicht mit Startbild
-        self.assertEqual("image/png", koerper["video"]["start_frame"]["media_type"])
-
-    def test_luma_fehlgeschlagen(self):
-        self.netz(_Antwort(daten={"id": "g3"}), _Antwort(daten={"state": "failed", "failure_reason": "abgelehnt"}))
-        with self.assertRaises(VC.CloudFehler) as f:
-            VC.video_generate("x", sekunden=10, anbieter="luma")
-        self.assertIn("abgelehnt", str(f.exception))
-
     def test_einrichten_liste_und_schluessel_namen(self):
         self.schluessel = {"openai": "sk"}
         self.assertEqual(["google", "xai", "bfl", "ideogram", "runway", "fal", "stability", "recraft", "together",
                           "replicate", "luma"], VC.ohne_schluessel("bild"))
         self.assertEqual("BFL_API_KEY", VC.env_name("bfl"))
-        self.assertEqual("RUNWAY_API_KEY", VC.env_name("runway", "video"))
-        for art, tabelle in (("bild", VC.BILD), ("video", VC.VIDEO)):
-            for a, eintrag in tabelle.items():
-                with self.subTest(art=art, a=a):
-                    self.assertTrue(VC.env_name(a, art).endswith("_API_KEY"))          # verschlüsselt gespeichert
-                    self.assertTrue(VC.schluessel_url(a, art).startswith("https://"))
+        self.assertEqual("RUNWAY_API_KEY", VC.env_name("runway"))
+        for a in VC.BILD:
+            with self.subTest(a=a):
+                self.assertTrue(VC.env_name(a).endswith("_API_KEY"))                  # verschlüsselt gespeichert
+                self.assertTrue(VC.schluessel_url(a).startswith("https://"))
 
 
 class AnschlussTests(Basis):
@@ -431,14 +322,6 @@ class AnschlussTests(Basis):
         self.schluessel = {}
         self.assertEqual("krea", imagegen.backend())
 
-    def test_video_erstellen_geht_in_die_cloud(self):
-        self.cfg.update(video_backend="cloud", cloud_video_anbieter="xai")
-        with mock.patch.object(VC, "video_generate", return_value=str(self.ordner / "v.mp4")) as film, \
-                mock.patch.object(actions.os, "startfile", create=True):
-            res = actions._video_erstellen({"prompt": "a rocket", "sekunden": 8, "seed": 3, "schaerfe": "mittel"})
-        self.assertIn("Video fertig", str(res))
-        self.assertIn("weggelassen: seed, schaerfe", str(res))
-        self.assertEqual(8.0, film.call_args.kwargs["sekunden"])
 
 
 if __name__ == "__main__":

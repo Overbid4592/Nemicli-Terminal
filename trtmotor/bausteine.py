@@ -1,4 +1,4 @@
-"""Bausteine für TensorRT-Netze (gemeinsam für Chat, Bild und Video).
+"""Bausteine für TensorRT-Netze (gemeinsam für Chat und Bild).
 
 Zwei Eigenheiten von TensorRT-RTX 1.7 sind hier berücksichtigt:
 * Umformen mit -1 nach einer Attention liefert an folgende Matrizen zum Teil falsche Längen –

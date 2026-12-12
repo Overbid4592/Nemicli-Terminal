@@ -307,8 +307,7 @@ GRUPPE_BRUECKE = None           # Verbindung zur Gruppenrunde (/gruppe)
 OFFICE_BRUECKE = None           # Verbindung zu Nemi Office (/office)
 CONTROL_BRUECKE = None          # Verbindung zum Nemi Controllcenter (/control)
 WACHE_FENSTER_BRUECKE = None    # Verbindung zum Wache-Fenster (/wache fenster)
-ATELIER_BRUECKE = None          # Verbindung zum Krea-Atelier (/atelier, /pic)
-LORA_BRUECKE = None             # Verbindung zur LoRA-Werkstatt (/lora)
+BILD_BRUECKE = None             # Verbindung zur Bild-Werkstatt (/pic, /atelier, /lora)
 CHARAKTER_BRUECKE = None        # Verbindung zur Charakter-Galerie (/charaktere)
 KERN_BRUECKE = None             # Verbindung zum Kern-Fenster (/kern → ändern)
 KOPF_BRUECKE = None             # Verbindung zum Kopf-Editor (/charakter kopf)
@@ -1115,12 +1114,12 @@ def _ankunft_melden(ankunft: dict, denk_zeichen: int, gesamt: float) -> None:
     _DBG.ereignis("Schritt: " + " · ".join(teile + [f"fertig nach {gesamt:.1f} s"]), speicher=False)
 
 
-_HINTERGRUND_TITEL = {"bild_serie": "🎨 male deine Serie", "video_erstellen": "🎬 erzeuge dein Video",
+_HINTERGRUND_TITEL = {"bild_serie": "🎨 male deine Serie",
                       "kugel_anziehen": "👗 male dein Kugel-Outfit", "backup_erstellen": "💾 sichere",
                       "lora_trainieren": "🧬 trainiere deine LoRA",
                       "coding_lora_trainieren": "🧠 trainiere das Coding-LoRA",
                       "musik_machen": "🎵 komponiere deinen Song", "musik_cover": "🎵 spiele das Cover ein"}
-_FORTSCHRITT_WERKZEUGE = ("bild_malen", "bild_serie", "kugel_anziehen", "backup_erstellen", "video_erstellen",
+_FORTSCHRITT_WERKZEUGE = ("bild_malen", "bild_serie", "kugel_anziehen", "backup_erstellen",
                           "llamacpp_holen")
 
 

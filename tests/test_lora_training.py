@@ -1,5 +1,5 @@
-"""LoRA-Training (engines/lora_training.py) und Werkzeuge ohne Modelldateien: Bildauswahl, Stand, eine kurze
-Trainingsschleife mit Mini-DiT auf der CPU (inkl. Anhalten + Fortsetzen), Einmischen im Video-Motor, Cloud-Sperre."""
+"""LoRA-Training (engines/lora_training.py) und Werkzeuge ohne Modelldateien: Bildauswahl, Stand,
+Fortsetzen eines Zwischenstands, Cloud-Sperre."""
 import os
 import sys
 import tempfile
@@ -20,8 +20,6 @@ import lora as L                  # noqa: E402
 import lora_training as LT        # noqa: E402
 import paths                      # noqa: E402
 import profilordner               # noqa: E402
-import video as V                 # noqa: E402
-from test_video import dit_zufall  # noqa: E402
 
 NAME = "test_user"
 
@@ -76,156 +74,44 @@ class Auswahl(Grundlage):
         self.assertFalse(LT.laeuft())
 
 
-class Schleife(Grundlage):
-    """Mini-DiT statt Wan 5B: Laden, Text und VAE werden ersetzt, die Schleife selbst läuft echt."""
+class Fortsetzen(Grundlage):
+    """Ein Zwischenstand setzt nur fort, wenn alle Einstellungen gleich sind – samt Optimizer-Momenten."""
 
-    def setUp(self):
-        super().setUp()
-        torch.manual_seed(3)
-        self.sd, self.cfg = dit_zufall()
-        latents = [torch.randn(48, 1, 4, 4) for _ in range(4)]
-        ctx = torch.randn(5, 24)
-        t = {"name": "mini", "dit": Path("mini.safetensors"), "gguf": False}
-        for modul, attr, wert in ((V, "teile", lambda *_: t), (V, "missing_reason", lambda *_: None),
-                                  (V, "dit_config", lambda *_: self.cfg), (V, "entladen", lambda: None),
-                                  (V, "_geraet", lambda: (torch.device("cpu"), torch.float32)),
-                                  (V, "_lade_safetensors", lambda *_: {k: v.clone() for k, v in self.sd.items()}),
-                                  (LT, "daten", lambda *_a, **_k: (latents, ctx))):
-            p = mock.patch.object(modul, attr, wert)
-            p.start()
-            self.addCleanup(p.stop)
-        self.bilder = [Path(f"b{i}.png") for i in range(4)]
+    INFO = {"modell": "mini", "rang": 4, "schritte": 5, "bilder_kennung": "abc", "lr": 0.01, "beschreibung": "x",
+            "schritt": 2}
 
-    def test_trainieren_speichert_je_profil(self):
+    def _schichten(self):
+        torch.manual_seed(5)
+        return {"blocks.0.q": L.LoraLinear(torch.randn(8, 6), 4, 4.0, "cpu", torch.float32)}
+
+    def _stand(self):
+        schichten = self._schichten()
+        opt = torch.optim.AdamW(L.parameter(schichten), lr=1e-2)
+        x = torch.randn(3, 6)
+        for _ in range(2):
+            opt.zero_grad()
+            schichten["blocks.0.q"](x).pow(2).mean().backward()
+            opt.step()
+        pfad = LT._stand_pfad(NAME)
+        L.speichern(pfad, schichten, self.INFO, opt=opt)
+        return pfad, schichten
+
+    def test_gleiche_einstellungen_setzen_fort(self):
+        pfad, alt = self._stand()
+        neu = self._schichten()
+        opt = torch.optim.AdamW(L.parameter(neu), lr=1e-2)
+        self.assertEqual(LT._fortsetzen(pfad, neu, opt, self.INFO, None), 2)
+        self.assertTrue(torch.equal(alt["blocks.0.q"].B.detach(), neu["blocks.0.q"].B.detach()))
+        self.assertTrue(opt.state)
+
+    def test_andere_einstellungen_beginnen_neu(self):
+        pfad, _ = self._stand()
         meldungen = []
-        pfad = LT.trainieren(NAME, bilder=self.bilder, schritte=6, rang=4, lr=1e-2, text="test_user, red hair",
-                             on_status=meldungen.append)
-        self.assertEqual(pfad, profilordner.lora_pfad(LT.ZIEL, NAME))
-        lora, meta = L.laden(pfad)
-        self.assertEqual(len(lora), 20)
-        self.assertEqual((meta["rang"], meta["schritt"], meta["beschreibung"]), ("4", "6", "test_user, red hair"))
-        self.assertTrue(any(A.abs().sum() > 0 for A, B, _ in lora.values()))
-        self.assertTrue(any(B.abs().sum() > 0 for A, B, _ in lora.values()))   # B startet bei 0 -> hat gelernt
-        self.assertTrue(any("Schritt 6/6" in m for m in meldungen))
-        self.assertFalse(LT._stand_pfad(NAME).exists())
-        self.assertFalse(LT.laeuft())
-
-    def test_anhalten_und_fortsetzen(self):
-        zaehler = {"n": 0}
-
-        def abbruch():
-            zaehler["n"] += 1
-            return zaehler["n"] > 2
-
-        with mock.patch.dict(LT.VORGABEN, {"zwischenstand": 1}):
-            with self.assertRaises(RuntimeError):
-                LT.trainieren(NAME, bilder=self.bilder, schritte=5, rang=4, abbruch=abbruch)
-            stand = LT.stand(NAME)
-            self.assertEqual(stand["zwischenstand"]["schritt"], "2")
-            self.assertIsNone(stand["lora"])
-            meldungen = []
-            LT.trainieren(NAME, bilder=self.bilder, schritte=5, rang=4, on_status=meldungen.append)
-        schritte = [m for m in meldungen if "Schritt" in m]
-        self.assertTrue(schritte[0].startswith("LoRA: Schritt 3/5"), schritte[0])    # setzt fort
-        self.assertEqual(LT.stand(NAME)["lora"]["schritt"], "5")
-
-
-class FortsetzenWieOhnePause(Schleife):
-    """Zwischenstand mit AdamW-Momenten und Zufall je Schritt: Pause + weiter = genau wie durchgehend."""
-
-    def _lauf(self, abbruch=None):
-        torch.manual_seed(11)                                    # gleiche Anfangswerte von A
-        return LT.trainieren(NAME, bilder=self.bilder, schritte=5, rang=4, lr=1e-2, text="test_user",
-                             abbruch=abbruch)
-
-    def test_gleiche_gewichte(self):
-        durchgehend = {k: (a.clone(), b.clone()) for k, (a, b, _) in L.laden(self._lauf())[0].items()}
-        profilordner.lora_pfad(LT.ZIEL, NAME).unlink()
-        zaehler = {"n": 0}
-
-        def abbruch():
-            zaehler["n"] += 1
-            return zaehler["n"] > 2
-        with self.assertRaises(RuntimeError):
-            self._lauf(abbruch)
-        _, meta = L.laden(LT._stand_pfad(NAME))
-        self.assertEqual(meta["schritt"], "2")
-        self.assertEqual(meta["adam_schritt"], "2")                # Optimizer-Zustand ist mitgesichert
-        mit_pause = L.laden(self._lauf())[0]
-        for k, (a, b) in durchgehend.items():
-            self.assertTrue(torch.allclose(a, mit_pause[k][0], atol=1e-6), k)
-            self.assertTrue(torch.allclose(b, mit_pause[k][1], atol=1e-6), k)
-
-    def test_anderer_text_beginnt_neu(self):
-        meldungen = []
-        with self.assertRaises(RuntimeError):
-            LT.trainieren(NAME, bilder=self.bilder, schritte=5, rang=4, abbruch=lambda: True)
-        LT.trainieren(NAME, bilder=self.bilder, schritte=5, rang=4, text="ganz anders", on_status=meldungen.append)
+        neu = self._schichten()
+        opt = torch.optim.AdamW(L.parameter(neu), lr=1e-2)
+        self.assertEqual(LT._fortsetzen(pfad, neu, opt, {**self.INFO, "beschreibung": "anders"}, meldungen.append), 0)
         self.assertTrue(any("passt nicht" in m for m in meldungen))
-        self.assertTrue(any(m.startswith("LoRA: Schritt 1/5") for m in meldungen))
-
-
-class VideoMotor(Grundlage):
-    def test_lora_der_persoenlichkeit(self):
-        pfad = profilordner.lora_pfad("wan22-5b")
-        self.assertIsNone(V._lora_fuer(None))
-        pfad.write_bytes(b"x")
-        self.assertEqual(V._lora_fuer(None), pfad)
-        with mock.patch.object(V, "_cfg", lambda k, d=None: False if k == "video_lora" else d):
-            self.assertIsNone(V._lora_fuer(None))
-        with self.assertRaises(RuntimeError):
-            V._lora_fuer(Path(self._tmp.name) / "fehlt.safetensors")
-
-    def test_einmischen_einzeln_wie_am_stueck(self):
-        torch.manual_seed(2)
-        sd, _ = dit_zufall()
-        schichten = L.anbringen({k: v.clone() for k, v in sd.items()}, rang=4, alpha=4, device="cpu",
-                                dtype=torch.float32)
-        for s in schichten.values():
-            s.B.data.normal_(0, 0.1)
-        pfad = Path(self._tmp.name) / "l.safetensors"
-        L.speichern(pfad, schichten, {})
-        am_stueck = {k: v.clone() for k, v in sd.items()}
-        L.einmischen(am_stueck, L.laden(pfad)[0], 0.8, torch.float32)
-        V._als_fp8(am_stueck, torch.float32)
-        einzeln = {k: v.clone() for k, v in sd.items()}
-        self.assertEqual(V._lora_einmischen(einzeln, pfad, 0.8, torch.float32, fp8=True), (20, ""))
-        for k, v in am_stueck.items():
-            if isinstance(v, V._F8):
-                self.assertIsInstance(einzeln[k], V._F8)
-                self.assertTrue(torch.equal(v.w8.float(), einzeln[k].w8.float()), k)
-
-    def test_unpassende_lora_bleibt_draussen(self):
-        torch.manual_seed(2)
-        sd, _ = dit_zufall()
-        schichten = L.anbringen({k: v.clone() for k, v in sd.items()}, rang=4, alpha=4, device="cpu",
-                                dtype=torch.float32)
-        name = next(iter(schichten))
-        schichten[name].A = torch.nn.Parameter(torch.zeros(4, schichten[name].A.shape[1] + 1))   # falsche Form
-        pfad = Path(self._tmp.name) / "falsch.safetensors"
-        L.speichern(pfad, schichten, {})
-        vorher = {k: v.clone() for k, v in sd.items()}
-        n, grund = V._lora_einmischen(sd, pfad, 1.0, torch.float32, fp8=False)
-        self.assertEqual(n, 0)
-        self.assertIn("Form", grund)
-        self.assertTrue(all(torch.equal(sd[k], vorher[k]) for k in vorher))         # Modell unverändert
-        schichten = L.anbringen({k: v.clone() for k, v in sd.items()}, rang=4, alpha=4, device="cpu",
-                                dtype=torch.float32)
-        L.speichern(pfad, schichten, {"familie": "wan21-t2v"})                          # fremde Bauart
-        n, grund = V._lora_einmischen(sd, pfad, 1.0, torch.float32, False, "wan22-ti2v")
-        self.assertEqual(n, 0)
-        self.assertIn("wan21-t2v", grund)
-        L.speichern(pfad, schichten, {"familie": "wan22-fun-inp"})                      # verwandt: wirkt
-        n, _ = V._lora_einmischen(sd, pfad, 1.0, torch.float32, False, "wan22-ti2v")
-        self.assertGreater(n, 0)
-
-    def test_dichte_matrizen_werden_fp8(self):
-        torch.manual_seed(1)
-        sd = {"blocks.0.self_attn.q.weight": torch.randn(32, 32), "blocks.0.norm3.weight": torch.ones(32),
-              "head.head.weight": torch.randn(32, 32)}
-        self.assertEqual(V._als_fp8(sd, torch.float32), 1)
-        self.assertIsInstance(sd["blocks.0.self_attn.q.weight"], V._F8)
-        self.assertIsInstance(sd["head.head.weight"], torch.Tensor)
+        self.assertEqual(LT._fortsetzen(Path(self._tmp.name) / "fehlt.safetensors", neu, opt, self.INFO, None), 0)
 
 
 class Werkzeuge(Grundlage):

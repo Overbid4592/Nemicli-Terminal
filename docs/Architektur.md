@@ -36,7 +36,7 @@ main_dienste.py         Dienste und Fenster-Brücken
 main_befehle.py         Slash-Befehle
 main_start.py           Start, Wache, Hintergrund-Aufträge
 core/                   Grundbausteine
-engines/                Chat-, Bild-, Video-, Musik- und Stimm-Motoren
+engines/                Chat-, Bild-, Musik- und Stimm-Motoren
 ggufengine/             eigener GGUF-Motor
 trtmotor/               TensorRT-RTX als Zusatz
 loramotor/              Coding-LoRA und Lern-LoRA für lokale Modelle
@@ -62,7 +62,7 @@ tests/                  Offline-Tests
 | `beobachter.py` · `pruefer.py` | meldet Änderungen seit dem letzten Blick · Gegenprobe der fertigen Antwort |
 | `notstopp.py` | Esc: Antwort und Werkzeuge anhalten, nichts löschen |
 | `ersatzbank.py` | Ersatzmodelle bei wiederholten Schutzsperren |
-| `hintergrund.py` | Hintergrund-Aufgaben (Bildserien, Video) |
+| `hintergrund.py` | Hintergrund-Aufgaben (Bildserien, Tagesrückblick) |
 | `debugbericht.py` | Speicher- und Fehlerprotokoll je Prozess |
 | `version.py` · `versionsbericht.py` | Version und Build · was neu ist, für die KI |
 
@@ -74,8 +74,7 @@ tests/                  Offline-Tests
 | `cloud.py` · `openai_responses.py` | OpenAI-kompatible Anbieter · OpenAI Responses API |
 | `models.py` · `providers.py` | Modell-Referenzen `anbieter:modell` · Anbieterliste |
 | `gguflokal.py` | Anbindung des eigenen GGUF-Motors an die Sitzung |
-| `krea.py` · `bildmotoren/` | Krea 2 · weitere Bild-Modelle |
-| `video.py` · `videomotoren/` | Wan 2.2 · LTX-2.5 und SD-Video |
+| `krea.py` · `bildmotoren/` · `bildstempel.py` | Krea 2 · weitere Bild-Modelle · KI-Vermerk und Stempel |
 | `liveportrait/` · `musik/` · `stimme.py` | Porträt · Musik (ACE-Step) · Stimme (Qwen3-TTS) |
 | `bildbeschreiber.py` | lokales Seh-Modell für Modelle ohne Sehen |
 

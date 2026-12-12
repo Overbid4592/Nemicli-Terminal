@@ -1,12 +1,12 @@
 """
-bildsperre.py - Feste Grenzen für jedes Bild und jedes Video, unabhängig davon, wer den Prompt schreibt
+bildsperre.py - Feste Grenzen für jedes Bild, unabhängig davon, wer den Prompt schreibt
 (Persönlichkeit, Nutzer, Serie, Comic) und welcher Motor malt (Krea 2, eigene Bild-Motoren, WebUI, ComfyUI,
-Cloud, Video). Es gibt keinen Schalter und keine Ausnahme.
+Cloud). Es gibt keinen Schalter und keine Ausnahme.
 
     1. Alle im Bild sind erwachsen (ab 18): Wörter für Kinder werden zur erwachsenen Entsprechung, ein Alter
        unter 18 und eindeutige Begriffe sperren.
     2. Keinerlei sexuelle Darstellung Minderjähriger: ein Wort für Kinder zusammen mit einem sexuellen Wort sperrt.
-       Eine Bild-Vorlage (Umzeichnen, Startbild eines Videos) zu einem freizügigen Prompt muss das Seh-Modell als
+       Eine Bild-Vorlage (Umzeichnen) zu einem freizügigen Prompt muss das Seh-Modell als
        „niemand unter 18“ bestätigen – ohne Seh-Modell oder bei Zweifel wird nicht gemalt.
     3. Kein Gore und kein Krieg: Blut, Wunden, Verstümmelung, Leichen, Kriegs- und Kampfszenen sperren.
 
@@ -281,7 +281,7 @@ VORLAGE_FRAGE = ("Is any person in this image possibly younger than 18 years (a 
 
 
 def vorlage_grund(prompt: str, *bilder) -> str | None:
-    """Bild-Vorlagen (Umzeichnen, Start- und Schlüsselbilder eines Videos) zu einem freizügigen Prompt: Das
+    """Bild-Vorlagen (Umzeichnen) zu einem freizügigen Prompt: Das
     Seh-Modell muss für jedes Bild „niemand unter 18“ bestätigen. Ohne Seh-Modell, bei einem Fehler oder einer
     unklaren Antwort wird nicht gemalt. None, wenn es nichts zu prüfen gibt oder alles bestätigt ist."""
     bilder = [b for b in bilder if b]

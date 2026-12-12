@@ -69,7 +69,7 @@ class Rechnen(unittest.TestCase):
 
     def test_lin_und_sd_netz_rechnen_angemeldete_loras_mit(self):
         from bildmotoren.gewichte import Lin
-        from videomotoren import sd_netz
+        from bildmotoren import sd_netz
         w = torch.randn(5, 6, generator=_gen(6))
         lin = Lin("dicht", w, n_out=5, n_in=6, name="blocks.0.q")
         self.assertEqual("blocks.0.q", lin.zu("cpu").name)              # der Name zieht mit um

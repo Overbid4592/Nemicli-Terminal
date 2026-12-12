@@ -73,6 +73,7 @@ class Befehlsumwege(unittest.TestCase):
             self.assertIsNotNone(A._guard_command(c), c)
 
     def test_frei(self):
+        (Path(paths.DATEN) / "NemiSandbox").mkdir(parents=True, exist_ok=True)   # legt paths beim Start an
         for c in (r"Get-ChildItem D:\Projekte\*.py", r"cd D:\Projekte\app; Remove-Item build -Recurse",
                   "git status", "python -m pytest -q", "Get-Content https://example.org/x"):
             self.assertIsNone(A._guard_command(c), c)

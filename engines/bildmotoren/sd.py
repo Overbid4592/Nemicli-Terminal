@@ -6,8 +6,7 @@ in einer .safetensors-Datei, z. B. CyberRealistic XL).
            -> Bildnetz mit Rauschvorhersage, DPM++ 2M mit Karras-Rauschstärken, CFG
            -> VAE (8× größer, 4 Latent-Kanäle) -> PNG
 
-Bildnetz, Text-Encoder und VAE rechnen die Bausteine des SD-Video-Motors (videomotoren/sd_netz, sd_text,
-sd_vae) – hier ohne Zeit-Schichten, ein Bild.
+Bildnetz, Text-Encoder und VAE rechnen sd_netz, sd_text und sd_vae.
 Die Gegen-Seite von CFG rechnet immer mit Text: mindestens dem festen Gegen-Prompt der Bildsperre.
 """
 
@@ -18,7 +17,7 @@ import time
 from pathlib import Path
 
 from .gemeinsam import aufraeumen, aus_ram
-from .gewichte import namen
+from .gewichte import Quelle, namen, ohne_praefix
 
 TITEL = "Stable Diffusion"
 SYMBOL = "🟫"
@@ -51,7 +50,7 @@ ZUBEHOER = {
 
 def art(alle: dict) -> str | None:
     """„sdxl“ oder „sd15“ nach den Namen des Bildnetzes (ohne Vorsatz)."""
-    from videomotoren import sd_netz
+    from . import sd_netz
     return sd_netz.bauart(alle)
 
 
@@ -77,7 +76,7 @@ vae_passt = text_passt
 
 def eigene_teile(dit: Path) -> dict:
     """Text-Encoder und VAE aus dem Checkpoint selbst – fehlt einer, bleibt er leer (missing_reason nennt ihn)."""
-    from videomotoren import sd_text
+    from . import sd_text
     alle = namen(dit)
     text = sd_text.vorsatz_l(alle) is not None and (art_von(dit) == "sd15" or sd_text.hat_g(alle))
     vae = "first_stage_model.decoder.conv_in.weight" in alle
@@ -143,15 +142,23 @@ def dpmpp_2m(entrauschen, x, sigmas: list[float], on_status=None, name: str = TI
 #  Text
 # ===========================================================================
 
+def netz_laden(pfad: Path) -> dict:
+    """Gewichte des Bildnetzes (halbe Genauigkeit) im Arbeitsspeicher."""
+    import torch
+    with Quelle(pfad) as q:
+        q.vorsatz = ohne_praefix({k: () for k in q.alle()})[1]
+        return {k: q.tensor(k, torch.float16) for k in q.alle()}
+
+
 def _text_laden(dit: Path, sd_art: str) -> dict:
-    from videomotoren import sd_text
+    from . import sd_text
     return {"l": sd_text.laden_l(dit), "g": sd_text.laden_g(dit) if sd_art == "sdxl" else None}
 
 
 def text(clip: dict, stuecke: list[list[int]], sd_art: str, device, dtype):
     """Stücke -> (Kontext (1, 77·Stücke, Breite), gepoolt (1280,) aus dem ersten Stück oder None)."""
     import torch
-    from videomotoren import sd_text
+    from . import sd_text
     kontexte, gepoolt = [], None
     for ids in stuecke:
         if sd_art == "sdxl":
@@ -267,7 +274,7 @@ def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, s
     """`negativ`: der festgenagelte Gegen-Prompt (ohne: aus der Config), `neg`: der zum einzelnen Bild
     (von der KI) – beide gelten, dazu die der eingeschalteten Stil-Vorlagen."""
     import torch
-    from videomotoren import sd_netz, sd_vae, sdvideo
+    from . import sd_netz, sd_vae
     from .textenc import clip_stuecke
     dit = teile["dit"]
     sd_art = art_von(dit)
@@ -297,7 +304,7 @@ def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, s
 
     if on_status:
         on_status(f"{TITEL}: Modell in den Grafikspeicher …")
-    ram = aus_ram("dit", dit, lambda: sdvideo.netz_laden(dit))
+    ram = aus_ram("dit", dit, lambda: netz_laden(dit))
     netz = sd_netz.Netz({k: t.to(device, dtype) for k, t in ram.items()})
     alle = rauschstaerken_alle()
     sigmas = karras(schritte, alle)

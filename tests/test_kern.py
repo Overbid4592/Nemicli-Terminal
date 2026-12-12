@@ -303,7 +303,7 @@ class BildBefehl(unittest.TestCase):
 
     def test_befehl_nimmt_den_figur_weg(self):
         code = (ROOT / "main_start.py").read_text(encoding="utf-8")
-        teil = code[code.index('elif cmd == "/bild":'):code.index('elif cmd == "/video":')]
+        teil = code[code.index('elif cmd == "/bild":'):code.index('elif cmd == "/bildmodel":')]
         self.assertIn('if opts.get("figur"):', teil)
         self.assertIn('actions._figur({"figur": True}, opts["prompt"])', teil)
         self.assertIn("figur=bool(opts.get(\"figur\")), lora=lora", teil)

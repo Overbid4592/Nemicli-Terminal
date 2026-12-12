@@ -98,6 +98,7 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
         if bildbeschreiber.finden() is None:
             return None
         from PIL import Image
+        import bildstempel
         import vision
         try:
             for n, i in enumerate(fehlen, 1):
@@ -105,8 +106,8 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
                     melden(f"Bilder beschreiben {n}/{len(fehlen)} …")
                 try:
                     with Image.open(daten[i]) as bild:
-                        text = _bildtext_sauber(bildbeschreiber.fragen_roh(vision.aufrecht(bild), BILDTEXT_FRAGE,
-                                                                           90))
+                        text = _bildtext_sauber(bildbeschreiber.fragen_roh(vision.aufrecht(bildstempel.sauber(bild)),
+                                                                           BILDTEXT_FRAGE, 90))
                 except Exception:
                     text = ""
                 from atomar import text_schreiben

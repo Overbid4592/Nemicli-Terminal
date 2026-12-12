@@ -32,17 +32,17 @@ class Aufgaben(unittest.TestCase):
 
         async def arbeit():
             await asyncio.sleep(0.05)
-            return NS(text="Video fertig 🎬 gespeichert: C:/x/v.mp4", ok=True)
+            return NS(text="Serie fertig 🎨 gespeichert: C:/x/s.png", ok=True)
 
         async def lauf():
             with mock.patch.object(lernschleife, "melden", side_effect=lambda t, w, **_k: meldungen.append((t, w))), \
-                    mock.patch("actions.bild_status", return_value="Video: Schritt 3/30 (15s)", create=True):
-                nr = H.starten("video_erstellen", "🎬 erzeuge dein Video", arbeit, "ada")
+                    mock.patch("actions.bild_status", return_value="Serie: Bild 3/6 (15s)", create=True):
+                nr = H.starten("bild_serie", "🎨 male deine Serie", arbeit, "ada")
                 self.assertEqual(nr, 1)
                 self.assertIn("läuft im Hintergrund", H.start_text(nr))
                 self.assertIn("aufgaben", H.start_text(nr))
                 self.assertEqual(len(H.laufend()), 1)
-                self.assertIn("Schritt 3/30", H.stand_text())
+                self.assertIn("Bild 3/6", H.stand_text())
                 self.assertIn("#1 läuft seit", H.uebersicht())
                 await H._AUFGABEN[nr]["task"]
             return nr
@@ -54,7 +54,7 @@ class Aufgaben(unittest.TestCase):
         self.assertEqual(wer, "ada")
         self.assertIn("#1", text)
         self.assertIn("fertig", text)
-        self.assertIn("v.mp4", text)
+        self.assertIn("s.png", text)
         self.assertIn("#1 fertig", H.uebersicht())
         self.assertTrue(H._AUFGABEN[nr]["ok"])
 
@@ -100,7 +100,7 @@ class GrafikkarteBelegt(unittest.TestCase):
             with mock.patch.object(lernschleife, "melden"):
                 H.starten("bild_serie", "🎨 male deine Serie", arbeit, "ada")
                 self.assertIn("#1", H.sperre("bild_malen"))
-                self.assertIn("nicht noch einmal", H.sperre("video_erstellen"))
+                self.assertIn("nicht noch einmal", H.sperre("bild_serie"))
                 self.assertEqual(H.sperre("datei_lesen"), "")             # Lesen und Reden gehen weiter
                 self.assertIn("Gerade läuft im Hintergrund: #1", H.prompt_hinweis())
                 self.assertIn("nur normal schreiben", persona._hintergrund_hinweis())
@@ -126,28 +126,27 @@ class GrafikkarteBelegt(unittest.TestCase):
         self.assertEqual(H.sperre("bild_malen"), "")                   # Sicherung blockiert kein Bild
         with mock.patch("actions.bild_status", return_value="", create=True):
             self.assertIsNotNone(H.plakette())                          # angezeigt wird sie trotzdem
-        H._AUFGABEN[2] = {"nr": 2, "tool": "video_erstellen", "titel": "🎬 erzeuge dein Video", "start": 0,
+        H._AUFGABEN[2] = {"nr": 2, "tool": "bild_serie", "titel": "🎨 male deine Serie", "start": 0,
                           "ende": None}
         self.assertEqual(H.gpu_belegt()["nr"], 2)
         self.assertIn("#2", H.sperre("bild_malen"))
 
-    def test_befehle_bild_und_video_warten(self):
+    def test_befehl_bild_wartet(self):
         import main
         self.assertTrue(main._grafikkarte_frei())
-        H._AUFGABEN[1] = {"nr": 1, "tool": "video_erstellen", "titel": "🎬 erzeuge dein Video", "start": 0,
+        H._AUFGABEN[1] = {"nr": 1, "tool": "bild_serie", "titel": "🎨 male deine Serie", "start": 0,
                           "ende": None}
         with mock.patch.object(main.ui, "warn") as warn:
             self.assertFalse(main._grafikkarte_frei())
         self.assertIn("#1", warn.call_args[0][0])
         quelle = main_quelle.text()
-        self.assertEqual(quelle.count("if not _grafikkarte_frei():"), 2)            # /bild und /video
+        self.assertEqual(quelle.count("if not _grafikkarte_frei():"), 1)            # /bild
 
 
 class Anbindung(unittest.TestCase):
     def test_kennzeichen_und_werkzeug(self):
         import actions
         import modes
-        self.assertTrue(actions.ACTIONS["video_erstellen"].get("hintergrund"))
         self.assertTrue(actions.ACTIONS["bild_serie"].get("hintergrund"))
         self.assertFalse(actions.ACTIONS["bild_malen"].get("hintergrund"))
         self.assertIn("aufgaben", actions.ACTIONS)
@@ -168,7 +167,7 @@ class Anbindung(unittest.TestCase):
     def test_eingabezeile_zeigt_stand(self):
         import mascot
         H._test_reset()
-        with mock.patch.object(H, "plakette", return_value=("🎬", "#2 Video 5/30")):
+        with mock.patch.object(H, "plakette", return_value=("🎨", "#2 Serie 5/30")):
             text = "".join(t for _, t in mascot.rprompt())
             self.assertIn("#2", text)
             ohne = "".join(t for _, t in mascot.rprompt(mit_hintergrund=False))   # Vollbild: links statt rechts
@@ -180,14 +179,14 @@ class Anbindung(unittest.TestCase):
     def test_plakette_kurz_und_vorn(self):
         H._test_reset()
         self.assertIsNone(H.plakette())
-        H._AUFGABEN[2] = {"nr": 2, "tool": "video_erstellen", "titel": "🎬 erzeuge dein Video", "start": 0, "ende": None}
-        lang = "Video: Schritt 22/30 · 12.8 s je Schritt · seit Beginn 4:43 · noch etwa 1:43"
+        H._AUFGABEN[2] = {"nr": 2, "tool": "bild_serie", "titel": "🎨 male deine Serie", "start": 0, "ende": None}
+        lang = "Serie: Bild 2/6 · 12.8 s je Schritt · seit Beginn 4:43 · noch etwa 1:43"
         with mock.patch("actions.bild_status", return_value=lang, create=True):
-            self.assertEqual(H.plakette(), ("🎬", "#2 Video 22/30 · noch 1:43"))
+            self.assertEqual(H.plakette(), ("🎨", "#2 Serie 2/6 · noch 1:43"))
         with mock.patch("actions.bild_status", return_value="", create=True):
             sym, text = H.plakette()
-        self.assertEqual(sym, "🎬")
-        self.assertTrue(text.startswith("#2 erzeuge dein Video ("))
+        self.assertEqual(sym, "🎨")
+        self.assertTrue(text.startswith("#2 male deine Serie ("))
         H._test_reset()
         for datei in ("ui/screen_tx.py", "ui/screen.py"):                # links und vor allen anderen Plaketten
             quelle = (ROOT / datei).read_text(encoding="utf-8-sig")

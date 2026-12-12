@@ -8,5 +8,4 @@ Fehlt es oder scheitert etwas, rechnen die gewohnten Motoren weiter.
   bausteine.py   gemeinsame Bausteine der Netze (Formen, NVFP4/FP8, Normen)
   chat.py        langes Prompt-Lesen der Chat-Modelle aus GGUF (Baukasten-Bauarten)
   bild.py        DiT-Blöcke von Krea 2
-  video.py       DiT-Blöcke von Wan 2.2 5B
 """

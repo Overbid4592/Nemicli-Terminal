@@ -229,7 +229,7 @@ class Hintergrund(unittest.TestCase):
         import hintergrund
 
         async def lauf():
-            with mock.patch.object(hintergrund, "gpu_belegt", return_value={"tool": "video_erstellen"}):
+            with mock.patch.object(hintergrund, "gpu_belegt", return_value={"tool": "bild_serie"}):
                 return self.c.vorbereiten()
         self.assertFalse(asyncio.run(lauf()))
         self.assertIsNone(self.c._puffer)

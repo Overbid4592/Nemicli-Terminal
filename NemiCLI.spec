@@ -54,9 +54,6 @@ HIDDEN += ["liveportrait"] + ["liveportrait." + f.stem for f in sorted((ROOT / "
 # Weitere Bild-Motoren (Z-Image …) – Paket unter engines/
 HIDDEN += ["bildmotoren"] + ["bildmotoren." + f.stem for f in sorted((ROOT / "engines" / "bildmotoren").glob("*.py"))
                              if f.stem != "__init__"]
-# Video-Motoren (LTX-2.5 …) – Paket unter engines/
-HIDDEN += ["videomotoren"] + ["videomotoren." + f.stem for f in sorted((ROOT / "engines" / "videomotoren").glob("*.py"))
-                              if f.stem != "__init__"]
 # Musik-Motor (ACE-Step 1.5) – Paket unter engines/, Fenster für /musik
 HIDDEN += ["musik", "musik_fenster"] + ["musik." + f.stem for f in sorted((ROOT / "engines" / "musik").glob("*.py"))
                                         if f.stem != "__init__"]
@@ -68,7 +65,7 @@ HIDDEN += [
     "tkinter",                     # Ordner-Auswahl (core/reich.py, /start)
     "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",   # Wache: Kugel, Chat, Tray (oberflaeche.py)
     "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtQuickWidgets",
-    "quickbasis", "control_quick", "gui_quick", "office_quick", "charakter_quick", "atelier_quick", "lora_quick", "zeitplan_quick", "cockpit_quick", "musik_quick", "entpacken_quick", "kompass_quick", "kopf_quick", "wache_quick", "termin_quick", "kern_quick",       # Fenster mit Qt Quick / QML
+    "quickbasis", "control_quick", "gui_quick", "office_quick", "charakter_quick", "bildwerkstatt", "atelier_quick", "lora_quick", "zeitplan_quick", "cockpit_quick", "musik_quick", "entpacken_quick", "kompass_quick", "kopf_quick", "wache_quick", "termin_quick", "kern_quick",       # Fenster mit Qt Quick / QML
     "encodings.oem", "encodings.cp850", "encodings.cp1252",   # Konsolen-Ausgabe
 ]
 

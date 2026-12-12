@@ -1,5 +1,5 @@
 """trtmotor: Bricht der Bau an einem fremden Prüfmodus ab ("called a synchronizing CUDA operation"), versucht
-das nächste Bild/Video es neu; andere Fehler bleiben für die Sitzung gemerkt. Ohne Grafikkarte."""
+das nächste Bild es neu; andere Fehler bleiben für die Sitzung gemerkt. Ohne Grafikkarte."""
 import sys
 import unittest
 from pathlib import Path
@@ -13,9 +13,9 @@ for _d in ("", "core", "engines", "tools"):
 import importlib.util                              # noqa: E402
 
 if importlib.util.find_spec("torch") is not None:  # ohne torch kein trtmotor; sonst Importfehler sichtbar
-    from trtmotor import bild as TB, video as TV   # noqa: E402
+    from trtmotor import bild as TB                # noqa: E402
 else:
-    TB = TV = None
+    TB = None
 
 
 @unittest.skipIf(TB is None, "trtmotor nicht ladbar")
@@ -29,10 +29,7 @@ class Wiederholen(unittest.TestCase):
                     patch.object(modul, "plan", lambda d: {}, create=True), \
                     patch.object(modul, "gruppen", lambda d: [(0, 1)], create=True), \
                     patch.object(modul, "_DBG", create=True):
-                if modul is TB:
-                    TB._netz_laden_oder_bauen(pfad, None, None)
-                else:
-                    TV._laden_oder_bauen(pfad, {}, None, None, "fp8")
+                TB._netz_laden_oder_bauen(pfad, None, None)
             return dict(modul._stand[pfad])
         finally:
             modul._stand.pop(pfad, None)
@@ -43,9 +40,6 @@ class Wiederholen(unittest.TestCase):
         self.assertIsNone(st["fehler"])
         self.assertEqual(self._lauf(TB, "kaputt")["fehler"], "kaputt")
 
-    def test_video(self):
-        self.assertIsNone(self._lauf(TV, "called a synchronizing CUDA operation")["fehler"])
-        self.assertEqual(self._lauf(TV, "kaputt")["fehler"], "kaputt")
 
 
 class HostLesenNurImEigenenFaden(unittest.TestCase):

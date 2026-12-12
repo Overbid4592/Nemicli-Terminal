@@ -49,7 +49,7 @@ Einige Funktionen arbeiten ausschließlich mit Cloud-Modellen und übertragen da
 |---|---|
 | Wache-KI im Wache-Fenster (`tools/wachezentrale.py`) und Bewertung von Wache-Alarmen | Angaben zum Alarm: Programmname, Pfad, Kommandozeile, Signatur, Regel |
 | Auswertung des Debugberichts (Werkzeug `debugbericht`, `core/debugbericht.py`) | Auszüge des Berichts: Speicherauslastung, Modellwechsel, Fehler, Prozessliste der größten Speicherverbraucher |
-| Bild- und Videodienste aus der Cloud (`/bildmodel cloud`, `/video cloud`) | Prompt und gegebenenfalls Eingabebild |
+| Bilddienste aus der Cloud (`/bildmodel cloud`) | Prompt und gegebenenfalls Eingabebild |
 
 Werden diese Funktionen nicht genutzt oder ist kein Cloud-Modell eingerichtet, findet keine solche Übertragung statt.
 
@@ -60,7 +60,7 @@ Verbindungen entstehen ausschließlich durch die folgenden Funktionen:
 
 | Verbindung | Auslöser | Gesendete Daten |
 |---|---|---|
-| Cloud-Anbieter der Sprach-, Bild- und Videomodelle | Nutzung eines Cloud-Modells, Abruf der Modellliste unter `/model` | siehe Abschnitt 3; API-Schlüssel zur Anmeldung |
+| Cloud-Anbieter der Sprach- und Bildmodelle | Nutzung eines Cloud-Modells, Abruf der Modellliste unter `/model` | siehe Abschnitt 3; API-Schlüssel zur Anmeldung |
 | Webseiten aus der Allowlist (`allowlist.json`, 251 Domains) | Web-Werkzeuge der KI | Abruf der Seite |
 | Andere Webseiten | nur über Ollama (`web_fetch`), Einstellung `/web fremdseiten frei\|fragen\|aus` | Abruf der Seite |
 | Fachquellen (arXiv, PubMed, OpenAlex, Stack Exchange, GitHub) | Recherche-Werkzeuge der KI | Suchbegriffe |

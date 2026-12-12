@@ -93,26 +93,6 @@ class UntermenueTests(unittest.TestCase):
         self.assertEqual(zusatz, "stark")
         self.assertTrue(g["optionen"][1][1].endswith("✔️"))
 
-    def test_video_menue_mit_modellen_und_ordner(self):
-        from unittest import mock
-        video = NS(gewaehlt=lambda: "WAN-GGUF", modelle=lambda: {"WAN-GGUF": {}, "WAN-Turbo": {}})
-        motoren = NS(gewaehlt=lambda: None, aktiv=lambda: False, modelle=lambda: {}, merkmal=lambda n=None: "")
-        # ohne die Video-Motoren dieses Rechners: ein Modell in Models/Videomodelle verschöbe die Einträge
-        with mock.patch.dict(sys.modules, {"video": video, "videomotoren": motoren}):
-            self.assertEqual(self.lauf("/video", "0")[0], "")                     # Stand
-            zusatz, g = self.lauf("/video", "1", "a fox running in snow")
-            self.assertEqual(zusatz, "a fox running in snow")
-            self.assertIn("Video", g["frage"])
-            self.assertEqual(self.lauf("/video", "2", "a fox")[0], "a fox --sekunden 10")
-            self.assertIsNone(self.lauf("/video", "3", "")[0])                    # leer = abbrechen
-            zusatz, g = self.lauf("/video", "5")
-            self.assertEqual(zusatz, "modell WAN-Turbo")
-            self.assertTrue(g["optionen"][4][1].endswith("✔️"))                  # gewähltes Modell
-            werte = [o[1] for o in self.lauf("/video", "0")[1]["optionen"]]
-            stelle = lambda text: str(next(i for i, t in enumerate(werte) if text in t))   # noqa: E731
-            self.assertEqual(self.lauf("/video", stelle("Video-Ordner"))[0], "ordner")
-            self.assertEqual(self.lauf("/video", stelle("Cloud-Anbieter hinzufügen"))[0], "cloud neu")
-
     def test_debug_menue_zeigt_stand(self):
         from unittest import mock
         with mock.patch.dict(sys.modules, {"debugbericht": NS(an=lambda: True, motor_log_an=lambda: False)}):
@@ -121,7 +101,7 @@ class UntermenueTests(unittest.TestCase):
             self.assertTrue(g["optionen"][1][1].endswith("✔️"))                   # Bericht an
             self.assertTrue(g["optionen"][2][1].endswith("🛑"))                   # Motor-Log aus
             self.assertEqual(self.lauf("/debug", "1")[0], "aus")
-        self.assertIn("/video", C.menue_befehle())
+        self.assertNotIn("/video", C.menue_befehle())
         self.assertIn("/debug", C.menue_befehle())
 
     def test_ki_oeffnet_den_store_aber_keine_app_direkt(self):

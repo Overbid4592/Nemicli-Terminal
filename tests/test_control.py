@@ -102,12 +102,13 @@ class Krea(_Config):
 
     def test_werte_pruefen(self):
         werte, fehler = KZ.krea_werte_pruefen({"negativ": "  worst quality,\n text ", "cfg": "1.5",
-                                               "sampler": "euler", "shift": 2, "schritte": 12, "detail": False,
+                                               "sampler": "euler", "shift": 2, "schritte": 12, "detail": False, "stempel": False,
                                                "detail_satz": "  Sharp eyes,  crisp skin. "})
         self.assertIsNone(fehler)
         self.assertEqual({"bild_krea_negativ": "worst quality, text", "bild_krea_cfg": 1.5,
                           "bild_krea_sampler": "euler", "bild_krea_shift": 2.0, "bild_krea_schritte": 12,
-                          "bild_krea_detail": False, "bild_krea_detail_satz": "Sharp eyes, crisp skin."}, werte)
+                          "bild_krea_detail": False, "bild_krea_detail_satz": "Sharp eyes, crisp skin.",
+                          "bild_stempel": False}, werte)
         for falsch in ({"cfg": 9}, {"cfg": 0.5}, {"shift": 5}, {"sampler": "dpm"}, {"schritte": 40},
                        {"negativ": "x" * 5000}, {"cfg": "abc"}, {"detail_satz": "x" * 500}):
             self.assertIsNotNone(KZ.krea_werte_pruefen(falsch)[1], falsch)
@@ -123,6 +124,7 @@ class Krea(_Config):
         self.assertEqual((["k2"], "k2", True, False), (d["modelle"], d["gewaehlt"], d["aktiv"], d["raw"]))
         self.assertEqual((1.6, "text", "euler"), (d["cfg"], d["negativ"], d["sampler"]))
         self.assertEqual(1.0, d["standard"]["cfg"])
+        self.assertTrue(d["stempel"] and d["standard"]["stempel"])
         self.assertIn("krea", KZ._SEITEN)
 
     def test_seite_im_fenster(self):
@@ -139,7 +141,7 @@ class Krea(_Config):
         self.assertIn({"op": "krea"}, gesendet)
         f._ereignis({"t": "krea", "modelle": ["k2"], "gewaehlt": "k2", "aktiv": True, "raw": False, "cfg": 1.0,
                      "negativ": "text", "sampler": "euler_ancestral", "shift": 1.15, "schritte": 10,
-                     "detail": False, "detail_satz": "Sharp eyes.",
+                     "detail": False, "detail_satz": "Sharp eyes.", "stempel": True,
                      "bereich": {"cfg": (1.0, 5.0), "shift": (0.5, 3.0), "schritte": (8, 16), "negativ": 1500},
                      "sampler_liste": ["euler_ancestral", "euler"],
                      "standard": {"cfg": 1.0, "negativ": "", "sampler": "euler_ancestral", "shift": 1.15,
@@ -151,9 +153,12 @@ class Krea(_Config):
         s.cfg.setValue(1.5)
         self.assertFalse(s.warnung.text())
         s.sampler.setCurrentText("euler")
+        self.assertTrue(s.stempel.isChecked())
+        s.stempel.setChecked(False)
         s._speichern()
         self.assertEqual({"op": "krea_setzen", "negativ": "text", "cfg": 1.5, "sampler": "euler", "zeitplan": "simple",
-                          "shift": 1.15, "schritte": 10, "detail": False, "detail_satz": "Sharp eyes."}, gesendet[-1])
+                          "shift": 1.15, "schritte": 10, "detail": False, "detail_satz": "Sharp eyes.",
+                          "stempel": False}, gesendet[-1])
         s.zeitplan.setCurrentText("beta")
         s._speichern()
         self.assertEqual("beta", gesendet[-1]["zeitplan"])

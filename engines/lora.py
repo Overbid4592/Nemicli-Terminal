@@ -14,12 +14,8 @@ import math
 import re
 from pathlib import Path
 
-# Wan-DiT: Attention (Selbst- und Kreuz-) und Feed-Forward jedes Blocks
-WAN_ZIELE = re.compile(r"^blocks\.\d+\.(self_attn\.[qkvo]|cross_attn\.[qkvo]|ffn\.[02])\.weight$")
-
-
 def _form(basis) -> tuple[int, int]:
-    """(Ausgang, Eingang) eines Grundgewichts – Tensor, _F8, gepackte GGUF-Matrix oder Krea-Linear."""
+    """(Ausgang, Eingang) eines Grundgewichts – Tensor, gepackte GGUF-Matrix oder Krea-Linear."""
     if hasattr(basis, "n_out"):
         return int(basis.n_out), int(basis.n_in)
     if hasattr(basis, "out_f"):
@@ -28,12 +24,10 @@ def _form(basis) -> tuple[int, int]:
 
 
 def _entpackt(basis, dtype, device):
-    """Grundgewicht als dichte Matrix (Ausgang, Eingang) – nur für den Rückweg und zum Einmischen."""
+    """Grundgewicht als dichte Matrix (Ausgang, Eingang) – für den Rückweg."""
     import torch
     if isinstance(basis, torch.Tensor):
         return basis.to(device, dtype)
-    if hasattr(basis, "w8"):                                   # _F8: e4m3 mit einer Skala
-        return basis.w8.to(device, dtype) * basis.ws.to(device, dtype)
     if callable(getattr(basis, "weight", None)):               # Krea-Linear: bf16, FP8 oder NVFP4
         return basis.weight().to(device, dtype)
     from ggufengine.quant import dequantize                   # _Q: GGUF-Blöcke
@@ -91,26 +85,6 @@ class LoraLinear:
         roh = getattr(x, "x", x)
         zusatz = (roh.to(self.A.dtype) @ self.A.t()) @ self.B.t()
         return y + (zusatz * self.skala).to(y.dtype)
-
-
-def anbringen(sd: dict, ziele=WAN_ZIELE, rang: int = 16, alpha: float | None = None, device="cpu",
-              dtype=None) -> dict[str, LoraLinear]:
-    """Ersetzt die passenden Gewichte in `sd` durch LoraLinear. Gibt {Name: Schicht} zurück."""
-    import torch
-    dtype = dtype or torch.float32
-    alpha = float(rang if alpha is None else alpha)
-    schichten = {}
-    for k in list(sd):
-        if ziele.search(k) and not isinstance(sd[k], LoraLinear):
-            sd[k] = schichten[k] = LoraLinear(sd[k], rang, alpha, device, dtype)
-    return schichten
-
-
-def abnehmen(sd: dict) -> None:
-    """Setzt die Grundgewichte wieder ein (LoRA entfernen, ohne einzumischen)."""
-    for k, v in list(sd.items()):
-        if isinstance(v, LoraLinear):
-            sd[k] = v.basis
 
 
 def parameter(schichten: dict) -> list:
@@ -179,29 +153,6 @@ def optimierer_laden(pfad: Path, schichten: dict, opt) -> bool:
     return True
 
 
-def passt(sd: dict, lora: dict) -> str:
-    """Leer, wenn jede Schicht der LoRA im Modell vorkommt und die Form stimmt – sonst der Grund."""
-    fehlend, falsch = [], []
-    for name, (a, b, _) in lora.items():
-        if name not in sd:
-            fehlend.append(name)
-            continue
-        basis = sd[name].basis if isinstance(sd[name], LoraLinear) else sd[name]
-        try:
-            form = _form(basis)
-        except Exception:
-            form = None
-        if form is None or (b.shape[0], a.shape[1]) != tuple(form) or b.shape[1] != a.shape[0]:
-            falsch.append(name)
-    if not lora:
-        return "die LoRA ist leer"
-    if falsch:
-        return f"{len(falsch)} Matrizen haben eine andere Form (z. B. {falsch[0]})"
-    if len(fehlend) == len(lora):
-        return "keine ihrer Schichten kommt in diesem Modell vor"
-    return ""
-
-
 def uebernehmen(schichten: dict, lora: dict) -> int:
     """Gespeicherte A/B (z. B. ein Zwischenstand) in vorhandene Schichten laden."""
     import torch
@@ -213,33 +164,6 @@ def uebernehmen(schichten: dict, lora: dict) -> int:
                 schichten[name].B.copy_(b.to(schichten[name].B.device, schichten[name].B.dtype))
                 n += 1
     return n
-
-
-def einmischen(sd: dict, lora: dict, staerke: float = 1.0, dtype=None) -> int:
-    """W ← W + stärke · skala · B·A für jede Schicht der LoRA; danach ist sd ein gewöhnlicher Gewichtssatz
-    (dichte Matrizen in `dtype`), den der Motor wie immer (z. B. nach FP8) weiterverarbeitet."""
-    import torch
-    n = 0
-    for name, (a, b, skala) in lora.items():
-        if name not in sd:
-            continue
-        basis = sd[name]
-        if isinstance(basis, LoraLinear):
-            basis = basis.basis
-        geraet = basis.device if isinstance(basis, torch.Tensor) else getattr(basis, "raw", a).device
-        w = _entpackt(basis, torch.float32, geraet)
-        w = w + (staerke * skala) * (b.to(geraet, torch.float32) @ a.to(geraet, torch.float32))
-        sd[name] = w.to(dtype or (basis.dtype if isinstance(basis, torch.Tensor) else torch.bfloat16))
-        n += 1
-    return n
-
-
-def flow_verlust(dit, x0, ctx, sigma: float, rauschen, **kw):
-    """Flow-Matching-Verlust eines Schritts: x_σ = (1 − σ)·x0 + σ·ε, Ziel v = ε − x0."""
-    import torch.nn.functional as F
-    x = (1 - sigma) * x0 + sigma * rauschen
-    v = dit(x, sigma * 1000.0, ctx, **kw)
-    return F.mse_loss(v.float(), (rauschen - x0).float())
 
 
 # ---------------------------------------------------------------------------------------------------------------

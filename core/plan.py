@@ -45,7 +45,7 @@ BEGLEITEN = {"merken", "kugel", "erinnern", "vorlesen", "stimme_schalter", "mode
              "denkweise", "tagebuch", "lieblingsbild", "profilbild", "vorschau_schliessen", "wache_bewerten"}
 EINZELN = 1                   # so viele Arbeitsschritte je Nachricht laufen ohne Liste
 # Bilder und Videos: nie eine Liste, aber je Nachricht zusammen höchstens MAX_MEDIEN Stück (Grafikkarte).
-MEDIEN = {"bild_malen", "bild_serie", "comic_malen", "portraet_bewegen", "video_erstellen"}
+MEDIEN = {"bild_malen", "bild_serie", "comic_malen", "portraet_bewegen"}
 MAX_MEDIEN = 10
 NEU_MALEN = 1                 # so oft malt die KI je Nachricht von sich aus neu (ohne Liste): Strom und Rechenzeit
 

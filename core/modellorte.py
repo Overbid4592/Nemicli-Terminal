@@ -27,7 +27,6 @@ BEREICHE: dict[str, tuple[str, str]] = {
     "chat":      ("KI-Chat", "Chatmodell"),
     "sehen":     ("KI-Vision", "Sehmodell"),
     "bild":      ("KI-Bild", "BildgenKI"),
-    "video":     ("KI-Video", "Videomodell"),
     "stimme":    ("KI-Stimme", "Stimmmodell"),
     "musik":     ("KI-Musik", "Musikmodell"),
     "suche":     ("KI-Gedaechtnis", "Suchmodell"),
@@ -85,7 +84,6 @@ def _alte_orte(schluessel: str) -> list[Path]:
         "stimme":    [i / "Vision", i / "Sinne"],
         "bild":      [d / "Models" / "Bildmodelle", i / "Models" / "Bildmodelle"],
         "krea":      [d / "Models" / "Krea2", i / "Models" / "Krea2"],
-        "video":     [d / "Models" / "Videomodelle", i / "Models" / "Videomodelle"],
         "musik":     [b / "Models" / n for b in (d, i) for n in ("Musik", "Music")],
         "suche":     [i / "Models" / "embeddings"],
         "sortieren": [i / "Models" / "reranker"],
@@ -154,16 +152,6 @@ Krea 2 liegt im Ordner "Krea2":
 Zubehoer, das mehrere Modelle teilen, darf auch direkt hier in text_encoders/ und vae/ liegen.
 NemiCLI erkennt die Bauart an der Datei, nicht am Namen. Waehlen: /bildmodel.
 """,
-    "video": """=== Videomodelle (/video) ===
-
-Ein Ordner je Modell, Ordnername = Modellname. Alles darf einfach hinein: das Modell
-(.safetensors oder .gguf), VAE, Text-Encoder (.gguf) und tokenizer.json. NemiCLI erkennt
-am Dateikopf, welche Datei was ist. Unterordner wie text_encoders/, vae/, bewegung/
-(Motion-Modul) gehen weiter.
-
-Zubehoer, das mehrere Modelle teilen, darf auch direkt hier liegen:
-  Videomodell/text_encoders/   Videomodell/vae/   Videomodell/bewegung/
-""",
     "stimme": """=== Stimmmodelle (/voice) ===
 
 Ein Ordner je Modell, Ordnername = Modellname. Fuer Qwen3-TTS beide GGUF-Dateien:
@@ -231,7 +219,7 @@ sie liegt im Datenordner unter Wache/vorpruefer/. Rechnen braucht torch und tran
 }
 
 _ZWECK = {"chat": "Chatten (eigener GGUF-Motor)", "sehen": "Bilder ansehen", "bild": "Bilder malen",
-          "video": "Videos", "stimme": "Sprechen", "musik": "Musik", "suche": "Gedaechtnis: Suche",
+          "stimme": "Sprechen", "musik": "Musik", "suche": "Gedaechtnis: Suche",
           "sortieren": "Gedaechtnis: Treffer sortieren", "portraet": "Gesichter bewegen",
           "helfer": "Einrichtungs-Helfer", "wache": "Wache: Alarme vorpruefen"}
 
@@ -255,7 +243,7 @@ def _write_once(path: Path, text: str) -> None:
 
 
 # Ausführliche Motor-Hinweise, die an die Anleitung angehängt werden (Modul, Name)
-_ZUSATZ = {"bild": ("bildmotoren", "LIES_MICH"), "video": ("videomotoren", "LIES_MICH")}
+_ZUSATZ = {"bild": ("bildmotoren", "LIES_MICH")}
 
 
 def anleitung(art: str) -> str:

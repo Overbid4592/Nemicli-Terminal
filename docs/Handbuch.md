@@ -1,13 +1,13 @@
 # NemiCLI – Handbuch
 
 NemiCLI ist ein KI-Agent für das Windows-Terminal: Gespräche mit lokalen und Cloud-Modellen, Werkzeuge mit
-Freigabe, Gedächtnis und eigene Motoren für Bilder, Video, Musik und Stimme. Kurzüberblick: [README](../README.md).
+Freigabe, Gedächtnis und eigene Motoren für Bilder, Musik und Stimme. Kurzüberblick: [README](../README.md).
 
 | Kapitel | Inhalt |
 |---|---|
 | [Installation](Installation.md) | Voraussetzungen, Setup-Datei, Quellcode, Tests, eigene exe |
 | [Erste Schritte](Erste-Schritte.md) | Modell wählen, Bedienung, Arbeitsmodi, Daten-Ordner, Persönlichkeiten |
-| [Modelle](Modelle.md) | Ordner, unterstützte Modelle, Video-Modelle selbst laden, TensorRT-RTX |
+| [Modelle](Modelle.md) | Ordner, unterstützte Modelle, TensorRT-RTX |
 | [Funktionen](Funktionen.md) | alle Bereiche im Überblick |
 | [Befehle](Befehle.md) | Befehle nach Thema, Tasten, Start ohne Oberfläche |
 

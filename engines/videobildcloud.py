@@ -1,8 +1,7 @@
 """
-videobildcloud.py - Bilder und Videos über Cloud-Anbieter, ohne eigene Grafikkarte.
+videobildcloud.py - Bilder über Cloud-Anbieter, ohne eigene Grafikkarte.
 
-Gedacht für Rechner ohne passende Grafikkarte: Krea 2 und Wan 2.2
-laufen lokal, diese Anbieter in der Cloud. Ein Anbieter zählt, wenn sein Schlüssel eingetragen ist –
+Gedacht für Rechner ohne passende Grafikkarte: Krea 2 läuft lokal, diese Anbieter in der Cloud. Ein Anbieter zählt, wenn sein Schlüssel eingetragen ist –
 derselbe wie für die Chat-Modelle (/model).
 
   Bilder   openai    Images API        POST /v1/images/generations           data[0].b64_json
@@ -17,17 +16,11 @@ derselbe wie für die Chat-Modelle (/model).
            together  Images API        POST /v1/images/generations           data[0].b64_json
            replicate Predictions       POST /v1/models/<modell>/predictions  output (URL oder Liste)
            luma      Agents API        POST /v1/generations, GET /v1/generations/<id>  output[0].url
-  Videos   google    Interactions API  POST /v1beta/interactions (synchron)  steps[].content[] type video
-           xai       Videos API        POST /v1/videos/generations, dann GET /v1/videos/{request_id}
-           runway    Text/Image to Video  POST /v1/text_to_video | image_to_video, /v1/tasks/id  output[0]
-           fal       Queue             POST queue.fal.run/<modell>           video.url
-           minimax   Video v2          POST /v2/video_generation, GET /v2/query/video_generation/<id>  content.url
-           luma      Agents API        POST /v1/generations (type video), GET /v1/generations/<id>  output[0].url
 
-Chat-Anbieter (openai, google, xai, together, minimax) nutzen den Schlüssel aus /model; die reinen Bild-/Video-Anbieter haben einen
-eigenen (Feld `env`), eingetragen über /bildmodel bzw. /video → ☁ Anbieter hinzufügen.
+Chat-Anbieter (openai, google, xai, together, minimax) nutzen den Schlüssel aus /model; die reinen Bild-Anbieter haben einen
+eigenen (Feld `env`), eingetragen über /bildmodel → ☁ Anbieter hinzufügen.
 
-Modelle lassen sich über die Config ändern (cloud_bild_modell, cloud_video_modell), ohne den Code anzufassen.
+Modelle lassen sich über die Config ändern (cloud_bild_modell), ohne den Code anzufassen.
 
 Die Anbieter haben eigene Inhaltsregeln; was lokal geht, kann dort abgelehnt werden. Eine Ablehnung
 kommt als Fehlermeldung des Anbieters zurück.
@@ -61,18 +54,6 @@ BILD = {
     "luma": {"titel": "Luma (Uni-1)", "env": "LUMA_AGENTS_API_KEY", "modell": "uni-1",
              "url": "https://platform.lumalabs.ai"},
 }
-VIDEO = {
-    "google": {"titel": "Google (Gemini Omni)", "provider": "google", "modell": "gemini-omni-1.1-flash",
-               "max_s": 10},
-    "xai": {"titel": "xAI (Grok Imagine)", "provider": "xai", "modell": "grok-imagine-video-1.5", "max_s": 15},
-    "runway": {"titel": "Runway (Gen-4.5)", "env": "RUNWAY_API_KEY", "modell": "gen4.5", "max_s": 10,
-               "url": "https://dev.runwayml.com"},
-    "fal": {"titel": "fal.ai (Veo, Kling …)", "env": "FAL_API_KEY", "modell": "fal-ai/veo3.1", "max_s": 8,
-            "url": "https://fal.ai/dashboard/keys"},
-    "minimax": {"titel": "MiniMax (H3)", "provider": "minimax", "modell": "MiniMax-H3", "max_s": 15},
-    "luma": {"titel": "Luma (Ray 3.2)", "env": "LUMA_AGENTS_API_KEY", "modell": "ray-3.2", "max_s": 10,
-             "url": "https://platform.lumalabs.ai"},
-}
 OPENAI = "https://api.openai.com/v1"
 GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
 XAI = "https://api.x.ai/v1"
@@ -91,14 +72,20 @@ _SEITEN_LUMA_BILD = ("16:9", "3:2", "1:1", "2:3", "9:16", "2:1", "1:2", "3:1", "
 _SEITEN_STABILITY = ("1:1", "16:9", "9:16", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21")
 _SEITEN_RUNWAY_BILD = ("1920:1080", "1080:1920", "1024:1024", "1440:1080", "1080:1440")
 ZEIT_BILD = 300.0
-ZEIT_VIDEO = 900.0
-WARTEN_S = 5.0                     # Abstand der Nachfragen bei xAI-Videos
+ZEIT_LADEN = 900.0                 # Herunterladen eines fertigen Ergebnisses
+WARTEN_S = 5.0                     # Abstand der Nachfragen bei Runway
 _SEITEN_GOOGLE = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9")
 _SEITEN_XAI = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9")
 
 
 class CloudFehler(RuntimeError):
     pass
+
+
+def _tabelle(art: str) -> dict:
+    if art != "bild":
+        raise ValueError(f"Cloud-Anbieter gibt es nur für Bilder, nicht für „{art}“.")
+    return BILD
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +104,7 @@ def _schluessel(anbieter: str, tabelle: dict) -> str | None:
 
 def env_name(anbieter: str, art: str = "bild") -> str:
     """Name der Umgebungsvariable mit dem Schlüssel (eigener oder der des Chat-Anbieters)."""
-    eintrag = (BILD if art == "bild" else VIDEO)[anbieter]
+    eintrag = _tabelle(art)[anbieter]
     if eintrag.get("env"):
         return eintrag["env"]
     import providers
@@ -125,7 +112,7 @@ def env_name(anbieter: str, art: str = "bild") -> str:
 
 
 def schluessel_url(anbieter: str, art: str = "bild") -> str:
-    eintrag = (BILD if art == "bild" else VIDEO)[anbieter]
+    eintrag = _tabelle(art)[anbieter]
     if eintrag.get("url"):
         return eintrag["url"]
     import providers
@@ -134,7 +121,7 @@ def schluessel_url(anbieter: str, art: str = "bild") -> str:
 
 def ohne_schluessel(art: str = "bild") -> list[str]:
     """Anbieter, die man noch einrichten kann."""
-    tabelle = BILD if art == "bild" else VIDEO
+    tabelle = _tabelle(art)
     return [a for a in tabelle if not _schluessel(a, tabelle)]
 
 
@@ -148,19 +135,19 @@ def _config() -> dict:
 
 def bereit(art: str = "bild") -> list[str]:
     """Anbieter mit eingetragenem Schlüssel."""
-    tabelle = BILD if art == "bild" else VIDEO
+    tabelle = _tabelle(art)
     return [a for a in tabelle if _schluessel(a, tabelle)]
 
 
 def gewaehlt(art: str = "bild") -> str | None:
-    """Gewählter Anbieter (Config cloud_bild_anbieter / cloud_video_anbieter) – sonst der erste bereite."""
+    """Gewählter Anbieter (Config cloud_bild_anbieter) – sonst der erste bereite."""
     wunsch = str(_config().get(f"cloud_{art}_anbieter") or "")
     da = bereit(art)
     return wunsch if wunsch in da else (da[0] if da else None)
 
 
 def modell(anbieter: str, art: str = "bild") -> str:
-    tabelle = BILD if art == "bild" else VIDEO
+    tabelle = _tabelle(art)
     eigen = _config().get(f"cloud_{art}_modell")
     if isinstance(eigen, dict) and eigen.get(anbieter):
         return str(eigen[anbieter])
@@ -182,27 +169,20 @@ def chosen_model() -> str | None:
     return f"{BILD[a]['titel']} · {modell(a)}" if a else None
 
 
-def video_aktiv() -> bool:
-    """Videos aus der Cloud? (Config video_backend = cloud und ein Anbieter mit Schlüssel)"""
-    return str(_config().get("video_backend") or "") == "cloud" and gewaehlt("video") is not None
-
-
 def waehlen(art: str, anbieter: str | None) -> str:
-    """Cloud für Bilder bzw. Videos mit `anbieter` einschalten – None schaltet zurück auf lokal.
+    """Cloud für Bilder mit `anbieter` einschalten – None schaltet zurück auf lokal.
     Gibt die Meldung für den Nutzer zurück; ValueError bei unbekanntem Anbieter oder fehlendem Schlüssel."""
     import config
-    tabelle = BILD if art == "bild" else VIDEO
-    schalter = "bild_backend" if art == "bild" else "video_backend"
+    tabelle = _tabelle(art)
     if anbieter is None:
-        config.update(**{schalter: "krea" if art == "bild" else "lokal"})
-        return "lokal (Krea 2)" if art == "bild" else "lokal (Wan 2.2)"
+        config.update(bild_backend="krea")
+        return "lokal (Krea 2)"
     if anbieter not in tabelle:
         raise ValueError(f"Unbekannter Anbieter „{anbieter}“ – möglich: {', '.join(tabelle)}.")
     if anbieter not in bereit(art):
-        wo = "/bildmodel" if art == "bild" else "/video"
-        raise ValueError(f"Für {tabelle[anbieter]['titel']} ist kein Schlüssel eingetragen – über {wo} → "
+        raise ValueError(f"Für {tabelle[anbieter]['titel']} ist kein Schlüssel eingetragen – über /bildmodel → "
                          "☁ Anbieter hinzufügen.")
-    config.update(**{schalter: "cloud", f"cloud_{art}_anbieter": anbieter})
+    config.update(bild_backend="cloud", **{f"cloud_{art}_anbieter": anbieter})
     return f"☁ {tabelle[anbieter]['titel']} · {modell(anbieter, art)}"
 
 
@@ -210,7 +190,7 @@ def label(art: str = "bild") -> str:
     a = gewaehlt(art)
     if a is None:
         return "☁ Cloud · kein Schlüssel"
-    tabelle = BILD if art == "bild" else VIDEO
+    tabelle = _tabelle(art)
     return f"☁ Cloud · {tabelle[a]['titel']} · {modell(a, art)}"
 
 
@@ -421,7 +401,6 @@ def _inhalte(antwort, art: str) -> list[dict]:
 
 MAX_LADEN = 512 * 1024 * 1024
 _MAGIE = (b"\x89PNG", b"\xff\xd8\xff", b"RIFF", b"GIF8")          # PNG, JPEG, WebP, GIF
-_EBML = b"\x1aE\xdf\xa3"                                           # WebM / Matroska
 # Rechner, an die beim Herunterladen der Schlüssel im Kopf mitgeht (Domain oder Unter-Domain des Anbieters)
 SCHLUESSEL_HOSTS = {"replicate": ("replicate.com", "replicate.delivery"), "google": ("googleapis.com",)}
 
@@ -435,22 +414,17 @@ def _ist_bild(kopf: bytes) -> bool:
     return kopf.startswith(_MAGIE) and (not kopf.startswith(b"RIFF") or kopf[8:12] == b"WEBP")
 
 
-def _ist_video(kopf: bytes) -> bool:
-    return kopf[4:8] == b"ftyp" or kopf.startswith(_EBML)
-
-
-def _laden(url: str, kopf: dict | None = None, *, art: str = "bild", domains: tuple = ()) -> bytes:
+def _laden(url: str, kopf: dict | None = None, *, domains: tuple = ()) -> bytes:
     """Ergebnis eines Anbieters holen: nur https, Weiterleitungen von Hand, höchstens MAX_LADEN. Den Kopf
     (Schlüssel) bekommt nur ein Rechner aus `domains` – jede andere Adresse aus der Antwort lädt ohne.
-    `art` "bild": PNG, JPEG, WebP oder GIF; "video": MP4/MOV (ftyp) oder WebM (EBML) – eine Fehlerseite mit
-    Status 200 wird keine Datei."""
+    Nur PNG, JPEG, WebP oder GIF – eine Fehlerseite mit Status 200 wird keine Datei."""
     from urllib.parse import urljoin, urlparse
     for _ in range(5):
         teile = urlparse(url)
         if teile.scheme != "https":
             raise CloudFehler("Herunterladen abgelehnt: keine https-Adresse.")
         senden = kopf if (kopf and _host_passt(teile.hostname or "", domains)) else {}
-        with _client(ZEIT_VIDEO) as c, c.stream("GET", url, headers=senden, follow_redirects=False) as r:
+        with _client(ZEIT_LADEN) as c, c.stream("GET", url, headers=senden, follow_redirects=False) as r:
             if r.is_redirect and r.headers.get("location"):
                 url = urljoin(url, r.headers["location"])
                 continue
@@ -462,25 +436,15 @@ def _laden(url: str, kopf: dict | None = None, *, art: str = "bild", domains: tu
                 if len(daten) > MAX_LADEN:
                     raise CloudFehler("Herunterladen abgebrochen: Datei zu groß.")
         kopfbytes = bytes(daten[:12])
-        if art == "video" and not _ist_video(kopfbytes):
-            raise CloudFehler("Die Antwort war kein Video (MP4 oder WebM).")
-        if art != "video" and not _ist_bild(kopfbytes):
+        if not _ist_bild(kopfbytes):
             raise CloudFehler("Die Antwort war kein Bild (PNG, JPEG, WebP oder GIF).")
         return bytes(daten)
     raise CloudFehler("Herunterladen fehlgeschlagen: zu viele Weiterleitungen.")
 
 
-def _video_endung(daten: bytes) -> str:
-    return ".webm" if daten[:4] == _EBML else ".mp4"
-
-
-def _video_ablegen(daten: bytes) -> str:
-    return _ablegen(daten, _video_endung(daten), video=True)
-
-
-def _ablegen(daten: bytes, endung: str, video: bool = False) -> str:
+def _ablegen(daten: bytes, endung: str) -> str:
     import profilordner
-    ziel = profilordner.video_pfad(endung) if video else profilordner.bild_pfad(endung)
+    ziel = profilordner.bild_pfad(endung)
     Path(ziel).parent.mkdir(parents=True, exist_ok=True)
     Path(ziel).write_bytes(daten)
     return str(ziel)
@@ -617,137 +581,3 @@ def generate(prompt: str, *, model: str | None = None, neg: str | None = None, s
     if not daten:
         raise CloudFehler(f"{BILD[anbieter]['titel']} hat kein Bild geliefert (vielleicht von den Inhaltsregeln abgelehnt).")
     return _ablegen(daten, _bild_endung(daten))
-
-
-# ---------------------------------------------------------------------------
-# Videos
-# ---------------------------------------------------------------------------
-
-def video_generate(prompt: str, *, sekunden: float = 5.0, startbild: str | None = None, hochkant: bool = False,
-                   on_status=None, abbruch=None, anbieter: str | None = None) -> str:
-    """Ein Video beim gewählten Anbieter erzeugen und im Video-Ordner der Persönlichkeit ablegen.
-    `startbild`: das erste Bild des Videos (Bild zu Video). Länge wird auf das Höchstmaß des Anbieters gekürzt."""
-    import bildsperre
-    prompt, _neg = bildsperre.pruefen(prompt)              # feste Grenzen
-    bildsperre.vorlage_pruefen(prompt, startbild)          # Startbild zu freizügigem Prompt: Seh-Modell bestätigt
-    anbieter = anbieter or gewaehlt("video")
-    if anbieter is None:
-        raise CloudFehler("Kein Cloud-Anbieter für Videos: über /video → ☁ Anbieter hinzufügen einen Schlüssel "
-                          "eintragen.")
-    schluessel = _schluessel(anbieter, VIDEO)
-    m = modell(anbieter, "video")
-    if on_status:
-        on_status(f"Video in der Cloud ({VIDEO[anbieter]['titel']}) – das dauert ein paar Minuten …")
-    if anbieter == "runway":
-        dauer = 5 if sekunden <= 7.5 else 10
-        koerper = {"model": m, "promptText": prompt.strip()[:1000], "ratio": "720:1280" if hochkant else "1280:720",
-                   "duration": dauer}
-        pfad = "text_to_video"
-        if startbild:
-            koerper["promptImage"] = _bild_daten_uri(startbild)
-            pfad = "image_to_video"
-        with _client(ZEIT_VIDEO) as c:
-            url = _runway(c, pfad, koerper, schluessel, zeit=ZEIT_VIDEO, on_status=on_status, abbruch=abbruch,
-                          text="Video")
-        return _video_ablegen(_laden(url, art="video"))
-    if anbieter == "luma":
-        # 10 s gehen laut Luma nicht zusammen mit einem Startbild
-        video = {"resolution": "720p", "duration": "10s" if sekunden > 7.5 and not startbild else "5s"}
-        if startbild:
-            daten64, mime = _bild_b64(startbild)
-            video["start_frame"] = {"data": daten64, "media_type": mime}
-        koerper = {"model": m, "type": "video", "prompt": prompt.strip()[:6000],
-                   "aspect_ratio": "9:16" if hochkant else "16:9", "video": video}
-        with _client(ZEIT_VIDEO) as c:
-            url = _luma(c, koerper, schluessel, zeit=ZEIT_VIDEO, on_status=on_status, abbruch=abbruch, text="Video")
-        return _video_ablegen(_laden(url, art="video"))
-    if anbieter == "minimax":
-        inhalt: list = [{"type": "text", "text": prompt.strip()}]
-        if startbild:
-            inhalt.append({"type": "image_url", "image_url": {"url": _bild_daten_uri(startbild)}, "role": "first_frame"})
-        koerper = {"model": m, "content": inhalt, "duration": max(4, min(VIDEO["minimax"]["max_s"], int(round(sekunden))))}
-        kopf = {"Authorization": f"Bearer {schluessel}"}
-
-        def _minimax_fertig(a):
-            stand = str(a.get("status") or "").lower()
-            if stand == "succeeded":
-                url = (a.get("content") or {}).get("url") if isinstance(a.get("content"), dict) else None
-                if url:
-                    return url
-                raise CloudFehler("MiniMax hat kein Video geliefert.")
-            if stand in ("failed", "cancelled", "canceled"):
-                fehler = a.get("error") or (a.get("base_resp") or {}).get("status_msg") or stand
-                raise CloudFehler(f"MiniMax: {fehler}")
-            return None
-        with _client(ZEIT_VIDEO) as c:
-            j = _pruefen(c.post(f"{MINIMAX}/v2/video_generation", headers=kopf, json=koerper), "MiniMax")
-            auftrag = j.get("task_id") or j.get("id")
-            if not auftrag:
-                raise CloudFehler(f"MiniMax hat keinen Auftrag angenommen: {_fehlertext_json(j)}")
-            url = _warten(c, f"{MINIMAX}/v2/query/video_generation/{auftrag}", kopf, "MiniMax", _minimax_fertig,
-                          zeit=ZEIT_VIDEO, warten=10.0, on_status=on_status, abbruch=abbruch, text="Video")
-        return _video_ablegen(_laden(url, art="video"))
-    if anbieter == "fal":
-        koerper = {"prompt": prompt.strip()}
-        modell_id = m
-        if startbild:
-            koerper["image_url"] = _bild_daten_uri(startbild)
-            if not modell_id.rstrip("/").endswith("image-to-video"):
-                modell_id = modell_id.rstrip("/").removesuffix("/text-to-video") + "/image-to-video"
-        if hochkant:
-            koerper["aspect_ratio"] = "9:16"
-        with _client(ZEIT_VIDEO) as c:
-            erg = _fal(c, modell_id, koerper, schluessel, zeit=ZEIT_VIDEO, on_status=on_status, abbruch=abbruch,
-                       text="Video")
-        video = erg.get("video") if isinstance(erg.get("video"), dict) else {}
-        if not video.get("url"):
-            raise CloudFehler("fal.ai hat kein Video geliefert (vielleicht von den Inhaltsregeln abgelehnt).")
-        return _video_ablegen(_laden(video["url"], art="video"))
-    if anbieter == "google":
-        eingabe: list = []
-        if startbild:
-            daten64, mime = _bild_b64(startbild)
-            eingabe.append({"type": "image", "data": daten64, "mime_type": mime})
-        eingabe.append({"type": "text", "text": prompt.strip()})
-        with _client(ZEIT_VIDEO) as c:
-            j = _pruefen(c.post(f"{GOOGLE}/interactions", headers={"x-goog-api-key": schluessel},
-                                json={"model": m, "input": eingabe,
-                                      "response_format": {"type": "video", "aspect_ratio": "9:16" if hochkant else "16:9"}}),
-                         "Google")
-        videos = _inhalte(j, "video")
-        if videos and videos[-1].get("data"):
-            daten = base64.b64decode(videos[-1]["data"])
-            return _ablegen(daten, _video_endung(daten), video=True)
-        if videos and videos[-1].get("uri"):
-            return _video_ablegen(_laden(videos[-1]["uri"], {"x-goog-api-key": schluessel}, art="video",
-                                         domains=SCHLUESSEL_HOSTS["google"]))
-        raise CloudFehler("Google hat kein Video geliefert (vielleicht von den Inhaltsregeln abgelehnt).")
-    koerper = {"model": m, "prompt": prompt.strip(),
-               "duration": max(1, min(VIDEO["xai"]["max_s"], int(round(sekunden)))), "resolution": "720p"}
-    if startbild:
-        daten64, mime = _bild_b64(startbild)
-        koerper["image"] = {"url": f"data:{mime};base64,{daten64}"}
-    else:
-        koerper["aspect_ratio"] = "9:16" if hochkant else "16:9"
-    kopf = {"Authorization": f"Bearer {schluessel}"}
-    with _client(ZEIT_BILD) as c:
-        auftrag = _pruefen(c.post(f"{XAI}/videos/generations", headers=kopf, json=koerper), "xAI").get("request_id")
-        if not auftrag:
-            raise CloudFehler("xAI hat keinen Auftrag angenommen.")
-        ende = time.monotonic() + ZEIT_VIDEO
-        while time.monotonic() < ende:
-            if abbruch is not None and abbruch():
-                raise CloudFehler("Abgebrochen.")
-            j = _pruefen(c.get(f"{XAI}/videos/{auftrag}", headers=kopf), "xAI")
-            stand = j.get("status")
-            if stand == "done" and (j.get("video") or {}).get("url"):
-                return _video_ablegen(_laden(j["video"]["url"], art="video"))
-            if stand == "failed":
-                e = j.get("error") or {}
-                if not isinstance(e, dict):                  # manche Antworten liefern den Fehler als Text
-                    e = {"message": str(e)}
-                raise CloudFehler(f"xAI: {e.get('message') or e.get('code') or 'fehlgeschlagen'}")
-            if on_status:
-                on_status(f"Video in der Cloud (xAI) – wartet ({stand or '…'}) …")
-            _schlafen(WARTEN_S, abbruch)
-    raise CloudFehler(f"xAI hat nach {ZEIT_VIDEO / 60:.0f} Minuten kein Video geliefert.")

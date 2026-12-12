@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 import atelier as AT
 from design import FARBE, farbe, schrift
-from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label, rollbereich, vorschau
+from gui_fenster import Knopf, label, rollbereich, vorschau
 from office_agent import FLUG_MS, PAUSE_MS, Geistzeiger
 from office_kugel import OfficeAI
 
@@ -1150,23 +1150,3 @@ class AtelierFenster(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         self.nemi.anordnen()
-
-
-def _leitung():
-    adresse = os.environ.pop("NEMICLI_GUI_PIPE", "")
-    schluessel = os.environ.pop("NEMICLI_GUI_KEY", "")
-    if not adresse or not schluessel:
-        return None
-    try:
-        from gui_fenster import Leitung
-        return Leitung(adresse, bytes.fromhex(schluessel))
-    except Exception:
-        return None
-
-
-def starten() -> int:
-    app = app_vorbereiten("NemiCLI.Atelier")
-    fenster = AtelierFenster(_leitung())
-    _dunkler_rahmen(fenster)
-    fenster.show()
-    return app.exec()

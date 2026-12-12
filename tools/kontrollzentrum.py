@@ -526,6 +526,7 @@ def lora_daten() -> dict:
 
 def krea_daten() -> dict:
     """Alles für die Seite 🎛 Krea 2."""
+    import bildstempel
     import imagegen
     import krea
     ein = krea.einstellungen()
@@ -534,7 +535,7 @@ def krea_daten() -> dict:
     return {"modelle": modelle, "gewaehlt": gewaehlt, "aktiv": imagegen.backend() == "krea" and bool(modelle),
             "raw": krea.ist_raw(gewaehlt) if gewaehlt else False, **ein, "schritte": krea.schritte(),
             "detail": bool(krea._cfg("bild_krea_detail", True)),
-            "detail_satz": krea._cfg("bild_krea_detail_satz", krea.DETAIL_SATZ),
+            "detail_satz": krea._cfg("bild_krea_detail_satz", krea.DETAIL_SATZ), "stempel": bildstempel.an(),
             "bereich": {"cfg": krea.CFG_BEREICH, "shift": krea.SHIFT_BEREICH,
                         "schritte": (krea.SCHRITTE_MIN, krea.SCHRITTE_MAX), "negativ": krea.NEGATIV_MAX,
                         "detail": krea.DETAIL_MAX},
@@ -542,7 +543,7 @@ def krea_daten() -> dict:
             "standard": {"cfg": 1.0, "negativ": "", "sampler": krea.DEFAULTS["sampler"],
                          "shift": krea.DEFAULTS["shift"], "schritte": krea.DEFAULTS["steps"],
                          "zeitplan": krea.ZEITPLAENE[0],
-                         "detail": True, "detail_satz": krea.DETAIL_SATZ}}
+                         "detail": True, "detail_satz": krea.DETAIL_SATZ, "stempel": True}}
 
 
 def krea_werte_pruefen(a: dict) -> tuple[dict, str | None]:
@@ -556,6 +557,8 @@ def krea_werte_pruefen(a: dict) -> tuple[dict, str | None]:
         werte["bild_krea_negativ"] = neg
     if "detail" in a:
         werte["bild_krea_detail"] = bool(a["detail"])
+    if "stempel" in a:
+        werte["bild_stempel"] = bool(a["stempel"])
     if "detail_satz" in a:
         satz = " ".join(str(a.get("detail_satz") or "").split())
         if len(satz) > krea.DETAIL_MAX:
@@ -632,9 +635,8 @@ def tresor_eintraege(gesetzt: set[str] | None = None) -> dict:
         pass
     try:
         import videobildcloud as VC
-        for art, titel, tabelle in (("bild", "🖼 Bild-Cloud", VC.BILD), ("video", "🎬 Video-Cloud", VC.VIDEO)):
-            gruppe(titel, [(VC.env_name(a, art), str(e.get("titel") or a), VC.schluessel_url(a, art))
-                           for a, e in tabelle.items()])
+        gruppe("🖼 Bild-Cloud", [(VC.env_name(a), str(e.get("titel") or a), VC.schluessel_url(a))
+                                 for a, e in VC.BILD.items()])
     except Exception:
         pass
     gruppe("🔎 Websuche", [("OLLAMA_API_KEY", "Ollama (Websuche und Cloud)", "https://ollama.com/settings/keys")])

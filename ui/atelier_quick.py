@@ -1,4 +1,5 @@
-"""atelier_quick.py – 🎨 Krea-Atelier (/atelier, /pic) in Qt Quick; Aussehen in ui/qml/AtelierFenster.qml.
+"""atelier_quick.py – 🎨 Krea-Atelier, Reiter Malen der Bild-Werkstatt (bildwerkstatt.py); Aussehen in
+ui/qml/AtelierFenster.qml.
 
 Gleiche Arbeitsweise wie atelier_fenster.py: links Regler in Klappgruppen, in der Mitte das große Bild (beim A/B-
 Vergleich zwei), der Streifen „Gerade gemalt“ und der Prompt mit LoRA-Chips und Malen-Knopf, rechts die Galerie
@@ -674,27 +675,4 @@ class AtelierQuick(QWidget):
         super().showEvent(e)
         self.nemi.anordnen()
         self.nemi.raise_()
-
-
-def starten() -> int:
-    from gui_fenster import _dunkler_rahmen, app_vorbereiten
-    app = app_vorbereiten("NemiCLI.Atelier")
-    leitung = AF._leitung()
-    fenster = None
-    if not quickbasis.rueckfall_gewuenscht("atelier_fenster_alt"):
-        try:
-            neu = AtelierQuick()
-            if neu.warnungen:
-                quickbasis.vermerken("Atelier: Qt-Quick-Fenster nicht geladen, bisheriges: " + " | ".join(neu.warnungen)[:800])
-                neu.deleteLater()
-            else:
-                neu.verbinden(leitung)
-                fenster = neu
-        except Exception as e:
-            quickbasis.vermerken(f"Atelier: Qt-Quick-Fenster Fehler, bisheriges: {e}")
-    if fenster is None:
-        fenster = AF.AtelierFenster(leitung)
-    _dunkler_rahmen(fenster)
-    fenster.show()
-    return app.exec()
 

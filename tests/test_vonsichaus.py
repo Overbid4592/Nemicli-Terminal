@@ -51,7 +51,6 @@ class RegelTests(unittest.TestCase):
             self.assertIn("1,0 GB", modes.block_message(bild))
         with self.frei(8 * GB):
             self.assertNotEqual("block", modes.decide(bild, False))
-            self.assertEqual("block", modes.decide({"tool": "video_erstellen", "prompt": "x"}, False))
             self.assertEqual("block", modes.decide({"tool": "bild_serie", "prompt": "x"}, False))
             self.assertNotEqual("block", modes.decide({"tool": "merken", "text": "x"}, False))
 

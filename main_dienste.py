@@ -1277,17 +1277,16 @@ async def von_sich_aus_abholen() -> None:
         await asyncio.sleep(3)
 
 
-async def cloud_anbieter_hinzufuegen(art: str) -> None:
-    """☁ Bild- bzw. Video-Anbieter einrichten: wählen (mit 🔍 Suchen), Schlüssel eintragen, gleich einschalten."""
+async def cloud_anbieter_hinzufuegen(art: str = "bild") -> None:
+    """☁ Bild-Anbieter einrichten: wählen (mit 🔍 Suchen), Schlüssel eintragen, gleich einschalten."""
     import videobildcloud as VC
-    tabelle = VC.BILD if art == "bild" else VC.VIDEO
+    tabelle = VC.BILD
     fehlt = VC.ohne_schluessel(art)
     if not fehlt:
         ui.info("☁ Alle Cloud-Anbieter haben schon einen Schlüssel.")
         return
     opts = [(a, f"☁  {tabelle[a]['titel']}") for a in fehlt] + [("__cancel__", "Abbrechen")]
-    was = "Bilder" if art == "bild" else "Videos"
-    a = await ask_suche(f"Welchen Anbieter für {was} einrichten?", opts)
+    a = await ask_suche("Welchen Anbieter für Bilder einrichten?", opts)
     if a == "__cancel__":
         return
     if VC.schluessel_url(a, art):
@@ -1469,15 +1468,16 @@ def _steuer_senden(schlange) -> None:
         time.sleep(_STEUER_ABSTAND_S)
 
 
-def gui_oeffnen(bruecke, schalter: str = "--gui") -> None:
-    """Startet ein Fenster (--gui, --musik) als eigenen Prozess; es verbindet sich über die Brücke."""
+def gui_oeffnen(bruecke, schalter: str = "--gui", zusatz: tuple[str, ...] = ()) -> None:
+    """Startet ein Fenster (--gui, --musik) als eigenen Prozess; es verbindet sich über die Brücke.
+    zusatz: weitere Argumente nach dem Schalter (z. B. der Reiter der Bild-Werkstatt)."""
     env = dict(os.environ, NEMICLI_GUI_PIPE=bruecke.adresse, NEMICLI_GUI_KEY=bruecke.schluessel.hex())
     if getattr(sys, "frozen", False):
-        befehl = [str(paths.exe_ohne_fenster()), schalter]
+        befehl = [str(paths.exe_ohne_fenster()), schalter, *zusatz]
     else:
         py = Path(sys.executable)
         fensterlos = py.with_name("pythonw.exe")
-        befehl = [str(fensterlos if fensterlos.is_file() else py), str(Path(__file__).resolve()), schalter]
+        befehl = [str(fensterlos if fensterlos.is_file() else py), str(Path(__file__).resolve()), schalter, *zusatz]
     import fensterprozess
     fensterprozess.starten(befehl, env=env, cwd=os.getcwd())
 
@@ -2465,11 +2465,12 @@ async def start_wachefenster(ctx: "Ctx"):
     return bruecke
 
 
-async def start_atelier(ctx: "Ctx"):
-    """Brücke zum 🎨 Krea-Atelier (/atelier, /pic): alle Einstellungen von Krea 2, Malen mit ESC, A/B-Vergleich,
+async def start_atelier(ctx: "Ctx", gemeinsam=None):
+    """Bereich 🎨 Malen der Bild-Werkstatt: alle Einstellungen von Krea 2, Malen mit ESC, A/B-Vergleich,
     Galerie, Vorlagen und eine KI, die das Atelier sichtbar bedient (Geist-Zeiger). Gemalt wird über
     imagegen.atelier – Bildsperre, Mal-Sperre und das Teilen der Grafikkarte gelten wie überall. ESC hält nur das
-    Bild des Ateliers an (über seinen Fortschritts-Rückruf), nicht den Chat."""
+    Bild des Ateliers an (über seinen Fortschritts-Rückruf), nicht den Chat.
+    gemeinsam: Brücke der Bild-Werkstatt (Bereich „malen“); ohne sie eine eigene."""
     import random
     import threading
 
@@ -2787,7 +2788,8 @@ async def start_atelier(ctx: "Ctx"):
     handlers = {"start": stand, "galerie": galerie_senden, "pruefen": pruefen, "malen": malen,
                 "stopp_malen": stopp_malen, "urteil": urteil, "vorlage": vorlage, "als_standard": als_standard,
                 "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp, "raster": raster}
-    bruecke = gui_bruecke.GuiBruecke(loop, handlers)
+    bruecke = (gemeinsam.bereich("malen", handlers) if gemeinsam is not None
+               else gui_bruecke.GuiBruecke(loop, handlers))
     return bruecke
 
 
@@ -3211,7 +3213,7 @@ async def start_control(ctx: "Ctx"):
             senden("hinweis", text=f"Krea 2: {type(e).__name__}: {e}")
 
     def krea_setzen(a: dict) -> None:
-        """CFG, Gegen-Prompt, Sampler, Verschiebung und Schritte aus dem Fenster speichern."""
+        """CFG, Gegen-Prompt, Sampler, Verschiebung, Schritte und Stempel aus dem Fenster speichern."""
         import config as _cfg
         werte, fehler = KZ.krea_werte_pruefen(a)
         if fehler:
@@ -3567,9 +3569,10 @@ LORA_PROBE_SEED = 7
 LORA_VORSCHAU_ALLE = 200
 
 
-async def start_lora(ctx: "Ctx"):
-    """Brücke zur LoRA-Werkstatt (/lora): eigene Bilder prüfen, eine Bild-LoRA (Krea 2) trainieren – mit
-    Fortschritt, Pause, Testbildern und Probebildern – und sie an einen Charakter binden (SHA-256)."""
+async def start_lora(ctx: "Ctx", gemeinsam=None):
+    """Bereich 🧬 LoRA der Bild-Werkstatt: eigene Bilder prüfen, eine Bild-LoRA (Krea 2) trainieren – mit
+    Fortschritt, Pause, Testbildern und Probebildern – und sie an einen Charakter binden (SHA-256).
+    gemeinsam: Brücke der Bild-Werkstatt (Bereich „lora“); ohne sie eine eigene."""
     import shutil
     import threading
     import gui_bruecke
@@ -3741,8 +3744,38 @@ async def start_lora(ctx: "Ctx"):
         "binden": binden,
         "loesen": loesen,
     }
-    bruecke = gui_bruecke.GuiBruecke(loop, handlers)
+    bruecke = (gemeinsam.bereich("lora", handlers) if gemeinsam is not None
+               else gui_bruecke.GuiBruecke(loop, handlers))
     return bruecke
+
+
+async def start_bildwerkstatt(ctx: "Ctx"):
+    """Brücke zur 🎨 Bild-Werkstatt (/pic, /atelier, /lora): ein Fenster, ein Prozess, eine Leitung mit zwei
+    Reitern – 🎨 Malen (Atelier) und 🧬 LoRA. Das Etikett `bereich` hält ihre Aufträge auseinander."""
+    import gui_bruecke
+    bruecke = gui_bruecke.GuiBruecke(asyncio.get_running_loop(), {})
+    await start_atelier(ctx, bruecke)
+    await start_lora(ctx, bruecke)
+    return bruecke
+
+
+BILD_REITER = ("malen", "lora")
+
+
+async def bildwerkstatt_oeffnen(ctx: "Ctx", reiter: str) -> None:
+    """Bild-Werkstatt öffnen – ist sie schon offen, nach vorne holen; beides im gewünschten Reiter."""
+    global BILD_BRUECKE  # noqa: PLW0603
+    reiter = reiter if reiter in BILD_REITER else "malen"
+    if BILD_BRUECKE is None:
+        BILD_BRUECKE = await start_bildwerkstatt(ctx)
+    if BILD_BRUECKE.verbunden():
+        BILD_BRUECKE.senden({"t": "vorne", "reiter": reiter})
+        ui.info("🎨 Die Bild-Werkstatt ist schon offen.")
+    else:
+        gui_oeffnen(BILD_BRUECKE, "--bildwerkstatt", (reiter,))
+        ui.success("🎨 Die Bild-Werkstatt öffnet sich – " + (
+            "🧬 LoRA: Bilder hineinziehen, prüfen, auswählen, trainieren." if reiter == "lora"
+            else f"🎨 Malen mit Krea 2, {PS.active().name} hilft dir an der Kugel."))
 
 
 async def start_charaktere(ctx: "Ctx"):

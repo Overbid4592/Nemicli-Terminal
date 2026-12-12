@@ -174,8 +174,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        _bilder_aus_ergebnis=keine_bilder, _bild_vorschau=lambda *a, **k: None,
                        _DEDUPE_TOOLS={"datei_lesen"}, _STEP_LIMIT_NOTE=" [LIMIT]",
                        _HINTERGRUND_TITEL={}, _FORTSCHRITT_WERKZEUGE=("bild_malen", "bild_serie",
-                                                                "kugel_anziehen", "backup_erstellen",
-                                                                "video_erstellen"),
+                                                                "kugel_anziehen", "backup_erstellen"),
                        _STEP_LIMIT_WARN="limit",
                        _DUPLICATE_NOTE="dup", _action_key=repr,
                        # Coding-Assistent aus: Bremse und Ablauf wie ohne ihn

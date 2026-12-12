@@ -32,14 +32,14 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `/skills` · `/ablauf` | Skills · Befehlsfolgen aufnehmen und abspielen |
 | `/zeitplan` | Aufträge in der Windows-Aufgabenplanung |
 
-## Bilder, Video, Musik
+## Bilder, Musik
 
 | Befehl | Zweck |
 |---|---|
-| `/bild <prompt>` · `/bild atelier` · `/bild modell` | Bild malen · Krea-Atelier · Bild-Motor wählen |
-| `/video <beschreibung>` · `/video modell` | Video erzeugen · Video-Modell wählen |
+| `/bild <prompt>` · `/bild atelier` · `/bild modell` | Bild malen · Bild-Werkstatt · Bild-Motor wählen |
+| `/pic` · `/atelier` | Bild-Werkstatt, Reiter Malen |
 | `/musik` | Musik-Fenster |
-| `/lora` | LoRA-Werkstatt |
+| `/lora` | Bild-Werkstatt, Reiter LoRA |
 | `<lora:name:0.8>` im Bild-Prompt | LoRA aus der Ablage `KI-Modelle/KI-Bild/LoRA/<bauart>/` – freigeben im Controllcenter (🧩 LoRAs) |
 | `/charakter` | Charakter-Fenster: Galerie, Kern (der Körper, ohne Kleidung), Kopf-Editor, Aussehen |
 | `/gruppe` | Gruppenrunde: 2–4 Persönlichkeiten im Gruppenchat, mit Rollen, Passen und Bildern |

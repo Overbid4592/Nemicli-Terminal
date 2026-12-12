@@ -439,11 +439,15 @@ class Verdrahtung(unittest.TestCase):
         actions.ACTIONS["atelier_oeffnen"]["func"]({})
         self.assertTrue(AT.abholen())                                                    # die Sitzung öffnet es
         import fensterstart
-        self.assertIn("--atelier", fensterstart._VOR_CHARAKTERE)                         # exe: eigenes Fenster
-        self.assertIsNone(fensterstart.ziel(["NemiCLI.exe", "--atelier"], True, True))   # nicht das Terminal
+        self.assertIn("--bildwerkstatt", fensterstart._VOR_CHARAKTERE)                   # exe: eigenes Fenster
+        self.assertIn("--bildwerkstatt", fensterstart.NEBENFENSTER)
+        self.assertIsNone(fensterstart.ziel(["NemiCLI.exe", "--bildwerkstatt", "lora"], True, True))   # kein Terminal
         quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
-        self.assertIn('"--atelier" in sys.argv', quelle)
+        self.assertIn('"--bildwerkstatt" in sys.argv', quelle)
         self.assertIn('cmd in ("/atelier", "/pic")', quelle)
+        self.assertIn('await bildwerkstatt_oeffnen(ctx, "malen")', quelle)
+        self.assertIn('await bildwerkstatt_oeffnen(ctx, "lora")',
+                      (ROOT / "main_befehle.py").read_text(encoding="utf-8"))
         self.assertIn("_AT.abholen()", (ROOT / "ui" / "screen_tx.py").read_text(encoding="utf-8"))
         self.assertIn('"atelier": lambda _a: __import__("atelier").wuenschen()',
                       (ROOT / "main_dienste.py").read_text(encoding="utf-8"))

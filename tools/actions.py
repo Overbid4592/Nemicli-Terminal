@@ -3252,11 +3252,11 @@ def _gedaechtnis_lesen(a: dict) -> ActionResult:
 
 
 def _atelier_oeffnen(a: dict) -> ActionResult:
-    """Das Krea-Atelier öffnen (wie /atelier): die Sitzung holt den Wunsch ab und öffnet das Fenster."""
+    """Die Bild-Werkstatt im Reiter Malen öffnen (wie /atelier): die Sitzung holt den Wunsch ab und öffnet sie."""
     import atelier
     atelier.wuenschen()
-    return ActionResult("Das 🎨 Krea-Atelier öffnet sich gleich: alle Einstellungen von Krea 2, großes Bild, Galerie "
-                        "und A/B-Vergleich; unten rechts hilft die Kugel.", ok=True)
+    return ActionResult("Die 🎨 Bild-Werkstatt öffnet sich gleich im Reiter Malen: alle Einstellungen von Krea 2, "
+                        "großes Bild, Galerie und A/B-Vergleich; unten rechts hilft die Kugel.", ok=True)
 
 
 def _gedaechtnis_aufraeumen(a: dict) -> ActionResult:
@@ -3757,164 +3757,6 @@ def _bild_malen(a: dict) -> str | ActionResult:
     return text + "\nÖffnen beim Anzeigeprogramm angefordert."
 
 
-def _video_vorab(a: dict) -> ActionResult | None:
-    """Schnelle Prüfung vor dem Start im Hintergrund: Fehlt etwas, erfährt die KI es sofort statt „läuft“."""
-    prompt = (a.get("prompt") or a.get("beschreibung") or a.get("text") or "").strip()
-    if not prompt:
-        return ActionResult("Fehler: kein Prompt. Feld 'prompt' (englisch: Szene und Bewegung) füllen.", ok=False)
-    try:
-        import videobildcloud
-        if videobildcloud.video_aktiv():
-            return None                                   # die Cloud prüft beim Senden selbst
-        import video
-        import videomotoren
-        modell = str(a.get("modell") or "").strip() or None
-        if modell and modell not in video.modelle() and modell not in videomotoren.modelle():
-            return ActionResult(f"Fehler: Video-Modell '{modell}' gibt es nicht. Vorhanden: "
-                                + (", ".join(list(video.modelle()) + list(videomotoren.modelle())) or "keins"),
-                                ok=False)
-        if (grund := video.missing_reason(modell)):
-            return ActionResult("Fehler: Der Video-Motor kann nicht starten. " + grund, ok=False)
-    except Exception:
-        return None                                       # im Zweifel prüft das Werkzeug selbst noch einmal
-    return None
-
-
-def _video_erstellen(a: dict) -> str | ActionResult:
-    """Erzeugt ein Video mit dem eigenen Video-Motor (engines/video.py) und öffnet es.
-    Felder: prompt (Pflicht, englisch); optional sekunden (Vorgabe 5, bis 20), startbild (Pfad),
-    schluesselbilder (Liste von Pfaden, eines je 5-s-Clip-Ende), seed, steps, modell, schaerfe."""
-    import imagegen
-    import schaerfe
-    import video
-    prompt = (a.get("prompt") or a.get("beschreibung") or a.get("text") or "").strip()
-    if not prompt:
-        return ActionResult("Fehler: kein Prompt. Feld 'prompt' (englisch: Szene und Bewegung) füllen.", ok=False)
-    import videobildcloud
-    if videobildcloud.video_aktiv():
-        return _video_cloud(a, prompt)
-    modell = str(a.get("modell") or "").strip() or None
-    try:
-        import videomotoren
-        motor_namen = list(videomotoren.modelle())
-    except Exception:
-        motor_namen = []
-    if modell and modell not in video.modelle() and modell not in motor_namen:
-        return ActionResult(f"Fehler: Video-Modell '{modell}' gibt es nicht. Vorhanden: "
-                            + (", ".join(list(video.modelle()) + motor_namen) or "keins"), ok=False)
-    motor_extra = {k: a[k] for k in ("aufloesung", "format", "fps", "ton") if a.get(k) not in (None, "")}
-    if (grund := video.missing_reason(modell)):
-        return ActionResult("Fehler: Der Video-Motor kann nicht starten. " + grund, ok=False)
-
-    def _zahl(k, art):
-        try:
-            return art(a[k]) if a.get(k) not in (None, "") else None
-        except (TypeError, ValueError):
-            return None
-
-    startbild = str(a.get("startbild") or "").strip().strip('"') or None
-    if startbild:
-        if (blocked := _read_guard(startbild)):
-            return ActionResult(blocked, ok=False)
-        if not Path(startbild).is_file():
-            return ActionResult(f"Fehler: startbild nicht gefunden: {startbild}", ok=False)
-    schluessel = a.get("schluesselbilder") or []
-    schluessel = [str(p).strip().strip('"') for p in (schluessel if isinstance(schluessel, list) else [schluessel])
-                  if str(p).strip()]
-    for p in schluessel:
-        if (blocked := _read_guard(p)):
-            return ActionResult(blocked, ok=False)
-        if not Path(p).is_file():
-            return ActionResult(f"Fehler: Schlüsselbild nicht gefunden: {p}", ok=False)
-    sekunden = _zahl("sekunden", float) or 5.0
-    start_malen, start_hinweis = None, ""
-    if not startbild and video.motor_aktiv(modell) and videomotoren.nimmt_startbild(modell) \
-            and videomotoren.einstellung("startbild") == "auto":
-        # Der Bild-Motor malt das Startbild. Ist die Persönlichkeit selbst im Video, auf demselben Weg wie
-        # ihre Selbstbilder: Kern davor, ihr Seed, die gebundene Bild-LoRA.
-        if _figur_auto(a, prompt):
-            a = dict(a, figur=True)
-        fig = _figur(a, prompt)
-        if isinstance(fig, ActionResult):
-            return fig
-        bild_prompt, figur_seed, lora, start_hinweis = fig
-        seed_wahl = _zahl("seed", int)
-        start_malen = {"prompt": bild_prompt, "seed": seed_wahl if seed_wahl is not None else figur_seed,
-                       "lora": lora, "figur": _mit_figur(a)}
-    scharf = None
-    if a.get("schaerfe") not in (None, ""):
-        scharf = schaerfe.stufe(a.get("schaerfe"))
-        if scharf is None:
-            return ActionResult(f"Fehler: schaerfe '{a.get('schaerfe')}' kenne ich nicht – "
-                                + " · ".join(schaerfe.STUFEN) + ".", ok=False)
-    _BILD_STATUS["msg"] = "starte …"
-    try:
-        path = imagegen._gpu_fuer_bild(video.generate)(
-            prompt, sekunden=sekunden, startbild=startbild, seed=_zahl("seed", int), steps=_zahl("steps", int),
-            modell=modell, schluesselbilder=schluessel or None, schaerfe=scharf,
-            on_status=_bild_melden, abbruch=_esc, motor_extra=motor_extra or None,
-            start_malen=start_malen)
-    except Exception as e:
-        if _esc():                                 # Abbruch im Motor: als ESC melden, nicht als Fehler
-            raise notstopp.Abgebrochen() from None
-        return ActionResult(f"Fehler beim Video: {e}", ok=False)
-    finally:
-        _BILD_STATUS["msg"] = None
-    if video.motor_aktiv(modell):
-        text = (f"Video fertig 🎬✅ gespeichert: {path} ({min(sekunden, video.MAX_SEKUNDEN):.0f} s"
-                f"{', mit Ton' if videomotoren.plan(None, motor_extra, modell)['ton'] else ''}).")
-    else:
-        text = (f"Video fertig 🎬✅ gespeichert: {path} ({min(sekunden, video.MAX_SEKUNDEN):.0f} s). "
-                f"Das letzte Bild liegt als .png daneben – als startbild für eine Fortsetzung.")
-    if video.GENUTZT:
-        text += " 🧬 Eingemischt: " + " · ".join(video.GENUTZT) + "."
-    if start_hinweis.strip() and "gemaltes Startbild" in video.GENUTZT:
-        text += " " + start_hinweis.strip()
-    if video.HINWEISE:
-        text += " ⚠️ " + " · ".join(video.HINWEISE)
-    try:
-        os.startfile(path)
-    except Exception as e:
-        return ActionResult(text + f"\nÖffnen fehlgeschlagen: {e}", ok=False)
-    return text + "\nÖffnen beim Anzeigeprogramm angefordert."
-
-
-def _video_cloud(a: dict, prompt: str) -> str | ActionResult:
-    """video_erstellen beim gewählten Cloud-Anbieter (videobildcloud): Prompt, Länge, Startbild, Hochformat.
-    Schlüsselbilder, Seed, Schritte und Schärfe gibt es dort nicht."""
-    import videobildcloud
-    startbild = str(a.get("startbild") or "").strip().strip('"') or None
-    if startbild:
-        if (blocked := _read_guard(startbild)):
-            return ActionResult(blocked, ok=False)
-        if not Path(startbild).is_file():
-            return ActionResult(f"Fehler: startbild nicht gefunden: {startbild}", ok=False)
-    try:
-        sekunden = float(a.get("sekunden") or 5.0)
-    except (TypeError, ValueError):
-        sekunden = 5.0
-    ohne = [k for k in ("schluesselbilder", "seed", "steps", "schaerfe", "modell") if a.get(k) not in (None, "", [])]
-    _BILD_STATUS["msg"] = "starte …"
-    try:
-        path = videobildcloud.video_generate(prompt, sekunden=sekunden, startbild=startbild,
-                                             hochkant=bool(a.get("hochkant")),
-                                             on_status=_bild_melden, abbruch=_esc)
-    except Exception as e:
-        if _esc():
-            raise notstopp.Abgebrochen() from None
-        return ActionResult(f"Fehler beim Cloud-Video: {e}", ok=False)
-    finally:
-        _BILD_STATUS["msg"] = None
-    text = f"Video fertig 🎬✅ ({videobildcloud.label('video')}) gespeichert: {path}."
-    if ohne:
-        text += f" ⚠️ In der Cloud nicht möglich, weggelassen: {', '.join(ohne)}."
-    try:
-        os.startfile(path)
-    except Exception as e:
-        return ActionResult(text + f"\nÖffnen fehlgeschlagen: {e}", ok=False)
-    return text + "\nÖffnen beim Anzeigeprogramm angefordert."
-
-
 def _sprechen_aufnehmen(text: str, melden=None, max_sekunden: float = 60.0):
     """Text in der Stimme der aktiven Persönlichkeit -> (Wellenform, Abtastrate), höchstens max_sekunden lang.
     Danach gibt die Stimme die Grafikkarte wieder frei (Porträt-Motor, Video)."""
@@ -4002,9 +3844,9 @@ def _portraet_bewegen(a: dict) -> str | ActionResult:
     melden = _bild_melden
 
     def arbeit():
-        # Erst mit der Mal-Sperre großes Bild- oder Videomodell entladen – eine Aufgabe, die gerade malt,
+        # Erst mit der Mal-Sperre das große Bildmodell entladen – eine Aufgabe, die gerade malt,
         # verliert ihr Modell so nicht mitten im Bild.
-        for name in ("krea", "video", "videomotoren"):
+        for name in ("krea",):
             mod = sys.modules.get(name)
             if mod is not None and hasattr(mod, "entladen"):
                 try:
@@ -5000,9 +4842,8 @@ def _lora_bilder_text(bilder) -> str:
 
 
 def _lora_trainieren(a: dict) -> str | ActionResult:
-    """Charakter-LoRA der aktiven Persönlichkeit für den Video-Motor (motor video) oder den Bild-Motor Krea 2
-    (motor bild) trainieren – nur mit einem Cloud-Modell (Bildauswahl und Dauer brauchen ein großes Modell; ein
-    lokales läge selbst auf der Karte).
+    """Charakter-LoRA der aktiven Persönlichkeit für den Bild-Motor Krea 2 trainieren – nur mit einem
+    Cloud-Modell (Bildauswahl und Dauer brauchen ein großes Modell; ein lokales läge selbst auf der Karte).
     Felder (optional): motor, bilder (Liste von Pfaden, sonst Vorschlag), beschreibung (englisch), schritte, rang."""
     import debugbericht as D
     import imagegen
@@ -5013,10 +4854,9 @@ def _lora_trainieren(a: dict) -> str | ActionResult:
     if LT.laeuft():
         return ActionResult("Es läuft schon ein LoRA-Training – Stand mit dem Werkzeug lora.", ok=False)
     try:
-        ziel = LT.motor_ziel(a.get("motor"))
+        LT.motor_ziel(a.get("motor"))
     except ValueError as e:
         return ActionResult(f"Fehler: {e}", ok=False)
-    bild = ziel == LT.KREA_ZIEL
     bilder = _lora_bilder_liste(a.get("bilder"))
     if bilder:
         for p in bilder:
@@ -5037,22 +4877,18 @@ def _lora_trainieren(a: dict) -> str | ActionResult:
         pfad = imagegen._gpu_fuer_bild(LT.trainieren)(
             bilder=bilder or None, schritte=_zahl("schritte", int, 50, 5000), rang=_zahl("rang", int, 4, 64),
             text=str(a.get("beschreibung") or "").strip() or None,
-            on_status=_bild_melden, abbruch=LT.ANHALTEN.is_set,
-            motor="bild" if bild else "video")
+            on_status=_bild_melden, abbruch=LT.ANHALTEN.is_set, motor="bild")
     except Exception as e:
         return ActionResult(f"LoRA-Training: {e}", ok=False)
     finally:
         _BILD_STATUS["msg"] = None
-    if bild:
-        return (f"LoRA fertig ✅ gespeichert: {pfad}. Krea 2 nimmt sie ab jetzt dazu, wenn du dich selbst malst "
-                "(bild_malen/bild_serie mit figur, outfit oder pose; Einstellung bild_lora, Stärke bild_lora_staerke).")
-    return (f"LoRA fertig ✅ gespeichert: {pfad}. Der Video-Motor mischt sie ab jetzt bei jedem Video dieser "
-            "Persönlichkeit ein (Einstellung video_lora).")
+    return (f"LoRA fertig ✅ gespeichert: {pfad}. Krea 2 nimmt sie ab jetzt dazu, wenn du dich selbst malst "
+            "(bild_malen/bild_serie mit figur, outfit oder pose; Einstellung bild_lora, Stärke bild_lora_staerke).")
 
 
 def _lora(a: dict) -> str | ActionResult:
     """Stand der Charakter-LoRA (fertig, angefangen, Bild-Vorschlag) oder ein laufendes Training anhalten.
-    Felder: aktion = stand (Vorgabe) | anhalten; motor = video (Vorgabe) | bild."""
+    Felder: aktion = stand (Vorgabe) | anhalten."""
     import lora_training as LT
     if str(a.get("aktion") or "stand").strip().lower() == "anhalten":
         if not LT.laeuft():
@@ -5060,10 +4896,10 @@ def _lora(a: dict) -> str | ActionResult:
         LT.ANHALTEN.set()
         return "Training hält nach dem laufenden Schritt an; der Zwischenstand bleibt, ein neuer Start macht dort weiter."
     try:
-        s = LT.stand(motor=a.get("motor") or "video")
+        s = LT.stand(motor=a.get("motor") or "bild")
     except ValueError as e:
         return ActionResult(f"Fehler: {e}", ok=False)
-    zeilen = [f"LoRA für {'Bilder (Krea 2)' if s['ziel'] == LT.KREA_ZIEL else 'Videos (Wan)'}",
+    zeilen = ["LoRA für Bilder (Krea 2)",
               "Training läuft: " + (f"ja – {bild_status() or ''}" if s["laeuft"] else "nein")]
     if s["lora"]:
         l = s["lora"]
@@ -5687,8 +5523,6 @@ ACTIONS: dict[str, dict] = {
     "ml_status":        {"func": _ml_status,        "confirm": False, "felder": []},
     # Bild erzeugen (aktiver Bild-Motor: Krea 2, WebUI oder ComfyUI – harmlos)
     "bild_malen":       {"func": _bild_malen,       "confirm": False, "felder": []},
-    "video_erstellen":  {"func": _video_erstellen,  "confirm": False, "felder": [], "hintergrund": True,
-                         "vorab": _video_vorab},
     "portraet_bewegen": {"func": _portraet_bewegen, "confirm": False, "felder": ["bild"]},
     "vorschau_schliessen": {"func": _vorschau_schliessen, "confirm": False, "felder": []},
     # Sicherung der Chat-Datenbank – der Nutzer bestätigt
@@ -6530,7 +6364,6 @@ def _describe(action: dict) -> str:
     if t == "llamacpp_holen":   return _llamacpp_beschreibung(action)
     if t == "entpacken":        return f"Archiv entpacken 📦 (sichtbares Fenster, nach DATEN/Entpackt):\n    {g('quelle', '?')}"
     if t == "debugbericht":     return f"Debugbericht lesen 🐞: {g('was', 'kurz')}" + (f" ab Zeile {g('ab')}" if g("ab") else "")
-    if t == "video_erstellen":  return f"Video 🎬: {str(g('prompt', '?'))[:70]} ({g('sekunden', 5)} s)"
     if t == "chat_backup":
         return "Chats sichern 🛟: Chat-Datenbank → chat_backup_<name>.db"
     if t == "portraet_bewegen":
@@ -6539,8 +6372,7 @@ def _describe(action: dict) -> str:
         return f"Porträt bewegen 🎭: {Path(str(g('bild', '?'))).name} · {g('ablauf', 'eigene Schlüssel' if g('schluessel') else 'lebendig')}"
     if t == "aufgaben":         return "Hintergrund-Aufgaben ⏳"
     if t == "lora_trainieren":
-        fuer = "Bilder" if str(g("motor", "")).lower() in ("bild", "krea", "krea2") else "Video"
-        return f"LoRA trainieren 🧬 ({fuer}): {g('schritte', 1000)} Schritte" + _lora_bilder_text(g("bilder"))
+        return f"LoRA trainieren 🧬 (Bilder): {g('schritte', 1000)} Schritte" + _lora_bilder_text(g("bilder"))
     if t == "lora":             return f"LoRA 🧬: {g('aktion', 'stand')}"
     if t == "coding_lora_trainieren": return f"Coding-LoRA trainieren 🧠: {g('schritte', 300)} Schritte"
     if t == "coding_lora":      return f"Coding-LoRA 🧠: {g('aktion', 'stand')}"

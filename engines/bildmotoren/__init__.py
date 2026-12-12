@@ -471,7 +471,8 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         meta.add_text("neg", " ".join(str(neg).split())[:2000])
     meta.add_text("params", f"steps={n}, size={W}x{H}, seed={seed}, backend={t['bauart']}"
                   + (f", cfg={float(cfg):g}" if "cfg" in extra else ""))
-    Image.fromarray(arr).save(out, pnginfo=meta)
+    import bildstempel
+    bildstempel.speichern(arr, out, meta)
     return str(out)
 
 

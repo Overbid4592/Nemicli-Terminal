@@ -8,13 +8,13 @@
 | | Minimum | Empfohlen |
 |---|---|---|
 | Betriebssystem | Windows 11, 64 Bit (Windows 10 ungetestet) | Windows 11, 64 Bit |
-| Grafikkarte (lokale Modelle, Bilder, Video) | NVIDIA, 8 GB VRAM | NVIDIA, 16 GB VRAM oder mehr |
+| Grafikkarte (lokale Modelle, Bilder) | NVIDIA, 8 GB VRAM | NVIDIA, 16 GB VRAM oder mehr |
 | Arbeitsspeicher | 32 GB | 64 GB |
 | Rechte | normales Benutzerkonto | normales Benutzerkonto |
 
 Nur mit Cloud-Modellen genügt deutlich weniger. 8 GB VRAM sind eine Untergrenze, keine Garantie: Quantisierung,
 Kontextlänge und gleichzeitig geladene Motoren zählen mit. Krea 2 belegt beim Malen 20–27 GB RAM, mit 16 GB RAM
-gehen weder Bilder noch Video.
+gehen keine Bilder.
 
 ## Setup-Datei (empfohlen)
 

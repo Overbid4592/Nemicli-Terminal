@@ -12,7 +12,7 @@ for sub in ("", "core", "engines"):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from trtmotor import bild, laufzeit, video  # noqa: E402
+from trtmotor import bild, laufzeit  # noqa: E402
 
 
 class _Teil:
@@ -47,15 +47,13 @@ class Abbau(unittest.TestCase):
         self.assertEqual(kette.netze, [])
         self.assertTrue(all(e == {} for e in eintraege))
 
-    def test_bild_und_video_leeren_ihren_stand(self):
-        for modul in (bild, video):
-            with self.subTest(modul=modul.__name__):
-                log = []
-                modul._stand["x"] = {"netz": SimpleNamespace(netze=[_netz(1, log)])}
-                with mock.patch.object(laufzeit.time, "sleep"):
-                    modul.entladen()
-                self.assertEqual(modul._stand, {})
-                self.assertEqual(len(log), 5)
+    def test_bild_leert_seinen_stand(self):
+        log = []
+        bild._stand["x"] = {"netz": SimpleNamespace(netze=[_netz(1, log)])}
+        with mock.patch.object(laufzeit.time, "sleep"):
+            bild.entladen()
+        self.assertEqual(bild._stand, {})
+        self.assertEqual(len(log), 5)
 
 
 class Krea(unittest.TestCase):
