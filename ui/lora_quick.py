@@ -1,4 +1,5 @@
-"""lora_quick.py – LoRA-Werkstatt (/lora) in Qt Quick; Aussehen in ui/qml/LoraFenster.qml.
+"""lora_quick.py – LoRA-Werkstatt, Reiter LoRA der Bild-Werkstatt (bildwerkstatt.py); Aussehen in
+ui/qml/LoraFenster.qml.
 
 Gleicher Ablauf wie lora_fenster.py: Bilder hineinziehen oder wählen → 🔍 prüfen → auswählen → Name, Schritte,
 Testbilder, Probebilder, Charakter → trainieren mit Fortschritt, ⏸ Pause / ▶ Weiter → fertig mit SHA-256, Probebildern
@@ -307,15 +308,3 @@ def fenster_bauen(leitung=None):
         leitung.getrennt.connect(bruecke.getrennt)
         leitung.senden({"op": "stand"})
     return fenster, warnungen
-
-
-def starten() -> int:
-    from gui_fenster import leitung_oeffnen
-    halter: dict = {}
-
-    def vorher() -> bool:
-        halter["leitung"] = leitung_oeffnen("/lora")
-        return halter["leitung"] is not None
-
-    return quickbasis.starten("NemiCLI.LoRA", lambda: fenster_bauen(halter["leitung"]),
-                              lambda: LoraFenster(halter["leitung"]), "lora_fenster_alt", vorher)

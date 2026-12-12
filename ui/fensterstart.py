@@ -18,12 +18,12 @@ HINTERGRUND = ("--wache", "--vollscan", "--auftrag", "--sag", "--selftest", "--b
 # Schalter, die main_start.py vor dem jeweiligen Fenster prüft – mit ihnen verzweigt main_start.py selbst
 _VOR_GUI = ("--version", "--vorpruefer-lernen", "--malkind", "--bibliothekar", "--gefahren", "--entpacken",
             "--kontext")
-_VOR_CHARAKTERE = ("--nemiview", "--seitenbild", "--musik", "--office", "--lora", "--control", "--wachefenster",
-                   "--atelier", "--gruppe")
+_VOR_CHARAKTERE = ("--nemiview", "--seitenbild", "--musik", "--office", "--bildwerkstatt", "--control",
+                   "--wachefenster", "--gruppe")
 _VOR_FENSTER = ("--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--vorschau", "--cockpit")
 # Fenster an der Sitzung: bekommen den Absturz-Schutz des Debugberichts (Rolle „nebenfenster“)
-NEBENFENSTER = ("--gui", "--charaktere", "--nemiview", "--musik", "--office", "--lora", "--control", "--wachefenster",
-                "--atelier", "--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--cockpit", "--gruppe")
+NEBENFENSTER = ("--gui", "--charaktere", "--nemiview", "--musik", "--office", "--bildwerkstatt", "--control",
+                "--wachefenster", "--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--cockpit", "--gruppe")
 
 
 # So lange dürfen laufende Arbeiten (Speichern, Senden an die Sitzung) nach dem Schließen noch fertig werden.

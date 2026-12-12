@@ -10,6 +10,10 @@ Sitzung -> Fenster: Ereignisse wie bei web_converse ({"t": "answer", "delta": �
 Fenster -> Sitzung: Aufträge {"op": "<name>", …}; `handlers` ordnet sie Funktionen zu.
 Ist kein Fenster verbunden, gilt jede offene Nachfrage als abgelehnt.
 
+Mehrere Werkstätten in einem Fenster teilen sich eine Brücke über `bereich(name, handlers)`: ihre Ereignisse
+tragen {"bereich": name}, und ein Auftrag mit Etikett erreicht nur die Handler dieses Bereichs – nie die eines
+anderen, auch wenn beide gleich benannte Aufträge kennen.
+
 Gesendet wird je Verbindung aus einer eigenen Schlange in einem eigenen Faden: `senden` blockiert nie, ein
 hängendes Fenster hält weder die Sitzung noch die anderen Fenster auf. Staut sich zu viel, wird es getrennt.
 """
@@ -75,10 +79,25 @@ class _Sender:
                 return
 
 
+class Bereich:
+    """Teil einer gemeinsamen Brücke: sendet mit Etikett, sonst wie die Brücke selbst."""
+
+    def __init__(self, bruecke: GuiBruecke, name: str):
+        self.bruecke = bruecke
+        self.name = name
+
+    def senden(self, ereignis: dict) -> None:
+        self.bruecke.senden({**ereignis, "bereich": self.name})
+
+    def verbunden(self) -> bool:
+        return self.bruecke.verbunden()
+
+
 class GuiBruecke:
     def __init__(self, loop, handlers: dict, bei_wechsel=None):
         self.loop = loop                       # asyncio-Schleife der Sitzung
         self.handlers = handlers
+        self._bereiche: dict[str, dict] = {}   # Name -> Handler eines Bereichs
         self.bei_wechsel = bei_wechsel or (lambda _n: None)   # Anzahl verbundener Fenster (Lese-Thread)
         self.adresse = r"\\.\pipe\nemicli-gui-" + secrets.token_hex(8)
         self.schluessel = secrets.token_bytes(32)
@@ -170,13 +189,23 @@ class GuiBruecke:
         if op == "antwort":                                # Antwort auf eine Nachfrage
             self.antworten(auftrag.get("id"), str(auftrag.get("wahl", "")))
             return
-        fn = self.handlers.get(op) if isinstance(op, str) else None
+        etikett = auftrag.get("bereich")
+        if etikett is None:
+            tabelle = self.handlers
+        else:                                              # unbekanntes Etikett: niemand, nie der Standard
+            tabelle = self._bereiche.get(etikett, {}) if isinstance(etikett, str) else {}
+        fn = tabelle.get(op) if isinstance(op, str) else None
         if fn is None:
             return
         try:
             fn(auftrag)
         except Exception as exc:
-            self.senden({"t": "error", "text": f"{op}: {exc}"})
+            self.senden({"t": "error", "text": f"{op}: {exc}", **({"bereich": etikett} if etikett else {})})
+
+    def bereich(self, name: str, handlers: dict) -> Bereich:
+        """Handler eines Bereichs eintragen; zurück kommt sein Sender."""
+        self._bereiche[name] = handlers
+        return Bereich(self, name)
 
     def verbunden(self) -> bool:
         with self._lock:

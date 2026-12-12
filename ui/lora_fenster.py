@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxL
                                QListView, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QVBoxLayout,
                                QWidget)
 
-from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label, leitung_oeffnen, vorschau
+from gui_fenster import FARBE, Knopf, farbe, label, vorschau
 
 KACHEL = 112
 NICHT_BINDEN = "— nicht binden —"
@@ -451,14 +451,3 @@ class LoraFenster(QWidget):
         # Nur Bilder öffnen: der Pfad kommt aus der Liste – eine .bat oder .lnk würde sonst gestartet.
         if pfad and Path(pfad).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp") and Path(pfad).is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(pfad))
-
-
-def starten() -> int:
-    app = app_vorbereiten("NemiCLI.LoRA")
-    leitung = leitung_oeffnen("/lora")
-    if leitung is None:
-        return 1
-    fenster = LoraFenster(leitung)
-    _dunkler_rahmen(fenster)
-    fenster.show()
-    return app.exec()

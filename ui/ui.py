@@ -42,7 +42,7 @@ from prompt_toolkit.utils import get_cwidth
 # ---------------------------------------------------------------------------
 
 APP_NAME = "NemiCLI"
-APP_SUBTITLE = "deine eigene KI · Code · Bilder · Video · Wache"
+APP_SUBTITLE = "deine eigene KI · Code · Bilder · Wache"
 
 # ---------------------------------------------------------------------------
 # Themes  -  jede Palette: brand, brand_dim, accent, accent_dim + Logo-Verlauf
