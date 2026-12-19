@@ -76,6 +76,8 @@ nemicli.config.json.*
 # Lebenszeichen/Briefkasten des laufenden Fensters (Rechtsklick-Menue)
 .nemicli.alive
 .nemicli.inbox
+.nemicli.office
+.nemicli.office.wache
 
 # Gesicherte Gespraeche (F12) - privat, gehoeren nicht ins Repo
 Gespraeche/
