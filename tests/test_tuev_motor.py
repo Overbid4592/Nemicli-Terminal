@@ -385,8 +385,8 @@ class KernTests(unittest.TestCase):
 
     def test_zu_lang(self):
         from ggufengine import cudakern as ck
-        fns = {"_max_n_in": 1024}
-        with mock.patch.object(ck, "_funktionen", lambda dev: fns):
+        with mock.patch.object(ck, "_geraet_info", lambda dev: (1024, 1, 1, 0)), \
+                mock.patch.object(ck, "_nvrtc_pfad", lambda: "nvrtc.dll"):
             fmt = next(iter(ck.FORMATE))
             bs = ck.FORMATE[fmt][0]
             self.assertTrue(ck.zu_lang("cuda", fmt, 1024 + bs))

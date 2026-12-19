@@ -56,6 +56,41 @@ class Ansichten(unittest.TestCase):
         bereit = WQ.lage_ansicht({"vorpruefer": {"schritt": "modell", "urteile": 50, "noetig": 40}})
         self.assertTrue(bereit["vp_hinweis"])
 
+    def test_seiten_aus_schaltern(self):
+        v = WQ.lage_ansicht({"warten": 2, "vorpruefer": {"schritt": "bereit"},
+                             "schalter": {"netz": True, "netz_still": True, "dl": False, "kugel": False}})
+        schutz = {k["schluessel"]: k for k in v["schutz"]}
+        self.assertEqual(schutz["programme"]["stand"], "immer an")
+        self.assertEqual(schutz["netz"]["stand"], "läuft still mit – meldet noch nicht")
+        self.assertEqual((schutz["dl"]["an"], schutz["dl"]["stand"]), (False, "aus"))
+        self.assertEqual(schutz["vorpruefer"]["ziel"], "vorpruefer")
+        self.assertEqual(v["kacheln"][0]["wert"], "2 warten")
+        self.assertEqual(v["einstellungen"][0], {"schalter": "kugel", "titel": "Schwebekugel auf dem Desktop",
+                                                 "text": WQ.EINSTELL_SCHALTER[0][2], "an": False})
+        self.assertTrue(all(g["titel"] for g in v["schutz_ghosts"] + v["werkzeug_ghosts"] + v["einstell_ghosts"]))
+        from wache import justierung as J
+        self.assertTrue({k[4] for k in WQ.SCHUTZ if k[4]} <= set(J.SCHALTER))
+
+    def test_ordnerwache_ansicht(self):
+        liste = [{"id": "o1", "pfad": "D:\\x\\Dokumente", "name": "Dokumente", "an": True},
+                 {"id": "o2", "pfad": "D:\\x\\Fotos", "name": "Fotos", "an": False}]
+        stand = {"aktiv": True, "ordner": {"o1": {"status": "bewacht", "dateien": 1200}}}
+        q = [{"id": "q1", "art": "geloescht", "zustand": "offen", "rel": "a\\b.txt", "hinweis": "Keine Kopie im Tresor"},
+             {"id": "q2", "art": "neu", "zustand": "bleibt", "rel": "c.exe"},
+             {"id": "q3", "art": "geaendert", "zustand": "uebernommen", "rel": "d.txt"}]
+        v = WQ.ordnerwache_ansicht(liste, stand, q, True)
+        self.assertEqual([o["status"] for o in v["ordner"]], ["🟢 bewacht", "⚪ aus"])
+        self.assertIn("1.200 Dateien", v["ordner"][0]["unter"])
+        self.assertEqual(v["offen"], 1)
+        e1, e2, e3 = v["eintraege"]
+        self.assertEqual([k["art"] for k in e1["knoepfe"]], ["uebernehmen"])          # ohne Kopie kein Zurückholen
+        self.assertEqual([k["art"] for k in e2["knoepfe"]], ["uebernehmen"])          # „Drin lassen“ schon gewählt
+        self.assertEqual((e3["knoepfe"], e3["text"]), ([], "✅ übernommen"))
+        self.assertEqual(v["kacheln"][1]["wert"], "1 warten auf dich")
+        aus = WQ.ordnerwache_ansicht(liste, stand, [], False)
+        self.assertTrue(aus["hinweis"])
+        self.assertTrue(all(o["farbe"] == "fehler" for o in aus["ordner"]))
+
     def test_gruppen_nach_programm_und_stufe(self):
         g = WQ.gruppen_ansicht(ALARME, {"pwsh.exe"}, "a4")
         self.assertEqual([x["name"] for x in g], ["pwsh.exe", ".git-credentials"])
@@ -97,17 +132,27 @@ class Bruecke(unittest.TestCase):
         self.b = WQ.Bruecke(self.f)
 
     def test_klicks_werden_auftraege(self):
-        self.b.leisteWahl(1)
+        self.assertEqual((self.b.zustand["leiste"], self.b.zustand["seite"]), (WQ.UEBERSICHT, 3))
+        self.b.oeffnen("verlauf")
         self.assertEqual(self.f.gesendet[-1], {"op": "filtern", "filter": "alle", "suche": ""})
+        self.assertEqual((self.b.zustand["leiste"], self.b.zustand["seite"]), (WQ.ALARME, 0))
         self.assertEqual(self.b.zustand["liste_titel"], "ALLE ALARME · NACH PROGRAMM")
         self.b.suchen("pwsh")
         self.assertEqual(self.f.gesendet[-1]["suche"], "pwsh")
-        self.b.leisteWahl(2)
-        self.assertEqual((self.f.gesendet[-1], self.b.zustand["seite"]), ({"op": "lage"}, 1))
+        self.b.leisteWahl(WQ.SCHUTZ_LEISTE)
+        self.assertEqual((self.f.gesendet[-1], self.b.zustand["seite"]), ({"op": "lage"}, 4))
+        self.b.oeffnen("vorpruefer")
+        self.assertEqual((self.b.zustand["leiste"], self.b.zustand["seite"]), (WQ.WERKZEUGE, 1))
+        self.b.oeffnen("zuruecksetzen")
+        self.assertEqual(self.b.zustand["seite"], 2)
+        self.b.schalten("netz", False)
+        self.assertEqual(self.f.gesendet[-1], {"op": "schalter", "was": "netz", "an": False})
+        self.b.leisteWahl(WQ.ALARME)
+        self.assertEqual(self.f.gesendet[-1]["op"], "filtern")
         self.b.liste_setzen(ALARME)
         self.b.gruppeKlick(".git-credentials")
         self.assertEqual(self.f.gesendet[-1], {"op": "steckbrief", "id": "a2"})
-        self.assertEqual(self.b.zustand["seite"], 1)               # Gruppenklick wechselt die Seite nicht
+        self.assertEqual(self.b.zustand["seite"], 0)               # Gruppenklick wechselt die Seite nicht
 
     def test_steckbrief_urteil_und_vorschlag(self):
         self.b.liste_setzen(ALARME)
@@ -169,6 +214,37 @@ class Bruecke(unittest.TestCase):
         self.b.ereignis({"t": "vorne"})
         self.f.vorne.assert_called_once()
 
+    def test_ordnerwache_klicks(self):
+        OW = mock.Mock()
+        OW.ordner_hinzufuegen.return_value = (True, "eingelesen")
+        OW.dienst_laeuft.return_value = True
+        OW.liste.return_value = [{"id": "o1", "pfad": "D:\\x", "name": "x"}]
+        OW.stand.return_value, OW.eintraege.return_value = {}, []
+        self.f.ordner_waehlen = mock.Mock(return_value="D:\\x")
+        self.f.text_fragen = mock.Mock(return_value="Neu")
+        with mock.patch.dict(sys.modules, {"wache.ordnerwache": OW}), mock.patch("wache.ordnerwache", OW, create=True):
+            self.b.oeffnen("quarantaene")
+            self.assertEqual((self.b.zustand["leiste"], self.b.zustand["seite"], self.b.zustand["ow_reiter"]),
+                             (WQ.WERKZEUGE, 7, 1))
+            self.b.owHinzufuegen()
+            OW.ordner_hinzufuegen.assert_called_once_with("D:\\x")
+            self.assertEqual(self.b.zustand["ow_meldung"], "✅ eingelesen")
+            self.b.owUmbenennen("o1")
+            OW.ordner_umbenennen.assert_called_once_with("o1", "Neu")
+            self.f.ja = False
+            self.b.owEntfernen("o1")
+            OW.ordner_entfernen.assert_not_called()
+            self.f.ja = True
+            self.b.owEntfernen("o1")
+            OW.ordner_entfernen.assert_called_once_with("o1")
+            self.b.owAuftrag("q1", "zurueck")
+            OW.auftrag.assert_called_once_with("q1", "zurueck")
+            OW.dienst_laeuft.return_value = False
+            self.b.owAuftrag("q1", "bleibt")
+            self.assertEqual(OW.auftrag.call_count, 1)
+            self.assertIn("läuft gerade nicht", self.b.zustand["ow_meldung"])
+        self.assertEqual(self.f.gesendet, [])                      # nichts davon läuft über NemiCLI
+
     def test_gruppen_bleiben_beim_waehlen_erhalten(self):
         self.b.liste_setzen(ALARME)
         modell = self.b.gruppenModell
@@ -189,7 +265,7 @@ class Fenster(unittest.TestCase):
             f.bruecke.liste_setzen(ALARME)
             f.bruecke.waehlen("a2")
             f.bruecke.ereignis({"t": "steckbrief", "alarm": {**ALARME[1], "satz": "Satz", "felder": [("A", "B")]}})
-            for nr in (2, 3, 0):
+            for nr in (1, 2, 3, 4, 0):
                 f.bruecke.leisteWahl(nr)
                 APP.processEvents()
             self.assertEqual(f.warnungen, [])
@@ -201,14 +277,15 @@ class Fenster(unittest.TestCase):
 
     def test_leiste_folgt_der_bruecke(self):
         # Die Leiste meldet Klicks nur; die Markierung kommt per Bindung aus dem Zustand der Brücke.
-        quelle = (WQ.quickbasis.qml_ordner() / "Nemi" / "Leiste.qml").read_text(encoding="utf-8")
-        self.assertNotRegex(quelle, r"leiste\.aktuell\s*=(?!=)")       # Zuweisung, nicht Vergleich ===
+        for datei in ("Nemi/Leiste.qml", "WacheFenster.qml"):
+            quelle = (WQ.quickbasis.qml_ordner() / datei).read_text(encoding="utf-8")
+            self.assertNotRegex(quelle, r"leiste\.aktuell\s*=(?!=)")   # Zuweisung, nicht Vergleich ===
         f = WQ.WacheQuickFenster()
         try:
             from PySide6.QtCore import QObject
             leiste = f.ansicht.rootObject().findChild(QObject, "leiste")
             self.assertIsNotNone(leiste)
-            for nr in (2, 0, 3):
+            for nr in (2, 0, 4):
                 f.bruecke.leisteWahl(nr)
                 APP.processEvents()
                 self.assertEqual(leiste.property("aktuell"), nr)

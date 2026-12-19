@@ -3,6 +3,7 @@
 python -m unittest discover -s tests -p test_version_updater.py
 """
 
+import io
 import shutil
 import subprocess
 import sys
@@ -26,9 +27,21 @@ def _git(cwd, *args):
 class VersionTests(unittest.TestCase):
     def test_report_has_core_rows(self):
         keys = [k for k, _ in VER.report(model="m", persona="p")]
-        for k in ("Version", "Build", "Python", "System", "Datenordner", "Modell", "Persönlichkeit"):
+        for k in ("Version", "Python", "System", "Datenordner", "Modell", "Persönlichkeit"):
             self.assertIn(k, keys)
-        self.assertTrue(VER.build_label().startswith(VER.VERSION))
+        self.assertTrue(VER.label().startswith(VER.VERSION))
+
+    def test_oberflaechen_zeigen_nur_die_version(self):
+        from unittest import mock
+        import ui
+        from rich.console import Console
+        with mock.patch.object(VER, "VERSION", "5.20 Alpha"):
+            self.assertEqual("v5.20", VER.kurz())
+            c = Console(width=100, record=True, theme=ui._build_theme("cyan"), file=io.StringIO())
+            c.print(ui._banner_kompakt())
+            zeile = c.export_text()
+        self.assertIn("NemiCLI v5.20 ", zeile)
+        self.assertNotIn("v5.20.", zeile)
 
     def test_alter(self):
         import datetime as dt
@@ -37,31 +50,12 @@ class VersionTests(unittest.TestCase):
         self.assertIn("heute 1 Tag alt", VER.alter_text(VER.GEBURTSTAG + dt.timedelta(days=1)))
         self.assertIn("Geburtstag", [k for k, _ in VER.report()])
 
-    def test_build_nummer_wie_windows(self):
+    def test_nummer_hat_zwei_teile(self):
         from unittest import mock
-        with tempfile.TemporaryDirectory() as repo:       # Quelltext mit Git (auch ohne echtes .git)
-            (Path(repo) / ".git").mkdir()
-            with mock.patch.object(VER, "VERSION", "5.2 Alpha"), \
-                    mock.patch.object(VER, "_BUILD_CACHE", None), \
-                    mock.patch.object(VER, "_FROZEN", False), \
-                    mock.patch.object(VER, "_INSTALL", Path(repo)), \
-                    mock.patch.object(VER, "_git", return_value="412"):
-                self.assertEqual(VER.build_nummer(), f"5.2.{VER.BUILD_START + 412}")    # zählt ab der Startzahl
-        with tempfile.TemporaryDirectory() as d:          # exe: Nummer aus build.txt
-            (Path(d) / "build.txt").write_text("5.2.99\n", encoding="utf-8")
-            with mock.patch.object(VER, "VERSION", "5.2 Alpha"), \
-                    mock.patch.object(VER, "_BUILD_CACHE", None), \
-                    mock.patch.object(VER, "_FROZEN", True), \
-                    mock.patch.object(VER, "_INSTALL", Path(d)):
-                self.assertEqual(VER.build_nummer(), "5.2.99")
-        with tempfile.TemporaryDirectory() as d:          # gebaut ohne Git: nur Haupt- und Nebennummer
-            (Path(d) / "build.txt").write_text("5.2" + chr(10), encoding="utf-8")
-            with mock.patch.object(VER, "VERSION", "5.2 Alpha"), \
-                    mock.patch.object(VER, "_BUILD_CACHE", None), \
-                    mock.patch.object(VER, "_FROZEN", True), \
-                    mock.patch.object(VER, "_INSTALL", Path(d)), \
-                    mock.patch.object(VER, "_ASSETS", Path(d)):
-                self.assertEqual(VER.build_nummer(), "5.2")           # nicht „5.2.2“
+        for version, nummer in (("11.04 Alpha", "11.04"), ("12.00", "12.00"), ("5", "5.0")):
+            with mock.patch.object(VER, "VERSION", version):
+                self.assertEqual(nummer, VER.nummer())
+                self.assertEqual("v" + nummer, VER.kurz())
 
 
 @unittest.skipIf(shutil.which("git") is None, "git fehlt")

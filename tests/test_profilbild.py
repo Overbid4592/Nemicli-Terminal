@@ -1,4 +1,5 @@
-"""Profilbild der Persönlichkeit im Terminal: selbst gewählt (Kugel-Stimmung, Lieblingsbild, eigenes Bild)."""
+"""Profilbild der Persönlichkeit im Terminal und im /gui-Fenster: selbst gewählt (Kugel-Stimmung, Lieblingsbild,
+eigenes Bild), jede Wahl wird gemeldet."""
 
 import sys
 import tempfile
@@ -82,6 +83,33 @@ class Profilbild(unittest.TestCase):
         frisch.assert_called_once()
         self.assertIn("Kugel-Bilder: froh", actions._profilbild({}))              # ohne bild: die Auswahl
         self.assertFalse(actions._profilbild({"bild": str(self.tmp / "x.png")}).ok)
+
+    def test_jede_wahl_wird_gemeldet(self):
+        gemeldet = []
+        with patch.object(profilbild, "GEAENDERT", lambda: gemeldet.append(1)):
+            profilbild.setzen("froh")
+            profilbild.setzen("standard")
+            with self.assertRaises(ValueError):
+                profilbild.setzen(str(self.tmp / "fremd.png"))
+        self.assertEqual(2, len(gemeldet))
+        with patch.object(profilbild, "GEAENDERT", lambda: 1 / 0):              # ein kaputter Rückruf stört nicht
+            self.assertIn("froh", profilbild.setzen("froh"))
+
+    def test_fuer_fenster(self):
+        d = profilbild.fuer_fenster()
+        self.assertEqual((str(self.neutral), int(self.neutral.stat().st_mtime)), (d["pfad"], d["stand"]))
+        with patch.object(profilbild, "_kugelbilder", lambda: {}):
+            self.assertEqual({"pfad": "", "stand": 0}, profilbild.fuer_fenster())
+
+    def test_sitzung_meldet_dem_fenster(self):
+        import main
+        gesendet = []
+        with patch.object(main, "GUI_BRUECKE", type("B", (), {"senden": lambda _s, e: gesendet.append(e)})()):
+            main._gui_profilbild_melden()
+        self.assertEqual([{"t": "profilbild", "bild": {"pfad": str(self.neutral),
+                                                         "stand": int(self.neutral.stat().st_mtime)}}], gesendet)
+        with patch.object(main, "GUI_BRUECKE", None):
+            main._gui_profilbild_melden()                                         # ohne Fenster: nichts
 
     def test_ueberall_erlaubt_wie_lieblingsbild(self):
         self.assertIn("profilbild", actions.ACTIONS)

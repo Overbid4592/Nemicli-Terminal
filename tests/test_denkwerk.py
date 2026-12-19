@@ -144,6 +144,7 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
             return "SYS"
         for p in (mock.patch("persona.build_system_prompt_async", side_effect=system),
                   mock.patch("persona.gedaechtnis_treffer", return_value=""),
+                  mock.patch("persona.runden_teile", return_value=[]),
                   mock.patch.object(P, "ollama_kontext", return_value=32768)):
             p.start()
             self.addCleanup(p.stop)

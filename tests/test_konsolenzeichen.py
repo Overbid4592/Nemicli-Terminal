@@ -4,6 +4,7 @@ Windows' Pseudokonsole breiter als rich/Textual – eine volle letzte Zeile brac
 python -m unittest tests.test_konsolenzeichen
 """
 import os
+import shutil
 import sys
 import tempfile
 import textwrap
@@ -55,6 +56,14 @@ class Glaetten(unittest.TestCase):
                 self.assertEqual(cell_len(roh), cell_len(neu))
                 self.assertNotEqual(roh, neu)
 
+    def test_steuerfolge_direkt_hinter_dem_emoji_bleibt(self):
+        for roh, erwartet in (("\u2764\ufe0f\u200d\U0001f525\x1b[0m", "\u2764\ufe0f\x1b[0m"),
+                              ("\U0001f469\u200d\U0001f4bb\x1b[0m x", "\U0001f469\x1b[0m x"),
+                              ("1\ufe0f\u20e3\x1b[0m", "1 \x1b[0m"), ("\U0001f44d\U0001f3fd\x1b[0m", "\U0001f44d\x1b[0m"),
+                              ("\U0001f1e9\U0001f1ea\x1b[0m", "DE\x1b[0m"), ("\u2764\ufe0f\u200d\U0001f525\r\n", "\u2764\ufe0f\r\n")):
+            with self.subTest(roh=roh):
+                self.assertEqual(erwartet, KZ.glaetten(roh))
+
     def test_escape_folgen_bleiben(self):
         roh = "\x1b[12;1H\x1b[1mDE: 🇩🇪\x1b[0m"
         self.assertEqual("\x1b[12;1H\x1b[1mDE: DE\x1b[0m", KZ.glaetten(roh))
@@ -91,6 +100,7 @@ class EchtePseudokonsole(unittest.TestCase):
         import terminal_fenster as T
         import terminal_pty
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         kind = tmp / "kind.py"
         kind.write_text(textwrap.dedent(f"""
             import sys, time

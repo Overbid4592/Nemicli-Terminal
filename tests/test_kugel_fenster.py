@@ -204,7 +204,7 @@ class Gesichter(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8-sig")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig")
         baum = ast.parse(quelle)
         teile = [n for n in baum.body if isinstance(n, ast.FunctionDef) and n.name == "fenster_gesichter"]
         self.assertEqual(len(teile), 1)

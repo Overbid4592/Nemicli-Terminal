@@ -207,7 +207,7 @@ class Laden(unittest.TestCase):
 class Sitzung(unittest.TestCase):
 
     def test_verbindung_zu_mit_dem_letzten_fenster(self):
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         self.assertIn("fenster_gezaehlt(anzahl)", quelle)                         # auch im Controllcenter
         self.assertIn("if anzahl == 0:", quelle)
         self.assertIn('"hub_laden": hub_laden', quelle)

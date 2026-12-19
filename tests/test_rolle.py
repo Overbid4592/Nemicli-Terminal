@@ -121,7 +121,7 @@ class Einbau(unittest.TestCase):
         self.assertIn("rolle.stups(stelle", m)
 
     def test_kern_menue_hat_sprechweise(self):
-        self.assertIn('("sprechweise", "🗣 Sprechweise ändern")', self.code("main_dienste.py"))
+        self.assertIn('("sprechweise", "🗣 Sprechweise ändern")', self.code("Hauptprogramm/main_dienste.py"))
 
 
 if __name__ == "__main__":

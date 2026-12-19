@@ -63,8 +63,10 @@ class ModeTests(unittest.TestCase):
         modes.set_mode("lesen")
         for tool in ("bild_malen", "merken", "skill_merken", "ordner_lernen"):
             self.assertEqual("block", modes.decide({"tool": tool, "pfad": "x"}, False), tool)
-        for tool in modes.READ_TOOLS:
-            self.assertEqual("run", modes.decide({"tool": tool, "pfad": "x"}, False), tool)
+        import browserhand
+        with browserhand.leitung(lambda aktion, warten: {}):      # Browser-Hand gibt es nur im Chrome-Zug
+            for tool in modes.READ_TOOLS:
+                self.assertEqual("run", modes.decide({"tool": tool, "pfad": "x"}, False), tool)
         # Unbekanntes/neues Werkzeug: fail-safe blockiert
         self.assertEqual("block", modes.decide({"tool": "irgendwas_neues"}, False))
 

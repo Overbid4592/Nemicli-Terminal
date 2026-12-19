@@ -246,7 +246,7 @@ class ImVollbildLage(unittest.TestCase):
                     await pilot.press("enter")
                     await pilot.pause(0.3)
                     zeilen = screen_text(app).split("\n")
-                    self.assertLess(next(i for i, z in enumerate(zeilen) if "NemiCLI " + version.VERSION.split()[0] in z), 3)   # feste Leiste
+                    self.assertLess(next(i for i, z in enumerate(zeilen) if "NemiCLI " + version.kurz() in z), 3)   # feste Leiste
                     self.assertLess(next(i for i, z in enumerate(zeilen) if "Ada" in z), 3)
                     self.assertTrue(any("Da bist du ja" in z for z in zeilen[:4]))          # Gruß in der Leiste
                     self.assertFalse(any("Weiter, wo wir waren" in z for z in zeilen))   # Karten weg

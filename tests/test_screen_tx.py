@@ -118,6 +118,8 @@ class AppTests(unittest.TestCase):
                         seen.append(await sc.review_action("Prüfen", "code\n" * 40))
                     elif text == "/nein":
                         seen.append(await sc.review_action("Prüfen", "code"))
+                    elif text == "/immer":
+                        seen.append(await sc.review_action("Prüfen", "code", immer=True))
                     elif text == "/denk":
                         sc.set_thinking("ich denke …", 1.0, live=False)
                     return None
@@ -178,6 +180,17 @@ class AppTests(unittest.TestCase):
                     await pilot.press("f8"); await pilot.pause(0.2)
                     self.assertIs(seen[-1], True)
                     await pilot.press(*"/nein"); await pilot.press("enter"); await pilot.pause(0.2)
+                    await pilot.press("escape"); await pilot.pause(0.2)
+                    self.assertIs(seen[-1], False)
+
+                    # „Immer ja“ gibt es nur, wenn das Prüffenster es anbietet
+                    await pilot.press(*"/immer"); await pilot.press("enter"); await pilot.pause(0.2)
+                    self.assertIn("Immer ja, nicht mehr fragen", screen_text(app))
+                    await pilot.press("f9"); await pilot.pause(0.2)
+                    self.assertEqual("immer", seen[-1])
+                    await pilot.press(*"/nein"); await pilot.press("enter"); await pilot.pause(0.2)
+                    await pilot.press("f9"); await pilot.pause(0.2)
+                    self.assertEqual(sc._modal, "review")
                     await pilot.press("escape"); await pilot.pause(0.2)
                     self.assertIs(seen[-1], False)
 
@@ -522,8 +535,7 @@ class DesignTest(unittest.TestCase):
                     self.assertLess(lädt, 3)
                     self.assertGreater(eingabe, 3, "kurzer Verlauf steht unten, über der Eingabe")
                     import version as _VER
-                    haupt = _VER.VERSION.split(".")[0]                      # „NemiCLI 8 …“ – folgt der Version
-                    self.assertTrue(any(f"NemiCLI {haupt}" in z for z in zeilen[:4]))
+                    self.assertTrue(any(f"NemiCLI {_VER.kurz()}" in z for z in zeilen[:4]))
 
                     ui.console.print(ui.assistant_panel("Antwort 🛡 mit Schild"))
                     await pilot.pause(0.2)

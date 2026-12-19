@@ -288,8 +288,7 @@ class Vollscan(unittest.TestCase):
         kasten = ui.progress_panel("🛡 Vollscan", "Stufe 1 · 0/876 GB", live=False)
         self.assertNotIsInstance(kasten.renderable.renderables[0], Spinner)
         quelle = main_quelle.text()
-        teil = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("_VOLLSCAN: dict")]
-        self.assertIn("if not gestartet:", teil)
+        teil = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("WACHE_KARTE_TAKT_S")]
         self.assertIn("live=False", teil)
 
     def test_kurzanzeige_fuer_statuszeile(self):

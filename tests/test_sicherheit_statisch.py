@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_ORDNER = ("core", "engines", "tools", "ui", "ggufengine", "installer", "loramotor", "nemiview", "trtmotor",
+CODE_ORDNER = ("Hauptprogramm", "core", "engines", "tools", "ui", "ggufengine", "installer", "loramotor", "nemiview", "trtmotor",
                "einrichtungshelfer", "chrome-erweiterung")
 AUSGENOMMEN = {"venv", "dist", "build", "__pycache__", "node_modules", "Models", "ModelGGUF"}
 

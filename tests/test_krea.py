@@ -469,8 +469,19 @@ class DetailSatz(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_person_bekommt_satz(self):
-        self.assertEqual("A woman reading in a cafe. " + self.SATZ,
-                         krea.mit_detail("A woman reading in a cafe.", self.SATZ))
+        self.assertEqual("A close-up of a woman in a cafe. " + self.SATZ,
+                         krea.mit_detail("A close-up of a woman in a cafe.", self.SATZ))
+
+    def test_gesichtsteil_nur_bei_nahaufnahme(self):
+        haut = " Natural skin texture with visible pores, no retouching."
+        for prompt in ("A woman reading in a cafe.", "A waist-up portrait of a woman."):
+            self.assertEqual(prompt + haut, krea.mit_detail(prompt, self.SATZ), prompt)
+        for prompt in ("Wide shot of a woman.", "Two women on a trail, their whole bodies visible.",
+                       "Full-length portrait of a woman in a park.", "A woman, full body, from behind."):
+            self.assertEqual(prompt, krea.mit_detail(prompt, self.SATZ), prompt)           # auch ohne Haut
+            self.assertEqual(prompt + " Soft light.", krea.mit_detail(prompt, "Crisp eyes, soft light."), prompt)
+        for prompt in ("Portrait of a woman.", "A headshot of a woman.", "Closeup, a woman smiles."):
+            self.assertEqual(f"{prompt} {self.SATZ}", krea.mit_detail(prompt, self.SATZ), prompt)
 
     def test_ohne_person_oder_gezeichnet_bleibt(self):
         for prompt in ("A red fox in the snow.", "An anime girl on a rooftop.", "A watercolor painting of a woman."):

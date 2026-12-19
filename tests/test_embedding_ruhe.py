@@ -102,7 +102,7 @@ class SucheJeRunde(unittest.TestCase):
 
 def _ruhe_funktionen(tui, pause=False):
     """_beschaeftigt und _ruhe_abwarten aus main_dienste.py, mit eigener Uhr statt echter Wartezeit."""
-    baum = ast.parse((ROOT / "main_dienste.py").read_text(encoding="utf-8-sig"))
+    baum = ast.parse((ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig"))
     knoten = [n for n in baum.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
               and n.name in ("_beschaeftigt", "_ruhe_abwarten")]
     uhr = {"t": 1000.0, "schritte": 0}

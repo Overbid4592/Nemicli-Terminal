@@ -158,7 +158,7 @@ class Zeitplan(unittest.TestCase):
         self.assertTrue(Z.SICHERE_WERKZEUGE <= set(A.ACTIONS))
 
     def test_lauf_nutzt_die_liste_und_fragt_nie(self):
-        start = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        start = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         lauf = start.split("async def auftrag_lauf")[1].split("\nasync def ")[0].split("\ndef ")[0]
         self.assertIn("_NUR_WERKZEUGE = zeitplan.SICHERE_WERKZEUGE", lauf)
         self.assertIn("ask_confirm = _nie_freigeben", lauf)

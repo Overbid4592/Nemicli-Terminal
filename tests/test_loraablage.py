@@ -117,8 +117,25 @@ class Stapeln(unittest.TestCase):
             self.assertTrue(torch.equal(dit.blocks[1].attn.wq(x), dit.blocks[1].attn.wq.basis(x)
                                         if isinstance(dit.blocks[1].attn.wq, L.LoraStapel)
                                         else dit.blocks[1].attn.wq(x)))
+            self.assertEqual(1, len(dit.blocks[0].attn.wq.teile))       # zu einer zusammengelegt
             krea.lora_abnehmen(dit)
             self.assertIs(dit.blocks[0].attn.wq, alt)
+
+    def test_eigene_lora_wird_mit_zusammengelegt(self):
+        basis, x = torch.randn(D, D), torch.randn(3, D)
+        eigen = L.LoraLinear(basis, RANG, 8.0, "cpu", torch.float32)
+        eigen.B.data.normal_()
+        stapel = L.LoraStapel(eigen)
+        stapel.dazu(*_paar(D, D, 0), 0.7)
+        with torch.no_grad():
+            soll = stapel(x)
+            stapel.zusammenlegen()
+            self.assertTrue(torch.allclose(soll, stapel(x), atol=1e-4))
+        self.assertIs(basis, stapel.basis)
+        einzeln = L.LoraStapel(basis)
+        einzeln.dazu(*_paar(D, D, 0), 0.7)
+        einzeln.zusammenlegen()
+        self.assertEqual(0.7, einzeln.teile[0][2])                      # eine allein bleibt, wie sie ist
 
     def test_falsches_grundmodell_raeumt_auf(self):
         dit = _mini_dit()
@@ -440,7 +457,7 @@ class Prompt(unittest.TestCase):
                     mock.patch.object(imagegen, "_motoren_entladen"), mock.patch("krea.generate"):
                 imagegen.atelier("<lora:x:-2> cat", von_ki=von_ki)
             self.assertEqual(auf.call_args.kwargs["von_ki"], von_ki)
-        quelle = (Path(__file__).resolve().parents[1] / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (Path(__file__).resolve().parents[1] / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         self.assertIn('von_ki = mal["ki"] > 0', quelle)                    # die Sitzung entscheidet, nicht das Fenster
 
 

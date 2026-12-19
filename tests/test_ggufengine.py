@@ -61,42 +61,45 @@ class RingpufferTests(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "torch fehlt")
-class TempoGrenzeTests(unittest.TestCase):
-    """max_tok_s: zwischen den Schritten warten, statt die Karte durchlaufen zu lassen."""
+class KontextStreckenTests(unittest.TestCase):
+    """Kontext über der Trainingslänge: RoPE ohne eigene Streckung bekommt YaRN."""
 
-    def _engine(self, grenze):
-        import time
+    def test_yarn_ueber_der_trainingslaenge(self):
+        import math
+        from unittest import mock
+        from ggufengine.models import common as C
+        ohne = C.RoPE(64, 10000.0, "cpu", 1024)
+        self.assertEqual(1.0, ohne.gestreckt)
+        with mock.patch.object(C, "ROPE_STRECKEN", 1024):
+            gleich = C.RoPE(64, 10000.0, "cpu", 1024)
+            lang = C.RoPE(64, 10000.0, "cpu", 4096)
+            eigene = C.RoPE(64, 10000.0, "cpu", 4096, yarn=(2.0, 2048))
+        self.assertTrue(torch.equal(ohne.cos, gleich.cos))             # bis zur Trainingslänge unverändert
+        self.assertEqual(4.0, lang.gestreckt)
+        ref = C.RoPE(64, 10000.0, "cpu", 4096, yarn=(4.0, 1024), mscale=0.1 * math.log(4.0) + 1.0)
+        self.assertTrue(torch.allclose(lang.cos, ref.cos) and torch.allclose(lang.sin, ref.sin))
+        self.assertEqual(1.0, eigene.gestreckt)                       # eigene Streckung des Modells geht vor
+
+    def test_mrope_streckt_auch(self):
+        from unittest import mock
+        from ggufengine.models import common as C
+        from ggufengine.models.qwen35 import MRoPE
+        x = torch.randn(3, 2, 8)
+        p = torch.tensor([0, 900, 3000]).unsqueeze(1).expand(-1, 3)
+        with mock.patch.object(C, "ROPE_STRECKEN", 1024):
+            lang = MRoPE(8, 10000.0, [1, 1, 1], "cpu", 4096)
+        ref = C.RoPE(8, 10000.0, "cpu", 4096, yarn=(4.0, 1024), mscale=lang.mscale)
+        self.assertEqual(4.0, lang.gestreckt)
+        self.assertTrue(torch.allclose(lang(x, p), ref(x, p[:, 0]), atol=1e-5))
+
+    def test_engine_trainingslaenge(self):
         from types import SimpleNamespace as NS
         from ggufengine.engine import Engine
         e = Engine.__new__(Engine)
-        e.max_tok_s, e.n_ctx, e._pos, e._history = grenze, 10_000, 0, []
-        e.device = torch.device("cpu")
-        e.tokenizer = NS(stop_ids=set())
-
-        def feed(tokens, keys=None, own=None):
-            e._pos += len(tokens)
-            e._history.extend(tokens)
-            logits = torch.full((8,), -10.0)
-            logits[1] = 10.0
-            return logits
-        e.feed = feed
-        return e, time
-
-    def test_grenze_wird_eingehalten(self):
-        from ggufengine.sampling import SamplerConfig
-        e, time = self._engine(50)
-        t0 = time.perf_counter()
-        n = len(list(e.generate_tokens([1], max_tokens=26, sampler=SamplerConfig(temperature=0))))
-        dauer = time.perf_counter() - t0
-        self.assertEqual(n, 26)
-        self.assertGreaterEqual(dauer, 25 / 50 * 0.95)          # 25 Pausen à 1/50 s
-
-    def test_ohne_grenze_keine_pause(self):
-        from ggufengine.sampling import SamplerConfig
-        e, time = self._engine(None)
-        t0 = time.perf_counter()
-        list(e.generate_tokens([1], max_tokens=26, sampler=SamplerConfig(temperature=0)))
-        self.assertLess(time.perf_counter() - t0, 0.3)
+        e.gg = NS(architecture="gemma4", get=lambda k, d=None: {"gemma4.context_length": 131072}.get(k, d))
+        self.assertEqual(131072, e._trainingslaenge())
+        e.gg = NS(architecture="x", get=lambda k, d=None: d)
+        self.assertIsNone(e._trainingslaenge())
 
 
 @unittest.skipIf(torch is None, "torch fehlt")
@@ -109,7 +112,7 @@ class DenkBudgetTests(unittest.TestCase):
         from types import SimpleNamespace as NS
         from ggufengine.engine import Engine
         e = Engine.__new__(Engine)
-        e.max_tok_s, e.n_ctx, e._pos, e._history = None, 10_000, 0, []
+        e.n_ctx, e._pos, e._history = 10_000, 0, []
         e.device = torch.device("cpu")
         e.tokenizer = NS(stop_ids={2})
         rest = list(folge)

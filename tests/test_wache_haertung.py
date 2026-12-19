@@ -294,7 +294,7 @@ class GenaueSubjekte(unittest.TestCase):
 
     def test_ki_nur_genaue_subjekte_und_weckruf(self):
         grund = "Viele Tabs, signiert und bekannt."
-        self.assertIn("genaues Subjekt", W.bewerten({"regel": "R008", "subjekt": "chrom", "urteil": "gesehen"}))
+        self.assertIn("muss genau so angegeben werden", W.bewerten({"regel": "R008", "subjekt": "chrom", "urteil": "gesehen"}))
         self.assertIn("laufenden Weckrufs", W.bewerten({"regel": "R008", "urteil": "gesehen"}))
         W.weckruf_setzen([self.alarme[2].id])
         self.assertIn("1 Alarm zu R008", W.bewerten({"regel": "R008", "urteil": "harmlos", "begruendung": grund,

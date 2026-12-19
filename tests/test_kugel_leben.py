@@ -189,6 +189,8 @@ class KugelQtTests(unittest.TestCase):
             p = patch.object(K, name, wert); p.start(); self.addCleanup(p.stop)
         p = patch.object(ER, "ORDNER", t / "Erinnerungen"); p.start(); self.addCleanup(p.stop)
         p = patch.object(K, "ANKUENDIGUNG_S", 0.05); p.start(); self.addCleanup(p.stop)
+        # nicht die echte Zeit seit der letzten Eingabe am Rechner: sonst schläft die Kugel, wenn niemand tippt
+        p = patch.object(K, "leerlauf_s", lambda: 1); p.start(); self.addCleanup(p.stop)
         self.app = O.anwendung()
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=lambda: (asyncio.set_event_loop(self.loop), self.loop.run_forever()),
@@ -227,11 +229,11 @@ class KugelQtTests(unittest.TestCase):
     def test_feld_an_der_kugel_antwort_als_blase(self):
         """Klick öffnet das Feld; Senden bleibt ohne Chatfenster, die Antwort kommt mit Namen als Blase."""
         self.k._klick()
-        self.assertTrue(self.k._feld.isVisible())
+        self.assertTrue(self.k._feld.offen)
         self.assertIsNone(self.k._panel)
         self.k._feld.eingabe.setText("Wie geht's?")
         self.k._feld._senden()
-        self.assertTrue(self.k._feld.isVisible())                       # Feld bleibt offen zum Weiterschreiben
+        self.assertTrue(self.k._feld.offen)                       # Feld bleibt offen zum Weiterschreiben
         self.assertIsNone(self.k._panel)
         self.assertFalse(self.k._blase.geometry().intersects(self.k._feld.geometry()))   # Blase verdeckt es nicht
         self.assertTrue(self.warten(lambda: not self.k._beschaeftigt))
@@ -255,15 +257,109 @@ class KugelQtTests(unittest.TestCase):
         self.assertEqual(["du", "sie", "du", "sie"], [e.get("wer") for e in self.k._verlauf])
         self.assertEqual([], self.k._wartend)
 
+    def test_leiste_klappt_aus_und_weich_wieder_ein(self):
+        """Die Leiste gleitet aus der Kugel (mit Lichtwelle), der Inhalt blendet ein; zu klappt sie weich ein."""
+        self.k._feld_zeigen(aktiv=False)
+        f = self.k._feld
+        self.assertTrue(f.offen and f.isVisible())
+        self.assertTrue(self.k.fenster._wellen)                         # Lichtwelle beim Aufgehen
+        self.assertTrue(self.warten(lambda: f.auf >= 1.0))
+        self.assertEqual(1.0, f._deckung.opacity())
+        self.assertEqual(f.rect().adjusted(1, 1, -2, -2).width(), round(f.pille().width()))
+        self.k._feld_weg()
+        self.assertFalse(f.offen)
+        self.assertTrue(self.warten(lambda: not f.isVisible()))
+        self.assertEqual(0.0, f.auf)
+
+    def test_leiste_an_der_kugel_verankert(self):
+        from PySide6.QtCore import QPoint
+        g = self.K._schirm(self.k.fenster.geometry().center())
+        for x, anker in ((g.left() + 600, "rechts"), (g.left() + 5, "links")):
+            self.k.fenster.move(QPoint(x, g.top() + 300))
+            self.k._feld_zeigen(aktiv=False)
+            f = self.k._feld
+            self.assertEqual(anker, f.anker)
+            f._auf_setzen(0.5)
+            r = f.pille()
+            if anker == "rechts":                                       # wächst von der Kugel nach links
+                self.assertAlmostEqual(f.width() - 1.5, r.right(), delta=0.5)
+                self.assertGreaterEqual(f._inhalt.x(), 20)
+            else:
+                self.assertAlmostEqual(1.5, r.left(), delta=0.5)
+                self.assertLess(f._inhalt.x(), 20)
+            self.k._feld_weg()
+
+    def test_leiste_zeigt_die_lage(self):
+        self.k._feld_zeigen(aktiv=False)
+        f = self.k._feld
+        self.assertIn("ist für dich da", f.k_lage.text())
+        self.assertEqual("Test", f.k_name.text())
+        self.k._beschaeftigt = True
+        self.k._feld_lage()
+        self.assertTrue(f.denkt)
+        self.assertIn("denkt nach", f.k_lage.text())
+        self.k._beschaeftigt = False
+        self.k.fenster.farbe = "gelb"
+        self.k._feld_lage()
+        self.assertIn("offene Hinweise", f.k_lage.text())
+        self.assertEqual(self.K.RING_FARBEN["gelb"], f.farben)
+        self.assertFalse(f.grab().isNull())
+
+    def test_antwort_bringt_welle_und_tippen_in_der_leiste_reagiert(self):
+        self.k.fenster._wellen = []
+        self.k._beschaeftigt = True
+        self.k._antwort("Da bin ich.", [])
+        self.assertTrue(self.k.fenster._wellen)
+        self.assertFalse(self.k.fenster.grab().isNull())                # Welle malt ohne Fehler
+        self.k._feld_zeigen(aktiv=True)
+        self.k._feld.eingabe.setText("Hallo")
+        self.k._getippt = 0.0
+        with patch.object(self.k, "_reagieren") as reagieren:
+            self.k._tippt()
+        reagieren.assert_called_once_with("tippt")
+
+    def test_leiste_knoepfe_rund_und_ganz_drin(self):
+        """Auch mit dem allgemeinen Aussehen der Wache-Fenster: Knöpfe 30 × 30, ganz im Inhalt der Leiste."""
+        self.k._feld_zeigen(aktiv=False)
+        f = self.k._feld
+        f._auf_setzen(1.0)
+        for b in (f.k_verlauf, f.k_los):
+            self.assertEqual((30, 30), (b.width(), b.height()))
+            self.assertTrue(f._inhalt.rect().contains(b.geometry()), b.geometry())
+        self.assertGreaterEqual(f.eingabe.height(), 20)
+
+    def test_chatfenster_im_stil_der_leiste(self):
+        from PySide6.QtCore import QRect
+        self.k.panel_umschalten()
+        p = self.k._panel
+        self.assertTrue(self.k.fenster._wellen)                         # Lichtwelle beim Öffnen
+        for b in [*p.knoepfe, p.los]:
+            self.assertEqual((34, 34), (b.width(), b.height()))
+            self.assertTrue(p.rect().contains(QRect(b.mapTo(p, b.rect().topLeft()), b.size())), b.toolTip())
+        self.assertIn("ist für dich da", p.status.text())
+        self.k.fenster.farbe = "gelb"
+        self.k._feld_lage()
+        self.assertEqual(self.K.RING_FARBEN["gelb"], p.farben)
+        self.assertIn("offene Hinweise", p.status.text())
+        p.denkt(True)
+        self.assertIn("denkt nach", p.status.text())
+        p.nachricht("sie", "Hallo", "Test")
+        p.nachricht("du", "Hi", "Test")
+        self.assertEqual(1, len(p._bildchen))                          # Profilbild nur neben ihren Antworten
+        self.assertEqual(self.K.RING_FARBEN["gelb"], p._bildchen[0].farben)
+        p.leeren()
+        self.assertEqual([], p._bildchen)
+        self.assertFalse(p.grab().isNull())
+
     def test_klick_klappt_feld_wieder_ein(self):
         self.k._klick()
-        self.assertTrue(self.k._feld.isVisible())
+        self.assertTrue(self.k._feld.offen)
         self.k._klick()                                                 # auch ohne Fokus im Feld
-        self.assertFalse(self.k._feld.isVisible())
+        self.assertFalse(self.k._feld.offen)
         self.k.fenster.schwebt = True
         self.k.fenster._verweilen()                                     # per Verweilen offen: Klick holt den Fokus
         self.k._klick()
-        self.assertTrue(self.k._feld.isVisible())
+        self.assertTrue(self.k._feld.offen)
 
     def test_blase_oben_am_rand_unter_der_kugel(self):
         from PySide6.QtCore import QPoint
@@ -278,18 +374,18 @@ class KugelQtTests(unittest.TestCase):
         f = self.k.fenster
         f.schwebt = True
         f._verweilen()                                                  # Maus ruht: Feld ohne Fokus
-        self.assertTrue(self.k._feld.isVisible())
+        self.assertTrue(self.k._feld.offen)
         self.k._feld.zu.emit()                                          # Esc
-        self.assertFalse(self.k._feld.isVisible())
+        self.assertFalse(self.k._feld.offen)
         f._druck = f.pos()                                              # beim Ziehen kein Feld
         f._verweilen()
-        self.assertFalse(self.k._feld.isVisible())
+        self.assertFalse(self.k._feld.offen)
         f._druck = None
         self.k._feld_zeigen(aktiv=True)
         self.k._feld.eingabe.setText("weiter im Fenster")
         self.k._feld.verlauf.emit()                                     # 💬: großes Chatfenster mit dem Text
         self.assertIsNotNone(self.k._panel)
-        self.assertFalse(self.k._feld.isVisible())
+        self.assertFalse(self.k._feld.offen)
         self.assertEqual("weiter im Fenster", self.k._panel.eingabe.toPlainText())
         self.k._klick()                                                 # Klick schließt das offene Chatfenster
         self.assertIsNone(self.k._panel)

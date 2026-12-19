@@ -160,9 +160,10 @@ class Bibliothek(unittest.TestCase):
         import main_quelle
         quelle = main_quelle.text()
         takt = quelle[quelle.index("async def lernen_takt"):]
-        takt = takt[:takt.index("while True:")]
+        takt = takt[:takt.index("tui = ui.TUI")]
         self.assertIn("await asyncio.to_thread", takt)
         self.assertNotIn("from loramotor import lernlora", takt)
+        self.assertLess(takt.index('get("lern_lora", False)'), takt.index("import_module"))   # aus: kein torch
 
     def test_werkzeug_und_sperren(self):
         self.assertIn("prompt_suchen", actions.ACTIONS)

@@ -48,7 +48,7 @@ class Beenden(unittest.TestCase):
             t.join()
 
     def test_alle_nebenfenster_enden_sauber(self):
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         for schalter in F.NEBENFENSTER:
             if schalter in ("--gui", "--charaktere"):
                 continue                                   # verzweigen früh in fensterstart.frueh()

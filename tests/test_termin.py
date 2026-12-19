@@ -103,23 +103,24 @@ class Befehle(unittest.TestCase):
         quelle = main_quelle.text()
         wache = quelle[quelle.index('elif sub in ("termin", "autoscan", "zeitplan")'):]
         self.assertIn("_termin_fenster()", wache[:600])
-        voll = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("_VOLLSCAN: dict")]
+        voll = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("WACHE_KARTE_TAKT_S")]
         termin = voll[voll.index('if rest.split()[:1] == ["termin"]'):]
         self.assertIn("_termin_fenster()", termin[:400])
         self.assertIn("TE.status_text()", termin[:400])
         self.assertIn('"📅 " + TE.status_text()', voll)                # fullscan status zeigt den Plan
-        self.assertLess(voll.index('["termin"]'), voll.index("ask_confirm("))   # öffnet nie die Start-Frage
+        self.assertLess(voll.index('["termin"]'), voll.index("scan_fenster.oeffnen"))   # termin öffnet nie das Scan-Fenster
 
 
 class VonHand(unittest.TestCase):
-    def test_nutzer_startet_immer(self):
-        """/wache fullscan des Nutzers startet immer, unabhängig vom Zeitplan; es gibt keine Grenze."""
+    def test_nemicli_startet_keinen_scan(self):
+        """/wache fullscan liest nur und öffnet das Scan-Fenster der Wache; gestartet wird nur dort, von Hand."""
         import main_quelle
         quelle = main_quelle.text()
-        teil = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("_VOLLSCAN: dict")]
-        self.assertNotIn("woche_frei", teil)
-        self.assertNotIn("sperre_text", teil)
-        self.assertIn("VS.starten, paths.INSTALL)", teil)
+        teil = quelle[quelle.index("async def _vollscan_befehl"):quelle.index("WACHE_KARTE_TAKT_S")]
+        self.assertNotIn("VS.starten", teil)
+        self.assertNotIn("VS.stoppen", teil)
+        self.assertIn('scan_fenster.oeffnen("voll")', teil)
+        self.assertNotIn("_vollscan_melden", quelle)            # kein Scan-Balken mehr in NemiCLI
 
 
 class SchutzVorDerKi(unittest.TestCase):

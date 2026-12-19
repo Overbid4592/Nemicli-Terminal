@@ -99,10 +99,17 @@ class KontextTests(unittest.TestCase):
     def test_eingaben(self):
         import main_befehle as MB
         for eingabe, token in (("25.6k", 25600), ("25,6k", 25600), ("32k", 32768), ("32 K", 32768),
-                               ("32768", 32768), ("32.768", 32768), ("8k", 8192)):
+                               ("32768", 32768), ("32.768", 32768), ("8k", 8192),
+                               ("1m", 1048576), ("1 Mio", 1048576), ("0.5m", 524288), ("256k", 262144)):
             self.assertEqual(token, MB.kontext_zahl(eingabe), eingabe)
         with self.assertRaises(ValueError):
             MB.kontext_zahl("viel")
+
+    def test_stufen_bis_1m(self):
+        import gguflokal as G
+        for n in (262144, 524288, 1048576):
+            self.assertIn(n, G.KONTEXT_STUFEN)
+        self.assertEqual(("128k", "256k", "1M"), tuple(G.kontext_text(n) for n in (131072, 262144, 1048576)))
 
 
 if __name__ == "__main__":

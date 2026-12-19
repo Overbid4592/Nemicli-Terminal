@@ -22,8 +22,8 @@ import paths        # noqa: E402
 import sicherheit   # noqa: E402
 
 
-def _quelltext(ordner: Path) -> Path:
-    for datei in ("main_start.py", "core/version.py", "tools/actions.py"):
+def _quelltext(ordner: Path, start: str = "Hauptprogramm/main_start.py") -> Path:
+    for datei in (start, "core/version.py", "tools/actions.py"):
         (ordner / datei).parent.mkdir(parents=True, exist_ok=True)
         (ordner / datei).write_text("# test\n", encoding="utf-8")
     return ordner
@@ -54,6 +54,10 @@ class KennzeichenTests(_Basis):
         self.assertIn("Komplett gesperrt", actions._read_guard(ziel))
         self.assertIn("Schreibgeschützt", actions._guard(ziel))
 
+    def test_fruehere_aufteilung_gesperrt(self):
+        kopie = _quelltext(self.tmp / "NemiAlt", start="main_start.py")
+        self.assertEqual(kopie, actions._absolut_gesperrt(str(kopie / "core" / "persona.py")))
+
     def test_installierte_exe_gesperrt(self):
         exe = self.tmp / "inst"
         (exe / "NemiCLIT2").mkdir(parents=True)
@@ -76,11 +80,11 @@ class KennzeichenTests(_Basis):
         kopie = _quelltext(self.tmp / "NemiCli")
         sicherheit.schluessel_setzen(5, "Test")
         self.assertIsNone(actions._absolut_gesperrt(str(actions._NEMI_ROOT / "main.py")))
-        self.assertIsNotNone(actions._absolut_gesperrt(str(kopie / "main_start.py")))
+        self.assertIsNotNone(actions._absolut_gesperrt(str(kopie / "Hauptprogramm" / "main_start.py")))
 
     def test_befehl_nennt_kopie(self):
         kopie = _quelltext(self.tmp / "NemiCli")
-        for cmd in (f'Get-Content "{kopie}\\main_start.py"', f"Set-Content {kopie}\\core\\x.py 1",
+        for cmd in (f'Get-Content "{kopie}\\Hauptprogramm\\main_start.py"', f"Set-Content {kopie}\\core\\x.py 1",
                     f"cd {kopie}; Get-ChildItem"):
             self.assertIn("Komplett gesperrt", actions._guard_command(cmd) or "", cmd)
         self.assertIsNone(actions._guard_command(f"Get-ChildItem {self.tmp}"))

@@ -342,7 +342,7 @@ class Sitzung(unittest.TestCase):
     """mal_werkzeug in main_dienste.start_office: Seh-Modell, Umzeichnen und Bild mit Schein-KI und Schein-Fenster."""
 
     def _start_office(self):
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8-sig")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig")
         baum = ast.parse(quelle)
         fn = next(n for n in baum.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "start_office")
         modul = ast.Module(body=[fn], type_ignores=[])
@@ -371,6 +371,10 @@ class Sitzung(unittest.TestCase):
         self.patch = mock.patch.dict(sys.modules, stubs)
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        import erlebnisse
+        ablage = mock.patch.object(erlebnisse, "_ordner", lambda name=None: self.tmp)
+        ablage.start()
+        self.addCleanup(ablage.stop)
         ns = {"asyncio": asyncio, "time": time, "Path": Path, "TURN_LOCK": asyncio.Lock(),
               "fenster_gesichter": lambda: {},
               "PS": types.SimpleNamespace(active=lambda: types.SimpleNamespace(name="Test", kurz=""))}
@@ -419,6 +423,31 @@ class Sitzung(unittest.TestCase):
             await self._warten()
         asyncio.run(main())
         return prompts
+
+    def test_teilt_das_gedaechtnis_mit_kugel_und_terminal(self):
+        import erlebnisse
+        start_office = self._start_office()
+        erlebnisse.eintragen("kugel", "Magst du Füchse?", "Sehr!")
+        self.events, systeme = [], []
+
+        class Backend:
+            async def ask_once(self, prompt, system):
+                systeme.append(system)
+                return "Gern geschehen."
+
+        async def main():
+            await start_office(types.SimpleNamespace(backend=Backend(), model="schein"))
+            for app, name in (("schreiben", "Brief.md"), ("start", "")):
+                self.events.clear()
+                self.handlers["frage"]({"id": 4, "app": app, "text": "Danke dir", "kontext": "", "name": name,
+                                        "auswahl": ""})
+                await self._warten()
+        asyncio.run(main())
+        for system in systeme:
+            self.assertIn("💬 An der Kugel – er: „Magst du Füchse?“ · du: „Sehr!“", system)
+        self.assertEqual([("office", "Danke dir", "Gern geschehen.", "Brief.md"),
+                          ("office", "Danke dir", "Gern geschehen.", None)],
+                         [(x["wo"], x["frage"], x["antwort"], x.get("datei")) for x in erlebnisse.lesen()[1:]])
 
     def test_anschauen_mit_seh_modell(self):
         prompts = self._lauf([{"tool": "anschauen", "frage": "Was ist das?"}])

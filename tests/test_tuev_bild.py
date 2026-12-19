@@ -381,7 +381,7 @@ class Quelltext(unittest.TestCase):
     """B-06, B-12, B-17: Stellen, die sich ohne Modell nur am Quelltext prüfen lassen."""
 
     def test_lora_proben_ueber_die_gpu_huelle(self):
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         teil = quelle[quelle.index("def _proben("):quelle.index("def _training(")]
         self.assertIn("imagegen._gpu_fuer_bild(krea.generate)", teil)
         self.assertIn("halt.is_set()", teil)

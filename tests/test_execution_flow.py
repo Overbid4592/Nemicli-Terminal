@@ -29,6 +29,7 @@ import dazwischen      # noqa: E402  (während der Arbeit getippte Nachrichten)
 import protokoll       # noqa: E402  (Aktions-Protokoll laeuft im Ablauf mit)
 import sicherheit      # noqa: E402  (Risikostufen/Whitelist/Limit entscheiden mit)
 import webanzeige      # noqa: E402  (Anzeige der Web-Werkzeuge)
+import browserhand     # noqa: E402
 import reasoning       # noqa: E402  (/staerke auto: Stufen-Leiter)
 
 
@@ -110,8 +111,6 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             return preview
 
         parser = {"json": json, "re": re,
-                  "_BLOCK": re.compile(r'```(?:aktion|json)?\s*\n(\{.*?\})\s*(?:```|\Z)', re.S),
-                  "_FENCE_OPEN": re.compile(r'```(?:aktion|json)\s*\n'),
                   # Backslash-Reparatur für Windows-Pfade
                   "_UNGUELTIGES_ESCAPE": re.compile(r'\\(?!["\\/bfnrtu])'),
                   "_PFAD_FELDER": ("pfad", "von", "nach", "ziel", "quelle", "path", "ordner"),
@@ -123,10 +122,12 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                                                "unlesbar_fuer_ki", "_json_reparieren", "_pfade_entsteuern",
                                                "_mehrere_aktionen", "_felder_ascii", "_invoke_aktion",
                                                "_parameter_wert", "einheitlich", "_bekannt",
-                                               "_muttersprache_marke"}, parser)
+                                               "_muttersprache_marke", "_im_code", "_zaunreste_weg"}, parser)
         extract_assignments("tools/actions.py", {"_VORSATZ", "_INVOKE", "_PARAMETER", "_HUELLE", "_INVOKE_OPEN",
-                                                 "_ALS_JSON", "_BLOCK_NAME"}, parser)
-        parser.update(ACTIONS={}, resolve_tool=lambda name: name)
+                                                 "_ALS_JSON", "_BLOCK", "_FENCE_OPEN", "_BLOCK_NAME", "_SCHNITT",
+                                                 "_ZAUN_HUELLE", "_ZAUN_ZEILE", "_ZAUN_DANACH", "_ZAUN_DAVOR"}, parser)
+        import privatschutz
+        parser.update(ACTIONS={}, resolve_tool=lambda name: name, privatschutz=privatschutz)
         ui = NS(TUI=None, console=NS(print=self.output.append), staerke_wechsel=lambda *a: None,
                 execution_receipt=lambda rows: ("receipt", deepcopy(rows)),
                 action_request=lambda desc, confirm, **kw: ("request", desc, confirm),
@@ -163,7 +164,8 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        SERIE_MAX_STEPS=12,
                        _schritt_grenze=lambda nur_gelesen: 7 if nur_gelesen else 4,
                        AUTO_ALLOW=set(),
-                       mitschrift=mitschrift, protokoll=protokoll, sicherheit=sicherheit, webanzeige=webanzeige,
+                       mitschrift=mitschrift, protokoll=protokoll, sicherheit=sicherheit, webanzeige=webanzeige, browserhand=browserhand,
+                       vertrauen=NS(darf=lambda a: False, bereich=lambda a: None),     # siehe test_vertrauen
                        _ABGELEHNT_TEXT=("Aktion '{tool}' wurde vom Nutzer ABGELEHNT. "
                                         "Führe sie nicht aus und frage, wie es weitergehen soll."),
                        PS=NS(active=lambda: NS(name="Test", key="test")),
@@ -230,7 +232,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         extract_functions("main.py", {"_schalter", "_umgebung", "_runde_beobachten", "_werkzeug_beobachten", "_taetig", "_figur_antwort",
                                        "_gegenprobe", "_denkwerk_start", "_denkwerk_pruefen"}, self.ns)
         extract_functions("main.py", {"_result_feedback", "_ergebnisse_verbinden", "_finish_record", "_close_records",
-                                       "_befehle_vorpruefen", "_freigabe", "_buendel_freigabe", "_immer_erlaubt",
+                                       "_befehle_vorpruefen", "_freigabe", "_buendel_freigabe", "_immer_erlaubt", "_immer_freigeben",
                                        "_befehl_live", "_verlauf_einheitlich",
                                        "converse", "_schleife", "_antworten_mit_reserve", "_terminal_antworten", "_terminal_ausgabe", "_web_ausgabe",
                                        "_ankunft_melden", "web_converse",

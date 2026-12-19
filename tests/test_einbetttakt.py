@@ -87,7 +87,7 @@ class VramBudget(unittest.TestCase):
 
 def _takt_funktionen(tui=None):
     """Takt-Teil aus main_dienste.py mit eigener Uhr und Attrappen für den Lauf."""
-    baum = ast.parse((ROOT / "main_dienste.py").read_text(encoding="utf-8-sig"))
+    baum = ast.parse((ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig"))
     namen = ("_takt_rest_s", "_vormerken", "_takt_schleife", "bibliothekar")
     knoten = [n for n in baum.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in namen]
     uhr = {"t": 1000.0}

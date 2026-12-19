@@ -93,6 +93,16 @@ class TerminalThemes(unittest.TestCase):
         with patch("config.load", return_value={"theme": "tigra"}):
             self.assertEqual(design.palette_name(), "tigra")
 
+    def test_funke_ueberall(self):
+        self.assertIn("funke", ui.EINGEBAUT)
+        self.assertIn("funke", design.PALETTEN)
+        self.assertTrue(ui.set_theme("funke"))
+        self.assertEqual(ui.code_theme_name(), "gruvbox-dark")
+        with patch("config.load", return_value={"theme": "funke"}):
+            self.assertEqual(design.palette_name(), "funke")
+        p = design.PALETTEN["funke"]
+        self.assertEqual((p["cyan"], p["lila"]), (ui.THEMES["funke"]["brand"], ui.THEMES["funke"]["accent"]))
+
     def test_eigenes_theme_darf_tigra_nicht_ueberschreiben(self):
         with self.assertRaises(ValueError):
             themes_eigen.bauen("tigra", "x", "#9d8cff", "#41c9b8", eingebaut=ui.EINGEBAUT)
@@ -112,10 +122,24 @@ class FensterPaletten(unittest.TestCase):
             for rolle in ("text", "dim", "blass"):            # Textstufen; cyan/lila sind Akzentflächen
                 with self.subTest(palette=name, rolle=rolle):
                     self.assertGreaterEqual(kontrast.kontrast(p[rolle], p["flaeche_hell"]), kontrast.MIN_TEXT)
-            with self.subTest(palette=name, rangfolge=True):
-                h = kontrast.helligkeit
-                self.assertGreater(h(p["text"]), h(p["dim"]))
-                self.assertGreater(h(p["dim"]), h(p["blass"]))
+            with self.subTest(palette=name, rangfolge=True):          # hell wie dunkel: text am deutlichsten
+                k = lambda rolle: kontrast.kontrast(p[rolle], p["flaeche_hell"])  # noqa: E731
+                self.assertGreater(k("text"), k("dim"))
+                self.assertGreater(k("dim"), k("blass"))
+
+    def test_hell_nur_mit_gegenstueck(self):
+        alt = dict(design.FARBE)
+        self.addCleanup(lambda: (design.FARBE.clear(), design.FARBE.update(alt)))
+        with patch("config.load", return_value={"theme": "funke"}):
+            self.assertTrue(design.hell_moeglich())
+            self.assertEqual("funke_hell", design.hell_setzen(True))
+            self.assertTrue(design.ist_hell())
+            self.assertEqual("funke", design.hell_setzen(False))
+            self.assertFalse(design.ist_hell())
+        with patch("config.load", return_value={"theme": "tigra"}):
+            self.assertFalse(design.hell_moeglich())
+            self.assertEqual("tigra", design.hell_setzen(True))
+        self.assertNotIn("funke_hell", ui.THEMES)                     # kein eigenes Terminal-Theme
 
 
 class Status(unittest.TestCase):

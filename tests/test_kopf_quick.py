@@ -1,5 +1,6 @@
 """Kopf-Editor in Qt Quick: Runden, Bilder, Übernehmen mit Rückfrage, QML ohne Warnung."""
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,7 @@ class Bruecke(unittest.TestCase):
         self.ja = True
         self.b = KQ.Bruecke(self.l, lambda *_a: self.ja)
         self.ordner = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.ordner, True)
         self.b.ereignis({"t": "start", "name": "B", "kern": "oval face"})
         self.b.ereignis({"t": "varianten", "nr": 2, "liste": [{"titel": "A", "kern": "a"}, {"titel": "Z", "kern": "z"}]})
 
@@ -88,6 +90,13 @@ class Bruecke(unittest.TestCase):
         self.assertEqual(neu_gebaut, [])
         self.assertEqual((m.anzahl, m.zeile(1)["zustand"], m.zeile(1)["gewaehlt"]), (6, "fertig", True))
         self.assertTrue(self.b.stand["umschalter"])
+
+    def test_esc_haelt_nur_eine_laufende_runde_an(self):
+        self.b.stoppen()                                              # nichts läuft: nichts senden
+        self.assertEqual(self.l.gesendet, [])
+        self.b.erschaffen("x", False)
+        self.b.stoppen()
+        self.assertEqual(self.l.gesendet[-1], {"op": "stopp"})
 
     def test_ohne_kern_gesperrt(self):
         self.b.ereignis({"t": "start", "name": "B", "kern": ""})

@@ -71,7 +71,7 @@ class Werkzeug(unittest.TestCase):
 
 class NichtImHauptFaden(unittest.TestCase):
     def test_selbsttest_und_training_im_faden(self):
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertRegex(quelle, r"asyncio\.ensure_future\(asyncio\.to_thread\(ST\.laufen\)\)")
         self.assertRegex(quelle, r"await asyncio\.to_thread\(Z\.motor\.trainieren, \"Nutzer\"\)")
         self.assertIsNone(re.search(r"ui\.\w+\([^)]*ST\.laufen\(\)", quelle))

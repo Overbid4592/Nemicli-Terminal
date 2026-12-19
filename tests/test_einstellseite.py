@@ -24,6 +24,21 @@ def _menue(cmd):
             "/modus": [], "/staerke": [], "/embeddings": [("{}", "eingeben", "Welches?")]}.get(cmd, [])
 
 
+
+class Bereiche(unittest.TestCase):
+    def test_jeder_befehl_hat_einen_bereich(self):
+        befehle = {e[1] for e in einstellseite.EINTRAEGE}
+        self.assertEqual(befehle, set(einstellseite._GRUPPE_VON))
+
+    def test_bereiche_passen_zu_controllcenter_und_symbolen(self):
+        import kontrollzentrum as KZ
+        ikone = (ROOT / "ui" / "qml" / "Nemi" / "Ikon.qml").read_text(encoding="utf-8")
+        gruppen = einstellseite.gruppen()
+        self.assertEqual(len(gruppen), len({g["id"] for g in gruppen}))
+        self.assertEqual(set(KZ.EINSTELL_IDS), {k for g in gruppen for k in g["seiten"]})
+        for g in gruppen:
+            self.assertRegex(ikone, rf"\b{g['ikon']}: \"M", g["id"])
+
 class Seite(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(commands, "AUSWAHL_JETZT", _menue)

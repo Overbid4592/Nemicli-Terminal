@@ -43,17 +43,46 @@ class SchutzsoftwareTests(unittest.TestCase):
                     "Get-Process | Where-Object Path -like '*SchutzHersteller*'"):
             self.assertIn("Schutzsoftware", A._guard_command(cmd) or "", cmd)
 
+    def test_nur_ansehen_frei(self):
+        pfad = r"C:\ProgramData\SchutzHersteller\log.txt"
+        self.assertIsNone(A._read_guard(pfad, ansehen=True))
+        for werkzeug, felder in ((A._datei_kopieren, {"von": pfad, "nach": r"C:\Users\user\x.txt"}),
+                                 (A._oeffnen, {"pfad": pfad}), (A._dateien_suchen, {"muster": "*", "pfad": pfad})):
+            self.assertIn("Schutzsoftware", werkzeug(felder).text, werkzeug.__name__)
+
+    def test_aendern_gesperrt(self):
+        with patch.object(S, "ordner", return_value=ORDNER + [Path(r"D:\SchutzHersteller")]):
+            for o in (r"C:\Program Files", r"C:\ProgramData", "D:"):
+                self.assertTrue(A._guard(o + r"\SchutzHersteller\a.txt"), o)
+
     def test_lesen_gesperrt(self):
         self.assertIn("Schutzsoftware", A._read_guard(r"C:\ProgramData\SchutzHersteller\log.txt") or "")
         self.assertIsNone(A._read_guard(r"C:\Users\user\Desktop\x.txt"))
 
-    def test_abfragen_gesperrt(self):
-        for a in ({"was": "signatur", "pfad": r"C:\Program Files\SchutzHersteller\a.exe"},
-                  {"was": "hash", "pfad": r"C:\Program Files\SchutzHersteller\a.exe"},
-                  {"was": "prozesse", "filter": "SchutzHersteller"},
+    def test_abfragen_frei(self):
+        for a in ({"was": "prozesse", "filter": "SchutzHersteller"}, {"was": "dienste", "filter": "SchutzHersteller"},
                   {"was": "registry", "schluessel": r"HKLM\SOFTWARE\SchutzHersteller"}):
-            with self.assertRaises(Q.AbfrageFehler, msg=str(a)):
-                Q.ausfuehren(a)
+            self.assertTrue(Q.ausfuehren(a))
+        with self.assertRaises(Q.AbfrageFehler) as f:
+            Q.ausfuehren({"was": "signatur", "pfad": r"C:\Program Files\SchutzHersteller\a.exe"})
+        self.assertIn("Keine Datei", str(f.exception))
+
+    def test_programmdatei_der_kopie_nur_angaben(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            o = Path(t).resolve() / "Kopie"
+            (o / "NemiCLIT2").mkdir(parents=True)
+            for name in ("NemiCLI.exe", "nemicli.config.json"):
+                (o / name).write_text("x", encoding="utf-8")
+            exe, conf = str(o / "NemiCLI.exe"), str(o / "nemicli.config.json")
+            for was in ("signatur", "hash", "datei"):
+                self.assertTrue(A._abfragen({"was": was, "pfad": exe}).ok, was)
+                self.assertIn("Komplett gesperrt", A._abfragen({"was": was, "pfad": conf}).text)
+            self.assertIn("Komplett gesperrt", A._datei_lesen({"pfad": exe}).text)
+            self.assertIn("Komplett gesperrt", A._datei_lesen({"pfad": conf}).text)
+            self.assertIn("gesperrt", A._guard(exe) or "")
+            with patch.object(A, "_sperrliste", return_value={"pfade_absolut": [str(o)]}):
+                self.assertFalse(A._programmangaben_frei(exe))          # Sperre des Nutzers geht vor
 
     def test_echte_ordner_aus_dem_security_center(self):
         self._p.stop()

@@ -21,7 +21,7 @@ import commands  # noqa: E402
 
 def laden(**globale) -> dict:
     """_menue_aufbereiten samt Helfern aus main_befehle.py – mit vorgegebenen Namen statt main.py."""
-    baum = ast.parse((ROOT / "main_befehle.py").read_text(encoding="utf-8-sig"))
+    baum = ast.parse((ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8-sig"))
     teile = [k for k in baum.body
              if (isinstance(k, ast.FunctionDef) and k.name in ("_menue_aufbereiten", "_motive_stand", "_wahl_stand"))
              or (isinstance(k, ast.Assign)
@@ -78,7 +78,7 @@ class Schalter(unittest.TestCase):
             self.assertEqual(ns["_motive_stand"](), f"  ·  2 von {len(kugelmotive.MOTIVE)} fertig")
 
     def test_alle_schalter_haben_einen_stand(self):
-        code = (ROOT / "main_befehle.py").read_text(encoding="utf-8")
+        code = (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8")
         self.assertIn("_menue_aufbereiten(cmd, _untermenue_eintraege(ctx, cmd))", code)
         for cmd in ("/kugel", "/debug", "/reflektieren", "/skills", "/kontextmenue", "/uebung", "/auto"):
             self.assertIn(f'"{cmd}"', code.split("def _schalter_an")[1].split("_SCHALTER_NAME")[0])

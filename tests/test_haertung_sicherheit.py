@@ -456,6 +456,11 @@ class Zwischenspeicher(_Tmp):
         self.assertEqual(["C:/a"], A._sperrliste()["pfade"])
         datei.write_text('{"pfade": ["C:/a", "C:/bb"]}', encoding="utf-8")
         self.assertEqual(["C:/a", "C:/bb"], A._sperrliste()["pfade"])
+        (self.tmp / "Einstellungen").mkdir()
+        neu = self.tmp / "Einstellungen" / "schreibsperre.json"
+        neu.write_text('{"pfade": ["C:/neuer-ort"]}', encoding="utf-8")
+        self.assertEqual(["C:/neuer-ort"], A._sperrliste()["pfade"])      # Einstellungen/ geht vor
+        neu.unlink()
         datei.unlink()
         self.assertEqual({}, A._sperrliste())
 

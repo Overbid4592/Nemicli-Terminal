@@ -1,5 +1,7 @@
 """LoRA-Werkstatt in Qt Quick: Bilder sammeln und wählen, Prüfung, Training starten, Bibliothek, nur Bilddateien."""
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -33,6 +35,7 @@ class Leitung:
 
 def _bilder(n: int) -> list[str]:
     ordner = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, ordner, True)
     pfade = []
     for i in range(n):
         img = QImage(8, 8, QImage.Format.Format_RGB32)
@@ -109,6 +112,13 @@ class Bruecke(unittest.TestCase):
         self.assertEqual(self.l.gesendet[-1], {"op": "binden", "lora": "x", "charakter": "P1"})
         self.b.loesen(0)
         self.assertEqual(self.l.gesendet[-1], {"op": "loesen", "charakter": "P1"})
+
+    def test_esc_pausiert_nur_ein_laufendes_training(self):
+        self.b.stoppen()
+        self.assertNotIn({"op": "pause"}, self.l.gesendet)
+        self.b.laeuft = True
+        self.b.stoppen()
+        self.assertEqual(self.l.gesendet[-1], {"op": "pause"})
 
     def test_nur_bilddateien(self):
         bat = str(Path(self.pfade[0]).parent / "boese.bat")

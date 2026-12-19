@@ -231,6 +231,7 @@ class Office(unittest.TestCase):
         with mock.patch.object(OQ.quickbasis, "rueckfall_gewuenscht", return_value=False), \
                 mock.patch.object(OQ, "OfficeQuick", return_value=kaputt), \
                 mock.patch.object(OQ.OF, "_leitung", return_value=None), \
+                mock.patch("officelink.klick", return_value=False), \
                 mock.patch.object(OQ.OF, "OfficeFenster") as alt, \
                 mock.patch("gui_fenster._dunkler_rahmen"), mock.patch.object(APP, "exec", return_value=0):
             self.assertEqual(0, OQ.starten([]))

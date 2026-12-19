@@ -267,7 +267,7 @@ class AllowlistUeberOllama(unittest.TestCase):
 
 class Allowlist(unittest.TestCase):
     def test_offizielle_anbieter(self):
-        eintraege = {e["domain"]: e for e in json.loads((ROOT / "allowlist.json").read_text(encoding="utf-8"))["allow"]}
+        eintraege = {e["domain"]: e for e in json.loads((ROOT / "Einstellungen" / "allowlist.json").read_text(encoding="utf-8"))["allow"]}
         for d in ("openai.com", "anthropic.com", "blog.google", "deepmind.google", "mistral.ai", "x.ai",
                   "ai.meta.com", "qwen.ai", "deepseek.com", "lmstudio.ai", "vllm.ai", "comfy.org"):
             self.assertEqual(eintraege[d]["tier"], 1, d)

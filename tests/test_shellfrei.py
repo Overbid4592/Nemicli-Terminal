@@ -124,6 +124,10 @@ WEITERE = [
     "git branch", "git branch -a", "git --version", "python --version", "pip --version", "ollama --version",
     "Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 Name, @{N='MB';E={[math]::Round($_.WS/1MB)}}",
     "Get-Process | Where-Object { $_.CPU -gt 10 } | Format-Table Name, CPU",
+    "Get-ScheduledTask | Where-Object State -eq Ready | Select-Object TaskName, TaskPath",
+    "Get-ScheduledTask -TaskPath '\\' | Get-ScheduledTaskInfo", "Get-PnpDevice -PresentOnly", "Get-SmbShare",
+    "Get-AppxPackage | Select-Object Name, Version", "Get-CimInstance Win32_BaseBoard",
+    "Get-CimInstance Win32_NetworkAdapter | Select-Object Name",
     "GET-PROCESS", "(Get-Process | Measure-Object WS -Sum).Sum",
 ]
 
@@ -160,6 +164,11 @@ NIE_FREI = [
     "git log --oneline,--output=x.txt", "nvidia-smi -L,-r",
     # weitere Namen für den fremden Rechner
     "Get-HotFix -IPAddress server01", "Get-HotFix -__Server server01",
+    # Aufgaben, Geräte, Freigaben und Apps nur ansehen, nur auf diesem Rechner
+    "Get-ScheduledTask -CimSession server01", "Get-SmbShare -CimSession server01", "Get-PnpDevice -AsJob",
+    "Get-ScheduledTask x | Start-ScheduledTask", "Get-ScheduledTask x | Unregister-ScheduledTask",
+    "Get-ScheduledTask x | Disable-ScheduledTask", "Get-PnpDevice | Disable-PnpDevice",
+    "Get-SmbShare x | Remove-SmbShare", "Get-AppxPackage x | Remove-AppxPackage", "Export-ScheduledTask x",
     # Freigaben anderer Rechner auch außerhalb von Ordner-Listen
     "Get-Counter '\\\\example\\Memory\\Available MBytes'", "Get-Command \\\\example\\share\\x",
     "Get-Help \\\\example\\share\\x", "Get-Help -Name '//example/share/x'",
@@ -200,11 +209,11 @@ class Liste(unittest.TestCase):
                        cmdline=zeile)
         self.assertTrue(R.eigener_aufruf(e))
 
-    def test_66_befehle(self):
+    def test_71_befehle(self):
         anzahl = (len(shellfrei.ABFRAGEN) + len(shellfrei.FILTER) + len(shellfrei._NATIV) + len(shellfrei.GIT_LESEN)
                   + len(shellfrei.VERSION_PROGRAMME))
-        self.assertEqual(66, anzahl)
-        self.assertEqual(15, len(shellfrei.CIM_KLASSEN))
+        self.assertEqual(71, anzahl)
+        self.assertEqual(17, len(shellfrei.CIM_KLASSEN))
 
 
 @unittest.skipUnless(os.name == "nt", "braucht den PowerShell-Parser")

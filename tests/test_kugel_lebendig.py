@@ -23,9 +23,25 @@ import main_quelle  # noqa: E402,F401
 for sub in ("core", "engines", "tools", "ui"):
     sys.path.insert(0, str(ROOT / sub))
 
+from wache import steuerung  # noqa: E402
 from wache import erinnerungen as ER, lebendig as L   # noqa: E402
 
 STEAM = r"D:\SteamLibrary\steamapps\common\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"
+
+
+class Regie(unittest.TestCase):
+    """Als Text geschriebene Kugel-Aktion: nur der Satz kommt an."""
+
+    def test_satz_und_felder(self):
+        satz, felder = steuerung.regie('(stimmung: froh, sagen: "Das „Tor" ist offen, los! 🤡", bewegung: huepfen)')
+        self.assertEqual('Das „Tor" ist offen, los! 🤡', satz)
+        self.assertEqual({"stimmung": "froh", "bewegung": "huepfen"}, felder)
+        self.assertEqual("Ja, klar.", steuerung.regie('kugel(stimmung="ernst", sagen="Ja, klar.")')[0])
+        self.assertEqual("", steuerung.regie("(stimmung: froh, bewegung: nicken)")[0])
+
+    def test_andere_antworten_bleiben(self):
+        for text in ("(still)", "(lacht) Na klar!", "Hallo (stimmung: froh)", "Sagen: nichts", ""):
+            self.assertEqual((text, {}), steuerung.regie(text))
 
 
 class Erkennen(unittest.TestCase):
@@ -188,6 +204,8 @@ class KugelQt(unittest.TestCase):
                            ("VERLAUF_DATEI", t / "v.json"), ("ZULETZT_DATEI", t / "z.txt"), ("ORDNER", t)):
             p = patch.object(K, name, wert); p.start(); self.addCleanup(p.stop)
         p = patch.object(ER, "ORDNER", t / "Erinnerungen"); p.start(); self.addCleanup(p.stop)
+        # nicht die echte Zeit seit der letzten Eingabe am Rechner: sonst schläft die Kugel, wenn niemand tippt
+        p = patch.object(K, "leerlauf_s", lambda: 1); p.start(); self.addCleanup(p.stop)
         self.motive = {"": self.bild("grund.png"), "kichert": self.bild("kichert.png"),
                        "spielt_konzentriert": self.bild("spielt.png")}
         for ziel, name, wert in ((K.steuerung, "bilder", lambda name, outfit=True: dict(self.motive)),

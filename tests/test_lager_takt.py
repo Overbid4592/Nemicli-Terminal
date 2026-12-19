@@ -17,7 +17,7 @@ def _motor():
     e = E.Engine.__new__(E.Engine)
     e.device = torch.device("cpu")
     e.tokenizer = mock.Mock(stop_ids=[0])
-    e._pos, e.n_ctx, e.max_tok_s = 0, 10_000, None
+    e._pos, e.n_ctx = 0, 10_000
     e._history, e._own = [], []
     e.feed = mock.Mock(return_value=torch.zeros(5))
     e._weiter = mock.Mock(side_effect=lambda tid, entwurf, vorschlagen=True: torch.zeros(5))

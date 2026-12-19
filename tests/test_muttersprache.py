@@ -49,6 +49,19 @@ class Filter(unittest.TestCase):
         acts, _ = actions.parse_actions(f'<tool_call>aktion {{"url": "{URL}"}}')             # kein Name: nichts
         self.assertEqual(acts, [])
 
+    def test_windows_pfad_mit_einfachem_backslash(self):
+        pfad = r"E:\NemiCLI2\Profile\Test\Bilder\neu\bild_2026.png"
+        a, rest = self.eine('Moment, ich schau 😘<tool_call>{"tool": "bild_ansehen", "pfad": "' + pfad + '"}')
+        self.assertEqual(a, {"tool": "bild_ansehen", "pfad": pfad})
+        self.assertEqual(rest, "Moment, ich schau 😘")
+        a, _ = self.eine('<tool_call>{"name": "bild_ansehen", "arguments": {"pfad": "' + pfad + '"}}</tool_call>')
+        self.assertEqual(a["pfad"], pfad)
+        for name in ("llmon_json", "mistral_v7"):
+            aufruf = werkzeugsprache.dialekt(name).aufruf("bild_ansehen", {"pfad": pfad}).replace("\\\\", "\\")
+            self.assertIn(pfad, aufruf, name)
+            a, _ = self.eine(aufruf)
+            self.assertEqual(a["pfad"], pfad, name)
+
     def test_formate_der_datenbank(self):
         for name in muttersprache.DATENBANK:
             aufruf = werkzeugsprache.dialekt(name).aufruf("web_lesen", {"url": URL})
@@ -105,6 +118,34 @@ class Filter(unittest.TestCase):
         text = f'<tool_call> {{"tool": "web_lesen", "url": "{URL}"}}'
         self.assertEqual(actions.parse_actions(text, ["zeigen"])[0], [])
         self.assertEqual(len(actions.parse_actions(text, ["web_lesen"])[0]), 1)
+
+    def test_unsichtbare_zeichen_hinter_der_marke(self):
+        for zeichen in ("\u200b", "\ufeff", "\u2060"):
+            text = f'Gleich 😘<tool_call>{zeichen}{{"tool": "web_lesen", "url": "{URL}"}}'
+            with self.subTest(zeichen=repr(zeichen)):
+                self.assertEqual(actions.parse_actions(text)[0], [{"tool": "web_lesen", "url": URL}])
+
+    def test_marke_im_satz_ist_kein_aufruf(self):
+        text = "Ich nutze jetzt <tool_call> statt des alten Formats – klappt!"
+        acts, _ = actions.parse_actions(text)
+        self.assertIsNone(actions.unparsed_action_note(text, acts))
+        for kaputt in ("Moment <tool_call>", '<tool_call>{"tool": "web_lesen", "ur'):
+            with self.subTest(kaputt=kaputt):
+                self.assertIsNotNone(actions.unparsed_action_note(kaputt, actions.parse_actions(kaputt)[0]))
+
+    def test_aufruf_im_zitat_oder_code_meldet_sich(self):
+        aufruf = f'<tool_call>{{"tool": "web_lesen", "url": "{URL}"}}'
+        for text in (f"Gleich:\n> {aufruf}", f"Gleich: `{aufruf}`", f"Gleich: `{aufruf}</tool_call>`\n"):
+            with self.subTest(text=text):
+                acts, _ = actions.parse_actions(text)
+                self.assertEqual(acts, [])                                 # Schutz bleibt: nie ausgeführt
+                self.assertIn("Zitat oder Code-Block (web_lesen)", actions.unparsed_action_note(text, acts))
+                self.assertIn("nie", actions.unlesbar_fuer_ki(text))
+        self.assertIsNone(actions.unparsed_action_note("Hallo `code` und > Zitat", []))
+        for still in (f"Beispiel:\n```\n{aufruf}\n```", f"Format: `{aufruf}` – nur ein Beispiel."):
+            self.assertIsNone(actions.unparsed_action_note(still, []), still)
+        frei = f"Mach ich: {aufruf}"
+        self.assertIsNone(actions.unparsed_action_note(frei, actions.parse_actions(frei)[0]))
 
     def test_ohne_marke_bleibt_alles_wie_es_war(self):
         text = 'Hallo!\n```aktion\n{"tool": "web_lesen", "url": "https://example.org"}\n```'

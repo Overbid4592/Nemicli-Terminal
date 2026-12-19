@@ -123,7 +123,7 @@ class Menuewahl(unittest.TestCase):
 
 class KontextAblage(unittest.TestCase):
     def test_anzahl_und_gb_getrennt(self):
-        quelle = (ROOT / "main_befehle.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8")
         rx = re.search(r'grenze := re\.fullmatch\(r"(.+?)", art\)', quelle).group(1)
         for text, soll in (("2 10gb", ("2", "10")), ("10gb", (None, "10")), ("4", ("4", None)),
                            ("2.5gb", (None, "2.5"))):

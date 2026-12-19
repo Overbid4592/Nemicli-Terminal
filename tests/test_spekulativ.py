@@ -253,7 +253,7 @@ class GleicheAusgabe(unittest.TestCase):
     def _motor(self, modell, spekulativ):
         from ggufengine.engine import Engine
         e = Engine.__new__(Engine)
-        e.model, e.device, e.n_ctx, e.max_tok_s = modell, torch.device(self.GERAET), self.N_CTX, None
+        e.model, e.device, e.n_ctx = modell, torch.device(self.GERAET), self.N_CTX
         e._pos, e._history, e._own, e._keys = 0, [], [], []
         e._mrope, e._rope_state = bool(getattr(modell, "uses_mrope", False)), (0, 0)
         e.tokenizer = NS(stop_ids=set())

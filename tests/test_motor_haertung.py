@@ -58,7 +58,7 @@ class EinlesenAbbrechen(unittest.TestCase):
         e = Engine.__new__(Engine)
         e._mrope, e.device = False, torch.device("cpu")
         e._pos, e._history, e._own, e._keys = 0, [], [], []
-        e.max_tok_s, e.n_ctx = None, 10_000
+        e.n_ctx = 10_000
         e.tokenizer = NS(stop_ids=set())
         e.gelesen = []
 
@@ -283,11 +283,44 @@ class GgufMotor(unittest.TestCase):
         n = Nachsortierer.__new__(Nachsortierer)
         n.tok, n.max_tokens = _Tok(), 64
         n.vorlage = "<|im_start|>Q:{query}\nD:{document}<|im_end|><think>"
+        n._vorlage_vorbereiten()
         ids = n.tokens("x" * 500, "dokument")
         self.assertLessEqual(len(ids), 64)
         self.assertEqual([1, ord("Q") + 100], ids[:2])              # Anfang der Vorlage bleibt
         self.assertEqual([2, 3], ids[-2:])
         self.assertIn(ord("d") + 100, ids)                           # das Dokument hat Platz
+
+    def test_nachsortieren_gepackt_wie_einzeln(self):
+        class Modell:
+            def __init__(self):
+                self.stapel = []
+
+            def stapel_platz(self):
+                return 60
+
+            def einbetten(self, folge, pooling):
+                return torch.tensor([float(sum(folge)), float(len(folge))])
+
+            def einbetten_stapel(self, folgen, pooling):
+                self.stapel.append(len(folgen))
+                return [self.einbetten(f, pooling) for f in folgen]
+
+        n = Nachsortierer.__new__(Nachsortierer)
+        n.tok, n.max_tokens, n.ja = _Tok(), 64, 0
+        n.vorlage = "<|im_start|>Q:{query}\nD:{document}<|im_end|><think>"
+        n._vorlage_vorbereiten()
+        n.kopf = torch.tensor([[0.001, 0.0], [0.0, 0.05]])
+        n.model = Modell()
+        doks = ["kurz", "etwas laenger", "x" * 40, "mittel", ""]
+        einzeln = []
+        for d in doks:
+            h = n.model.einbetten(n.tokens("frage", d), "last")
+            einzeln.append(float(torch.softmax(n.kopf.float() @ h.float(), dim=-1)[n.ja]))
+        gepackt = n.bewerten("frage", doks)
+        for a, b in zip(einzeln, gepackt):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertTrue(n.model.stapel)                                 # mindestens eine Gruppe gepackt
+        self.assertEqual([], n.bewerten("frage", []))
 
     def test_kaputtes_cubin_wird_geloescht_und_neu_uebersetzt(self):
         with tempfile.TemporaryDirectory() as d:
@@ -299,22 +332,22 @@ class GgufMotor(unittest.TestCase):
             Path(datei).write_bytes(b"kaputt")
             geladen, neu = [], []
 
-            def laden(device, cubin):
+            def laden(device, cubin, fmt=None):
                 geladen.append(bytes(cubin.raw if hasattr(cubin, "raw") else cubin))
                 if len(geladen) == 1:
                     raise cudakern._ImageKaputt("cuModuleLoadData")
                 return {"ok": True}
 
-            def uebersetzen(p, quelle, a, ziel):
+            def uebersetzen(p, quelle, a, ziel, programm=None):
                 neu.append(ziel)
                 return b"frisch"
             with mock.patch.object(cudakern, "_nvrtc_pfad", lambda: pfad), \
-                    mock.patch.object(cudakern, "_quelle", lambda: "QUELLE"), \
+                    mock.patch.object(cudakern, "_quelle", lambda fmt: "QUELLE"), \
                     mock.patch.object(cudakern, "_cache_ordner", lambda: d), \
                     mock.patch.object(cudakern.torch.cuda, "get_device_capability", lambda dev: (12, 0)), \
                     mock.patch.object(cudakern, "_laden", laden), \
                     mock.patch.object(cudakern, "_nvrtc_uebersetzen", uebersetzen):
-                self.assertEqual({"ok": True}, cudakern._uebersetzen(torch.device("cuda", 0)))
+                self.assertEqual({"ok": True}, cudakern._uebersetzen(torch.device("cuda", 0), "Q8_0"))
             self.assertEqual([datei], neu)
             self.assertFalse(os.path.exists(datei))
             self.assertEqual(b"frisch", geladen[-1])
@@ -376,6 +409,129 @@ class GgufMotor(unittest.TestCase):
         e.pooling, e.device = "mean", torch.device("cpu")
         e.medien_vektor([("text", "x")], normieren=False)
         self.assertEqual([[5, 6]], gesehen)
+
+
+class KleineHaertungen(unittest.TestCase):
+    def test_riesenbild_vor_der_umwandlung_kleiner(self):
+        from PIL import Image
+        from ggufengine.vision import VORAB_PIXEL, _rgb
+        gross = _rgb(Image.new("RGBA", (9000, 5000)))
+        self.assertEqual("RGB", gross.mode)
+        self.assertLessEqual(gross.width * gross.height, VORAB_PIXEL)
+        self.assertAlmostEqual(9000 / 5000, gross.width / gross.height, places=2)
+        self.assertEqual((800, 600), _rgb(Image.new("L", (800, 600))).size)    # kleine Bilder unverändert
+
+    def test_bildserie_haelt_den_bilduebersetzer(self):
+        from ggufengine.engine import Engine
+
+        class Vision:
+            loaded, ladungen, default_tokens = False, 0, 16
+
+            def load(self):
+                self.loaded, self.ladungen = True, self.ladungen + 1
+
+            def unload(self):
+                self.loaded = False
+
+            def encode(self, bild, tokens):
+                return torch.zeros(2, 4)
+        e = Engine.__new__(Engine)
+        e.vision, e.device = Vision(), torch.device("cpu")
+        e.encode_image("a")
+        e.encode_image("b")
+        self.assertEqual(2, e.vision.ladungen)                     # einzeln: je Bild laden
+        with e.vision_geladen():
+            for b in "cde":
+                e.encode_image(b)
+            self.assertTrue(e.vision.loaded)
+        self.assertEqual(3, e.vision.ladungen)                     # Serie: einmal
+        self.assertFalse(e.vision.loaded)
+
+    def test_freier_ram_auch_ohne_psutil(self):
+        import builtins
+        from ggufengine import hostmem
+        echt = builtins.__import__
+
+        def ohne_psutil(name, *a, **k):
+            if name == "psutil":
+                raise ImportError(name)
+            return echt(name, *a, **k)
+        with mock.patch.object(builtins, "__import__", ohne_psutil):
+            frei = hostmem._ram_frei()
+        self.assertIsNotNone(frei)
+        self.assertGreater(frei, 0)
+        with mock.patch.object(hostmem, "_ram_frei", lambda: 10 << 30):
+            self.assertTrue(hostmem.ram_reicht(1 << 30))
+            self.assertFalse(hostmem.ram_reicht(4 << 30))
+        with mock.patch.object(hostmem, "_ram_frei", lambda: None):
+            self.assertTrue(hostmem.ram_reicht(1 << 40))
+
+
+class NvrtcSuche(unittest.TestCase):
+    """Neuere torch-Bauten liefern NVRTC in nvidia/<paket>/bin statt in torch/lib."""
+
+    def _suche(self, dateien):
+        from ggufengine import cudakern
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "torch" / "lib").mkdir(parents=True)
+            for d in dateien:
+                (site / d).parent.mkdir(parents=True, exist_ok=True)
+                (site / d).write_bytes(b"")
+            with mock.patch.object(cudakern, "torch", NS(__file__=str(site / "torch" / "__init__.py"))), \
+                    mock.patch.object(cudakern.os, "name", "nt"):
+                pfad = cudakern._nvrtc_pfad()
+                return None if pfad is None else Path(pfad).relative_to(site).as_posix()
+
+    def test_torch_lib_zuerst(self):
+        self.assertEqual("torch/lib/nvrtc64_120_0.dll",
+                         self._suche(["torch/lib/nvrtc64_120_0.dll", "nvidia/cu13/bin/x86_64/nvrtc64_130_0.dll"]))
+
+    def test_nvidia_paket(self):
+        self.assertEqual("nvidia/cu13/bin/x86_64/nvrtc64_130_0.dll",
+                         self._suche(["nvidia/cu13/bin/x86_64/nvrtc64_130_0.dll",
+                                      "nvidia/cu13/bin/x86_64/nvrtc-builtins64_135.dll"]))
+
+    def test_ohne_nvrtc(self):
+        self.assertIsNone(self._suche(["nvidia/cu13/bin/x86_64/nvrtc-builtins64_135.dll"]))
+
+
+class VerteiltesUebersetzen(unittest.TestCase):
+    """_nvrtc_uebersetzen: --split-compile mit freien Kernen, ohne den Schalter bei älterem NVRTC."""
+
+    def _lauf(self, fehler: list[int]):
+        aufrufe = []
+
+        def groesse(_prog, n):
+            n._obj.value = 4
+            return 0
+
+        nvrtc = mock.Mock()
+        nvrtc.nvrtcCreateProgram.return_value = 0
+        nvrtc.nvrtcGetCUBINSize.side_effect = groesse
+        nvrtc.nvrtcGetProgramLogSize.side_effect = groesse
+        nvrtc.nvrtcCompileProgram.side_effect = lambda _p, n, o: (aufrufe.append(list(o)), fehler[len(aufrufe) - 1])[1]
+        with mock.patch.object(cudakern.ctypes, "CDLL", return_value=nvrtc), mock.patch("os.cpu_count", return_value=12):
+            try:
+                cudakern._nvrtc_uebersetzen("nvrtc.dll", "quelle", "--gpu-architecture=sm_120", None)
+            except RuntimeError:
+                return aufrufe, False
+        return aufrufe, True
+
+    def test_zwei_kerne_bleiben_frei(self):
+        aufrufe, ok = self._lauf([0])
+        self.assertTrue(ok)
+        self.assertEqual([[b"--gpu-architecture=sm_120", b"--use_fast_math", b"--split-compile=10"]], aufrufe)
+
+    def test_aelterer_nvrtc_ohne_schalter(self):
+        aufrufe, ok = self._lauf([5, 0])
+        self.assertTrue(ok)
+        self.assertEqual([b"--gpu-architecture=sm_120", b"--use_fast_math"], aufrufe[1])
+
+    def test_quellfehler_wird_gemeldet(self):
+        aufrufe, ok = self._lauf([6])
+        self.assertFalse(ok)
+        self.assertEqual(1, len(aufrufe))
 
 
 if __name__ == "__main__":

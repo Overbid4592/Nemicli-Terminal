@@ -55,6 +55,12 @@ class MascotTests(unittest.TestCase):
             mascot.bubble()
         self.assertIn("Frag ruhig.", self.gesagt[-1])
 
+    def test_eigene_saetze_fuer_die_gui(self):
+        self.assertEqual([], mascot.eigene_saetze())
+        (Path(self.tmp.name) / "personb.sprueche.md").write_text(
+            "## Begrüßung\nHey {nutzer}!\n## Sprüche\n- {name} ist da.\n", encoding="utf-8")
+        self.assertEqual(["Hey Max!", "PersonB ist da."], mascot.eigene_saetze())
+
     def test_nachholen_schreibt_datei(self):
         be = FakeBackend("## Begrüßung\n1. Hallo {nutzer}!\n2. Da bin ich.\n- Na?\n\n## Sprüche\n„Ich helf dir.“\nMach weiter.\nGleich fertig.\n")
         ok = asyncio.run(mascot.sprueche_nachholen(be))

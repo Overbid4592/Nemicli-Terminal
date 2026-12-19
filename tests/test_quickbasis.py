@@ -1,5 +1,7 @@
 """Grundlage für Qt-Quick-Fenster: QML-Modul „Nemi“, Farben aus design.py, ListenModell, laden()."""
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -61,6 +63,7 @@ Window {
 
 def _laden(text, kontext=None):
     d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, True)
     datei = Path(d) / "Probe.qml"
     datei.write_text(text, encoding="utf-8")
     engine, warnungen = Q.laden(datei, kontext)
@@ -113,6 +116,31 @@ class Grundlage(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(wurzel.property("zeilen"), 1)
         self.assertEqual(wurzel.property("textfarbe").name(), design.FARBE["text"])
+
+    def test_esc_ruft_stoppen_der_bruecke(self):
+        from PySide6.QtCore import QObject, Slot
+
+        class Bruecke(QObject):
+            def __init__(self):
+                super().__init__()
+                self.gestoppt = 0
+
+            @Slot()
+            def stoppen(self):
+                self.gestoppt += 1
+
+        b = Bruecke()
+        datei = Path(tempfile.mkdtemp()) / "Leer.qml"
+        atexit.register(shutil.rmtree, datei.parent, True)
+        datei.write_text("import QtQuick\nItem {}\n", encoding="utf-8")
+        fenster, warnungen = Q.huelle(datei, {"probe": b}, "Probe", (200, 100))
+        try:
+            self.assertEqual(warnungen, [])
+            fenster._esc.activated.emit()
+            self.assertEqual(1, b.gestoppt)
+        finally:
+            fenster.close()
+            fenster.deleteLater()
 
     def test_fehler_im_qml_wird_gemeldet(self):
         _, warnungen = _laden("import QtQuick\nimport Nemi\nWindow { Karte { gibtsNicht: 1 } }")

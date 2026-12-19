@@ -24,6 +24,7 @@ LOG = """# Änderungen
 ### 7. Oktober 2026
 - **🐈 Chrome-Seitenleiste.** Chat im Browser.
 - **exe Build 6.7.295** (signiert): alles von heute.
+- **exe 11.05** (signiert): alles von heute.
 - **Allowlist: `krea.ai`** – Blog lesen.
 Fließtext ohne Überschrift.
 
@@ -60,6 +61,7 @@ class Neuigkeiten(unittest.TestCase):
         self.assertIn("- 💾 /backup", notiz)
         self.assertNotIn("Krea-Gesicht", notiz)                    # älter als ERSTE_TAGE
         self.assertNotIn("exe Build", notiz)
+        self.assertNotIn("exe 11.05", notiz)
         self.assertEqual("", N.hinweis("a"))
         self.assertEqual("Hallo", lernschleife.ohne_hinweise("Hallo" + notiz))
 

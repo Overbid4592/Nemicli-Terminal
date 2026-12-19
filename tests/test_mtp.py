@@ -146,7 +146,7 @@ class MtpKopf(unittest.TestCase):
 
         def motor(sp):
             e = Engine.__new__(Engine)
-            e.model, e.device, e.n_ctx, e.max_tok_s = mod, torch.device("cpu"), self.N_CTX, None
+            e.model, e.device, e.n_ctx = mod, torch.device("cpu"), self.N_CTX
             e._pos, e._history, e._own, e._keys = 0, [], [], []
             e._mrope, e._rope_state = True, (0, 0)
             e.tokenizer = NS(stop_ids=set())

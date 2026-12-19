@@ -158,10 +158,8 @@ class ModelleTests(unittest.TestCase):
         with patch.object(G, "_config", return_value={}):
             self.assertEqual(G.kontext(), G.KONTEXT_UNBEKANNT)           # Vorgabe max; ohne Modell 128k
             self.assertEqual(G.kontext_einstellung(), 0)
-            self.assertEqual(G.tok_s(), 30)
             self.assertFalse(G.denken())
-        with patch.object(G, "_config", return_value={"gguf_tok_s": 0, "gguf_kontext": 32768}):
-            self.assertIsNone(G.tok_s())
+        with patch.object(G, "_config", return_value={"gguf_kontext": 32768}):
             self.assertEqual(G.kontext(), 32768)
 
 
@@ -752,6 +750,28 @@ class KontextTests(unittest.TestCase):
                 (d / n).write_bytes(b"")
             self.assertEqual(G._gguf_in(d).name, "qwen3.8-27b-IQ3_S.gguf")
 
+    def test_rope_tabellen_zaehlen_zum_vram(self):
+        class Kopf:
+            architecture = "gemma4"
+            werte = {"gemma4.rope.dimension_count": 512, "gemma4.rope.dimension_count_swa": 256}
+
+            def get(self, k, d=None):
+                return self.werte.get(k, d)
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            datei = Path(tmp) / "m.gguf"
+            datei.write_bytes(b"x")
+            with patch.object(G, "modelle", return_value={"R": datei}), \
+                    patch("ggufengine.gguf.GGUFFile", lambda *a, **k: Kopf()):
+                G._rope_werte.clear()
+                self.assertEqual(G.rope_bytes_pro_token("R"), (512 + 256) * 4)
+                self.assertEqual(G._reserve("R", 1 << 20), G.RESERVE + 3 * 2**30)   # 1M: 3 GB Tabellen
+            G._rope_werte.clear()
+        self.assertEqual(G.rope_bytes_pro_token("fehlt"), 0)
+
     def test_gespraechsspeicher_8_bit(self):
         with patch.object(G, "_kopf_werte", return_value=(131072, 163840, None)):
             self.assertEqual(G.kv_bytes_pro_token("K2"), 163840)
@@ -805,7 +825,11 @@ class KontextTests(unittest.TestCase):
     def test_grenze_des_modells_und_max(self):
         with patch.object(G, "kontext_max", return_value=65536):
             with patch.object(G, "_config", return_value={"gguf_kontext": 131072}):
-                self.assertEqual(G.kontext("X"), 65536)          # nie mehr, als das Modell kann
+                self.assertEqual(G.kontext("X"), 131072)         # mehr als trainiert: der Motor streckt
+                self.assertTrue(G.gestreckt("X", 131072))
+                self.assertFalse(G.gestreckt("X", 65536))
+            with patch.object(G, "_config", return_value={"gguf_kontext": 1 << 24}):
+                self.assertEqual(G.kontext("X"), 1 << 20)        # höchstens die größte Stufe
             with patch.object(G, "_config", return_value={"gguf_kontext": 0}):
                 self.assertEqual(G.kontext("X"), 65536)          # 0 = max
             with patch.object(G, "_config", return_value={"gguf_kontext": 16384}):
@@ -851,3 +875,51 @@ class LadezeitenTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NebenfrageSichernTests(unittest.TestCase):
+    """Eine Einzelfrage belegt den Cache; das Gespräch wird gesichert und zurückgespielt statt neu gelesen."""
+
+    def _chat(self, stand, zurueck_ok):
+        c = G.GgufChat.__new__(G.GgufChat)
+        c.ablauf = []
+        c._stand_sichern = lambda: (c.ablauf.append("sichern"), stand)[1]
+        c._stand_zurueck = lambda s: (c.ablauf.append("zurueck"), zurueck_ok)[1]
+        c._nach_nebenfrage = lambda: c.ablauf.append("neu lesen")
+
+        async def einmal():
+            c.ablauf.append("frage")
+            return "antwort"
+        return c, einmal
+
+    def test_gesichert_und_zurueckgespielt(self):
+        c, einmal = self._chat(("e", {}, {}), True)
+        self.assertEqual("antwort", asyncio.run(c._nebenfrage(einmal)))
+        self.assertEqual(["sichern", "frage", "zurueck"], c.ablauf)
+
+    def test_ohne_sicherung_wird_neu_gelesen(self):
+        c, einmal = self._chat(None, True)
+        asyncio.run(c._nebenfrage(einmal))
+        self.assertEqual(["sichern", "frage", "neu lesen"], c.ablauf)
+
+    def test_zurueckspielen_scheitert_dann_neu_lesen(self):
+        c, einmal = self._chat(("e", {}, {}), False)
+        asyncio.run(c._nebenfrage(einmal))
+        self.assertEqual(["sichern", "frage", "zurueck", "neu lesen"], c.ablauf)
+
+    def test_fehler_in_der_frage_spielt_trotzdem_zurueck(self):
+        c, _ = self._chat(("e", {}, {}), True)
+
+        async def kaputt():
+            raise RuntimeError("weg")
+        with self.assertRaises(RuntimeError):
+            asyncio.run(c._nebenfrage(kaputt))
+        self.assertEqual(["sichern", "zurueck"], c.ablauf)
+
+    def test_fremder_motor_und_leerer_cache_werden_nicht_gesichert(self):
+        c = G.GgufChat.__new__(G.GgufChat)
+        with patch.object(c, "_geladen", lambda: None, create=True):
+            self.assertIsNone(c._stand_sichern())
+        leer = type("E", (), {"_pos": 0, "kontext_sichern": lambda self: {}})()
+        with patch.object(c, "_geladen", lambda: leer, create=True), patch.object(G, "ist_fremd", lambda e: False):
+            self.assertIsNone(c._stand_sichern())

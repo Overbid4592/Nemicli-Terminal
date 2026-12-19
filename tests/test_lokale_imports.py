@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATEIEN = sorted(ROOT.glob("main*.py")) + [p for d in ("core", "tools", "engines", "ui")
+DATEIEN = sorted(ROOT.glob("main*.py")) + [p for d in ("Hauptprogramm", "core", "tools", "engines", "ui")
                                           for p in sorted((ROOT / d).rglob("*.py"))]
 
 

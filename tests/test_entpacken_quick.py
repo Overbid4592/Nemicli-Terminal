@@ -1,5 +1,6 @@
 """Entpacken-Fenster in Qt Quick: übernimmt die Arbeit des bisherigen Fensters, Anzeige über die Brücke."""
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -26,6 +27,7 @@ APP = QApplication.instance() or QApplication([])
 class Fenster(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.f = EQ.EntpackenQuick(self.tmp / "a.zip", self.tmp / "a", self.tmp / "e.json", None, False)
 
     def tearDown(self):

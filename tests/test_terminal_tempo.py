@@ -332,7 +332,7 @@ class Malen(unittest.TestCase):
 
 class Statusleiste(unittest.TestCase):
     def _schluessel(self):
-        baum = ast.parse((R / "main_befehle.py").read_text(encoding="utf-8"))
+        baum = ast.parse((R / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8"))
         knoten = [n for n in baum.body if isinstance(n, ast.FunctionDef) and n.name == "_ctx_schluessel"]
         import models
         import pricing

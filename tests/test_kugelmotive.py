@@ -1,4 +1,4 @@
-"""Kugel-Motive: 20 Bereiche, Motive frei formuliert finden, fehlende Motive mit der Figur
+"""Kugel-Motive: 20 Bereiche und „Eigene“, Motive frei formuliert finden, fehlende Motive mit der Figur
 der Grundbilder malen, freier Moment der Kugel. Bild-Motor und rembg sind Attrappen."""
 
 import sys
@@ -23,7 +23,8 @@ from wache import steuerung           # noqa: E402
 
 class MotivlisteTests(unittest.TestCase):
     def test_bereiche_und_schluessel(self):
-        self.assertEqual(20, len(KM.BEREICHE))
+        self.assertEqual(21, len(KM.BEREICHE))                      # 20 feste und „Eigene Motive“ (leer)
+        self.assertEqual([], KM.BEREICHE["eigene"][1])
         alle = [k for _, liste in KM.BEREICHE.values() for k in liste]
         self.assertEqual(len(alle), len(set(alle)))                  # Doppelte nur einmal
         self.assertGreater(len(alle), 390)
@@ -45,7 +46,9 @@ class MotivlisteTests(unittest.TestCase):
         self.assertEqual("gaming", KM.bereich_finden("Gaming"))
         self.assertEqual("essen", KM.bereich_finden("essen"))
         self.assertEqual("gefuehle", KM.bereich_finden("1"))
-        self.assertIsNone(KM.bereich_finden("21"))
+        self.assertEqual("eigene", KM.bereich_finden("21"))
+        self.assertEqual("eigene", KM.bereich_finden("Eigene Motive"))
+        self.assertIsNone(KM.bereich_finden("22"))
         self.assertIsNone(KM.bereich_finden("quatsch"))
 
     def test_frei_formuliert_finden(self):

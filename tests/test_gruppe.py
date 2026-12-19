@@ -410,9 +410,9 @@ class Befehl(unittest.TestCase):
         import commands as C
         self.assertIn("/gruppe", C.menue_befehle())
         self.assertIn("Passen", C.hilfe_fuer_ki("/gruppe"))
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('if "--gruppe" in sys.argv:', quelle)
-        self.assertIn('gui_oeffnen(GRUPPE_BRUECKE, "--gruppe")', (ROOT / "main_befehle.py").read_text(encoding="utf-8"))
+        self.assertIn('gui_oeffnen(GRUPPE_BRUECKE, "--gruppe")', (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

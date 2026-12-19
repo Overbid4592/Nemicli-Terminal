@@ -859,10 +859,10 @@ class BefehlTest(unittest.TestCase):
     def test_fenster_verzweigung(self):
         import fensterstart
         self.assertIsNone(fensterstart.ziel(["x", "--office"], True, True))
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('"--office" in sys.argv', quelle)
-        self.assertIn('elif cmd == "/office":', (ROOT / "main_befehle.py").read_text(encoding="utf-8"))
-        self.assertIn("async def start_office", (ROOT / "main_dienste.py").read_text(encoding="utf-8"))
+        self.assertIn('elif cmd == "/office":', (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8"))
+        self.assertIn("async def start_office", (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8"))
 
     def test_zahl_text(self):
         self.assertEqual(F.zahl_text(1234.5), "1234,5")

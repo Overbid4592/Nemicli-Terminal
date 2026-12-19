@@ -21,6 +21,18 @@ class Versionsbericht(unittest.TestCase):
         # Jedes Paket ergänzt seinen Eintrag – sonst weiß die KI nicht, was sie Neues kann.
         self.assertEqual(versionsbericht.EINTRAEGE[0][0], version.VERSION.split()[0])
 
+    def test_versionsliste_und_readme_sind_aktuell(self):
+        nummer = version.nummer()
+        liste = ROOT / "version_log.txt"
+        if liste.is_file():
+            zeilen = [z for z in liste.read_text(encoding="utf-8").splitlines() if z[:1].isdigit()]
+            self.assertTrue(zeilen[0].startswith(nummer + " "), f"version_log.txt: Zeile für {nummer} fehlt")
+            for z in zeilen:
+                self.assertRegex(z, r"^\d+\.\d+\*? +\S.* {2,}\d\d\.\d\d\.\d{4}$")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        if "Aktuelle Version: " in readme:
+            self.assertIn(f"Aktuelle Version: {nummer} ", readme)
+
     def test_neueste_zuerst_und_vollstaendig(self):
         nummern = [tuple(map(int, n.split("."))) for n, _, _ in versionsbericht.EINTRAEGE]
         self.assertEqual(nummern, sorted(nummern, reverse=True))

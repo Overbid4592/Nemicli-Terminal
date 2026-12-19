@@ -109,7 +109,38 @@ class Kugel(_Ordner):
             self.assertEqual("", E.fuer_runde(True, jetzt=JETZT))
 
 
+class Office(_Ordner):
+    def test_kugel_und_terminal_wissen_vom_office(self):
+        E.eintragen("office", "Mach die Anrede freundlicher.", "Erledigt!", datei="Brief.md", jetzt=JETZT - 60)
+        zeile = "🗂 In Nemi Office („Brief.md“) – er: „Mach die Anrede freundlicher.“ · du: „Erledigt!“"
+        self.assertIn(zeile, E.fuer_runde(True, jetzt=JETZT))
+        with self.kugel():
+            self.assertIn(zeile, E.fuer_runde(True, jetzt=JETZT))
+
+    def test_office_sieht_die_letzten_gespraeche_bei_jeder_frage(self):
+        self.assertEqual("", E.fuer_office(jetzt=JETZT))
+        E.eintragen("terminal", "uralt", "sehr alt", jetzt=JETZT - 5 * TAG)
+        E.eintragen("terminal", "Wir planen den Garten.", "Mit Tomaten!", jetzt=JETZT - 90)
+        E.eintragen("kugel", "Und Gurken?", "Gern!", jetzt=JETZT - 60)
+        E.eintragen("office", "Neue Zeile", "Fertig.", jetzt=JETZT - 30)
+        for _ in range(2):
+            block = E.fuer_office(jetzt=JETZT)
+            self.assertIn("Mit Tomaten!", block)
+            self.assertIn("Gern!", block)
+            self.assertNotIn("sehr alt", block)
+            self.assertNotIn("Neue Zeile", block)                                 # steht schon im eigenen Verlauf
+        self.assertIn("Neue Zeile", E.fuer_runde(True, jetzt=JETZT))            # der Stand des Terminals bleibt frei
+
+
 class Langzeit(_Ordner):
+    def test_office_tage_ins_gedaechtnis(self):
+        E.eintragen("office", "Haushaltsbuch anlegen", "Steht!", datei="Haushalt.csv", jetzt=JETZT - TAG)
+        import memory
+        with mock.patch.object(memory, "remember", return_value={"id": 1}) as merken:
+            self.assertEqual(1, E.ins_gedaechtnis(jetzt=JETZT))
+        self.assertEqual("Am 30.11.2026 in Nemi Office geholfen: „Haushaltsbuch anlegen“ (Haushalt.csv)",
+                         merken.call_args[0][0])
+
     def test_kugel_tage_einmal_ins_gedaechtnis(self):
         E.eintragen("zuschauen", "", "Der Boss ist fast down!", spiel="Beispielspiel", jetzt=JETZT - TAG)
         E.eintragen("kugel", "Siehst du mich?", "Ja!", jetzt=JETZT - TAG + 60)
@@ -130,7 +161,7 @@ class Einbau(unittest.TestCase):
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('erlebnisse.fuer_runde(not getattr(backend, "messages", None))', main)
         self.assertIn("erlebnisse.nach_runde(frage_nutzer, antwort)", main)
-        start = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        start = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('return await chat(text, [pfad], "zuschauen")', start)
         self.assertIn("erlebnisse.eintragen(art, text, antwort", start)
         self.assertIn("return await _kugel_gespraech(text, bilder, art)", start)

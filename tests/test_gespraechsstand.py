@@ -118,7 +118,8 @@ class OllamaStand(unittest.IsolatedAsyncioTestCase):
             return "SYS"
         self.anleitung = mock.patch("persona.build_system_prompt_async", side_effect=system)
         self.treffer = mock.patch("persona.gedaechtnis_treffer", return_value="")
-        for p in (self.anleitung, self.treffer, mock.patch.object(P, "ollama_kontext", return_value=4096),
+        for p in (self.anleitung, self.treffer, mock.patch("persona.runden_teile", return_value=[]),
+                  mock.patch.object(P, "ollama_kontext", return_value=4096),
                   mock.patch.object(GS, "an", return_value=True)):
             p.start()
             self.addCleanup(p.stop)
@@ -192,7 +193,7 @@ class OllamaStand(unittest.IsolatedAsyncioTestCase):
     async def test_kompakte_anleitung_treffer_an_der_nachricht(self):
         persona.gedaechtnis_treffer.return_value = "# Gedächtnis\n- Der Hund heißt Bello"
         await self._runde("Wie heißt eigentlich mein Hund?")
-        self.assertEqual(mock.call("", kompakt_fuer_lokal=True, mit_gedaechtnis=False, nachreichen=False),
+        self.assertEqual(mock.call("", kompakt_fuer_lokal=True, mit_gedaechtnis=False),
                          persona.build_system_prompt_async.call_args)          # gleich jede Runde: Präfix-Cache
         gesendet = self._gesendet()[0][1]["content"]
         self.assertTrue(gesendet.startswith("# Gedächtnis\n- Der Hund heißt Bello"))
@@ -215,8 +216,9 @@ class OllamaStand(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(c._lokal)
         _ = [e async for e in c.stream("Wie heißt eigentlich mein Hund?")]
         schlank = persona.anleitung_schlank()                  # wie bei jedem Cloud-Modell (/kontext anleitung)
-        self.assertEqual(mock.call("Wie heißt eigentlich mein Hund?", kompakt_fuer_lokal=schlank, mit_gedaechtnis=True,
-                                   nachreichen=schlank), persona.build_system_prompt_async.call_args)
+        self.assertEqual(mock.call("", kompakt_fuer_lokal=schlank, mit_gedaechtnis=False),
+                         persona.build_system_prompt_async.call_args)       # gleich jede Runde: Präfix-Cache
+        persona.runden_teile.assert_called_once_with("Wie heißt eigentlich mein Hund?", schlank)
         persona.gedaechtnis_treffer.assert_not_called()
         self.assertIsNone(c._puffer)
 

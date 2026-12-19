@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SelbsttestAusgabe(unittest.TestCase):
     def test_print_nur_mit_einem_argument(self):
-        src = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        src = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         funk = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "selftest")
         falsch = [n.lineno for n in ast.walk(funk)
                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"

@@ -167,7 +167,7 @@ class Schleife(_Daten):
 
 class Werkstatt(unittest.TestCase):
     def test_start_holt_die_bildtexte(self):
-        code = (ROOT / "main_dienste.py").read_text(encoding="utf-8")
+        code = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         teil = code[code.index("def _training(a: dict)"):code.index("def starten(a: dict)")]
         self.assertIn("texte = lorabild.bildtexte(name, daten, melden)", teil)
         self.assertIn("texte=texte)", teil)

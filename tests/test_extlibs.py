@@ -3,6 +3,7 @@
 python -m unittest discover -s tests -p test_extlibs.py
 """
 
+import os
 import sys
 import tempfile
 import unittest
@@ -49,6 +50,27 @@ class NurEigenesVenv(unittest.TestCase):
                 st = extlibs.enable()
             self.assertTrue(st["aktiv"])
             self.assertEqual(str(site), sys.path[-1])
+
+    def test_nvidia_dll_ordner_werden_freigegeben(self):
+        with tempfile.TemporaryDirectory() as d:
+            site = Path(d) / "venv" / "Lib" / "site-packages"
+            (site / "torch").mkdir(parents=True)
+            (site / "torch" / "__init__.py").write_text("", encoding="utf-8")
+            cudnn, cu13 = site / "nvidia" / "cudnn" / "bin", site / "nvidia" / "cu13" / "bin" / "x86_64"
+            cudnn.mkdir(parents=True)
+            cu13.mkdir(parents=True)
+            vorher = list(sys.path)
+            self.addCleanup(lambda: sys.path.__setitem__(slice(None), vorher))
+            freigegeben = []
+            with mock.patch("paths.INSTALL", Path(d)), mock.patch.object(extlibs, "FROZEN", True), \
+                    mock.patch.dict(os.environ, {"PATH": "C:\\alt"}), \
+                    mock.patch.object(os, "add_dll_directory", side_effect=freigegeben.append, create=True):
+                self.assertTrue(extlibs.enable()["aktiv"])
+                pfad = os.environ["PATH"].split(os.pathsep)
+            for ordner in (cudnn, cu13):
+                self.assertIn(str(ordner), freigegeben)
+                self.assertIn(str(ordner), pfad)
+            self.assertEqual("C:\\alt", pfad[-1])
 
 
 class TorchBau(unittest.TestCase):

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -395,6 +396,22 @@ class Justierung(unittest.TestCase):
         self.assertEqual(("trigger_ab", "hoch", "mittel"), J.pruefen("trigger_ab", "mittel"))
         with self.assertRaises(J.Grenzverletzung):
             J.pruefen("aktiv", False)                       # nicht justierbar
+
+    def test_schalter_aus_dem_fenster(self):
+        gespeichert = []
+        with mock.patch.object(J, "speichern", side_effect=lambda neu: gespeichert.append(neu) or True), \
+                mock.patch.object(J, "_protokollieren") as prot:
+            self.assertIn("jetzt aus", J.schalter_setzen("netz", False))
+            self.assertEqual(gespeichert, [{"netz": False}])
+            prot.assert_called_once()
+            self.e["netz"] = False
+            self.assertIn("schon aus", J.schalter_setzen("netz", False))
+            self.assertEqual(len(gespeichert), 1)
+            with self.assertRaises(J.Grenzverletzung):
+                J.schalter_setzen("aktiv", False)                    # Wache ganz aus: kein Schalter im Fenster
+        with mock.patch.object(J, "speichern", return_value=False):
+            with self.assertRaises(J.SpeicherFehler):
+                J.schalter_setzen("dl", False)
 
     def test_nutzer_darf_mehr_als_die_ki(self):
         """/wache trigger nie schlug fehl („darf nur der Nutzer“ – auch für den Nutzer)."""
@@ -1425,7 +1442,8 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         # die KI braucht das genaue Subjekt – ein Teilstring nimmt nichts mit
         out = self.W.bewerten({"regel": "r008", "subjekt": "chrome", "urteil": "harmlos",
                                "begruendung": "Chrome mit vielen Tabs.", "bezeichnung": "Google Chrome"})
-        self.assertIn("genaues Subjekt nötig", out)
+        self.assertIn("wartet kein Alarm", out)
+        self.assertIn(f'"chrome.exe" (z. B. id ', out)                        # genaues Subjekt zum Abschreiben
         self.assertIn("laufenden Weckrufs", self.W.bewerten({"regel": "R008", "urteil": "gesehen"}))
         out = self.W.bewerten({"regel": "r008", "subjekt": "chrome", "urteil": "harmlos",
                                "begruendung": "Chrome mit vielen Tabs.", "bezeichnung": "Google Chrome"}, wer="Nutzer")
@@ -1438,11 +1456,24 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         self.assertIn("1 Alarm (nicht gefunden: gibtsnicht) → gesehen", out)
         self.assertIn("1 Alarm zu R008 (offen/gesehen) → gesehen",
                       self.W.bewerten({"regel": "R008", "urteil": "gesehen"}, wer="Nutzer"))
-        self.assertEqual("Keine unbeurteilten Alarme zu R004.",
+        self.assertEqual("Zu R004 wartet kein Alarm auf ein Urteil.",
                          self.W.bewerten({"regel": "R004", "urteil": "gesehen"}, wer="Nutzer"))
         self.assertIn("unbekannte Regel R099", self.W.bewerten({"regel": "R099", "urteil": "gesehen"}))
         self.assertIn("id (eine oder mehrere", self.W.bewerten({"urteil": "gesehen"}))
         self.assertEqual("Kein Alarm mit id abc, def.", self.W.bewerten({"id": "abc,def", "urteil": "gesehen"}))
+
+    def test_nicht_voll_pruefbare_lassen_sich_mit_regel_und_subjekt_neu_beurteilen(self):
+        alt, neu = (E.Alarm(n, "x", E.Schwere.NIEDRIG, "R008") for n in ("eins", "zwei"))
+        alt.subjekt = neu.subjekt = "scanner.exe"
+        self.sp.alarme_schreiben([alt, neu])
+        self.sp.alarm_urteil(alt.id, "unpruefbar", "Persönlichkeit", "Signatur war nicht lesbar.")
+        urteil = {"regel": "R008", "subjekt": "scanner.exe", "urteil": "harmlos",
+                  "begruendung": "Gültig signiert, Pfad und Hersteller passen."}
+        self.assertIn("(offen/gesehen) → harmlos", self.W.bewerten(urteil))   # Offenes zuerst, allein
+        self.assertEqual("unpruefbar", self.sp.alarm(alt.id).status)
+        self.assertIn("(bisher nicht voll prüfbar) → harmlos", self.W.bewerten(urteil))
+        self.assertEqual("harmlos", self.sp.alarm(alt.id).status)
+        self.assertIn("wartet kein Alarm", self.W.bewerten(urteil))
 
     def test_abgekuerzte_id_nur_lang_genug_und_eindeutig(self):
         """Früher traf schon „abc“ jeden Alarm, dessen zufällige id so anfing (Test rot in ~0,3 % der Läufe)."""
@@ -2015,7 +2046,7 @@ class UnpruefbarTests(unittest.TestCase):
 
 
 class SchutzrevierTests(unittest.TestCase):
-    """Ordner der Schutzsoftware betritt die Wache nicht – auch nicht für eine Signatur oder ein exists()."""
+    """Ordner der Schutzsoftware: einzelne Dateien werden geprüft, Scans lassen den Ordner aus."""
 
     def setUp(self):
         import os
@@ -2028,13 +2059,14 @@ class SchutzrevierTests(unittest.TestCase):
                               return_value=[os.path.normcase(str(self.revier.resolve()))])
         p.start(); self.addCleanup(p.stop)
 
-    def test_signatur_oeffnet_nichts_im_revier(self):
-        drin = str(self.revier / "agent.exe")
-        with self.mock.patch.object(self.H, "_kennung", side_effect=AssertionError("kein stat")), \
-             self.mock.patch.object(self.H, "_pruefen", side_effect=AssertionError("keine Prüfung")):
-            s = self.H.signatur(drin)
-            self.assertEqual(self.H.SCHUTZ_STATUS, s["status"])
-            self.assertIn("Revier des Virenschutzes", self.H.signatur_zeile(drin))
+    def test_signatur_und_summe_im_revier(self):
+        self.revier.mkdir()
+        drin = self.revier / "agent.exe"
+        drin.write_bytes(b"x")
+        gueltig = {"status": "Valid", "signierer": "Beispiel GmbH", "gueltig": True}
+        with self.mock.patch.object(self.H, "_pruefen", return_value=gueltig):
+            self.assertEqual("signiert: Beispiel GmbH · Ordner der Schutzsoftware", self.H.signatur_zeile(str(drin)))
+        self.assertEqual(64, len(self.H.sha256_datei(str(drin))))
         self.assertFalse(self.H.im_schutzrevier(str(Path(self.tmp.name) / "anders" / "x.exe")))
         self.assertFalse(self.H.im_schutzrevier(str(self.revier) + r"Fake\x.exe"))   # kein Präfix-Trick
 
@@ -2046,21 +2078,16 @@ class SchutzrevierTests(unittest.TestCase):
                 or "~" not in puffer.value:
             self.skipTest("8.3-Kurznamen sind auf diesem Laufwerk aus")
         drin = puffer.value + r"\Unterordner\agent.exe"
-        with self.mock.patch.object(self.H, "_kennung", side_effect=AssertionError("kein stat")):
-            self.assertTrue(self.H.im_schutzrevier(drin))
-            self.assertEqual(self.H.SCHUTZ_STATUS, self.H.signatur(drin)["status"])
+        self.assertTrue(self.H.im_schutzrevier(drin))
 
-    def test_systemstand_prueft_revier_nicht_und_zeigt_gruen(self):
+    def test_systemstand_prueft_auch_im_revier(self):
         from wache import systemstand as SY
-        drin = str(self.revier / "agent.exe")
-        gefragt = []
+        drin = r"C:\Program Files\Beispielschutz\agent.exe"
         with self.mock.patch.object(SY, "SAMMLER", [("Autostart", lambda: [
                 {"art": "autostart", "name": "Schutz", "pfad": drin, "detail": ""}])]), \
-             self.mock.patch.object(SY.os.path, "exists", side_effect=AssertionError("kein exists")):
-            eintraege, fehler = SY.sammeln(lambda p: gefragt.append(p) or ("Valid", "x"))
-        self.assertEqual([], fehler)
-        self.assertEqual([], gefragt)
-        self.assertEqual(self.H.SCHUTZ_STATUS, eintraege[0]["status"])
+             self.mock.patch.object(SY.os.path, "exists", return_value=True):
+            eintraege, fehler = SY.sammeln(lambda p: ("Valid", "x"))
+        self.assertEqual(([], "Valid"), (fehler, eintraege[0]["status"]))
         self.assertEqual(SY.GRUEN, SY.ampel(dict(eintraege[0], neu=0))[0])
 
 

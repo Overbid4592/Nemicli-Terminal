@@ -37,10 +37,12 @@ def roh(name, n, k, seed=0):
     _, bs, ts = GGML_TYPES[TYP[name]]
     nb = n * k // bs
     r = torch.randint(0, 256, (nb, ts), dtype=torch.uint8, generator=g)
-    if name == "Q4_K":
+    if name in ("Q4_K", "Q5_K"):                       # d, dmin vorn
         r[:, 0:2] = torch.full((nb, 1), 0.002, dtype=torch.float16).view(torch.uint8)
         r[:, 2:4] = torch.full((nb, 1), 0.001, dtype=torch.float16).view(torch.uint8)
-    else:
+    elif name == "Q8_0":                               # d vorn, dann 32 int8
+        r[:, 0:2] = torch.full((nb, 1), 0.01, dtype=torch.float16).view(torch.uint8)
+    else:                                              # Q6_K: d hinten
         r[:, 208:210] = torch.full((nb, 1), 0.001, dtype=torch.float16).view(torch.uint8)
     return r.view(-1).cuda()
 

@@ -255,7 +255,7 @@ class Seite(_Db):
         leitung.senden.side_effect = gesendet.append
         f = CF.ControlFenster(leitung)
         self.addCleanup(f.deleteLater)
-        self.assertEqual("gesetzbuch", KZ.baum()[1]["id"])                             # ganz oben in der Übersicht
+        self.assertIn("gesetzbuch", [a["id"] for a in KZ.baum()])                      # unter Info & Prüfen
         f.waehlen_id("gesetzbuch")
         self.assertEqual({"op": "gesetzbuch"}, gesendet[-1])
         f._ereignis({"t": "gesetzbuch", "erinnern_ab": 3,

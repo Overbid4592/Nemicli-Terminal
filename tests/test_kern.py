@@ -302,7 +302,7 @@ class BildBefehl(unittest.TestCase):
         self.assertNotIn("figur", imagegen.parse_opts("eine Katze"))
 
     def test_befehl_nimmt_den_figur_weg(self):
-        code = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        code = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         teil = code[code.index('elif cmd == "/bild":'):code.index('elif cmd == "/bildmodel":')]
         self.assertIn('if opts.get("figur"):', teil)
         self.assertIn('actions._figur({"figur": True}, opts["prompt"])', teil)

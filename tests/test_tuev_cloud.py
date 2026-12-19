@@ -256,7 +256,8 @@ class Inhaltsfilter(unittest.IsolatedAsyncioTestCase):
         async def anleitung(_text, **_k):
             return "SYNTHETISCHE ANLEITUNG"
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-synthetisch"}), \
-                mock.patch.object(persona, "build_system_prompt_async", anleitung):
+                mock.patch.object(persona, "build_system_prompt_async", anleitung), \
+                mock.patch.object(persona, "runden_teile", return_value=[]):
             c = OR.ResponsesChat("openai", "gpt-test")
             c.client = NS(responses=_Responses([{"type": "response.incomplete", "response": {
                 "incomplete_details": {"reason": "content_filter"}}}]), api_key="")
@@ -302,6 +303,7 @@ class NativeWerkzeugaufrufe(unittest.IsolatedAsyncioTestCase):
             return "SYNTHETISCHE ANLEITUNG"
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-synthetisch"}))
         self.enterContext(mock.patch.object(persona, "build_system_prompt_async", anleitung))
+        self.enterContext(mock.patch.object(persona, "runden_teile", return_value=[]))
         self.c = cloud.CloudChat("openai", "gpt-test")
 
     async def test_auswerten_liefert_werkzeugstuecke(self):

@@ -373,7 +373,9 @@ class Einbindung(unittest.TestCase):
                 mock.patch.object(actions.os, "startfile", create=True) as start:
             text = actions._bild_malen({"prompt": "A woman."})
         start.assert_called_once_with("a_gesicht.png")
-        self.assertIn("Gesicht nachgebessert: a_gesicht.png", str(text))
+        self.assertIn("gespeichert: a_gesicht.png", str(text))
+        self.assertIn("Gesicht nachgebessert", str(text))
+        self.assertNotIn("a.png", str(text).replace("a_gesicht.png", ""))   # nur ein Pfad: die fertige Fassung
 
 
 if __name__ == "__main__":

@@ -245,7 +245,7 @@ class Hilfskopf(unittest.TestCase):
 
         def motor(sp):
             eng = Engine.__new__(Engine)
-            eng.model, eng.device, eng.n_ctx, eng.max_tok_s = m, torch.device("cpu"), N_CTX, None
+            eng.model, eng.device, eng.n_ctx = m, torch.device("cpu"), N_CTX
             eng._pos, eng._history, eng._own, eng._keys = 0, [], [], []
             eng._mrope, eng._rope_state = False, (0, 0)
             eng.tokenizer = NS(stop_ids=set())

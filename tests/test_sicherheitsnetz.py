@@ -32,6 +32,7 @@ import sicherheit as S     # noqa: E402
 import snapshot as SN      # noqa: E402
 import protokoll as P      # noqa: E402
 import webanzeige as WA    # noqa: E402
+import browserhand         # noqa: E402
 
 
 class Fremddaten(unittest.TestCase):
@@ -387,9 +388,10 @@ class Freigabe(unittest.IsolatedAsyncioTestCase):
             ActionResult=lambda text, ok: NS(text=text, ok=ok, returncode=None)),
             modes=NS(decide=lambda a, need: "ask" if need else "run",
                      block_message=lambda a: "blockiert"),
-            sicherheit=S, protokoll=P, AUTO_ALLOW=set(), webanzeige=WA,
-            ersatzbank=NS(sperre=lambda *a, **k: False))
-        _extract({"_befehle_vorpruefen", "_freigabe", "_buendel_freigabe", "_immer_erlaubt"}, self.ns)
+            sicherheit=S, protokoll=P, AUTO_ALLOW=set(), webanzeige=WA, browserhand=browserhand,
+            ersatzbank=NS(sperre=lambda *a, **k: False),
+            vertrauen=NS(darf=lambda a: False, bereich=lambda a: None))   # test_vertrauen
+        _extract({"_befehle_vorpruefen", "_freigabe", "_buendel_freigabe", "_immer_erlaubt", "_immer_freigeben"}, self.ns)
         self.frage, self.pruefe = frage, pruefe
 
     def tearDown(self):

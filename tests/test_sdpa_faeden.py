@@ -31,7 +31,7 @@ class KeinAusschlussImCode(unittest.TestCase):
 
     def test_nur_reihenfolgen(self):
         funde = []
-        for ordner in ("ggufengine", "engines", "trtmotor", "loramotor", "core", "tools"):
+        for ordner in ("ggufengine", "engines", "trtmotor", "loramotor", "core", "tools", "Hauptprogramm"):
             for p in (ROOT / ordner).rglob("*.py"):
                 text = p.read_text(encoding="utf-8", errors="replace")
                 for m in re.finditer(r"sdpa_kernel\(", text):

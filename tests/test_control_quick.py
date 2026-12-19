@@ -57,7 +57,7 @@ class Grundlage(unittest.TestCase):
                           "favoriten": ["/model"], "testbilder": 0, "testbild_max": 1, "modell": True})
 
     def bereich(self, eintraege=(AUSSEHEN, THEME, EMOJI, TERMINAL, ABLAUF, VERSION)):
-        self.f.waehlen_id("thema:Aussehen & Bedienung")
+        self.f.waehlen_id("thema:Aussehen")
         kennung = self.gesendet[-1]["id"]
         self.f.bereich.befehle = [("/aussehen", False), ("/theme", True), ("/emoji", False), ("/terminal", False),
                                   ("/ablauf", False), ("/version", False)]
@@ -76,10 +76,11 @@ class Aufbau(Grundlage):
         self.assertEqual([], self.f.warnungen)
         self.assertEqual({"op": "start"}, self.gesendet[0])
         gruppen = [z["text"] for z in self.b.zeilen if z["art"] == "gruppe"]
-        self.assertEqual(["Übersicht", "Einstellungen", "Daten & Werkzeuge", "Info & Prüfen"], gruppen)
+        self.assertEqual(["Übersicht", "Einstellungen", "Bilder", "Daten", "Info & Prüfen"], gruppen)
         self.assertEqual(["start", "favoriten"], [z["id"] for z in self.b.zeilen[1:3]])
-        self.assertEqual("thema:Aussehen & Bedienung", self.f._item("befehl:/theme")["id"])
-        self.assertEqual(1, self.b.zeilen[-1]["zahl"])
+        self.assertEqual("thema:Aussehen", self.f._item("befehl:/theme")["id"])
+        self.assertEqual("thema:Version & Updates", self.b.zeilen[-1]["id"])
+        self.assertIn("kennzeichnung", [z["id"] for z in self.b.zeilen])
         self.assertIn("Test", self.b.start["gruss"])
         self.assertEqual({k for k, *_ in CF.KACHELN}, {k["id"] for k in self.b.start["kacheln"]})
 
@@ -93,7 +94,7 @@ class Aufbau(Grundlage):
         self.b.waehlen("gibtsnicht")                                               # unbekannt: nichts
         self.assertEqual("system", self.f.gewaehlt)
         self.f.waehlen_id("befehl:/theme")                                         # Befehl: sein Bereich leuchtet
-        self.assertEqual("thema:Aussehen & Bedienung", self.b.auswahl)
+        self.assertEqual("thema:Aussehen", self.b.auswahl)
 
     def test_kacheln_und_auftraege(self):
         self.b.kachel("befehl:/version")
@@ -257,7 +258,7 @@ class Starten(unittest.TestCase):
         design.flaeche_setzen("fenster")
 
     def test_main_start_nutzt_quick(self):
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn("_ENDE(control_quick.starten())", quelle)
 
 

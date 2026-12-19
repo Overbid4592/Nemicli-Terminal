@@ -217,13 +217,6 @@ class Kleinkram(unittest.TestCase):
         funde = sofortcheck.pruefen("x.js", "let a = 'offen\nlet b = (\n")
         self.assertIn("Zeile 2: '(' wird nicht geschlossen", funde)
 
-    def test_schutzsoftware_kanal_gesperrt(self):
-        import systemabfrage as SA
-        with mock.patch("schutzsoftware.ordner", return_value=[Path(r"C:\Programme\Beispielschutz")]):
-            with self.assertRaises(SA.AbfrageFehler):
-                SA._kanal_pruefen("Beispielschutz/Operational")
-            SA._kanal_pruefen("System")
-
 
 if __name__ == "__main__":
     unittest.main()

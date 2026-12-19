@@ -53,7 +53,7 @@ class StartSchutzTests(unittest.TestCase):
         self.assertIn("gescheitert: Auto-Backup", self.start.bericht())
 
     def test_sicherheit_bleibt_ungeschuetzt(self):
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         zeile = next(z for z in quelle.splitlines() if "sicherheit.sitzung_zuruecksetzen()" in z)
         self.assertTrue(zeile.startswith("    sicherheit."), zeile)          # direkt in main(), in keinem Schutz-Block
 

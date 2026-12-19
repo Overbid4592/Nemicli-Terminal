@@ -261,7 +261,7 @@ class Fensterprozess(_Tmp):
             self.assertEqual(E.fenster_starten(self.tmp / "q.zip", self.tmp / "z")["code"], 3)
 
     def test_main_kennt_den_schalter(self):
-        code = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        code = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('"--entpacken" in sys.argv', code)
 
 
