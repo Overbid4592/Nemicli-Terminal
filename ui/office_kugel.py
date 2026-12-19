@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffec
 import kugelglanz as KG
 from design import FARBE, schrift
 from gui_fenster import Knopf, Markdown, Tippen, label
+from office_teile import FlussLayout
 
 KUGEL = 64
 FELD_BREITE = 440
@@ -354,15 +355,31 @@ class _Blase(QFrame):
         self.text.setFont(schrift(10.5))
         v.addWidget(self.text)
         self.chips = QWidget()
-        self.chips_lay = QHBoxLayout(self.chips)
+        self.chips_lay = FlussLayout(self.chips, 4)          # bricht um, statt Wörter abzuschneiden
         self.chips_lay.setContentsMargins(0, 2, 0, 0)
-        self.chips_lay.setSpacing(4)
         v.addWidget(self.chips)
         schatten = QGraphicsDropShadowEffect(self)
         schatten.setBlurRadius(28)
         schatten.setOffset(0, 6)
         schatten.setColor(QColor(0, 0, 0, 150))
         self.setGraphicsEffect(schatten)
+
+    def chips_setzen(self, knoepfe: list) -> None:
+        """Schnell-Knöpfe austauschen; ohne Knöpfe verschwindet die Reihe."""
+        lay = self.chips_lay
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        for k in knoepfe:
+            lay.addWidget(k)
+            k.show()                         # sonst zählt er beim Messen als versteckt
+        # Höhe der umgebrochenen Reihe festlegen: adjustSize rechnet sonst mit einer zu schmalen Breite
+        m = self.layout().contentsMargins()
+        self.chips.setFixedHeight(self.chips_lay.heightForWidth(self.width() - m.left() - m.right()))
+        self.chips.setVisible(bool(knoepfe))
 
     def zeigen(self, status: str = "", text: str = "", laeuft: bool = False) -> None:
         self.zeile.setVisible(bool(status) or laeuft)
@@ -454,20 +471,13 @@ class OfficeAI(QWidget):
 
     def app_setzen(self, app: str) -> None:
         self.app = app
-        lay = self.blase.chips_lay
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
+        knoepfe = []
         for zeichen, text, auftrag in AUFTRAEGE.get(app, []):
             k = Knopf(text, zeichen, klein=True)
             k.setToolTip(auftrag)
             k.clicked.connect(lambda _=False, a=auftrag, t=text: self.fragen(a, t))
-            lay.addWidget(k)
-        lay.addStretch(1)
-        self.blase.chips.setVisible(app in AUFTRAEGE)
+            knoepfe.append(k)
+        self.blase.chips_setzen(knoepfe)
         self.feld.eingabe.setPlaceholderText({
             "schreiben": "z. B. „Mach die Überschrift blau und den Brief freundlicher“",
             "tabelle": "z. B. „Kopfzeile grau und fett, darunter eine Summe“",

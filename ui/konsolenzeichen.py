@@ -21,6 +21,7 @@ import re
 
 _HEIKEL = re.compile(r"[\U0001F1E6-\U0001F1FF\u200d\U0001F3FB-\U0001F3FF\u20e3\U000E0020-\U000E007F]")
 _FLAGGE = re.compile(r"[\U0001F1E6-\U0001F1FF]")
+_STEUERZEICHEN = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _WEG = re.compile(r"[\U0001F3FB-\U0001F3FF\u20e3\U000E0020-\U000E007F]")
 _VS16 = re.compile("([^\ufe0f])\ufe0f+")
 # rich: zwei Zellen, Konsole: eine. Ersatz ist überall zwei Zellen breit.
@@ -84,6 +85,8 @@ def _gruppen_glaetten(text: str) -> str:
     teile: list[str] = []
     ende = 0
     for a, e, w in spannen:
+        if steuer := _STEUERZEICHEN.search(text, a, e):      # rich zählt das ESC dahinter zur Gruppe
+            e = steuer.start()
         gruppe = text[a:e]
         if _HEIKEL.search(gruppe):
             teile.append(text[ende:a])

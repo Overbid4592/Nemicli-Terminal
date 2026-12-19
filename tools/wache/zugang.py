@@ -44,7 +44,7 @@ def speicher() -> Speicher:
 def _build() -> str:
     try:
         import version
-        return version.build_nummer()
+        return version.nummer()
     except Exception:
         return ""
 
@@ -157,6 +157,7 @@ def code_neuer_als(zeit: float) -> bool:
     etwas geändert? Dann läuft der Hintergrund-Prozess mit altem Stand."""
     install = Path(__file__).resolve().parent.parent.parent
     dateien = list((install / "tools" / "wache").glob("*.py")) + list(install.glob("main*.py")) + [
+        *(install / "Hauptprogramm").glob("*.py"),
         install / "tools" / "actions.py", install / "core" / "modes.py",
         install / "core" / "persona.py", install / "engines" / "comfyui.py"]
     try:
@@ -187,10 +188,20 @@ def wache_befehl(install_ordner: Path) -> list[str]:
     return [str(exe), str(install_ordner / "main.py"), "--wache"]
 
 
+def fehlt() -> str:
+    """Was der Wache zum Laufen fehlt, sonst "". Die exe bringt numpy nicht mit, es kommt aus der Arbeits-Umgebung."""
+    import importlib.util
+    if importlib.util.find_spec("numpy") is None:
+        return "🛡 Die Wache braucht noch die Arbeits-Umgebung – /einrichten richtet sie ein."
+    return ""
+
+
 def starten(install_ordner: Path) -> str:
     """Hintergrund-Prozess ohne Fenster starten."""
     if laeuft():
         return "Die Wache läuft schon."
+    if grund := fehlt():
+        return grund
     try:
         STOPP.unlink(missing_ok=True)
     except OSError:

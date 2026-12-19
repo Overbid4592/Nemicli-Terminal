@@ -30,6 +30,7 @@ Rectangle {
                 GradientStop { position: 1; color: farbe.cyan }
             }
             SequentialAnimation on scale {
+                running: logo.Window.active            // nur im aktiven Fenster
                 loops: Animation.Infinite
                 NumberAnimation { from: 1; to: 1.05; duration: 2400; easing.type: Easing.InOutSine }
                 NumberAnimation { from: 1.05; to: 1; duration: 2400; easing.type: Easing.InOutSine }

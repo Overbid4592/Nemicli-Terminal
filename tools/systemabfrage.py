@@ -154,8 +154,6 @@ def prozess(pid: int | None, filt: str = "") -> str:
             return "(beendet)"
 
     exe = feld(p.exe, "")
-    if exe:
-        _schutz_pruefen(exe)
     eltern = feld(p.ppid, 0)
     eltern_name = ""
     if eltern:
@@ -319,34 +317,6 @@ def _signatur_zeile(pfad: str) -> str:
         return f"nicht prüfbar ({exc})"
 
 
-def _schutz_pruefen(*texte) -> None:
-    """Schutzsoftware wird nicht untersucht (schutzsoftware.py)."""
-    try:
-        import schutzsoftware as S
-    except ImportError:
-        return
-    for t in texte:
-        if not t:
-            continue
-        t = str(t)
-        if S.nennt(t) or (os.path.isabs(os.path.expandvars(t)) and S.betroffen(t)):
-            raise AbfrageFehler(S.HINWEIS)
-
-
-def _kanal_pruefen(kanal) -> None:
-    """Protokollkanäle tragen den Produktnamen mit Bindestrich davor (…-<Produkt>/Operational)."""
-    if not kanal:
-        return
-    try:
-        import schutzsoftware as S
-        namen = {o.name.lower() for o in S.ordner()} - {"microsoft", "windows", "common files"}
-    except Exception:
-        return
-    k = str(kanal).lower()
-    if any(n and n in k for n in namen):
-        raise AbfrageFehler(S.HINWEIS)
-
-
 def _datei_pfad(pfad: str) -> Path:
     if not str(pfad or "").strip():
         raise AbfrageFehler("Es fehlt 'pfad'.")
@@ -354,7 +324,6 @@ def _datei_pfad(pfad: str) -> Path:
     if str(p).replace("/", "\\").startswith("\\\\") and not str(p).startswith("\\\\?\\"):
         # Schon das Nachsehen schickt die Windows-Anmeldung an den fremden Rechner.
         raise AbfrageFehler("Netzwerkpfade (\\\\rechner\\…) frage ich nicht ab.")
-    _schutz_pruefen(str(p))
     if not p.is_file():
         raise AbfrageFehler(f"Keine Datei: {p}")
     return p
@@ -362,7 +331,8 @@ def _datei_pfad(pfad: str) -> Path:
 
 def signatur(pfad: str) -> str:
     p = _datei_pfad(pfad)
-    return f"{p}\n{_signatur_zeile(str(p))}"
+    from wache.herkunft import eigene_summe
+    return "\n".join(z for z in (str(p), _signatur_zeile(str(p)), eigene_summe(str(p))) if z)
 
 
 def sha256(pfad: str) -> str:
@@ -587,8 +557,6 @@ def ausfuehren(a: dict, *, von_hand: bool = False) -> str:
     filt = str(a.get("filter") or a.get("name") or "").strip()
     pid = _int(a.get("pid"))
     pfad = a.get("pfad") or ""
-    _schutz_pruefen(filt, a.get("schluessel"), pfad, a.get("kanal"))
-    _kanal_pruefen(a.get("kanal"))
     if w == "prozesse":
         return prozesse(filt)
     if w == "prozess":

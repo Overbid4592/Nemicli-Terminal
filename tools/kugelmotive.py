@@ -1,16 +1,23 @@
 """
 kugelmotive.py - Motive für die Kugel-Bilder: 20 Bereiche, je Motiv deutscher Name und
-englische Bildbeschreibung (für den Bild-Motor).
+englische Bildbeschreibung (für den Bild-Motor), dazu der Bereich „Eigene Motive“.
 
 Jedes Motiv hat einen Schlüssel aus dem deutschen Namen (klein, ä → ae, nur Buchstaben und
 Ziffern). Er ist der Dateiname (<schlüssel>.png) und das, was die Aktion `kugel` als
 `stimmung` versteht. Doppelte Motive (gleicher Schlüssel) zählen nur einmal.
+
+Auswahl je Persönlichkeit (motive.json neben figur.json im Bildordner): ausgeschaltete Motive
+werden nicht gemalt und von der Kugel nicht gezeigt; ihre Bilder bleiben liegen. Eigene Motive
+(Name, englische Bildbeschreibung, Bereich) kommen zur festen Liste dazu.
 """
 
 from __future__ import annotations
 
 import difflib
+import json
+import os
 import re
+from pathlib import Path
 
 # (Schlüssel, Titel, "Deutsch = englische Beschreibung" je Zeile)
 _BEREICHE_ROH: list[tuple[str, str, str]] = [
@@ -453,6 +460,7 @@ wartet mit Kaffee = waiting with two cups of coffee
 begrüßt morgens = good morning greeting, waving with a coffee mug
 verabschiedet sich abends = saying good night, waving with a sleepy smile
 """),
+    ("eigene", "Eigene Motive", ""),
 ]
 
 
@@ -502,16 +510,18 @@ def _woerter(text: str) -> set[str]:
     return {schluessel(w) for w in re.split(r"[\s,\-/&]+", text) if len(schluessel(w)) >= 3}
 
 
-def finden(wunsch: str, vorhanden) -> str | None:
+def finden(wunsch: str, vorhanden, eigene_namen: dict[str, str] | None = None) -> str | None:
     """Freier Wunsch ('ich ess Popcorn', 'müde') -> passender vorhandener Schlüssel, sonst None.
-    Erst exakt, dann gemeinsame Wörter, dann ähnliche Schreibweise."""
+    Erst exakt, dann gemeinsame Wörter, dann ähnliche Schreibweise. `eigene_namen`: {Schlüssel: Name}
+    der eigenen Motive einer Persönlichkeit."""
     vorhanden = [k for k in vorhanden if k]
     k = schluessel(wunsch)
     if not k or not vorhanden:
         return None
     if k in vorhanden:
         return k
-    namen = {v: MOTIVE.get(v, (v, ""))[0] for v in vorhanden}
+    eigene_namen = eigene_namen or {}
+    namen = {v: eigene_namen.get(v) or MOTIVE.get(v, (v, ""))[0] for v in vorhanden}
     gesucht = _woerter(wunsch)
     beste, punkte = None, 0.0
     for v, name in namen.items():
@@ -525,3 +535,126 @@ def finden(wunsch: str, vorhanden) -> str | None:
         return beste
     nah = difflib.get_close_matches(k, vorhanden, n=1, cutoff=0.75)
     return nah[0] if nah else None
+
+
+# -- Auswahl je Persönlichkeit ---------------------------------------------------------------
+AUSWAHL_DATEI = "motive.json"                 # im Bildordner der Persönlichkeit, neben figur.json
+EIGENER_BEREICH = "eigene"
+EIGENE_MAX = 200
+NAME_MAX, BILD_MAX = 40, 240
+# Grundbilder und „kugel“ sind keine Motive: nie ausschaltbar, nie als eigenes Motiv
+RESERVIERT = {"", "neutral", "froh", "ernst", "denkt", "kugel", "standard"}
+
+
+def _ordner(name: str) -> Path:
+    import kugelbilder
+    return kugelbilder.motiv_ordner(name)
+
+
+def auswahl_aus_ordner(ordner: Path) -> dict:
+    """{"aus": {Schlüssel}, "eigene": {Schlüssel: {name, bild, bereich}}} aus <ordner>/motive.json.
+    Fehlt die Datei oder ist sie beschädigt: alles an, keine eigenen Motive."""
+    try:
+        roh = json.loads((Path(ordner) / AUSWAHL_DATEI).read_text(encoding="utf-8"))
+        roh = roh if isinstance(roh, dict) else {}
+    except (OSError, ValueError):
+        roh = {}
+    aus = {k for k in roh.get("aus") or [] if isinstance(k, str) and k == schluessel(k) and k not in RESERVIERT}
+    eigene: dict[str, dict] = {}
+    for k, e in (roh.get("eigene") or {}).items() if isinstance(roh.get("eigene"), dict) else ():
+        if not isinstance(e, dict):
+            continue
+        name, bild = " ".join(str(e.get("name") or "").split()), " ".join(str(e.get("bild") or "").split())
+        if k != schluessel(name) or k in MOTIVE or k in RESERVIERT or not bild or len(eigene) >= EIGENE_MAX:
+            continue
+        bereich = e.get("bereich") if e.get("bereich") in BEREICHE else EIGENER_BEREICH
+        eigene[k] = {"name": name[:NAME_MAX], "bild": bild[:BILD_MAX], "bereich": bereich}
+    return {"aus": aus, "eigene": eigene}
+
+
+def auswahl(name: str) -> dict:
+    return auswahl_aus_ordner(_ordner(name))
+
+
+def _schreiben(name: str, d: dict) -> None:
+    ordner = _ordner(name)
+    ordner.mkdir(parents=True, exist_ok=True)
+    ziel = ordner / AUSWAHL_DATEI
+    tmp = ziel.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"aus": sorted(d["aus"]), "eigene": d["eigene"]}, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+    os.replace(tmp, ziel)
+
+
+def alle(name: str) -> dict[str, tuple[str, str]]:
+    """{Schlüssel: (deutscher Name, englische Beschreibung)} – feste und eigene Motive."""
+    return {**MOTIVE, **{k: (e["name"], e["bild"]) for k, e in auswahl(name)["eigene"].items()}}
+
+
+def eigene_namen(name: str) -> dict[str, str]:
+    return {k: e["name"] for k, e in auswahl(name)["eigene"].items()}
+
+
+def bereiche(name: str, d: dict | None = None) -> dict[str, tuple[str, list[str]]]:
+    """Wie BEREICHE, die eigenen Motive in ihrem Bereich angehängt."""
+    d = d or auswahl(name)
+    raus = {key: (titel, list(liste)) for key, (titel, liste) in BEREICHE.items()}
+    for k, e in d["eigene"].items():
+        raus[e["bereich"]][1].append(k)
+    return raus
+
+
+def aktiv(name: str) -> list[str]:
+    """Alle eingeschalteten Motive in der Reihenfolge der Bereiche."""
+    d = auswahl(name)
+    return [k for _, liste in bereiche(name, d).values() for k in liste if k not in d["aus"]]
+
+
+def schalten(name: str, schluessel_liste, an: bool) -> list[str]:
+    """Motive an- oder ausschalten; gibt die tatsächlich geänderten zurück. Unbekannte zählen nicht."""
+    d = auswahl(name)
+    bekannt = set(MOTIVE) | set(d["eigene"])
+    geaendert = []
+    for k in dict.fromkeys(schluessel_liste):
+        if k not in bekannt or (k not in d["aus"]) == an:
+            continue
+        (d["aus"].discard if an else d["aus"].add)(k)
+        geaendert.append(k)
+    if geaendert:
+        _schreiben(name, d)
+    return geaendert
+
+
+def eigenes_anlegen(name: str, deutsch: str, englisch: str, bereich: str = "") -> str:
+    """Eigenes Motiv anlegen und einschalten; gibt den Schlüssel zurück. ValueError mit Grund für den Nutzer."""
+    deutsch, englisch = " ".join(str(deutsch).split()), " ".join(str(englisch).split())
+    k = schluessel(deutsch)
+    if not k or len(deutsch) > NAME_MAX:
+        raise ValueError(f"Name fehlt oder ist zu lang (höchstens {NAME_MAX} Zeichen).")
+    if not englisch or len(englisch) > BILD_MAX:
+        raise ValueError(f"Bildbeschreibung fehlt oder ist zu lang (englisch, höchstens {BILD_MAX} Zeichen).")
+    if k in RESERVIERT:
+        raise ValueError(f"„{deutsch}“ ist ein Grundbild der Kugel, kein Motiv.")
+    d = auswahl(name)
+    if k in MOTIVE or k in d["eigene"]:
+        raise ValueError(f"„{deutsch}“ gibt es schon.")
+    if len(d["eigene"]) >= EIGENE_MAX:
+        raise ValueError(f"Höchstens {EIGENE_MAX} eigene Motive.")
+    ziel = bereich_finden(bereich) if str(bereich).strip() else EIGENER_BEREICH
+    if ziel is None:
+        raise ValueError(f"Bereich „{bereich}“ gibt es nicht.")
+    d["eigene"][k] = {"name": deutsch, "bild": englisch, "bereich": ziel}
+    d["aus"].discard(k)
+    _schreiben(name, d)
+    return k
+
+
+def eigenes_entfernen(name: str, k: str) -> bool:
+    """Eigenes Motiv aus der Liste nehmen. Ein schon gemaltes Bild bleibt liegen, die Kugel zeigt es nicht mehr."""
+    d = auswahl(name)
+    if k not in d["eigene"]:
+        return False
+    del d["eigene"][k]
+    d["aus"].add(k)
+    _schreiben(name, d)
+    return True

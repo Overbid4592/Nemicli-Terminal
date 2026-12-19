@@ -97,6 +97,13 @@ class Bruecke(QObject):
         else:
             self._markieren(-1)
 
+    @Slot()
+    def stoppen(self) -> None:
+        """ESC: die laufende Runde anhalten – fertige Gesichter bleiben, nichts wird gelöscht."""
+        if self.laeuft and self.verbunden:
+            self.leitung.senden({"op": "stopp"})
+            self._melden("⏹ hält an …", "dim", self.laeuft)
+
     def _markieren(self, i: int) -> None:
         for n, k in enumerate(self._karten):
             k["gewaehlt"] = n == i

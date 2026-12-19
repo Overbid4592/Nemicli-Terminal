@@ -66,6 +66,7 @@ ZWECK = [
     ("wikipedia.org", "Wikipedia (web_wiki)"),
     ("ncbi.nlm.nih.gov", "PubMed (fach_suche)"),
     ("open-meteo.com", "Open-Meteo – Wetter (wetter)"),
+    ("openstreetmap.org", "OpenStreetMap – Karten im Desktop-Fenster"),
     ("nvd.nist.gov", "NVD – aktiv angegriffene Lücken (Gefahren-Runde der Wache)"),
     ("osv.dev", "OSV.dev – Lücken und Schadpakete der Python-Pakete"),
     ("rdap.arin.net", "Adressregister – Netz-Auskunft der Wache"),

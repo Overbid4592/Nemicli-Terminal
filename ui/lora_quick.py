@@ -205,6 +205,12 @@ class Bruecke(QObject):
     def weiter(self) -> None:
         self.leitung.senden({"op": "weiter"})
 
+    @Slot()
+    def stoppen(self) -> None:
+        """ESC: ein laufendes Training anhalten – der Stand bleibt, nichts wird verworfen."""
+        if self.laeuft and self.leitung is not None:
+            self.pause()
+
     def _fortschritt(self, ev: dict) -> None:
         if ev.get("vorschau"):
             self._vorschau = {"url": _bild_url(str(ev["vorschau"])), "text": f"nach Schritt {ev.get('schritt')}"}

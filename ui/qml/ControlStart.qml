@@ -28,6 +28,7 @@ Rectangle {
     }
 
     Rectangle {                                        // Lichthof hinter dem Gruß, atmet langsam
+        id: lichthof
         width: Math.min(parent.width, 900)
         height: width * 0.62
         anchors.horizontalCenter: parent.horizontalCenter
@@ -44,6 +45,7 @@ Rectangle {
         layer.enabled: true
         layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 64 }
         SequentialAnimation on opacity {
+            running: lichthof.Window.active            // nur im aktiven Fenster: sonst kein Dauer-Neuzeichnen
             loops: Animation.Infinite
             NumberAnimation { from: 0.12; to: 0.22; duration: 3600; easing.type: Easing.InOutSine }
             NumberAnimation { from: 0.22; to: 0.12; duration: 3600; easing.type: Easing.InOutSine }

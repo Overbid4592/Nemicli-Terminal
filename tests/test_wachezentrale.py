@@ -783,7 +783,7 @@ class Verdrahtung(unittest.TestCase):
         self.assertIn("--wachefenster", fensterstart._VOR_CHARAKTERE)
         self.assertNotIn("--wachefenster", fensterstart.HINTERGRUND)
         self.assertEqual("fenster", C.auswahl("/wache")[0][0])
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('"--wachefenster" in sys.argv', quelle)
 
 

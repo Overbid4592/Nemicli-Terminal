@@ -8,7 +8,7 @@ Text aus dem Netz, wird abgelehnt: eine Webseite darf keine Freigabe durchreiche
 Bewusst nicht hier, die bleiben beim Nutzer: Lösch-Limit, Sandbox-Freigaben, /schluessel,
 Schreibsperre, Befehls-Whitelist.
 
-Eigene Internet-Einträge liegen in allowlist_eigen.json im Programm-Ordner – getrennt von der
+Eigene Internet-Einträge liegen in Einstellungen/allowlist_eigen.json – getrennt von der
 mitgelieferten allowlist.json und für die Datei-Werkzeuge der KI gesperrt.
 """
 from __future__ import annotations
@@ -89,10 +89,10 @@ _DOMAIN = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+
 
 def datei() -> Path:
     try:
-        from paths import INSTALL
-        return Path(INSTALL) / "allowlist_eigen.json"
+        from paths import einstellung
+        return einstellung("allowlist_eigen.json")
     except Exception:
-        return Path(__file__).resolve().parent.parent / "allowlist_eigen.json"
+        return Path(__file__).resolve().parent.parent / "Einstellungen" / "allowlist_eigen.json"
 
 
 def eigene_text() -> str:

@@ -22,14 +22,15 @@ get-nettcpconnection get-netudpendpoint get-netconnectionprofile get-netadapters
 get-netfirewallrule get-mpcomputerstatus get-mpthreatdetection get-alias get-psprovider get-executionpolicy get-help
 get-date get-timezone get-culture get-uiculture get-hotfix
 get-childitem get-location get-computerinfo get-host get-physicaldisk get-netipinterface
+get-scheduledtask get-scheduledtaskinfo get-pnpdevice get-smbshare get-appxpackage
 """.split())
 ORDNER_ALIASE = frozenset({"dir", "ls"})         # gelten wie Get-ChildItem
 FILTER = frozenset("""
 select-object sort-object where-object group-object measure-object format-table format-list out-string
 """.split())
 CIM_KLASSEN = frozenset(k.lower() for k in """
-Win32_BIOS Win32_Battery Win32_ComputerSystem Win32_ComputerSystemProduct Win32_DesktopMonitor Win32_DiskDrive
-Win32_LogicalDisk Win32_OperatingSystem Win32_PhysicalMemory Win32_Processor Win32_Service Win32_SoundDevice
+Win32_BaseBoard Win32_BIOS Win32_Battery Win32_ComputerSystem Win32_ComputerSystemProduct Win32_DesktopMonitor Win32_DiskDrive
+Win32_LogicalDisk Win32_NetworkAdapter Win32_OperatingSystem Win32_PhysicalMemory Win32_Processor Win32_Service Win32_SoundDevice
 Win32_StartupCommand Win32_SystemDriver Win32_VideoController
 """.split())
 GIT_LESEN = ("status", "log", "diff", "show", "branch")

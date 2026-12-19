@@ -321,7 +321,7 @@ def _soll(r, f: dict) -> str:
     name = r["prozess"] or "Das Programm"
     if r["status"] == "unpruefbar":
         return ziel(begr, "Der entscheidende Beleg liegt außerhalb meiner Sicht.", "unsicher", _erster_satz(begr))
-    if h.startswith("liegt im Ordner der Schutzsoftware"):
+    if h.startswith("liegt im Ordner der Schutzsoftware"):              # Messwert älterer Alarme
         return ziel(f"{name} liegt im Ordner der Schutzsoftware, die Signatur ist nicht geprüft.",
                     "Schutzsoftware prüfe ich nicht selbst.", "unsicher",
                     f"{r['prozess'] or 'Programm'} aus dem Ordner der Schutzsoftware – bitte selbst einordnen.")

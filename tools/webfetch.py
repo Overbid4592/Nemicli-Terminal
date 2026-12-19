@@ -63,10 +63,12 @@ _UA = {
 
 # --- Allowlist aus allowlist.json laden (nach Vertrauens-Tier) -------------
 try:                                     # exe-Modus: mitgeliefert im Bündel,
-    from paths import asset               # eigene Datei daneben hat Vorrang
-    _ALLOWLIST_FILE = asset("allowlist.json")
+    from paths import asset, einstellung  # eigene Datei daneben hat Vorrang
+    _ALLOWLIST_FILE = einstellung("allowlist.json")
+    if not _ALLOWLIST_FILE.exists():
+        _ALLOWLIST_FILE = asset("allowlist.json")
 except Exception:                        # Selbsttest ohne Bootstrap
-    _ALLOWLIST_FILE = Path(__file__).resolve().parent.parent / "allowlist.json"
+    _ALLOWLIST_FILE = Path(__file__).resolve().parent.parent / "Einstellungen" / "allowlist.json"
 
 # Notfall-Fallback, falls die Datei fehlt/kaputt ist
 _FALLBACK = {

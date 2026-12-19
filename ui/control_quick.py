@@ -249,6 +249,11 @@ class Bruecke(QObject):
     def karteFragen(self, name: str) -> None:  # noqa: N802
         self.fenster.bereich.karte_fragen(name)
 
+    @Slot(str)
+    def springen(self, seite: str) -> None:
+        if any(s == seite for s, _t in self.fenster.bereich.spruenge):
+            self.fenster.waehlen_id(seite)
+
 
 class QuickTeil(QWidget):
     """Ein QML-Teil des Controllcenters als Widget (Kontext `control` = die Brücke)."""
@@ -316,6 +321,7 @@ class BereichQuick(QuickTeil):
         self.ergebnisse: dict[str, tuple[str, str]] = {}
         self.leuchtet = ""
         self.zeichen = "⌘"
+        self.spruenge: list[tuple[str, str]] = []          # Suche: Treffer auf Einstellungsseiten (Seite, Titel)
         self._glimmen = QTimer(self)
         self._glimmen.setSingleShot(True)
         self._glimmen.setInterval(LEUCHTEN_MS)
@@ -328,8 +334,9 @@ class BereichQuick(QuickTeil):
         if neu:
             self.eintraege, self.offen, self.ergebnisse, self.leuchtet = {}, set(), {}, ""
             self._kopf(titel, satz)
-            self.bruecke.bloecke.setzen([_block("leer", "leer", "⏳ Einstellungen werden gelesen …" if befehle
-                                                else "Hier ist noch nichts.")])
+            warten = ([_block("leer", "leer", "⏳ Einstellungen werden gelesen …" if befehle
+                              else "Hier ist noch nichts.")] if befehle or not self.spruenge else [])
+            self.bruecke.bloecke.setzen(self._sprung_bloecke() + warten)
         elif fokus:
             self._fokus()
         if befehle:
@@ -383,9 +390,15 @@ class BereichQuick(QuickTeil):
         return karte_ansicht(e, self.zeichen, name in self.offen, self.ergebnisse.get(name, ("", "rand")),
                              name == self.leuchtet)
 
+    def _sprung_bloecke(self) -> list[dict]:
+        if not self.spruenge:
+            return []
+        return [_block("ueberschrift", "sprung_kopf", "Einstellungen")] + [
+            _block("sprung", f"sprung:{seite}:{titel}", titel, seite) for seite, titel in self.spruenge]
+
     def bloecke(self) -> list[dict]:
         einstellungen, rein, anzahl = bereich_ordnen(self.befehle, self.eintraege)
-        raus: list[dict] = []
+        raus: list[dict] = self._sprung_bloecke()
         for art, e, kinder in einstellungen:
             if art == "abschnitt":
                 zeichen, titel, text = CF.karten_kopf(e, self.zeichen)
@@ -405,7 +418,7 @@ class BereichQuick(QuickTeil):
                 paar = rein[i:i + 2]
                 raus.append(_block("raster", "raster:" + "|".join(str(e.get("name")) for e in paar),
                                    karten=[self._karte(e) for e in paar]))
-        if not anzahl:
+        if not anzahl and not self.spruenge:
             raus.append(_block("leer", "leer", "Keine Befehle gefunden."))
         return raus
 

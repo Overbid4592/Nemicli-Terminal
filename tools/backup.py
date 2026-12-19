@@ -574,7 +574,7 @@ def _erstellen(plan: Plan, melde: Callable[[str], None],
 def _version() -> str:
     try:
         import version
-        return version.build_label()
+        return version.label()
     except Exception:
         return ""
 

@@ -370,8 +370,12 @@ class OfficeQuick(OF.OfficeFenster):
 
 def starten(dateien: list[str] | None = None) -> int:
     from gui_fenster import _dunkler_rahmen, app_vorbereiten
-    app = app_vorbereiten("NemiCLI.Office")
     leitung = OF._leitung()
+    if leitung is None and not dateien:             # Desktop-Verknüpfung: die Sitzung öffnet es, mit OfficeAI
+        import officelink
+        if officelink.klick():
+            return 0
+    app = app_vorbereiten("NemiCLI.Office")
     fenster = None
     if not quickbasis.rueckfall_gewuenscht("office_fenster_alt"):
         try:

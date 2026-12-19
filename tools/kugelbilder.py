@@ -21,9 +21,9 @@ ABLAUF
   4. Ablage in Persoenlichkeiten/<Name>/, alte Bilder vorher in den Papierkorb.
 Die Kugel merkt es beim nächsten Takt von selbst.
 
-MOTIVE (kugelmotive.py, 20 Bereiche): /kugel malen <bereich> · alle malt mit derselben
+MOTIVE (kugelmotive.py, 20 Bereiche und eigene): /kugel malen <bereich> · alle malt mit derselben
 Beschreibung und demselben Seed wie die Grundbilder (figur.json) und legt sie unter
-Persoenlichkeiten/<Name>/<motiv>.png ab. Gemalt wird nur, was fehlt.
+Persoenlichkeiten/<Name>/<motiv>.png ab. Gemalt wird nur, was fehlt und eingeschaltet ist (motive.json).
 
 OUTFITS (Werkzeug kugel_anziehen): die Persönlichkeit wählt selbst, was ihre Figur trägt –
 gleiche Figur, gleicher Seed, gleicher Ausdruck, nur andere Kleidung (Outfits/<outfit>/).
@@ -166,7 +166,7 @@ def vorhandene(name: str) -> dict[str, Path]:
         alt = steuerung.BILDER_ORDNER
         steuerung.BILDER_ORDNER = ORDNER
         try:
-            return steuerung.bilder(name, outfit=False)
+            return steuerung.bilder(name, outfit=False, alle=True)
         finally:
             steuerung.BILDER_ORDNER = alt
     except Exception:
@@ -324,7 +324,8 @@ def motive_malen(name: str, schluessel: list[str], *, on_status=None, abbruch=No
     if veraltet(name):
         raise RuntimeError("Das Aussehen in der Charakter-Datei hat sich geändert – erst /kugel malen "
                            "(neue Grundbilder), dann passen auch die Motive.")
-    offen = motive_fehlend(name, schluessel)
+    motive = kugelmotive.alle(name)
+    offen = [k for k in motive_fehlend(name, schluessel) if k in motive]
     paint = _maler()
     figur_text, mit_lora = _mit_lora(name, f["beschreibung"])
     ordner = motiv_ordner(name)
@@ -332,7 +333,7 @@ def motive_malen(name: str, schluessel: list[str], *, on_status=None, abbruch=No
     for i, k in enumerate(offen, 1):
         if abbruch and abbruch():
             break
-        deutsch, englisch = kugelmotive.MOTIVE[k]
+        deutsch, englisch = motive[k]
         kopf = f"Bild {i}/{len(offen)} · {deutsch}"
         prompt = (f"{figur_text.strip().rstrip(',.')}.{_kleid_satz(str(f.get('kleidung') or ''))} "
                   f"The character is {englisch}. {RAHMEN_MOTIV_SATZ}")
@@ -430,23 +431,26 @@ def outfit_anziehen(name: str, key: str) -> None:
     _outfits_schreiben(name, d)
 
 
-def motiv_schluessel(text: str) -> str | None:
-    """'froh', 'neutral', ein Motiv oder ein freier Wunsch ('isst Popcorn') → Schlüssel; None = unbekannt."""
+def motiv_schluessel(text: str, name: str = "") -> str | None:
+    """'froh', 'neutral', ein Motiv oder ein freier Wunsch ('isst Popcorn') → Schlüssel; None = unbekannt.
+    Mit `name` zählen auch die eigenen Motive dieser Persönlichkeit."""
     import kugelmotive
+    motive = kugelmotive.alle(name) if name else kugelmotive.MOTIVE
     k = kugelmotive.schluessel(text)
-    if k in OUTFIT_GRUND or k in kugelmotive.MOTIVE:
+    if k in OUTFIT_GRUND or k in motive:
         return k
-    return kugelmotive.finden(text, list(kugelmotive.MOTIVE))
+    return kugelmotive.finden(text, list(motive), {m: motive[m][0] for m in motive})
 
 
-def outfit_prompt(beschreibung: str, motiv: str, kleidung: str) -> str:
+def outfit_prompt(beschreibung: str, motiv: str, kleidung: str, name: str = "") -> str:
     """Prompt wie beim Grundbild bzw. Motiv – mit dem Satz zur Kleidung davor."""
     import kugelmotive
     basis = beschreibung.strip().rstrip(",.")
     kleid = f"The character is wearing {kleidung.strip().rstrip('.')} instead of the usual clothes."
     if motiv in OUTFIT_GRUND:
         return f"{basis}. {kleid} {SAETZE['' if motiv == 'neutral' else motiv]} {RAHMEN_SATZ}"
-    return f"{basis}. {kleid} The character is {kugelmotive.MOTIVE[motiv][1]}. {RAHMEN_MOTIV_SATZ}"
+    motive = kugelmotive.alle(name) if name else kugelmotive.MOTIVE
+    return f"{basis}. {kleid} The character is {motive[motiv][1]}. {RAHMEN_MOTIV_SATZ}"
 
 
 def outfit_fehlend(name: str, key: str, motive: list[str], kleidung: str) -> list[str]:
@@ -488,7 +492,7 @@ def outfit_malen(name: str, key: str, kleidung: str, motive: list[str], *, on_st
         kopf = f"Bild {i}/{len(offen)} · {key} · {m}"
         if on_status:
             on_status(f"{kopf} · male …")
-        roh = paint(outfit_prompt(figur_text, m, kleidung), size=(1024, 1024),
+        roh = paint(outfit_prompt(figur_text, m, kleidung, name), size=(1024, 1024),
                     seed=int(f["seed"]), steps=SCHRITTE, **mit_lora, on_status=(lambda t, kopf=kopf: on_status(f"{kopf} · {t}")) if on_status else None)
         if on_status:
             on_status(f"{kopf} · stelle frei …")

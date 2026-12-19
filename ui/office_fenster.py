@@ -741,8 +741,8 @@ class OfficeFenster(QWidget):
         laufend = self.nemi.laufend
         if laufend is not None:
             self._fertig(laufend)
-        self.nemi.fehler(laufend, "Verbindung zur Sitzung getrennt – deine Dokumente bleiben offen. "
-                                  "Für die OfficeAI im Terminal /office neu öffnen.")
+        self.nemi.fehler(laufend, "Die Verbindung zu NemiCLI ist weg – deine Dokumente bleiben offen. "
+                                  "Speichern, Nemi Office schließen und neu öffnen: dann ist die OfficeAI wieder da.")
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

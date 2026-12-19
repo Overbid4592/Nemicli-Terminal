@@ -139,7 +139,21 @@ def lage() -> dict:
             "unklar_tage": sp.unklar(time.time() - UNKLAR_TAGE * 86400), "tage": UNKLAR_TAGE,
             "verlauf": sp.fenster_verlauf(VERLAUF_TAGE), "heute": sp.fenster_heute(),
             "wache": ("still" if info and float(info.get("still_s") or 0) > 600 else "laeuft") if info else "aus",
-            "vorpruefer": vorpruefer_stand()}
+            "vorpruefer": vorpruefer_stand(), "schalter": schalter_stand()}
+
+
+def schalter_stand() -> dict:
+    """Stand der Ein/Aus-Schalter fürs Fenster, dazu ob Netzwächter und Folgen-Netz nur still mitlaufen."""
+    from wache import justierung as J
+    e = J.einstellungen()
+    return {**{k: bool(e.get(k, J.STANDARD[k])) for k in J.SCHALTER},
+            "netz_still": not e.get("netz_alarm"), "dl_still": not e.get("dl_alarm")}
+
+
+def schalten(was: str, an: bool) -> str:
+    """Schalter aus dem Wache-Fenster – nur der Klick des Nutzers, die Wache-KI hat dafür kein Werkzeug."""
+    from wache import justierung as J
+    return J.schalter_setzen(was, an, speicher=_speicher())
 
 
 def vorpruefer_stand() -> dict:

@@ -32,7 +32,7 @@ from .justierung import Grenzverletzung, anwenden, einstellungen, pruefen_ab
 from .regeln import BESCHREIBUNG
 
 # Nach Lage harmlos, aber der Beleg liegt in einem Bereich, in den die Wache nicht darf (Systembereich,
-# Registry, Schutzsoftware, Admin). Zählt getrennt, dämpft nicht, lernt nicht (speicher.py).
+# Registry, Admin). Zählt getrennt, dämpft nicht, lernt nicht (speicher.py).
 UNPRUEFBAR = "unpruefbar"
 _UNPRUEFBAR_WORTE = {"unpruefbar", "unprüfbar", "nicht_pruefbar", "nicht pruefbar", "nicht prüfbar",
                      "nicht_prüfbar", "nicht voll prüfbar", "nicht voll pruefbar"}
@@ -585,11 +585,26 @@ def _alarme_auswaehlen(sp, a: dict, ki: bool = False) -> tuple[list, str]:
         liste = [al for al in sp.alarme_unbeurteilt(regel) if al.id in _weckruf_ids]
     else:
         liste = sp.alarme_unbeurteilt(regel, subjekt, genau=ki)
+    art = "offen/gesehen"
+    if not liste and subjekt:                  # nichts Offenes: die nicht voll prüfbaren dürfen neu beurteilt werden
+        liste, art = sp.alarme_unbeurteilt(regel, subjekt, genau=ki, unpruefbar=True), "bisher nicht voll prüfbar"
     if not liste:
-        return [], f"Keine unbeurteilten Alarme zu {regel}" + (f' mit Subjekt "{subjekt}"' if subjekt else "") + (
-            " (genaues Subjekt nötig, wie es am Alarm steht)" if ki and subjekt else "") + "."
+        return [], (f"Zu {regel}" + (f' mit Subjekt "{subjekt}"' if subjekt else "")
+                    + " wartet kein Alarm auf ein Urteil." + _andere_subjekte(sp, regel))
     return liste, (f"{len(liste)} Alarm{'e' if len(liste) != 1 else ''} zu {regel}"
-                   + (f' · "{subjekt}"' if subjekt else "") + " (offen/gesehen)")
+                   + (f' · "{subjekt}"' if subjekt else "") + f" ({art})")
+
+
+def _andere_subjekte(sp, regel: str) -> str:
+    """Was zu dieser Regel noch ein Urteil braucht, mit genauem Subjekt und einer id – zum Abschreiben."""
+    da: dict[str, str] = {}
+    for al in sp.alarme_unbeurteilt(regel) + sp.alarme_unbeurteilt(regel, unpruefbar=True):
+        da.setdefault(al.subjekt, al.id)
+    if not da:
+        return ""
+    zeilen = [f'"{s}" (z. B. id {i})' for s, i in list(da.items())[:8]]
+    return (" Es warten: " + " · ".join(zeilen) + (f" und {len(da) - 8} weitere" if len(da) > 8 else "")
+            + ". Das Subjekt muss genau so angegeben werden.")
 
 
 def bewerten(a: dict, wer: str = "Persönlichkeit") -> str:

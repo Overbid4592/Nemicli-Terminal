@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime
@@ -126,11 +127,13 @@ def outfit_stand(name: str) -> tuple[str, set[str]]:
     return "", set()
 
 
-def bilder(name: str, outfit: bool = True) -> dict[str, Path]:
+def bilder(name: str, outfit: bool = True, alle: bool = False) -> dict[str, Path]:
     """Alle Bilder einer Persönlichkeit: {"": <Name>.png, "froh": <Name>_froh.png, …}
     (Groß/klein egal, „_“ oder „-“: „<Name>_froh.png“, „<name>-froh.PNG“ passen beide).
-    outfit=True: Bilder des aktiven Outfits ersetzen die gleichnamigen Grundbilder."""
+    outfit=True: Bilder des aktiven Outfits ersetzen die gleichnamigen Grundbilder.
+    alle=False: ausgeschaltete Motive (kugelmotive, motive.json) fehlen – die Bilder bleiben auf der Platte."""
     out: dict[str, Path] = {}
+    aus: set[str] = set()
     if not BILDER_ORDNER.exists():
         return out
     wer = _slug(name)
@@ -150,7 +153,13 @@ def bilder(name: str, outfit: bool = True) -> dict[str, Path]:
                 out["" if k == "neutral" else k] = p
             if outfit:
                 out.update(_outfit_bilder(ordner))
-    return out
+            if not alle:
+                try:
+                    import kugelmotive
+                    aus |= kugelmotive.auswahl_aus_ordner(ordner)["aus"]
+                except Exception:
+                    pass
+    return {k: p for k, p in out.items() if k not in aus}
 
 
 def _reden_min() -> float:
@@ -205,6 +214,30 @@ def bewegtes_portraet(name: str) -> Path | None:
     return None
 
 
+_REGIE_FELD = re.compile(r"(?:^|,)\s*(stimmung|outfit|sagen|sekunden|wichtig|bewegung|ecke|position|groesse)\s*[:=]\s*",
+                         re.IGNORECASE)
+
+
+def regie(antwort: str) -> tuple[str, dict]:
+    """Manche Modelle schreiben die Aktion `kugel` als Text: (stimmung: froh, sagen: "…", bewegung: huepfen).
+    Gibt (nur der gesagte Satz, übrige Felder) zurück; jede andere Antwort bleibt, wie sie ist."""
+    roh = antwort.strip()
+    kern = re.sub(r"^kugel\s*(?=\()", "", roh, flags=re.IGNORECASE)
+    if not (kern.startswith("(") and kern.endswith(")")):
+        return antwort, {}
+    kern = kern[1:-1].strip()
+    treffer = list(_REGIE_FELD.finditer(kern))
+    if not treffer or treffer[0].start() != 0:
+        return antwort, {}
+    felder = {}
+    for t, danach in zip(treffer, [*treffer[1:], None]):
+        wert = kern[t.end():danach.start() if danach else len(kern)].strip()
+        if len(wert) > 1 and wert[0] in "\"'„“" and wert[-1] in "\"'“”":
+            wert = wert[1:-1].strip()
+        felder[t.group(1).lower()] = wert
+    return felder.pop("sagen", ""), felder
+
+
 def steuern(a: dict, wer: str = "Persönlichkeit") -> str:
     """Die Aktion `kugel`: prüft, begrenzt, schreibt den Zustand. Gibt zurück, was passiert."""
     z = lesen()
@@ -240,7 +273,8 @@ def steuern(a: dict, wer: str = "Persönlichkeit") -> str:
             if stimmung not in da:
                 try:
                     import kugelmotive
-                    stimmung = kugelmotive.finden(str(a.get("stimmung") or a.get("bild")), da) or stimmung
+                    stimmung = kugelmotive.finden(str(a.get("stimmung") or a.get("bild")), da,
+                                                  kugelmotive.eigene_namen(wer)) or stimmung
                 except Exception:
                     pass
             if stimmung in da or "" in da:

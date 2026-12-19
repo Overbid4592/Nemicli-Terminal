@@ -35,7 +35,10 @@ ANFAENGE = ("<tool_call>", "<|tool_call>", "[TOOL_CALLS]", "<|tool_call_begin|>"
 MODELL: Callable[[], str] = lambda: ""        # noqa: E731 – das aktive Modell, setzt das Hauptprogramm
 
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`|(?m:^[ \t]*>[^\n]*)", re.DOTALL)   # Code und Zitat-Zeilen (> …)
-_TOOL_CALL_JSON = re.compile(r"<tool_call>\s*(?:(?P<wort>[A-Za-z_]\w*)\s*)?(?=\{)")   # auch <tool_call>zeichnen {…}
+_LEER = r"[\s\u200b-\u200d\u2060\ufeff]*"           # Leerraum samt unsichtbarer Zeichen (Nullbreite, BOM)
+_TOOL_CALL_JSON = re.compile(r"<tool_call>" + _LEER + r"(?:(?P<wort>[A-Za-z_]\w*)" + _LEER + r")?(?=\{)")   # auch <tool_call>zeichnen {…}
+# <tool_call> als Aufruf-Anfang: danach JSON oder das Textende (abgeschnitten) – sonst ist nur von der Marke die Rede.
+_TOOL_CALL_ANFANG = re.compile(r"<tool_call>" + _LEER + r"(?:[A-Za-z_]\w*" + _LEER + r")?(?:\{|\Z)")
 _TOOL_CALL_ENDE = re.compile(r"\s*</tool_call>")
 _KIMI = re.compile(r"<\|tool_call_begin\|>\s*(?:functions\.)?([\w.-]+?)(?::\d+)?\s*<\|tool_call_argument_begin\|>\s*")
 _KIMI_ENDE = re.compile(r"\s*<\|tool_call_end\|>")
@@ -63,7 +66,11 @@ def _json_ab(text: str, pos: int):
     while pos < len(text) and text[pos].isspace():
         pos += 1
     try:
-        return json.JSONDecoder().raw_decode(text, pos)
+        from werkzeugsprache import json_ab      # mit Reparatur für Windows-Pfade mit einfachem Backslash
+    except ImportError:
+        json_ab = json.JSONDecoder().raw_decode
+    try:
+        return json_ab(text, pos)
     except (ValueError, RecursionError):   # auch riesige Zahlen (int-Grenze)
         return None, pos
 
@@ -157,8 +164,28 @@ def uebersetzen(text: str, bekannt: Callable[[str], bool], modell: str | None = 
     return _KIMI_HUELLE.sub("", "".join(teile)), len(funde)
 
 
+def im_code(text: str, bekannt: Callable[[str], bool], modell: str | None = None) -> list[str]:
+    """Werkzeuge eines Aufrufs, der die Antwort beendet, aber in `…` oder einer Zitatzeile steht – er wird nie
+    ausgeführt, soll aber nicht still liegen bleiben. Beispiele in Code-Blöcken oder mitten im Text bleiben still."""
+    if not text or not any(a in text for a in ANFAENGE):
+        return []
+    code = [m.span() for m in _CODE.finditer(text) if not m.group(0).startswith("```")]
+    namen: list[str] = []
+    if not code:
+        return namen
+    for name in erkennen(MODELL() if modell is None else modell):
+        for a, e, werkzeug, _f in _finden(name, text):
+            am_ende = not _TOOL_CALL_ENDE.sub("", text[e:]).strip(" \t\r\n`")
+            if (am_ende and bekannt(werkzeug) and werkzeug not in namen
+                    and any(s <= a < z for s, z in code)):
+                namen.append(werkzeug)
+    return namen
+
+
 def angefangen(text: str) -> str | None:
     """Die erste Anfangsmarke einer Muttersprache außerhalb von Code – None, wenn keine dasteht."""
     maske = _maskiert(text or "")
-    treffer = [(maske.find(a), a) for a in ANFAENGE if a in maske]
+    treffer = [(maske.find(a), a) for a in ANFAENGE if a != "<tool_call>" and a in maske]
+    if (m := _TOOL_CALL_ANFANG.search(maske)) is not None:
+        treffer.append((m.start(), "<tool_call>"))
     return min(treffer)[1] if treffer else None

@@ -1,4 +1,5 @@
-"""profilbild.py – Profilbild der aktiven Persönlichkeit im Terminal (Startseite und feste Leiste).
+"""profilbild.py – Profilbild der aktiven Persönlichkeit im Terminal (Startseite und feste Leiste) und im
+Desktop-Fenster /gui (Antworten, Kopfleiste, Startbildschirm).
 
 Die Persönlichkeit wählt es selbst: eines ihrer Kugel-Bilder (Stimmung), ein Lieblingsbild oder ein Bild aus
 ihrem Bilder-Ordner (auch ein frisch gemaltes). Gespeichert in Profile/<Name>/profilbild.json; ohne Wahl gilt
@@ -13,6 +14,7 @@ from pathlib import Path
 import profilordner
 
 STANDARD = {"", "standard", "normal", "neutral", "zurueck", "zurück", "standardbild"}
+GEAENDERT = None                     # Rückruf ohne Argumente nach jeder Wahl (die Sitzung meldet es dem /gui-Fenster)
 
 
 def _datei() -> Path:
@@ -72,13 +74,34 @@ def setzen(wahl: str) -> str:
             _datei().unlink()
         except OSError:
             pass
+        _melden()
         return "wieder das Standardbild"
     bild, art = _finden(str(wahl))
     ziel = _datei()
     ziel.parent.mkdir(parents=True, exist_ok=True)
     ziel.write_text(json.dumps({"pfad": str(bild), "seit": datetime.now().strftime("%Y-%m-%d %H:%M")},
                                ensure_ascii=False), encoding="utf-8")
+    _melden()
     return f"{art} ({bild.name})"
+
+
+def _melden() -> None:
+    if GEAENDERT is not None:
+        try:
+            GEAENDERT()
+        except Exception:
+            pass
+
+
+def fuer_fenster() -> dict:
+    """Profilbild für Fenster: Pfad und Änderungszeit (neu gemalt = neue Zeit, das Fenster lädt neu); leer ohne Bild."""
+    try:
+        p = pfad()
+        if p is not None and p.is_file():
+            return {"pfad": str(p), "stand": int(p.stat().st_mtime)}
+    except OSError:
+        pass
+    return {"pfad": "", "stand": 0}
 
 
 def auswahl_text() -> str:

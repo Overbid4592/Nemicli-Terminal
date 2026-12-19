@@ -15,7 +15,7 @@ from pathlib import Path
 
 ERSTE_TAGE = 2                   # erster Kontakt: Einträge der letzten zwei Tage
 MAX_IN_NOTIZ = 12
-_AUSLASSEN = re.compile(r"(?i)^(exe build|changelog)\b")
+_AUSLASSEN = re.compile(r"(?i)^(exe (build|\d)|changelog\b)")
 _TITEL = re.compile(r"^- \*\*(.+?)\*\*")
 
 _cache: dict = {"pfad": None, "mtime": None, "eintraege": []}

@@ -56,6 +56,7 @@ STANDARD = {
     "daempfen_ab": 3,
     "inventar_beim_start": True,
     "vollscan_plan": True,              # Vollscan nach dem Zeitplan des Nutzers (termin.py)
+    "ordnerwache": True,                # ausgewählte Ordner bewachen (ordnerwache.py)
     "inventar_stunden": 6.0,
     "inventar_aufgaben": True,
     "gefahrenrunde": True,              # einmal am Tag: CISA-KEV (NVD), Python-Pakete (OSV.dev), KI-Server (GitHub) – braucht Netz
@@ -338,6 +339,25 @@ def anwenden(was: str, wert, *, wer: str, begruendung: str, speicher=None, motor
     _protokollieren(f"{schluessel}: {alt} → {neu} – {begruendung}", wer, stufe="aendert")
     _uebernehmen(motor)
     return f"Justiert: {schluessel} {alt} → {neu}. Begründung festgehalten."
+
+
+# Ein/Aus-Schalter, die nur der Nutzer im Wache-Fenster umlegt – nie über wache_justieren.
+SCHALTER = ("netz", "protokolle", "dl", "gefahrenrunde", "vollscan_plan", "ordnerwache", "kugel")
+
+
+def schalter_setzen(was: str, an: bool, *, speicher=None, wer: str = "Nutzer") -> str:
+    """Einen Schalter aus SCHALTER setzen, vermerken und protokollieren. Die laufende Wache übernimmt ihn beim
+    nächsten Blick auf die Einstellungen (dienst._einstellungen_pruefen)."""
+    if was not in SCHALTER:
+        raise Grenzverletzung(f"Unbekannter Schalter: {was}")
+    alt, neu = bool(einstellungen().get(was, STANDARD[was])), bool(an)
+    if alt == neu:
+        return f"{was} ist schon {'an' if neu else 'aus'}."
+    if not speichern({was: neu}):
+        raise SpeicherFehler(f"Nicht gespeichert: {_speicher_grund()}. {was} bleibt {'an' if alt else 'aus'}.")
+    _merken(speicher, wer, was, alt, neu, "Schalter im Wache-Fenster")
+    _protokollieren(f"{was}: {'an' if alt else 'aus'} → {'an' if neu else 'aus'} (Wache-Fenster)", wer, stufe="aendert")
+    return f"{was} ist jetzt {'an' if neu else 'aus'}."
 
 
 _RUECKGAENGIG = "Rückgängig ("

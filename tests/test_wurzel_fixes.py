@@ -28,7 +28,7 @@ def _funktionen(datei: str, namen: tuple, ns: dict) -> dict:
 
 class ControllcenterSperre(unittest.TestCase):
     def setUp(self):
-        self.holt = _funktionen("main_dienste.py", ("_holt_turn_lock",), {})["_holt_turn_lock"]
+        self.holt = _funktionen("Hauptprogramm/main_dienste.py", ("_holt_turn_lock",), {})["_holt_turn_lock"]
 
     def test_befehle_mit_eigenem_lock(self):
         for befehl, zusatz in (("/compact", ""), ("/compact", "jetzt"), ("/kompakt", "jetzt"), ("/uebung", "jetzt"),
@@ -41,7 +41,7 @@ class ControllcenterSperre(unittest.TestCase):
             self.assertFalse(self.holt(befehl, zusatz), (befehl, zusatz))
 
     def test_ausfuehren_nutzt_die_pruefung(self):
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         self.assertIn("contextlib.nullcontext() if _holt_turn_lock(befehl, zusatz) else TURN_LOCK", quelle)
 
 
@@ -69,7 +69,7 @@ class AktiveLoeschen(unittest.TestCase):
               "ui": NS(success=lambda *_a: None, info=lambda *_a: None), "_sprueche_im_hintergrund": lambda: None,
               "_neuer_chat_nach_wechsel": lambda: wechsel.append(True), "profil_zips_pruefen": nichts,
               "_ps_bearbeiten": nichts}
-        asyncio.run(_funktionen("main_befehle.py", ("_ps_profil",), ns)["_ps_profil"](p))
+        asyncio.run(_funktionen("Hauptprogramm/main_befehle.py", ("_ps_profil",), ns)["_ps_profil"](p))
         return wechsel
 
     def test_aktive_geloescht_neuer_chat(self):
@@ -85,7 +85,7 @@ class AntwortEinfuegen(unittest.TestCase):
         km = NS(antwort_text=lambda t: t, einfuegen=lambda *_a: False, fenster_titel=lambda *_a: "",
                 in_zwischenablage=ablage.append)
         ns = {"asyncio": asyncio, "ui": NS(success=lambda *_a: None, info=lambda *_a: None)}
-        fn = _funktionen("main_start.py", ("_antwort_einfuegen",), ns)["_antwort_einfuegen"]
+        fn = _funktionen("Hauptprogramm/main_start.py", ("_antwort_einfuegen",), ns)["_antwort_einfuegen"]
         ctx = NS(backend=NS(messages=nachher))
         with mock.patch.dict(sys.modules, {"kontextmenue": km}):
             asyncio.run(fn(ctx, 0, vorher))
@@ -103,7 +103,7 @@ class AntwortEinfuegen(unittest.TestCase):
 
 class WebuiNeuerChat(unittest.TestCase):
     def test_todo_liste_und_mitschrift_weg(self):
-        baum = ast.parse((ROOT / "main_dienste.py").read_text(encoding="utf-8-sig"))
+        baum = ast.parse((ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig"))
         webui = next(n for n in baum.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "start_webui")
         neu = next(n for n in ast.walk(webui) if isinstance(n, ast.AsyncFunctionDef) and n.name == "do_newchat")
         aufrufe = {ast.unparse(n.func) for n in ast.walk(neu) if isinstance(n, ast.Call)}

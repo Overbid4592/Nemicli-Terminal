@@ -116,6 +116,7 @@ class EntpackenQuick(QWidget):
         self.ansicht, self.warnungen = quickbasis.widget(quickbasis.qml_ordner() / QML_DATEI,
                                                          {"entpacken": self.bruecke}, self)
         lay.addWidget(self.ansicht)
+        quickbasis.esc_anbinden(self, self._abbrechen)
 
     # -- Anzeige (GUI-Faden) ---------------------------------------------------------
     def _protokoll(self, text: str, art: str) -> None:

@@ -43,7 +43,7 @@ SPERRE_ALT_S = 30 * 60              # ältere Sperre: der Prozess ist abgestürz
 MAX_DATEI = 20 * 1024 * 1024
 EINBRUCH_AB = 10                    # erst ab so vielen Notizen auf einen Einbruch achten
 
-DATEN_ORDNER = ("learned", "Profile", "Persoenlichkeiten", "Agenten", "Skills", "Zeitplan")
+DATEN_ORDNER = ("learned", "Profile", "Persoenlichkeiten", "Agenten", "Skills", "Zeitplan", "Ideenkasten")
 _AUS_ENDUNGEN = {
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".heic", ".mp4", ".webm", ".mkv", ".mov",
     ".avi", ".mp3", ".wav", ".ogg", ".flac", ".gguf", ".safetensors", ".onnx", ".pt", ".bin", ".ckpt",
@@ -111,7 +111,7 @@ def sammeln() -> tuple[list[backup.Datei], list[str]]:
                     pass
         roh += backup._durchlaufen(wache / "Erinnerungen", "Daten/Wache/Erinnerungen", set(), meiden,
                                    gesehen, ausgelassen)
-    config = Path(paths.INSTALL) / "nemicli.config.json"
+    config = paths.einstellung("nemicli.config.json")
     if config.is_file():
         roh.append(backup.Datei(config, "Programm/nemicli.config.json", config.stat().st_size,
                                 config.stat().st_mtime))

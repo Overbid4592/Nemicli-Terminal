@@ -43,7 +43,22 @@ PALETTEN: dict[str, dict[str, str]] = {
         "cyan": "#67e8f9", "lila": "#c084fc", "blase_a": "#5b2a86", "blase_b": "#13505c",
         "ok": "#67e8aa", "warn": "#ffd166", "fehler": "#ff7b8e",
     },
+    # Tiefe Tinte mit warmem Glut-Verlauf: Koralle → Bernstein.
+    "funke": {
+        "grund": "#0e0d12", "leiste": "#121016", "flaeche": "#1a1722", "flaeche_hell": "#231f2c",
+        "flaeche_hoch": "#2d2838", "rand": "#2a2633", "text": "#ece8f3", "dim": "#bab3c7", "blass": "#958ea3",
+        "cyan": "#ff7a45", "lila": "#ffb547", "blase_a": "#3d2220", "blase_b": "#2c2418",
+        "ok": "#3ddc97", "warn": "#fbbf24", "fehler": "#ff5d6c",
+    },
+    # Helles Gegenstück zu „funke“ (warmes Papier) – kein eigenes Terminal-Theme, nur Hell im Desktop-Fenster.
+    "funke_hell": {
+        "grund": "#fbf9f6", "leiste": "#f4f0ea", "flaeche": "#ffffff", "flaeche_hell": "#f3eee7",
+        "flaeche_hoch": "#ebe4da", "rand": "#e6dfd5", "text": "#1f1a25", "dim": "#4b4453", "blass": "#6b6373",
+        "cyan": "#b83c0a", "lila": "#a64b07", "blase_a": "#ffe1d3", "blase_b": "#fff0dd",
+        "ok": "#127438", "warn": "#935805", "fehler": "#c81e1e",
+    },
 }
+HELL: dict[str, str] = {"funke": "funke_hell"}          # Farbschema → sein helles Gegenstück
 # Text in den Fenstern: text, dim und blass schaffen auf flaeche_hell mindestens 4,5 : 1 (WCAG AA),
 # blass bleibt dabei die leiseste Stufe (Hinweise, Platzhalter, Abgeschaltetes).
 
@@ -60,6 +75,26 @@ def palette_name() -> str:
 
 # Ein Dict für alle: die Fenster lesen FARBE beim Aufbau. Das Schema gilt ab dem Öffnen eines Fensters.
 FARBE: dict[str, str] = dict(PALETTEN[palette_name()])
+
+
+def hell_moeglich() -> bool:
+    """Hat das gewählte Farbschema ein helles Gegenstück?"""
+    return palette_name() in HELL
+
+
+def hell_setzen(hell: bool) -> str:
+    """FARBE auf das helle Gegenstück (oder zurück); gilt für Teile, die danach entstehen. Gibt den Namen zurück."""
+    name = palette_name()
+    if hell:
+        name = HELL.get(name, name)
+    FARBE.clear()
+    FARBE.update(PALETTEN[name])
+    return name
+
+
+def ist_hell() -> bool:
+    from kontrast import helligkeit
+    return helligkeit(FARBE["grund"]) > 0.5
 
 RUND = {"klein": 8, "mittel": 12, "gross": 16}          # Ecken in px
 

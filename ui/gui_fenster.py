@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
                             QUrl, Signal)
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader, QKeySequence, QShortcut,
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader, QKeySequence, QMovie, QShortcut,
                            QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
                            QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat,
                            QTextFrameFormat, QTextTable)
@@ -37,13 +37,16 @@ SPALTE = 760                                  # Breite der Chat-Spalte
 # Farben und Schrift kommen aus dem gemeinsamen Design (design.py) – hier für die Fenster, die sie von hier holen.
 from design import FARBE, farbe, schrift, schrift_rolle, verlauf_farbe  # noqa: E402,F401
 
+# Vorschläge des leeren Chats: (Zeichen, Text für die Eingabe, Titel, Linien-Symbol aus Nemi/Ikon.qml)
 VORSCHLAEGE = {
-    "chat": [("🎨", "Male mir ein Bild von einem Sonnenuntergang am Meer"),
-             ("🧠", "Woran erinnerst du dich von unserem letzten Gespräch?"),
-             ("✦", "Erzähl mir etwas über dich")],
-    "work": [("📂", "Schau dir den Arbeitsordner an und fasse ihn kurz zusammen"),
-             ("🔎", "Suche in meinen Dateien nach Notizen zu einem Thema"),
-             ("🛡", "Wie geht es meinem System gerade?")],
+    "chat": [("🎨", "Male mir ein Bild von einem Sonnenuntergang am Meer", "Mal mir ein Bild", "image"),
+             ("🧠", "Woran erinnerst du dich von unserem letzten Gespräch?", "Weißt du noch?", "brain"),
+             ("✦", "Erzähl mir etwas über dich", "Erzähl von dir", "spark"),
+             ("💡", "Erklär mir etwas Spannendes, das ich noch nicht weiß", "Erklär mir etwas", "bulb")],
+    "work": [("📂", "Schau dir den Arbeitsordner an und fasse ihn kurz zusammen", "Ordner ansehen", "archive"),
+             ("🔎", "Suche in meinen Dateien nach Notizen zu einem Thema", "Notizen finden", "search"),
+             ("🛡", "Wie geht es meinem System gerade?", "System prüfen", "gauge"),
+             ("⌨", "Hilf mir, einen Fehler in meinem Code zu finden", "Hilf mir beim Code", "code")],
 }
 
 _BILDPFAD = re.compile(r"[A-Za-z]:\\[^\n\"<>|*?]+?\.(?:png|jpe?g|webp)", re.IGNORECASE)
@@ -675,6 +678,9 @@ class KiBlock(QWidget):
         QTimer.singleShot(1500, lambda: self.kopieren.setText("Kopieren"))
 
 
+FILM_MS = 8000                  # so lange spielt ein bewegtes Bild im Chat, dann bleibt es stehen
+
+
 class BildKachel(QLabel):
     geklickt = Signal(str)
 
@@ -683,9 +689,39 @@ class BildKachel(QLabel):
         self.pfad = pfad
         self.seite = seite
         self.bild = vorschau(pfad, seite)
+        self.film: QMovie | None = None
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         if not self.bild.isNull():
             self.setFixedSize(self.bild.size())
+            if Path(pfad).suffix.lower() in (".webp", ".gif"):
+                self._film_laden()
+
+    def _film_laden(self) -> None:
+        """Bewegte Bilder spielen FILM_MS lang und bleiben dann stehen; Überfahren mit der Maus startet neu."""
+        film = QMovie(self.pfad, parent=self)
+        if film.frameCount() < 2:
+            film.deleteLater()
+            return
+        self.film = film
+        film.setScaledSize(self.bild.size())
+        film.frameChanged.connect(self._film_bild)
+        self.film_uhr = QTimer(self)
+        self.film_uhr.setSingleShot(True)
+        self.film_uhr.timeout.connect(film.stop)
+        self._film_start()
+
+    def _film_start(self) -> None:
+        self.film.start()
+        self.film_uhr.start(FILM_MS)
+
+    def _film_bild(self, _nr: int) -> None:
+        self.bild = self.film.currentPixmap()
+        self.update()
+
+    def enterEvent(self, e):
+        if self.film is not None and self.film.state() == QMovie.MovieState.NotRunning:
+            self._film_start()
+        super().enterEvent(e)
 
     def paintEvent(self, _):
         if self.bild.isNull():
@@ -1175,7 +1211,7 @@ class ChatSeite(QWidget):
         leiste.actionTriggered.connect(lambda _a: QTimer.singleShot(0, lambda: self._folgen_setzen(leiste.value())))
         self.rollen.nutzer_ziel.connect(self._folgen_setzen)
 
-        self.eingabe = Eingabe()
+        self.eingabe = self._eingabe_bauen()
         self.eingabe.senden.connect(self.fenster.senden)
         v.addWidget(self._mittig(self.eingabe))
 
@@ -1187,6 +1223,9 @@ class ChatSeite(QWidget):
         self.hinweis.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.hinweis)
         self.leer(True)
+
+    def _eingabe_bauen(self) -> Eingabe:
+        return Eingabe()
 
     def _gruss_bauen(self) -> QWidget:
         gruss = QWidget()
@@ -1231,7 +1270,7 @@ class ChatSeite(QWidget):
 
     def begruessung(self, modus: str, name: str) -> None:
         self.gruss_text.setText(self.gruss_fuer(modus, name))
-        for k, (sym, text) in zip(self.vorschlag_knoepfe, VORSCHLAEGE[modus]):
+        for k, (sym, text, *_) in zip(self.vorschlag_knoepfe, VORSCHLAEGE[modus]):
             k.setText(text)
             k.symbol = sym
             k.update()
@@ -1275,7 +1314,13 @@ class ChatSeite(QWidget):
 
     def nutzer(self, text: str) -> None:
         self.aktuell = None
-        self._hinzu(NutzerBlase(text))
+        self._hinzu(self._nutzer_blase_bauen(text))
+
+    def _nutzer_blase_bauen(self, text: str) -> QWidget:
+        return NutzerBlase(text)
+
+    def _ki_block_bauen(self) -> KiBlock:
+        return KiBlock()
 
     def hinweis_zeile(self, text: str, farbname: str = "blass") -> None:
         lb = label(text, 9.5, farbname)
@@ -1284,7 +1329,7 @@ class ChatSeite(QWidget):
 
     def ki(self) -> KiBlock:
         if self.aktuell is None or self.aktuell.fertig:
-            self.aktuell = KiBlock()
+            self.aktuell = self._ki_block_bauen()
             self.aktuell.vorlesen_wunsch.connect(self.fenster.vorlesen)
             self._hinzu(self.aktuell)
         return self.aktuell
@@ -2054,7 +2099,7 @@ class Fenster(QWidget):
 # ---------------------------------------------------------------------------
 
 def _dunkler_rahmen(fenster: QWidget) -> None:
-    """Dunkle Titelleiste in der Farbe der Seitenleiste (Windows 11)."""
+    """Titelleiste in der Farbe der Seitenleiste (Windows 11), dunkel oder hell wie das Farbschema."""
     if os.name != "nt":
         return
     try:
@@ -2063,7 +2108,7 @@ def _dunkler_rahmen(fenster: QWidget) -> None:
         dwm = ctypes.WinDLL("dwmapi")
         dwm.DwmSetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
         hwnd = int(fenster.winId())
-        an = ctypes.c_int(1)
+        an = ctypes.c_int(0 if farbe("leiste").lightness() > 128 else 1)
         dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(an), 4)         # DWMWA_USE_IMMERSIVE_DARK_MODE
         c = farbe("leiste")
         ref = ctypes.c_uint(c.red() | (c.green() << 8) | (c.blue() << 16))
@@ -2074,12 +2119,23 @@ def _dunkler_rahmen(fenster: QWidget) -> None:
 
 
 def app_vorbereiten(kennung: str = "NemiCLI.GUI") -> QApplication:
-    """QApplication mit dunkler Palette, Schrift und Symbol."""
+    """QApplication mit der Palette des Farbschemas, Schrift und Symbol."""
     import taskleiste
     taskleiste.prozess_kennung(kennung)                       # vor dem ersten Fenster
     app = QApplication.instance() or QApplication(sys.argv[:1])
     taskleiste.installieren(app, kennung)                     # Symbol in der Taskleiste auch ohne Verknüpfung
     app.setStyle("Fusion")
+    app_farben(app)
+    app.setFont(schrift(10.5))
+    for icon in (Path(getattr(sys, "_MEIPASS", "")) / "nemicli.ico", Path(__file__).resolve().parent.parent / "nemicli.ico"):
+        if icon.is_file():
+            app.setWindowIcon(QIcon(str(icon)))
+            break
+    return app
+
+
+def app_farben(app: QApplication) -> None:
+    """Palette der Anwendung (Dialoge, Tooltips, Platzhalter) aus FARBE."""
     pal = app.palette()
     for rolle, name in ((QPalette.ColorRole.Window, "grund"), (QPalette.ColorRole.Base, "flaeche"),
                         (QPalette.ColorRole.Text, "text"), (QPalette.ColorRole.WindowText, "text"),
@@ -2088,12 +2144,6 @@ def app_vorbereiten(kennung: str = "NemiCLI.GUI") -> QApplication:
                         (QPalette.ColorRole.ToolTipText, "text"), (QPalette.ColorRole.PlaceholderText, "blass")):
         pal.setColor(rolle, farbe(name))
     app.setPalette(pal)
-    app.setFont(schrift(10.5))
-    for icon in (Path(getattr(sys, "_MEIPASS", "")) / "nemicli.ico", Path(__file__).resolve().parent.parent / "nemicli.ico"):
-        if icon.is_file():
-            app.setWindowIcon(QIcon(str(icon)))
-            break
-    return app
 
 
 def leitung_oeffnen(befehl: str = "/gui") -> Leitung | None:

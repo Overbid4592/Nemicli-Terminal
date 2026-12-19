@@ -220,7 +220,7 @@ def pruefen(pfad: str, *, vollscan_db: sqlite3.Connection | None = None, herkunf
                    ("Programm" if endung in VS._PE else "Skript") + " ohne gültige Signatur")
             if aus_dem_netz:
                 f.melden(ROT, f"{art} aus dem Internet")
-            elif f.signatur not in ("Skript", herkunft_modul.SCHUTZ_STATUS):
+            elif f.signatur != "Skript":
                 f.melden(GELB, f"{art} ({f.signatur})")
         if attr & (VS._VERSTECKT | VS._SYSTEM) and not herkunft_modul.ist_systemort(pfad):
             f.melden(GELB, "versteckt außerhalb der Systemordner")

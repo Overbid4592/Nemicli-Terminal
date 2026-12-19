@@ -24,9 +24,12 @@ import threading
 import time
 from pathlib import Path
 
+import officelink
+
 from . import BERICHTE, DB_PFAD, ordner_anlegen, zugang
 from .justierung import einstellungen
 from .motor import Motor
+from .ordnerwache import Ordnerwache
 from .speicher import UNKLAR_TAGE
 from .wecker import Wecker
 
@@ -37,7 +40,7 @@ VORPRUEFER_GEFRAGT = "vorpruefer_gefragt"
 class Dienst:
     def __init__(self, wecken, install_ordner: Path, *, chat=None, chat_neu=None, zuschauen=None,
                  name: str = "Persönlichkeit", nutzer: str = "du", mit_tray: bool = True, mit_kugel: bool = True,
-                 name_von=None):
+                 name_von=None, office=None):
         ordner_anlegen()
         self.install = install_ordner
         self.name = name
@@ -49,6 +52,9 @@ class Dienst:
         self.wecker = Wecker(self.motor.speicher, wecken, self.loop)
         self.motor.bei_alarm.append(self.wecker.alarm)
         self.motor.bei_alarm.append(self._tray_hinweis)
+        self._ordnerwache_an = True
+        self.ordnerwache = Ordnerwache(melden=self._melden,
+                                       aktiv=lambda: self._ordnerwache_an and not self.pausiert)
         self.pausiert = False
         self.kugel_erlaubt = mit_kugel
         self._kugel_schalter = mit_kugel      # --ohne-kugel gilt, bis der Nutzer sie selbst zeigt
@@ -60,6 +66,7 @@ class Dienst:
         self._chat = chat
         self._chat_neu = chat_neu
         self._zuschauen = zuschauen
+        self._office = office                 # Coroutine: Nemi Office öffnen (Desktop-Verknüpfung, /office)
         self.tray = None
         self.kugel = None
         self.gui = None
@@ -274,6 +281,10 @@ class Dienst:
             from . import oberflaeche
             oberflaeche.beenden()
         try:
+            self.ordnerwache.beenden()
+        except Exception:
+            pass
+        try:
             with self._schalten:                 # ein laufendes Pausieren erst zu Ende
                 self.motor.beenden()
         except Exception:
@@ -312,6 +323,11 @@ class Dienst:
                         pass
                     self.beenden()
                     return
+            except Exception:
+                pass
+            try:
+                if self._office is not None and officelink.abholen(officelink.WUNSCH_WACHE):
+                    asyncio.run_coroutine_threadsafe(self._office(), self.loop)
             except Exception:
                 pass
             takt += 1
@@ -367,6 +383,7 @@ class Dienst:
                 self._einstellungs_stand = stand
                 self.motor.einstellungen_uebernehmen()
                 self.kugel_erlaubt = bool(e.get("kugel", True)) and self._kugel_schalter
+                self._ordnerwache_an = bool(e.get("ordnerwache", True))
         except Exception:
             pass
 
@@ -394,6 +411,8 @@ class Dienst:
         self.kugel_erlaubt = bool(einstellungen().get("kugel", True)) and self.kugel_erlaubt
         threading.Thread(target=self._asyncio_thread, daemon=True, name="wache-asyncio").start()
         self.motor.start()
+        self._ordnerwache_an = bool(einstellungen().get("ordnerwache", True))
+        self.ordnerwache.starten()
         threading.Thread(target=self._waechter, daemon=True, name="wache-waechter").start()
         try:
             if self.tray is not None:

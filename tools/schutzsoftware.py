@@ -1,8 +1,9 @@
 """
 schutzsoftware.py - Ordner der installierten Schutzsoftware (Virenschutz, Firewall).
 
-Die KI untersucht Schutzsoftware nicht: keine Signaturprüfung, kein Auflisten,
-kein Lesen ihrer Dateien, keine Befehle, die sie nennen. Welche Software
+Die KI darf Schutzsoftware ansehen (datei_lesen, ordner_auflisten, abfragen), aber
+nichts daran ändern: keine Befehle, die sie nennen, kein Kopieren, Öffnen oder
+Durchsuchen ihrer Ordner. Welche Software
 installiert ist, meldet Windows im Security Center (Registry); daraus ergibt
 sich der Hersteller-Ordner unter Program Files, dazu gleichnamige Ordner in
 ProgramData und Program Files (x86).
@@ -132,6 +133,6 @@ def nennt(text: str) -> str | None:
     return None
 
 
-HINWEIS = ("Das ist Schutzsoftware (Virenschutz/Firewall). NemiCLI untersucht sie nicht: "
-           "keine Signaturen, Prozesse, Dateien oder Befehle dazu. Sie ist bekannt und gehört "
-           "zum System.")
+HINWEIS = ("Das ist Schutzsoftware (Virenschutz/Firewall). Ansehen geht mit abfragen (signatur, hash, datei, "
+           "prozess, dienste, ereignisse), datei_lesen und ordner_auflisten; alles andere und jeder Befehl "
+           "dazu bleibt gesperrt.")

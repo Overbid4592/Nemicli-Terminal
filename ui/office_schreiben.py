@@ -25,7 +25,7 @@ import office_seiten as S
 from buero.textmodell import (BESCHRIFTUNG_FARBE, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, bild_endung,
                               groesse_sauber, ist_beschriftung, kopf_sauber, nach_html, schrift_sauber)
 from design import FARBE, schrift
-from office_teile import Band, Werkzeugknopf, frage_speichern, fremd_speichern, melden, waehlen
+from office_teile import Band, FlussLayout, Werkzeugknopf, frage_speichern, fremd_speichern, melden, waehlen
 
 MAX_BILD_PX = 640
 BILD_SCHEMA = "nemi-bild"
@@ -569,7 +569,10 @@ class Eigenschaften(QFrame):
         self.setFixedWidth(250)
         self.setStyleSheet(f"QFrame#eigenschaften {{ background: {FARBE['leiste']}; border-left: 1px solid "
                            f"{FARBE['rand']}; }} QLabel {{ color: {FARBE['text']}; }} QCheckBox {{ color: "
-                           f"{FARBE['text']}; }}" + _feld_stil())
+                           f"{FARBE['text']}; }} QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid "
+                           f"{FARBE['dim']}; border-radius: 4px; background: {FARBE['flaeche']}; }} "
+                           f"QCheckBox::indicator:checked {{ background: {FARBE['lila']}; border-color: "
+                           f"{FARBE['lila']}; }}" + _feld_stil())
         v = QVBoxLayout(self)
         v.setContentsMargins(14, 12, 14, 12)
         v.setSpacing(6)
@@ -603,14 +606,17 @@ class Eigenschaften(QFrame):
         self.fuss = QLineEdit()
         self.fuss.setPlaceholderText("z. B. Entwurf")
         v.addWidget(self.fuss)
-        self.zahl = QCheckBox("Seitenzahl unten (Seite x von y)")
+        self.zahl = QCheckBox("Seitenzahl unten")
+        self.zahl.setToolTip("„Seite x von y“ unten auf jedem Blatt")
         v.addWidget(self.zahl)
         for w in (self.kopf, self.fuss):
             w.editingFinished.connect(self._uebernehmen)
         self.zahl.toggled.connect(lambda _an: self._uebernehmen())
         v.addSpacing(8)
         titel("Farbschema")
-        reihe = QHBoxLayout()
+        farben = QWidget()
+        reihe = FlussLayout(farben, 5)
+        reihe.setContentsMargins(0, 0, 0, 0)
         import office_aussehen as OA
         for name, schema in OA.SCHEMAS.items():
             k = Werkzeugknopf(schema["titel"], f"Farbschema „{schema['titel']}“ für das ganze Office")
@@ -620,7 +626,7 @@ class Eigenschaften(QFrame):
                             f"QToolButton:hover {{ border: 1px solid {FARBE['lila']}; }}")
             k.clicked.connect(lambda _=False, n=name: self.seite._aussehen(schema=n))
             reihe.addWidget(k)
-        v.addLayout(reihe)
+        v.addWidget(farben)
         v.addStretch(1)
 
     def zeigen(self) -> None:

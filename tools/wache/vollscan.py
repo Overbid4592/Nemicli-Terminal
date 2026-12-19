@@ -150,7 +150,8 @@ _ART_JE_ENDUNG = {e: name for name, endungen in _ARTEN for e in endungen}
 
 # Nicht gültig signierter Code wird in jedem Lauf neu gehasht – auch Skripte (Inhalt änderbar bei gleicher
 # Größe und zurückgesetzter Zeit) und was beim letzten Mal nicht lesbar war.
-_NEU_HASHEN = ("NotSigned", "HashMismatch", "NotTrusted", "Skript", "kein Zugriff", "nicht lesbar", "unbekannt")
+_NEU_HASHEN = ("NotSigned", "HashMismatch", "NotTrusted", "UntrustedRoot", "Skript", "kein Zugriff",
+               "nicht lesbar", "unbekannt")
 
 
 # ---------------------------------------------------------------------------
@@ -805,7 +806,8 @@ class Lauf:
 
     def _offene_code(self) -> list[tuple]:
         return self.c.execute(
-            "SELECT d.pfad, d.groesse, d.mtime FROM dateien d LEFT JOIN code c ON c.pfad = d.pfad "
+            "SELECT d.pfad, d.groesse, d.mtime, c.sha256, c.status, c.signierer FROM dateien d "
+            "LEFT JOIN code c ON c.pfad = d.pfad "
             "WHERE d.lauf = ? AND d.code = 1 AND "
             "(c.pfad IS NULL OR c.groesse != d.groesse OR c.mtime != d.mtime "
             f" OR (c.lauf < ? AND c.status IN {_NEU_HASHEN}))",
@@ -818,13 +820,13 @@ class Lauf:
         schon = self.c.execute("SELECT COUNT(*) FROM code WHERE lauf = ?", (self.lid,)).fetchone()[0]
         self._melden(sofort=True, phase="code", code_gesamt=len(offen) + schon, code_fertig=schon)
         puffer: list[tuple] = []
-        for i, (pfad, groesse, mtime) in enumerate(offen):
+        for i, (pfad, groesse, mtime, *alt) in enumerate(offen):
             if i % 100 == 0:
                 if self._stopp():
                     self._code_schreiben(puffer)
                     return False
                 self._melden()
-            sha, status, signierer = _fingerabdruck(pfad, herkunft)
+            sha, status, signierer = _fingerabdruck(pfad, herkunft, alt if alt[0] else None)
             puffer.append((pfad, groesse, mtime, sha, status, signierer, gruppe(pfad), self.lid))
             self.z["code_fertig"] += 1
             if len(puffer) >= 500:
@@ -906,8 +908,10 @@ class Lauf:
         return _bericht(c, lid, erster=vorher == 0, fehler=self.z.get("system_fehler") or [])
 
 
-def _fingerabdruck(pfad: str, herkunft) -> tuple[str, str, str]:
-    """(sha256, status, signierer)."""
+def _fingerabdruck(pfad: str, herkunft, alt: tuple | list | None = None) -> tuple[str, str, str]:
+    """(sha256, status, signierer). `alt`: der letzte Stand (sha256, status, signierer) – sind die Bytes gleich
+    geblieben (nur Datum geändert) und war die Signatur in Ordnung, gilt ihr Ergebnis weiter: die Signaturprüfung
+    ist der teure Teil."""
     sha = hashlib.sha256()
     try:
         f = open(_lang(pfad), "rb", buffering=0)
@@ -927,6 +931,8 @@ def _fingerabdruck(pfad: str, herkunft) -> tuple[str, str, str]:
     endung = os.path.splitext(pfad)[1].lower()
     if endung not in SIGNATUR_ENDUNGEN:
         return sha.hexdigest(), "Skript", ""
+    if alt and alt[0] == sha.hexdigest() and alt[1] and alt[1] not in _NEU_HASHEN:
+        return sha.hexdigest(), alt[1], alt[2] or ""
     s = herkunft.signatur(pfad)
     return sha.hexdigest(), s.get("status", "unbekannt"), s.get("signierer", "")
 
@@ -944,7 +950,7 @@ _ART_TITEL = [("autostart", "Autostart"), ("dienst", "Dienste"), ("aufgabe", "Ge
 VS_REGEL = "VS-001"
 _ART_NAME = {"autostart": "Autostart", "dienst": "Dienst", "aufgabe": "Geplante Aufgabe", "treiber": "Treiber",
              "port": "Offener Port", "netz": "Verbindung", "verbindung": "Verbindung", "hosts": "hosts-Eintrag",
-             "dns": "DNS", "proxy": "Proxy"}
+             "dns": "DNS", "proxy": "Proxy", "prozess": "Laufendes Programm"}
 _BELEG_KOPF = re.compile(r"^(.+?) „(.*)“ – (.+)$")
 
 
@@ -978,7 +984,7 @@ def _vs_stumm() -> tuple[bool, set]:
         return False, set()
 
 
-def funde_als_alarme(speicher, eintraege: list[dict]) -> int:
+def funde_als_alarme(speicher, eintraege: list[dict], scan: str = "Vollscan") -> int:
     """Rote Einträge des Systemstands werden einmal je Fund ein Alarm (Vorbild: Hayabusa/Chainsaw liefern
     Treffer statt Listen) – so bekommen sie ein Urteil und wiederholen sich nicht bei jedem Lauf. Was
     schon einmal gemeldet wurde (egal mit welchem Urteil), kommt nicht noch einmal – außer die Datei hat
@@ -1020,7 +1026,7 @@ def funde_als_alarme(speicher, eintraege: list[dict]) -> int:
                 f"Ampel rot: {e.get('grund', '')}\n"
                 f"Signatur: {e.get('status') or '?'}" + (f" ({e['signierer']})" if e.get("signierer") else "")
                 + (f"\nDetail: {str(e.get('detail'))[:300]}" if e.get("detail") else "") + geaendert)
-        a = Alarm(titel=f"Vollscan: {_ART_NAME.get(e['art'], e['art'])} rot" + (" – Datei verändert" if geaendert else ""),
+        a = Alarm(titel=f"{scan}: {_ART_NAME.get(e['art'], e['art'])} rot" + (" – Datei verändert" if geaendert else ""),
                   text=text, schwere=Schwere.HOCH if geaendert else Schwere.MITTEL, regel=VS_REGEL,
                   quelle="vollscan", subjekt=subjekt)
         neu.append(a)
@@ -1250,7 +1256,7 @@ def _bericht(c: sqlite3.Connection, lid: int, erster: bool, fehler: list[str] | 
         je_laenge.setdefault(len(e), []).append(e)
     endung = " OR ".join(f"lower(substr(pfad, -{n})) IN ({','.join('?' * len(es))})" for n, es in je_laenge.items())
     unsigniert = c.execute(
-        f"SELECT gruppe, COUNT(*) n FROM code WHERE status IN ('NotSigned', 'NotSupportedFileFormat') "
+        f"SELECT gruppe, COUNT(*) n FROM code WHERE status IN ('NotSigned', 'NotSupportedFileFormat', 'UntrustedRoot') "
         f"AND ({endung}) GROUP BY gruppe ORDER BY n DESC LIMIT 40",
         tuple(e for es in je_laenge.values() for e in es)).fetchall()
     auffaellig = c.execute(
@@ -1315,7 +1321,7 @@ def _bericht(c: sqlite3.Connection, lid: int, erster: bool, fehler: list[str] | 
     if aus:
         z += ["", "## Nicht betreten (Produkte im Windows-Sicherheitscenter)", ""] + [f"- {o}" for o in aus]
     BERICHTE.mkdir(parents=True, exist_ok=True)
-    pfad = BERICHTE / f"Vollscan_{time.strftime('%Y-%m-%d_%H%M', time.localtime(start))}.md"
+    pfad = BERICHTE / f"Vollscan_{time.strftime('%Y-%m-%d_%H%M%S', time.localtime(start))}.md"
     pfad.write_text("\n".join(z) + "\n", encoding="utf-8")
     return pfad
 
@@ -1509,17 +1515,21 @@ def stoppen() -> str:
 def hauptprogramm() -> int:
     """Einstieg für `--vollscan`."""
     ordner_anlegen()
-    if laeuft():
+    from . import scanlauf
+    if laeuft() or not scanlauf.sperre_nehmen("voll"):
         return 0
-    STOPP.unlink(missing_ok=True)
-    _hintergrundmodus()
-    c = _verbinden()
     try:
-        return Lauf(c).starten()
-    except Exception as exc:
-        z = stand_lesen()
-        z.update(phase="fehler", fehlertext=repr(exc)[:500])
-        _stand_schreiben(z)
-        return 1
+        STOPP.unlink(missing_ok=True)
+        _hintergrundmodus()
+        c = _verbinden()
+        try:
+            return Lauf(c).starten()
+        except Exception as exc:
+            z = stand_lesen()
+            z.update(phase="fehler", fehlertext=repr(exc)[:500])
+            _stand_schreiben(z)
+            return 1
+        finally:
+            c.close()
     finally:
-        c.close()
+        scanlauf.sperre_lassen("voll")

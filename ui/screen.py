@@ -803,8 +803,8 @@ class Screen:
             raise
 
     # -- Modale Menüs / Eingaben (statt verschachtelter Apps) -------------
-    async def review_action(self, title: str, preview: str) -> bool:
-        """Vollständige Aktionsvorschau; nur F8 gibt diese einzelne Aktion frei."""
+    async def review_action(self, title: str, preview: str, immer: bool = False) -> bool | str:
+        """Vollständige Aktionsvorschau: F8 gibt diese Aktion frei, mit immer=True liefert F9 "immer"."""
         if self._modal is not None and self._modal["kind"] == "thinking":
             self._modal_resolve("")
         if self._modal is not None:
@@ -812,12 +812,13 @@ class Screen:
         future = asyncio.get_running_loop().create_future()
         self._review_buffer.set_document(
             Document(f"{title}\n\n{preview}", cursor_position=0), bypass_readonly=True)
-        modal = {"kind": "review", "future": future}
+        modal = {"kind": "review", "future": future, "immer": immer}
         self._modal = modal
         self.app.layout.focus(self._review_win)
         self.invalidate()
         try:
-            return (await future) is True
+            antwort = await future
+            return "immer" if immer and antwort == "immer" else antwort is True
         finally:
             if self._modal is modal:
                 self._modal = None
@@ -931,7 +932,8 @@ class Screen:
             self._terminal_width(), busy=self.busy, practicing=self._practicing,
             modal=self._modal is not None, has_thinking=bool(self._last_thinking),
             reading_thinking=bool(self._modal and self._modal["kind"] == "thinking"),
-            reviewing_action=bool(self._modal and self._modal["kind"] == "review"))),
+            reviewing_action=bool(self._modal and self._modal["kind"] == "review"),
+            immer=bool(self._modal and self._modal.get("immer")))),
             height=1, style=f"bg:{_COMPOSER_BG}")
         self._out_win = out_win
         self._input_win = input_win
@@ -1004,6 +1006,10 @@ class Screen:
         @kb.add("f8", filter=is_review, eager=True)
         def _(event):
             self._modal_resolve(True)
+
+        @kb.add("f9", filter=is_review & Condition(lambda: bool(self._modal.get("immer"))), eager=True)
+        def _(event):
+            self._modal_resolve("immer")
 
         @kb.add("escape", filter=is_review, eager=True)
         def _(event):

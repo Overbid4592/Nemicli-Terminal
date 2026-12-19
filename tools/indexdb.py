@@ -1276,10 +1276,11 @@ def ingest_berichte(behalten: int | None = None, je_runde: int | None = BERICHTE
             _melden(f"Berichte {i}/{len(neu)} · {p.name}")
         n += ingest_file("bericht", p)
     weg = 0
-    # Vollscan-Berichte zählen für sich: sonst schöben drei Weckrufe den letzten Vollscan in den Papierkorb.
-    vollscan = [p for p in dateien if p.name.startswith("Vollscan_")]
-    uebrige = [p for p in dateien if not p.name.startswith("Vollscan_")]
-    alte = (uebrige[:-behalten] if behalten > 0 else uebrige) + vollscan[:-VOLLSCAN_BEHALTEN]
+    # Scan-Berichte zählen je Art für sich: sonst schöben drei Weckrufe den letzten Scan in den Papierkorb.
+    scans = {art: [p for p in dateien if p.name.startswith(art)] for art in ("Vollscan_", "Schnellscan_")}
+    uebrige = [p for p in dateien if not p.name.startswith(tuple(scans))]
+    alte = (uebrige[:-behalten] if behalten > 0 else uebrige) + [p for liste in scans.values()
+                                                                for p in liste[:-VOLLSCAN_BEHALTEN]]
     if alte:
         try:
             import snapshot
@@ -1611,15 +1612,37 @@ def _ohne_medien_sql() -> str:
     return (" AND kind NOT IN (" + ",".join(f"'{a}'" for a in arten) + ")") if arten else ""
 
 
+def _dateien_unter(wurzel: Path, endungen) -> dict[Path, float]:
+    """Dateien mit passender Endung unter `wurzel` → Änderungszeit. os.scandir liefert die Zeit unter Windows ohne
+    eigene Abfrage je Datei. Verknüpfte Ordner (Junction, Symlink) werden nicht betreten; eine verknüpfte Datei zählt
+    nur, wenn ihr Ziel im Ordner liegt (siehe _nur_darunter)."""
+    raus: dict[Path, float] = {}
+    stapel = [str(wurzel)]
+    while stapel:
+        try:
+            with os.scandir(stapel.pop()) as eintraege:
+                for e in eintraege:
+                    try:
+                        if e.is_symlink() or e.is_junction():
+                            if (os.path.splitext(e.name)[1].lower() in endungen and e.is_file()
+                                    and _nur_darunter([Path(e.path)], wurzel)):
+                                raus[Path(e.path)] = e.stat().st_mtime
+                        elif e.is_dir():
+                            stapel.append(e.path)
+                        elif os.path.splitext(e.name)[1].lower() in endungen and e.is_file():
+                            raus[Path(e.path)] = e.stat().st_mtime
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return raus
+
+
 def _bild_dateien(wurzel: Path) -> list[Path]:
-    try:
-        alle = [p for p in wurzel.rglob("*") if p.suffix.lower() in BILD_ENDUNGEN and p.is_file()]
-    except OSError:
-        return []
-    alle = _nur_darunter(alle, wurzel)
-    nachgebessert = {p.name for p in alle if p.parent.name == "Gesichtszuege"}
-    return sorted((p for p in alle if p.parent.name == "Gesichtszuege" or p.name not in nachgebessert),
-                  key=lambda p: p.stat().st_mtime, reverse=True)          # neueste zuerst
+    zeiten = _dateien_unter(wurzel, BILD_ENDUNGEN)
+    nachgebessert = {p.name for p in zeiten if p.parent.name == "Gesichtszuege"}
+    return sorted((p for p in zeiten if p.parent.name == "Gesichtszuege" or p.name not in nachgebessert),
+                  key=zeiten.__getitem__, reverse=True)                  # neueste zuerst
 
 
 #: Endung von vec_modell, wenn ein Medium sich nicht einbetten ließ: bis die Datei sich ändert, kein neuer Versuch
@@ -1672,12 +1695,8 @@ def _medien_wurzeln(profil: str, art: str, nur: Path | None = None, entpackt: bo
 def _medien_dateien(art: str, wurzel: Path) -> list[Path]:
     if art == "bild":
         return _bild_dateien(wurzel)
-    endungen = VIDEO_ENDUNGEN if art == "video" else TON_ENDUNGEN
-    try:
-        alle = [p for p in wurzel.rglob("*") if p.suffix.lower() in endungen and p.is_file()]
-    except OSError:
-        return []
-    return sorted(_nur_darunter(alle, wurzel), key=lambda p: p.stat().st_mtime, reverse=True)
+    zeiten = _dateien_unter(wurzel, VIDEO_ENDUNGEN if art == "video" else TON_ENDUNGEN)
+    return sorted(zeiten, key=zeiten.__getitem__, reverse=True)
 
 
 def _nur_darunter(dateien: list[Path], wurzel: Path) -> list[Path]:
@@ -1752,11 +1771,16 @@ def _vektor_passt(art: str, modell: str, als_medium: tuple, kennung: str) -> boo
     return art not in als_medium or modell in (kennung, kennung + FEHLGESCHLAGEN)
 
 
+KOPF_RUHIG_S = 120          # jünger geänderte Dateien ganz lesen: das Datum im Text hat nur Minuten
+
+
 def _kopf_gleich(p: Path, alter_text: str) -> bool:
     """Pfad, Datum und Größe wie beim letzten Einlesen: die Datei ist unverändert, ohne sie zu öffnen."""
     try:
         st = p.stat()
     except OSError:
+        return False
+    if st.st_mtime > time.time() - KOPF_RUHIG_S:
         return False
     datum = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
     return f"Pfad: {p}\nDatum: {datum} · {st.st_size // 1024} KB" in (alter_text or "")
@@ -1793,9 +1817,9 @@ def _medien_offen(profil: str, arten: tuple[str, ...], als_medium: tuple, kennun
                     continue                              # sähe aus wie ein entpacktes Archiv: Refs bleiben eindeutig
                 da.add(ref)
                 vorher = alt.get(ref)
-                if (aus_archiv and vorher and _kopf_gleich(p, vorher[2])
+                if (vorher and _kopf_gleich(p, vorher[2])
                         and _vektor_passt(art, vorher[1], als_medium, kennung)):
-                    continue                              # Archive ändern sich kaum: ohne die Datei zu öffnen
+                    continue                              # unverändert: ohne die Datei zu öffnen
                 try:
                     text, datum, teile = _medien_text(art, p)
                 except OSError:

@@ -5,8 +5,8 @@ import Nemi
 import Steuer
 
 // Ein Bereich im Controllcenter (control_quick.py): Kopf mit Satz, dann die Befehle als Karten. Python liefert
-// fertige Blöcke (control.bloeckeModell: abschnitt · karte · ueberschrift · raster · leer); ein Klick meldet nur
-// Befehl und Zusatz zurück.
+// fertige Blöcke (control.bloeckeModell: abschnitt · karte · ueberschrift · raster · leer · sprung); ein Klick meldet
+// nur Befehl und Zusatz zurück, ein Sprung nur die Seite.
 Rectangle {
     id: seite
     width: 1150
@@ -376,7 +376,7 @@ Rectangle {
                 id: inhalt
                 width: parent.width
                 sourceComponent: blk.art === "karte" ? einzeln : blk.art === "raster" ? paar
-                               : blk.art === "leer" ? leer : ueberschrift
+                               : blk.art === "leer" ? leer : blk.art === "sprung" ? sprung : ueberschrift
             }
             Component { id: einzeln; KarteTeil { width: blk.width; k: blk.karte } }
             Component {
@@ -390,6 +390,34 @@ Rectangle {
                 }
             }
             Component { id: leer; Klein { width: blk.width; text: blk.titel; topPadding: 6; gr: 13.5 } }
+            Component {
+                id: sprung
+                Rectangle {                            // Treffer auf einer Einstellungsseite: Klick öffnet sie
+                    width: blk.width
+                    implicitHeight: Math.round(44 * seite.f)
+                    radius: 12
+                    color: sprungMaus.containsMouse ? farbe.flaeche_hoch : farbe.flaeche
+                    border.width: 1
+                    border.color: sprungMaus.containsMouse ? farbe.lila : farbe.rand
+                    TX {
+                        anchors { left: parent.left; leftMargin: 16; right: pfeil.left; rightMargin: 8
+                                  verticalCenter: parent.verticalCenter }
+                        text: blk.titel
+                        gr: 13.5
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                    TX { id: pfeil; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                         text: "›"; gr: 18; color: farbe.blass }
+                    MouseArea {
+                        id: sprungMaus
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: control.springen(blk.satz)
+                    }
+                }
+            }
             Component {
                 id: ueberschrift
                 Column {

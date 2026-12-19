@@ -197,7 +197,7 @@ _STATUS = {
     0x80096010: "HashMismatch",              # TRUST_E_BAD_DIGEST
     0x800B0003: "NotSupportedFileFormat",    # TRUST_E_SUBJECT_FORM_UNKNOWN
     0x800B0004: "NotTrusted",                # TRUST_E_SUBJECT_NOT_TRUSTED
-    0x800B0109: "NotTrusted",                # CERT_E_UNTRUSTEDROOT
+    0x800B0109: "UntrustedRoot",             # CERT_E_UNTRUSTEDROOT: Wurzel unbekannt, z. B. selbst erstellt
     0x800B010A: "NotTrusted",                # CERT_E_CHAINING
     0x800B0111: "NotTrusted",                # TRUST_E_EXPLICIT_DISTRUST
     0x800B0101: "NotTrusted",                # CERT_E_EXPIRED
@@ -215,10 +215,10 @@ def _kennung(pfad: str) -> tuple | None:
     return (os.path.normcase(os.path.abspath(pfad)), int(s.st_mtime), s.st_size)
 
 
-# Ordner der Schutzsoftware betritt die Wache nicht – auch nicht für eine Signatur (Revier des Virenschutzes).
+# Ordner der Schutzsoftware durchsucht die Wache nicht (Vollscan, Wächter-Scan). Signatur und SHA-256 einer
+# einzelnen Datei daraus liest sie: ohne sie bliebe jeder Alarm zum Virenschutz unbelegt.
 # Die Liste kommt aus dem Windows-Sicherheitscenter; der eingebaute Virenschutz steht dort oft nicht und
 # wird über die Dienstverwaltung gefunden (_schutz_dienste).
-SCHUTZ_STATUS = "Schutzsoftware"
 _SCHUTZ_TTL = 600.0
 _schutz: dict = {"t": -1e9, "ordner": []}
 _LAUNCH_ANTIMALWARE = 3                      # SERVICE_LAUNCH_PROTECTED_ANTIMALWARE_LIGHT
@@ -361,14 +361,13 @@ def im_schutzrevier(pfad: str) -> bool:
 def signatur(exe: str, timeout: float = 12.0) -> dict:
     """Authenticode-Signatur einer Datei: {status, signierer, gueltig, gecacht}.
 
-    status: Valid, NotSigned, HashMismatch, NotTrusted, NotSupportedFileFormat,
-    UnknownError. `fehlt` heißt: Datei nicht (mehr) da, `unbekannt`: nicht
+    status: Valid, NotSigned, HashMismatch, NotTrusted, UntrustedRoot, NotSupportedFileFormat,
+    UnknownError. UntrustedRoot (Signatur intakt, Wurzel unbekannt) zählt wie unsigniert – selbst
+    erstellen kann so ein Zertifikat jeder; NotTrusted (gesperrt, abgelaufen, misstraut) bleibt rot. `fehlt` heißt: Datei nicht (mehr) da, `unbekannt`: nicht
     prüfbar (kein Windows, Bibliothek nicht ladbar).
     """
     if not exe:
         return {"status": "unbekannt", "signierer": "", "gueltig": False, "gecacht": False}
-    if im_schutzrevier(exe):
-        return {"status": SCHUTZ_STATUS, "signierer": "", "gueltig": False, "gecacht": False}
     kennung = _kennung(exe)
     if kennung is None:
         return {"status": "fehlt", "signierer": "", "gueltig": False, "gecacht": False}
@@ -572,7 +571,7 @@ _hash_cache: dict[tuple, str] = {}
 
 def sha256_datei(pfad: str, rechnen: bool = True) -> str:
     """SHA-256 einer Datei, zwischengespeichert je (Pfad, Änderungszeit, Größe). `rechnen=False`: nur
-    aus dem Zwischenspeicher. '' wenn nicht lesbar, zu groß, Netzwerkpfad, Cloud-Platzhalter oder Schutzsoftware."""
+    aus dem Zwischenspeicher. '' wenn nicht lesbar, zu groß, Netzwerkpfad oder Cloud-Platzhalter."""
     if not pfad or str(pfad).replace("/", "\\").startswith("\\\\"):
         return ""
     kennung = _kennung(pfad)
@@ -584,7 +583,7 @@ def sha256_datei(pfad: str, rechnen: bool = True) -> str:
     if not rechnen or kennung[2] > HASH_MAX_BYTES:
         return ""
     try:
-        if getattr(os.stat(pfad), "st_file_attributes", 0) & _NICHT_LOKAL or im_schutzrevier(pfad):
+        if getattr(os.stat(pfad), "st_file_attributes", 0) & _NICHT_LOKAL:
             return ""
         import hashlib
         h = hashlib.sha256()
@@ -654,11 +653,16 @@ def eigene_summe(pfad: str) -> str:
     if not soll:
         return f"{p.name} steht nicht in {SUMMEN_DATEI}"
     ist = sha256_datei(str(p))
+    if ist and ist == soll:
+        return f"SHA-256 stimmt mit {SUMMEN_DATEI} der Installation überein ({ist[:16]}…)"
     if not ist:
         return "SHA-256 nicht berechenbar"
-    if ist == soll:
-        return f"SHA-256 stimmt mit {SUMMEN_DATEI} der Installation überein ({ist[:16]}…)"
     return f"SHA-256 WEICHT AB von {SUMMEN_DATEI} der Installation: Datei {ist[:16]}…, Liste {soll[:16]}…"
+
+
+def eigene_bestaetigt(pfad: str) -> bool:
+    """NemiCLI-exe, deren SHA-256 mit der SHA256SUMS.txt ihrer Installation übereinstimmt."""
+    return eigene_summe(pfad).startswith("SHA-256 stimmt")
 
 
 def signatur_zeile(exe: str) -> str:
@@ -668,9 +672,8 @@ def signatur_zeile(exe: str) -> str:
     if str(exe).replace("/", "\\").startswith("\\\\") and not str(exe).startswith("\\\\?\\"):
         return "liegt auf einem Netzwerkpfad – nicht geprüft (der Zugriff ginge an den fremden Rechner)"
     s = signatur(exe)
-    if s["status"] == SCHUTZ_STATUS:
-        return "liegt im Ordner der Schutzsoftware – nicht geprüft (Revier des Virenschutzes)"
-    ort = "geschützter Systemordner" if ist_systemort(exe) else "kein Systemordner"
+    ort = ("Ordner der Schutzsoftware" if im_schutzrevier(exe) else
+           "geschützter Systemordner" if ist_systemort(exe) else "kein Systemordner")
     if s["gueltig"]:
         if (s["signierer"] or "").strip().lower() == "nemicli":
             # selbst erstelltes Zertifikat auf diesem PC: beglaubigt nur NemiCLIs eigene Dateien
@@ -682,6 +685,9 @@ def signatur_zeile(exe: str) -> str:
         return f"signiert: {s['signierer'] or 'gültig, Aussteller unbekannt'} · {ort}"
     if s["status"] == "NotSigned":
         return f"NICHT signiert · {ort}"
+    if s["status"] == "UntrustedRoot":
+        return (f"signiert von {s['signierer'] or 'unbekannt'}, Stammzertifikat Windows unbekannt "
+                f"(selbst erstellt) – zählt wie unsigniert · {ort}")
     if s["status"] == "fehlt":
         return "Datei nicht mehr vorhanden (Prozess bereits beendet?)"
     if s["status"] == "unbekannt":

@@ -40,7 +40,7 @@ ROLLE_KURZ = Qt.ItemDataRole.UserRole + 3
 ROLLE_ZAHL = Qt.ItemDataRole.UserRole + 4
 KACHELN = (("gesundheit", "🩺", "Gesundheit", "Alles prüfen und reparieren"),
            ("system", "💻", "System", "Grafikkarte, Speicher, Python"),
-           ("favoriten", "⭐", "Favoriten", "Deine Befehle im Terminal"),
+           ("bild", "🖼", "Bilder", "Motor, Kennzeichnung, Nachmalen"),
            ("modelle", "📦", "Heruntergeladenes", "Modelle und ihre Größe"),
            ("tresor", "🔐", "Tresor", "Schlüssel und Konten"),
            ("befehl:/version", "🔢", "Version & Updates", "Stand und Aktualisieren"))
@@ -48,9 +48,16 @@ SCHRIFT_SCHRITT = 2                    # A−/A+ ändern die Schrift um so viele
 SCHRIFT_MIN, SCHRIFT_MAX = 12, 28
 _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufbau ein neues Objekt)
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
-          "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13}
-# Leiste links: Bereiche in Gruppen. Themen und Seiten kommen aus kontrollzentrum.baum(); hier nur die Ordnung.
-LEISTE_INFO = ("gesundheit", "system", "rangliste", "gesetzbuch")     # unten unter „Info & Prüfen“
+          "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13, "bild": 14,
+          "kennzeichnung": 15, "nachbearbeitung": 16, "motoren": 17, "privatschutz": 18, "ressourcen": 19,
+          "office": 20, "freigaben": 21}
+EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Kennzeichnung",
+                   "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
+                   "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen",
+                   "office": "🗂 Nemi Office", "freigaben": "✅ Freigaben"}
+EINSTELL_NICHT_BILDER = ("privatschutz", "ressourcen", "office", "freigaben")      # Einstellungsseiten in der Gruppe „Einstellungen“
+# Seiten, die beim Öffnen ihre Daten von der Sitzung holen ({"op": <id>})
+SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras")
 BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
                 "suche": "Treffer in allen Bereichen."}
 HUB_ALS_MODELL = {"chat": "/model", "bild": "/bildmodel", "sehen": "/vision"}    # „Als Modell wählen“ je Art
@@ -311,25 +318,15 @@ class ControlAI(OfficeAI):
         self.blase.titel.setText(f"{self.name} · Controllcenter")
         self.kugel.setToolTip(f"{self.name} – fragen, prüfen, einstellen: drüberfahren oder klicken")
 
-    def _chips_leeren(self) -> None:
-        lay = self.blase.chips_lay
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
     def app_setzen(self, app: str) -> None:
         self.app = app
-        self._chips_leeren()
+        knoepfe = []
         for zeichen, text, auftrag in AUFTRAEGE:
             k = Knopf(text, zeichen, klein=True)
             k.setToolTip(auftrag)
             k.clicked.connect(lambda _=False, a=auftrag, t=text: self.fragen(a, t))
-            self.blase.chips_lay.addWidget(k)
-        self.blase.chips_lay.addStretch(1)
-        self.blase.chips.setVisible(True)
+            knoepfe.append(k)
+        self.blase.chips_setzen(knoepfe)
         self.feld.eingabe.setPlaceholderText("z. B. „Warum malt NemiCLI so langsam?“ oder „Mach es heller“")
 
     def _begruessung(self) -> str:
@@ -349,7 +346,6 @@ class ControlAI(OfficeAI):
         zeile = f"{befehl} {zusatz}".strip()
         self.offener_vorschlag = zeile
         self.blase.zeigen(status="", text=f"💡 **Vorschlag:** `{zeile}`" + (f"\n\n{grund}" if grund else ""))
-        self._chips_leeren()
         ja = Knopf("Ja, einstellen", "✔", klein=True)
         ja.akzent = True
         nein = Knopf("Nein", "✕", klein=True)
@@ -366,10 +362,7 @@ class ControlAI(OfficeAI):
 
         ja.clicked.connect(lambda: fertig(True))
         nein.clicked.connect(lambda: fertig(False))
-        self.blase.chips_lay.addWidget(ja)
-        self.blase.chips_lay.addWidget(nein)
-        self.blase.chips_lay.addStretch(1)
-        self.blase.chips.setVisible(True)
+        self.blase.chips_setzen([ja, nein])
         self.blase.show()
         self.anordnen()
 
@@ -677,6 +670,11 @@ class GesundheitSeite(_Seite):
         self.test = Knopf("Regenbogen-Testbild", "🌈", klein=True)
         self.test.clicked.connect(self._testbild)
         knoepfe.addWidget(self.test)
+        self.tempo = Knopf("Tempo-Test", "⏱", klein=True)
+        self.tempo.setToolTip("Zwei feste Aufgaben an das aktive Chat-Modell: Schreib- und Lesetempo, Grafikspeicher "
+                              "und der Vergleich zur letzten Messung. Bei Cloud-Modellen kostet das ein paar Token.")
+        self.tempo.clicked.connect(self._tempotest)
+        knoepfe.addWidget(self.tempo)
         knoepfe.addStretch(1)
         self.lay.addLayout(knoepfe)
         self.liste = QVBoxLayout()
@@ -687,8 +685,22 @@ class GesundheitSeite(_Seite):
         self.lay.addWidget(self.bild)
         self.bild_text = label("", 10, "dim")
         self.lay.addWidget(self.bild_text)
+        self.tempo_text = label("", 10.5, "text")
+        self.tempo_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.tempo_text.hide()
+        self.lay.addWidget(self.tempo_text)
         self.lay.addStretch(1)
         self.zeilen([{"bereich": "…", "stufe": "", "text": "wird geprüft"}])
+
+    def _tempotest(self) -> None:
+        self.fenster.senden({"op": "tempotest"})
+
+    def tempotest(self, ev: dict) -> None:
+        """„tempotest_laeuft“ (ohne Text) sperrt den Knopf, das Ergebnis gibt ihn wieder frei."""
+        laeuft = ev.get("t") == "tempotest_laeuft"
+        self.tempo.setEnabled(not laeuft)
+        self.tempo_text.setText("⏱ misst … (zwei feste Aufgaben)" if laeuft else str(ev.get("text") or ""))
+        self.tempo_text.show()
 
     def _testbild(self) -> None:
         self.test.setEnabled(False)
@@ -1028,13 +1040,6 @@ class KreaSeite(_Seite):
         self.detail_satz.setEnabled(self.detail.isChecked())
         self.lay.addWidget(self.detail_satz)
 
-        self.stempel = QCheckBox("🏷 Stempel „Generated by NemiCLI“ unten rechts")
-        self.stempel.setToolTip("Gilt für alle lokalen Bild-Motoren. Der KI-Vermerk in der Bilddatei bleibt immer.")
-        self.stempel.setChecked(bool(daten.get("stempel", True)))
-        self.stempel.setFont(schrift(10.5))
-        self.stempel.setStyleSheet(f"QCheckBox {{ color: {FARBE['text']}; }}")
-        self.lay.addWidget(self.stempel)
-
         werte = QHBoxLayout()
         lo, hi = b.get("cfg", (1.0, 5.0))
         self.cfg = _zahlfeld(werte, "CFG (1 = aus)", float(daten.get("cfg") or 1.0), float(lo), float(hi), 0.1)
@@ -1084,7 +1089,7 @@ class KreaSeite(_Seite):
             "Zeitplan: simple verteilt die Schritte gleichmäßig, beta legt mehr an den Anfang (Bildaufbau) und ans "
             "Ende (feine Einzelheiten).\n"
             "Verschiebung: höher legt mehr Gewicht auf den groben Bildaufbau, niedriger auf feine Einzelheiten.\n"
-            "Detail-Satz: kommt ans Ende des Prompts. Was davon schon im Prompt steht, fällt weg; passt er nicht mehr "
+            "Detail-Satz: kommt ans Ende des Prompts. Gesicht und Augen daraus gelten nur bei Nahaufnahmen, Haut nicht bei Ganzkörper. Was schon im Prompt steht, fällt weg; passt er nicht mehr "
             "in die 512 Token von Krea, bleibt er weg und die Szene geht vor.", 10,
             "dim")
         erklaerung.setWordWrap(True)
@@ -1113,14 +1118,159 @@ class KreaSeite(_Seite):
         self.schritte.setValue(int(s.get("schritte") or 14))
         self.detail.setChecked(bool(s.get("detail", True)))
         self.detail_satz.setPlainText(str(s.get("detail_satz") or ""))
-        self.stempel.setChecked(bool(s.get("stempel", True)))
 
     def _speichern(self) -> None:
         self.fenster.senden({"op": "krea_setzen", "negativ": self.negativ.toPlainText(), "cfg": self.cfg.value(),
                              "sampler": self.sampler.currentText(), "zeitplan": self.zeitplan.currentText(),
                              "shift": self.shift.value(),
                              "schritte": self.schritte.value(), "detail": self.detail.isChecked(),
-                             "detail_satz": self.detail_satz.toPlainText(), "stempel": self.stempel.isChecked()})
+                             "detail_satz": self.detail_satz.toPlainText()})
+
+
+class Kippschalter(QCheckBox):
+    """An/Aus-Schalter: das Kästchen der Vorlage „Fusion“ ist auf dunklem Grund kaum zu sehen."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(44, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def hitButton(self, pos) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        an = self.isChecked()
+        bahn = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        rand = QColor(FARBE["cyan"]) if self.hasFocus() or self.underMouse() else QColor(FARBE["lila" if an else "dim"])
+        p.setPen(QPen(rand, 1.4))
+        p.setBrush(QColor(FARBE["lila"]) if an else QColor(FARBE["flaeche_hell"]))
+        p.drawRoundedRect(bahn, bahn.height() / 2, bahn.height() / 2)
+        d = bahn.height() - 7
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("white") if an else QColor(FARBE["dim"]))
+        p.drawEllipse(QRectF(bahn.right() - d - 3.5 if an else bahn.left() + 3.5, bahn.top() + 3.5, d, d))
+
+
+class EinstellSeite(_Seite):
+    """Einstellungsseite aus kontrollzentrum.einstell_seiten(): Abschnitte mit Schaltern und Zahlenfeldern, je Feld
+    ein Config-Schlüssel. Geänderte Felder tragen einen Punkt; „↺“ setzt ein Feld auf die Vorgabe."""
+
+    def __init__(self, fenster: "ControlFenster", kennung: str, titel: str):
+        super().__init__()
+        self.fenster = fenster
+        self.kennung = kennung
+        self.daten: dict = {}
+        self.felder: dict[str, tuple[dict, QWidget]] = {}
+        self.lay.addWidget(label(titel, 20, "text", fett=True))
+        self.lay.addWidget(label("wird geladen …", 11, "dim"))
+
+    def setzen(self, daten: dict) -> None:
+        self.daten = daten
+        self.felder = {}
+        self.leeren()
+        gruppe = "Einstellungen" if self.kennung in EINSTELL_NICHT_BILDER else "Bilder"
+        self.lay.addWidget(label(f"Controllcenter  ›  {gruppe}", 9, "blass", umbruch=False))
+        self.lay.addWidget(label(str(daten.get("titel") or ""), 20, "text", fett=True))
+        if daten.get("satz"):
+            self.lay.addWidget(label(str(daten["satz"]), 10.5, "dim"))
+        for abschnitt in daten.get("abschnitte") or []:
+            self.lay.addSpacing(8)
+            self.lay.addWidget(label(str(abschnitt.get("titel") or ""), 12, "text", fett=True))
+            for f in abschnitt.get("felder") or []:
+                self.lay.addWidget(self._zeile(f))
+        if any(not f.get("sofort") for f, _feld in self.felder.values()) or not self.felder:
+            knoepfe = QHBoxLayout()
+            knoepfe.addStretch(1)
+            speichern = Knopf("Speichern", "💾", klein=True)
+            speichern.clicked.connect(self._speichern)
+            knoepfe.addWidget(speichern)
+            self.lay.addLayout(knoepfe)
+        self.lay.addStretch(1)
+
+    def _zeile(self, f: dict) -> QWidget:
+        rahmen = QFrame()
+        rahmen.setObjectName("feld")
+        rahmen.setStyleSheet(f"QFrame#feld {{ background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; "
+                             "border-radius: 12px; }")
+        h = QHBoxLayout(rahmen)
+        h.setContentsMargins(14, 10, 14, 10)
+        texte = QVBoxLayout()
+        texte.setSpacing(2)
+        titel = str(f.get("titel") or "") + ("  •" if f.get("geaendert") and not f.get("sofort") else "")
+        texte.addWidget(label(titel, 10.5, "text", fett=True))
+        if f.get("art") == "info" and f.get("wert"):
+            texte.addWidget(label(str(f["wert"]), 10.5, "cyan"))
+        if f.get("hilfe"):
+            texte.addWidget(label(str(f["hilfe"]), 9.5, "dim"))
+        h.addLayout(texte, 1)
+        art = f.get("art")
+        if art == "info":
+            return rahmen
+        if art == "knopf":
+            k = Knopf(str(f.get("vorgabe") or "Los"), "", klein=True)
+            k.akzent = True
+            k.clicked.connect(lambda _=False, s=str(f["schluessel"]): self.fenster.senden(
+                {"op": "einstell_knopf", "id": self.kennung, "knopf": s}))
+            h.addWidget(k)
+            return rahmen
+        if art == "schalter":
+            feld = Kippschalter()
+            feld.setAccessibleName(str(f.get("titel") or ""))
+            feld.setChecked(bool(f.get("wert")))
+        else:
+            komma = art == "komma"
+            feld = QDoubleSpinBox() if komma else QSpinBox()
+            lo, hi = f.get("lo") or 0, f.get("hi") or 0
+            if f.get("vorgabe") is None:                      # unter dem kleinsten Wert: „Vorgabe“
+                lo = lo - (f.get("schritt") or 1)
+                feld.setSpecialValueText("Vorgabe")
+            feld.setRange(float(lo) if komma else int(lo), float(hi) if komma else int(hi))
+            feld.setSingleStep(float(f.get("schritt") or 1) if komma else int(f.get("schritt") or 1))
+            if komma:
+                feld.setDecimals(2)
+            if f.get("einheit"):
+                feld.setSuffix(f" {f['einheit']}")
+            wert = f.get("wert") if f.get("wert") is not None else f.get("vorgabe")
+            feld.setValue((float(wert) if komma else int(wert)) if wert is not None else feld.minimum())
+            feld.setFont(schrift(10.5))
+            feld.setMinimumWidth(130)
+            feld.setStyleSheet(_feld_stil())
+        h.addWidget(feld)
+        self.felder[str(f["schluessel"])] = (f, feld)
+        if f.get("sofort"):                                   # gilt beim Klick, ohne Speichern
+            feld.toggled.connect(lambda an, s=str(f["schluessel"]): self.fenster.senden(
+                {"op": "einstellung_setzen", "id": self.kennung, "werte": {s: an}}))
+            return rahmen
+        zurueck = Knopf("", "↺", klein=True)
+        zurueck.setToolTip("Auf die Vorgabe zurück (noch nicht gespeichert)")
+        zurueck.clicked.connect(lambda _=False, f=f, w=feld: self._vorgabe(f, w))
+        h.addWidget(zurueck)
+        return rahmen
+
+    @staticmethod
+    def _vorgabe(f: dict, feld: QWidget) -> None:
+        if isinstance(feld, QCheckBox):
+            feld.setChecked(bool(f.get("vorgabe")))
+        elif f.get("vorgabe") is None:
+            feld.setValue(feld.minimum())
+        else:
+            feld.setValue(f["vorgabe"])
+
+    def werte(self) -> dict:
+        raus = {}
+        for schluessel, (f, feld) in self.felder.items():
+            if isinstance(feld, QCheckBox):
+                raus[schluessel] = feld.isChecked()
+            elif f.get("vorgabe") is None and feld.value() == feld.minimum():
+                raus[schluessel] = None
+            else:
+                raus[schluessel] = feld.value()
+        return raus
+
+    def _speichern(self) -> None:
+        self.fenster.senden({"op": "einstellung_setzen", "id": self.kennung, "werte": self.werte()})
 
 
 def _mb(n: int) -> str:
@@ -2544,6 +2694,7 @@ class BereichSeite(_Seite):
         self.karten: dict[str, Karte] = {}
         self.fokus = ""
         self.zeichen = "⌘"
+        self.spruenge: list[tuple[str, str]] = []          # Suche: Treffer auf Einstellungsseiten (Seite, Titel)
         self.lay.setContentsMargins(40, 18, 96, 110)
 
     def laden(self, kennung: str, titel: str, satz: str, befehle: list[tuple[str, bool]], fokus: str = "") -> None:
@@ -2553,8 +2704,10 @@ class BereichSeite(_Seite):
             self.karten = {}
             self.leeren()
             self._kopf(titel, satz)
-            self.lay.addWidget(label("⏳ Einstellungen werden gelesen …" if befehle else "Hier ist noch nichts.",
-                                     10, "dim"))
+            self._spruenge_zeigen()
+            if befehle or not self.spruenge:
+                self.lay.addWidget(label("⏳ Einstellungen werden gelesen …" if befehle else "Hier ist noch nichts.",
+                                         10, "dim"))
             self.lay.addStretch(1)
         elif fokus:
             self._fokus()
@@ -2589,6 +2742,7 @@ class BereichSeite(_Seite):
         offen = {n for n, k in self.karten.items() if k.offen}
         self.leeren()
         self._kopf(self.titel, self.satz)
+        self._spruenge_zeigen()
         self.karten = {}
         reihe = [(nach_name[b], unter) for b, unter in self.befehle if b in nach_name]
         einstellungen: list = []
@@ -2630,10 +2784,23 @@ class BereichSeite(_Seite):
             for n, e in enumerate(befehle):
                 raster.addWidget(self._karte(e, offen), n // 2, n % 2, Qt.AlignmentFlag.AlignTop)
             self.lay.addLayout(raster)
-        if not reihe:
+        if not reihe and not self.spruenge:
             self.lay.addWidget(label("Keine Befehle gefunden.", 10, "dim"))
         self.lay.addStretch(1)
         self._fokus()
+
+    def _spruenge_zeigen(self) -> None:
+        if not self.spruenge:
+            return
+        self.lay.addSpacing(6)
+        self.lay.addWidget(label("Einstellungen", 11.5, "text", fett=True))
+        for seite, titel in self.spruenge:
+            k = Knopf(titel, "›", klein=True)
+            k.clicked.connect(lambda _=False, s=seite: self.fenster.waehlen_id(s))
+            zeile = QHBoxLayout()
+            zeile.addWidget(k)
+            zeile.addStretch(1)
+            self.lay.addLayout(zeile)
 
     def _karte(self, e: dict, offen: set) -> Karte:
         k = Karte(self, e)
@@ -2742,6 +2909,7 @@ class ControlFenster(QWidget):
         self.bereich_daten: dict[str, dict] = {}
         self.befehl_ort: dict[str, str] = {}
         self.befehl_kurz: dict[str, str] = {}
+        self.suchindex: list[dict] = []
         self.testbilder, self.testbild_max = 0, 1
         self.setObjectName("control")
         self.setWindowTitle("Nemi Controllcenter")
@@ -2772,8 +2940,10 @@ class ControlFenster(QWidget):
         self.krea = KreaSeite(self)
         self.loras = LoraSeite(self)
         self.bereich = self._bereich_bauen()
+        self.einstell = {k: EinstellSeite(self, k, t) for k, t in EINSTELL_SEITEN.items()}
         for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
-                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich):
+                  self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich,
+                  *self.einstell.values()):
             self.stapel.addWidget(s)
         koerper.addWidget(self.stapel, 1)
         v.addLayout(koerper, 1)
@@ -2959,19 +3129,21 @@ class ControlFenster(QWidget):
 
     # -- Baum ---------------------------------------------------------------------------------
     def _baum_bauen(self, aeste: list[dict]) -> None:
-        """Leiste links: Übersicht (Start, Häufig genutzt) · Einstellungen (die Themen) · Daten & Werkzeuge ·
-        Info & Prüfen. Befehle stehen nicht in der Leiste, sondern als Karten im Bereich."""
+        """Leiste links in den Gruppen aus kontrollzentrum.baum(): Übersicht (Start, Häufig genutzt) · Einstellungen ·
+        Bilder · Daten · Info & Prüfen. Befehle stehen nicht in der Leiste, sondern als Karten im Bereich."""
         self.baum_daten = aeste
         self.bereich_daten: dict[str, dict] = {}
         self.befehl_ort: dict[str, str] = {}
         self.befehl_kurz: dict[str, str] = {}
-        einstellungen, daten, info, seiten = [], [], [], {}
-        gruppe = ""
+        reihen: list[tuple[str, list]] = []
         for ast in aeste:
-            if ast.get("gruppe"):
-                gruppe = str(ast.get("titel") or "")
-                continue
             kennung = str(ast.get("id") or "")
+            if ast.get("gruppe"):
+                titel = str(ast.get("titel") or "")
+                reihen.append((titel, [("start", "🏠 Start", 0)] if titel == "Übersicht" else []))
+                continue
+            if not reihen:
+                reihen.append(("Übersicht", [("start", "🏠 Start", 0)]))
             if kennung.startswith("thema:") or kennung == "favoriten":
                 befehle = []
                 for kind in ast.get("kinder") or []:
@@ -2984,16 +3156,9 @@ class ControlFenster(QWidget):
                         self.befehl_ort.setdefault(name, kennung)
                 titel = "⭐ Häufig genutzt" if kennung == "favoriten" else str(ast.get("titel") or "")
                 self.bereich_daten[kennung] = {"titel": titel, "befehle": befehle}
-                if kennung.startswith("thema:"):
-                    (info if gruppe == "Info" else einstellungen).append((kennung, titel, len(befehle)))
-                continue
-            seiten[kennung] = str(ast.get("titel") or kennung)
-            if kennung not in LEISTE_INFO:
-                daten.append((kennung, seiten[kennung], 0))
-        reihen = [("Übersicht", [("start", "🏠 Start", 0)] + ([("favoriten", "⭐ Häufig genutzt", 0)]
-                                                              if "favoriten" in self.bereich_daten else [])),
-                  ("Einstellungen", einstellungen), ("Daten & Werkzeuge", daten),
-                  ("Info & Prüfen", [(k, seiten[k], 0) for k in LEISTE_INFO if k in seiten] + info)]
+                reihen[-1][1].append((kennung, titel, len(befehle) if kennung != "favoriten" else 0))
+            elif kennung in SEITEN:
+                reihen[-1][1].append((kennung, str(ast.get("titel") or kennung), 0))
         self._leiste_fuellen(reihen)
         if self.gewaehlt:
             self._markieren(self.gewaehlt)
@@ -3073,6 +3238,19 @@ class ControlFenster(QWidget):
                 raus.append((name, False))
         return raus
 
+    def einstell_treffer(self, text: str, n: int = 8) -> list[tuple[str, str]]:
+        """Einstellungen (Seite, Titel), deren Titel oder Erklärung alle Wörter der Suche enthält."""
+        woerter = [w for w in suchform(text).replace("/", " ").split() if w]
+        raus: list[tuple[str, str]] = []
+        if not woerter:
+            return raus
+        for e in self.suchindex:
+            seite, titel = str(e.get("seite") or ""), str(e.get("titel") or "")
+            heu = suchform(f"{titel} {e.get('text') or ''}")
+            if seite in SEITEN and all(w in heu for w in woerter) and (seite, titel) not in raus:
+                raus.append((seite, titel))
+        return raus[:n]
+
     def _suchen(self) -> None:
         text = self.suche.text().strip()
         if not text:
@@ -3084,8 +3262,10 @@ class ControlFenster(QWidget):
         self._markieren("suche")
         self.stapel.setCurrentIndex(SEITEN["bereich"])
         liste = self.treffer(text)
+        self.bereich.spruenge = self.einstell_treffer(text)
+        anzahl = len(liste) + len(self.bereich.spruenge)
         self.bereich.laden(f"suche:{text}", f"🔍 Suche: „{text}“",
-                           f"{len(liste)} Treffer in allen Bereichen." if liste else "Nichts gefunden – anders "
+                           f"{anzahl} Treffer in allen Bereichen." if anzahl else "Nichts gefunden – anders "
                            "schreiben oder die KI fragen.", liste)
 
     def _geklickt(self, it: QTreeWidgetItem) -> None:
@@ -3104,6 +3284,7 @@ class ControlFenster(QWidget):
         satz = BEREICH_SATZ.get(kennung) or (f"{len(befehle)} Befehle mit ihren Einstellungen – ein Klick gilt "
                                             "sofort, das Ergebnis steht an der Karte.")
         self.stapel.setCurrentIndex(SEITEN["bereich"])
+        self.bereich.spruenge = []
         self.bereich.laden(kennung, str(d.get("titel") or kennung), satz, befehle, fokus)
 
     def waehlen_id(self, kennung: str) -> None:
@@ -3127,9 +3308,10 @@ class ControlFenster(QWidget):
                 self.senden({"op": "eintrag", "befehl": name})
         elif kennung in SEITEN:
             self.stapel.setCurrentIndex(SEITEN[kennung])
-            if kennung in ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch",
-                           "krea", "loras"):
+            if kennung in SEITEN_LADEN:
                 self.senden({"op": kennung})
+            elif kennung in EINSTELL_SEITEN:
+                self.senden({"op": "einstellungen", "id": kennung})
 
     # -- Vom Feld zur Kugel ----------------------------------------------------------------
     def _kugel_sichtbar(self, an: bool) -> None:
@@ -3226,6 +3408,8 @@ class ControlFenster(QWidget):
             self.nemi.stand(name, bool(ev.get("modell")),
                             ev.get("gesichter") if isinstance(ev.get("gesichter"), dict) else None)
             self.start.gruss_setzen(name)
+            if isinstance(ev.get("suchindex"), list):
+                self.suchindex = [e for e in ev["suchindex"] if isinstance(e, dict)]
             if isinstance(ev.get("baum"), list):
                 self._baum_bauen(ev["baum"])
             self.terminal.setzen(str(ev.get("modus") or ""), [str(f) for f in ev.get("favoriten") or []])
@@ -3237,6 +3421,8 @@ class ControlFenster(QWidget):
                 self.befehl.zeigen(ev["eintrag"])
         elif t == "bereich" and isinstance(ev.get("eintraege"), list):
             self.bereich.setzen(str(ev.get("id") or ""), ev["eintraege"])
+        elif t == "einstellungen" and str(ev.get("id") or "") in self.einstell:
+            self.einstell[str(ev["id"])].setzen(ev)
         elif t == "ausgefuehrt":
             text = ("✓ " if ev.get("ok") else "⚠ ") + str(ev.get("zeile") or "") + (
                 f" – {ev['text']}" if ev.get("text") else "")
@@ -3252,6 +3438,8 @@ class ControlFenster(QWidget):
             self.system.werte(ev["werte"])
         elif t == "modelle" and isinstance(ev.get("liste"), list):
             self.modelle.liste(ev["liste"])
+        elif t in ("tempotest_laeuft", "tempotest"):
+            self.gesundheit.tempotest(ev)
         elif t == "testbild_laeuft":
             self.testbilder += 1
             self.gesundheit.testbild_moeglich(False)

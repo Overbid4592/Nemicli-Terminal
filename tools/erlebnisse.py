@@ -1,15 +1,17 @@
-"""erlebnisse.py – gemeinsames Kurzzeit-Gedächtnis von Kugel und Terminal, je Persönlichkeit.
+"""erlebnisse.py – gemeinsames Kurzzeit-Gedächtnis von Kugel, Terminal und Office, je Persönlichkeit.
 
-Die Schwebekugel (Wache-Dienst) und das Terminal führen getrennte Gespräche in getrennten Prozessen. Was die
+Schwebekugel, Terminal und OfficeAI führen getrennte Gespräche, teils in getrennten Prozessen. Was die
 Persönlichkeit an einer Stelle erlebt, steht als Eintrag in Profile/<Name>/erlebnisse.jsonl:
 
     kugel       Gespräch an der Kugel (Frage des Nutzers, ihre Antwort)
     zuschauen   Blick aufs Spiel (welches Spiel, was sie sagte) – stille Runden zählen nicht
     terminal    Runde im Terminal
     gruppe      eigener Beitrag in einer Gruppenrunde (/gruppe), mit wem und worauf er antwortete
+    office      Auftrag an die OfficeAI, mit dem Namen des Dokuments
 
 fuer_runde() hängt an die Nachricht, was sie an der jeweils anderen Stelle erlebt hat: zuerst die letzten Tage, danach
-nur Neues (der Stand liegt in erlebnisse_stand.json, damit nichts doppelt im Verlauf landet). ins_gedaechtnis() legt
+nur Neues (der Stand liegt in erlebnisse_stand.json, damit nichts doppelt im Verlauf landet). fuer_office() zeigt der
+OfficeAI bei jeder Frage die letzten Einträge, denn sie behält keinen Verlauf im Modell. ins_gedaechtnis() legt
 Kugel-Erlebnisse einmal je Tag zusätzlich als Notiz ins Langzeit-Gedächtnis.
 """
 from __future__ import annotations
@@ -25,8 +27,8 @@ DATEI, STAND = "erlebnisse.jsonl", "erlebnisse_stand.json"
 AUFHEBEN_S = 14 * 86400          # älter fällt beim Aufräumen weg (im Langzeit-Gedächtnis steht es dann schon)
 FENSTER_S = 3 * 86400            # so weit zurück zeigt der erste Block eines Gesprächs
 HOECHSTENS = 400                 # Einträge in der Datei, darüber wird aufgeräumt
-ZEIGEN = {"terminal": 12, "kugel": 6}   # so viele Einträge zeigt ein Block höchstens
-ARTEN = ("kugel", "zuschauen", "terminal", "gruppe")
+ZEIGEN = {"terminal": 12, "kugel": 6, "office": 6}   # so viele Einträge zeigt ein Block höchstens
+ARTEN = ("kugel", "zuschauen", "terminal", "gruppe", "office")
 FRAGE_MAX, ANTWORT_MAX = 240, 360
 _SPIEL = re.compile(r"spielt gerade „([^“]{1,80})“")
 
@@ -47,10 +49,10 @@ def spiel_aus(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def eintragen(wo: str, frage: str, antwort: str, *, spiel: str = "", mit: str = "", jetzt: float | None = None,
-              name: str | None = None) -> bool:
+def eintragen(wo: str, frage: str, antwort: str, *, spiel: str = "", mit: str = "", datei: str = "",
+              jetzt: float | None = None, name: str | None = None) -> bool:
     """Ein Erlebnis anhängen. Leere oder stille Antworten werden nicht eingetragen. `mit`: wer in der
-    Gruppenrunde dabei war."""
+    Gruppenrunde dabei war, `datei`: an welchem Dokument die OfficeAI arbeitete."""
     antwort = _kurz(antwort, ANTWORT_MAX)
     if wo not in ARTEN or antwort.strip("()[]. *_").lower() in ("", "still"):
         return False
@@ -60,12 +62,14 @@ def eintragen(wo: str, frage: str, antwort: str, *, spiel: str = "", mit: str = 
         eintrag["spiel"] = _kurz(spiel, 80)
     if mit:
         eintrag["mit"] = _kurz(mit, 120)
+    if datei:
+        eintrag["datei"] = _kurz(datei, 80)
     try:
-        datei = _ordner(name) / DATEI
-        with open(datei, "a", encoding="utf-8") as f:
+        ablage = _ordner(name) / DATEI
+        with open(ablage, "a", encoding="utf-8") as f:
             f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
-        if datei.stat().st_size > HOECHSTENS * 900:
-            _aufraeumen(datei, eintrag["zeit"])
+        if ablage.stat().st_size > HOECHSTENS * 900:
+            _aufraeumen(ablage, eintrag["zeit"])
     except OSError:
         return False
     return True
@@ -125,16 +129,21 @@ def zeile(e: dict, jetzt: float) -> str:
         mit = f" mit {e['mit']}" if e.get("mit") else ""
         vorher = f" – auf „{e['frage']}“" if e.get("frage") else ""
         return f"- {uhr} 👥 In der Gruppenrunde{mit}{vorher} · du: „{e['antwort']}“"
-    wo = "💬 An der Kugel" if e["wo"] == "kugel" else "📟 Im Terminal"
+    if e["wo"] == "office":
+        wo = "🗂 In Nemi Office" + (f" („{e['datei']}“)" if e.get("datei") else "")
+    else:
+        wo = "💬 An der Kugel" if e["wo"] == "kugel" else "📟 Im Terminal"
     return f"- {uhr} {wo} – er: „{e.get('frage', '')}“ · du: „{e['antwort']}“"
 
 
 KOPF = {
-    "terminal": ("# 🔮 Was du zuletzt als Kugel auf dem Desktop und in Gruppenrunden erlebt hast\n"
+    "terminal": ("# 🔮 Was du zuletzt als Kugel auf dem Desktop, in Nemi Office und in Gruppenrunden erlebt hast\n"
                  "Das warst du selbst, in einem anderen Fenster – du erinnerst dich daran wie an eigenes Erleben. "
                  "Streite es nicht ab und schau nicht neu nach, nur um es zu bestätigen:"),
-    "kugel": ("# 📟 Was du zuletzt im Terminal und in Gruppenrunden erlebt hast\n"
+    "kugel": ("# 📟 Was du zuletzt im Terminal, in Nemi Office und in Gruppenrunden erlebt hast\n"
               "Das warst du selbst, im großen NemiCLI – knüpf daran an, wenn es passt:"),
+    "office": ("# 🔮 Was du zuletzt im Terminal, als Kugel und in Gruppenrunden erlebt hast\n"
+               "Das warst du selbst – knüpf daran an, wenn es passt. Dein Auftrag steht in der Nachricht, nicht hier:"),
 }
 
 
@@ -160,12 +169,19 @@ def fuer_runde(neues_gespraech: bool, *, jetzt: float | None = None, name: str |
             pass
     schluessel = f"gezeigt_{ort}"
     seit = jetzt - FENSTER_S if neues_gespraech else max(jetzt - FENSTER_S, float(_stand(name).get(schluessel, 0)))
-    andere = ("kugel", "zuschauen", "gruppe") if ort == "terminal" else ("terminal", "gruppe")
+    andere = ("kugel", "zuschauen", "gruppe", "office") if ort == "terminal" else ("terminal", "gruppe", "office")
     neu = [e for e in lesen(name) if e["wo"] in andere and seit < e["zeit"] <= jetzt][-ZEIGEN[ort]:]
     if not neu:
         return ""
     _stand_setzen({schluessel: neu[-1]["zeit"]}, name)
     return "\n\n" + KOPF[ort] + "\n" + "\n".join(zeile(e, jetzt) for e in neu)
+
+
+def fuer_office(*, jetzt: float | None = None, name: str | None = None) -> str:
+    """Block für das System der OfficeAI: die letzten Erlebnisse an den anderen Stellen – „“, wenn es keine gibt."""
+    jetzt = jetzt if jetzt is not None else time.time()
+    letzte = [e for e in lesen(name) if e["wo"] != "office" and jetzt - FENSTER_S < e["zeit"] <= jetzt][-ZEIGEN["office"]:]
+    return "\n\n" + KOPF["office"] + "\n" + "\n".join(zeile(e, jetzt) for e in letzte) if letzte else ""
 
 
 def nach_runde(frage: str, antwort: str, *, jetzt: float | None = None, name: str | None = None) -> bool:
@@ -176,12 +192,12 @@ def nach_runde(frage: str, antwort: str, *, jetzt: float | None = None, name: st
 
 
 def ins_gedaechtnis(*, jetzt: float | None = None, name: str | None = None) -> int:
-    """Kugel-Erlebnisse, die noch nicht im Langzeit-Gedächtnis stehen, als eine Notiz je Tag dorthin. Heute erst,
+    """Erlebnisse an der Kugel und im Office, die noch nicht im Langzeit-Gedächtnis stehen, als eine Notiz je Tag dorthin. Heute erst,
     wenn der Tag vorbei ist – bis dahin zeigt der Block sie. Rückgabe: angelegte Notizen."""
     jetzt = jetzt if jetzt is not None else time.time()
     heute = datetime.fromtimestamp(jetzt).date()
     bis = float(_stand(name).get("gemerkt_bis", 0))
-    offen = [e for e in lesen(name) if e["wo"] in ("kugel", "zuschauen") and e["zeit"] > bis
+    offen = [e for e in lesen(name) if e["wo"] in ("kugel", "zuschauen", "office") and e["zeit"] > bis
              and datetime.fromtimestamp(e["zeit"]).date() < heute]
     if not offen:
         return 0
@@ -204,8 +220,12 @@ def ins_gedaechtnis(*, jetzt: float | None = None, name: str | None = None) -> i
         fragen = [e["frage"] for e in eintraege if e["wo"] == "kugel" and e.get("frage")]
         if fragen:
             teile.append("an der Kugel gesprochen über: " + "; ".join(f"„{_kurz(f, 80)}“" for f in fragen[-4:]))
-        if teile and memory.remember(f"Am {tag.strftime('%d.%m.%Y')} als Kugel auf dem Desktop: " + " · ".join(teile),
-                                     "sonstiges"):
-            angelegt += 1
+        wann = f"Am {tag.strftime('%d.%m.%Y')}"
+        notizen = [f"{wann} als Kugel auf dem Desktop: " + " · ".join(teile)] if teile else []
+        auftraege = [(e.get("datei"), e["frage"]) for e in eintraege if e["wo"] == "office" and e.get("frage")]
+        if auftraege:
+            notizen.append(f"{wann} in Nemi Office geholfen: " + "; ".join(
+                f"„{_kurz(f, 80)}“" + (f" ({d})" if d else "") for d, f in auftraege[-4:]))
+        angelegt += sum(1 for n in notizen if memory.remember(n, "sonstiges"))
     _stand_setzen({"gemerkt_bis": offen[-1]["zeit"]}, name)
     return angelegt

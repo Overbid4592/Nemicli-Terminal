@@ -213,24 +213,130 @@ def loras() -> list[dict]:
         return []
 
 
-def galerie(n: int = GALERIE_SEITE) -> list[dict]:
-    """Die neuesten `n` Bilder der aktiven Persönlichkeit, auch aus Unterordnern (Gesichtszüge …):
-    [{pfad, zeit, urteil}] – urteil aus dem Prompt-Schmied (gut · schlecht · gemischt) oder leer."""
+GESICHT_ORDNER = "Gesichtszuege"          # engines/krea.py GESICHTSZUEGE: nachgemalte Gesichter neben dem Original
+GESICHT_ENDE = "_gesicht.png"             # ältere Fassung: nachgemaltes Gesicht direkt daneben
+ARTEN = ("bild", "kugel")                 # kugel: Bilder für die Schwebekugel (/kugel malen) und Porträts
+_ART_CACHE: dict[tuple[str, float], str] = {}
+
+
+def _kugel_saetze() -> tuple[str, ...]:
+    try:
+        import kugelbilder as KB
+        return tuple(s[:60] for s in (KB.RAHMEN_SATZ, KB.RAHMEN_MOTIV_SATZ, KB.RAHMEN_FIGUR_SATZ))
+    except Exception:
+        return ()
+
+
+def bild_art(p: Path, saetze: tuple[str, ...] | None = None) -> str:
+    """„kugel“ für Porträts (portraet_*.png) und Bilder, deren Prompt den festen Rahmen von /kugel malen trägt,
+    sonst „bild“. Gelesen werden nur die Textfelder der PNG; das Ergebnis bleibt je Datei und Änderungszeit."""
+    if p.name.startswith("portraet_"):
+        return "kugel"
+    try:
+        schluessel = (str(p), p.stat().st_mtime)
+    except OSError:
+        return "bild"
+    if schluessel in _ART_CACHE:
+        return _ART_CACHE[schluessel]
+    saetze = _kugel_saetze() if saetze is None else saetze
+    art = "bild"
+    try:
+        from PIL import Image
+        with Image.open(p) as im:
+            prompt = str((getattr(im, "text", None) or im.info).get("prompt") or "")
+        if any(s and s in prompt for s in saetze):
+            art = "kugel"
+    except Exception:
+        pass
+    _ART_CACHE[schluessel] = art
+    return art
+
+
+def galerie_karten(ordner: Path | None = None) -> list[dict]:
+    """Alle Bilder der aktiven Persönlichkeit als Karten, neueste zuerst – je Motiv EINE Karte:
+    {pfad (die beste Fassung: nachgemaltes Gesicht, wenn es eins gibt), original, gesicht, art, zeit, stempel}.
+    Nachgemalte Gesichter (Gesichtszuege/<name>.png, ältere <name>_gesicht.png) stehen nicht als eigene Karte."""
     import profilordner
     try:
-        ordner = profilordner.ordner("Bilder", anlegen=False)
-        bilder = [(p, p.stat().st_mtime) for p in ordner.rglob("*.png") if p.is_file()] if ordner.is_dir() else []
+        ordner = ordner or profilordner.ordner("Bilder", anlegen=False)
+        alle = [p for p in ordner.rglob("*.png") if p.is_file()] if ordner.is_dir() else []
     except OSError:
-        bilder = []
-    bilder = [p for p, _ in sorted(bilder, key=lambda x: x[1], reverse=True)]
-    bilder = bilder[:n]
+        alle = []
+    gesichter: dict[Path, Path] = {}
+    originale: list[Path] = []
+    for p in alle:
+        if p.parent.name == GESICHT_ORDNER:
+            gesichter[p.parent.parent / p.name] = p
+        elif p.name.endswith(GESICHT_ENDE):
+            gesichter.setdefault(p.with_name(p.name[:-len(GESICHT_ENDE)] + ".png"), p)
+        else:
+            originale.append(p)
+    vorhanden = set(originale)
+    originale += [o for o in gesichter if o not in vorhanden]        # Original fehlt: das Gesicht steht allein
+    saetze = _kugel_saetze()
+    karten = []
+    for o in originale:
+        zeige = gesichter.get(o, o)
+        basis = o if o in vorhanden else zeige
+        try:
+            zeit = max(zeige.stat().st_mtime, basis.stat().st_mtime)
+        except OSError:
+            continue
+        karten.append({"pfad": str(zeige), "original": str(basis), "gesicht": zeige != o,
+                       "art": bild_art(basis, saetze), "stempel": zeit})
+    karten.sort(key=lambda k: k["stempel"], reverse=True)
+    for k in karten:
+        k["zeit"] = time.strftime("%d.%m.%Y %H:%M", time.localtime(k["stempel"]))
+    return karten
+
+
+def urteile_von(karten: list[dict]) -> dict[str, str]:
+    """{pfad der Karte: urteil} – das Urteil der gezeigten Fassung, sonst das des Originals."""
     try:
         import promptschmied
-        urteile = promptschmied.urteile([str(p) for p in bilder])
+        roh = promptschmied.urteile([k["pfad"] for k in karten] + [k["original"] for k in karten])
     except Exception:                                  # Urteile sind Zierde: ohne sie bleibt die Galerie, wie sie ist
-        urteile = {}
-    return [{"pfad": str(p), "zeit": time.strftime("%d.%m. %H:%M", time.localtime(p.stat().st_mtime)),
-             "urteil": urteile.get(str(p), "")} for p in bilder]
+        return {}
+    return {k["pfad"]: roh.get(k["pfad"]) or roh.get(k["original"], "") for k in karten
+            if roh.get(k["pfad"]) or roh.get(k["original"])}
+
+
+def urteil_ziel(pfad: str) -> str:
+    """Welche Datei ein Urteil bekommt: das Original, wenn nur es schon eins hat (sonst zählte der Prompt doppelt),
+    sonst die gezeigte Fassung."""
+    p = Path(pfad)
+    if p.parent.name == GESICHT_ORDNER:
+        original = p.parent.parent / p.name
+    elif p.name.endswith(GESICHT_ENDE):
+        original = p.with_name(p.name[:-len(GESICHT_ENDE)] + ".png")
+    else:
+        return pfad
+    try:
+        import promptschmied
+        u = promptschmied.urteile([pfad, str(original)])
+    except Exception:
+        return pfad
+    return str(original) if u.get(str(original)) and not u.get(pfad) and original.is_file() else pfad
+
+
+def bild_texte(pfad: str) -> tuple[str, str]:
+    """(Modell, Prompt) aus den Textfeldern einer PNG – für Urteile zu Bildern, die der Prompt-Schmied nicht kennt."""
+    try:
+        from PIL import Image
+        with Image.open(pfad) as im:
+            info = getattr(im, "text", None) or im.info
+            return str(info.get("model") or ""), str(info.get("prompt") or "")
+    except Exception:
+        return "", ""
+
+
+def galerie(n: int = GALERIE_SEITE) -> list[dict]:
+    """Die neuesten `n` gemalten Bilder der aktiven Persönlichkeit für das Atelier, je Motiv die beste Fassung,
+    ohne Kugel-Bilder: [{pfad, zeit, urteil}] – urteil aus dem Prompt-Schmied (gut · schlecht · gemischt) oder leer."""
+    karten = [k for k in galerie_karten() if k["art"] == "bild"][:n]
+    urteile = urteile_von(karten)
+    return [{"pfad": k["pfad"], "zeit": time.strftime("%d.%m. %H:%M", time.localtime(k["stempel"])),
+             "urteil": urteile.get(k["pfad"], "")} for k in karten]
 
 
 URTEIL_GRUENDE = ("Gesicht", "Augen", "Hände", "Haare", "Körper", "Pose", "Kleidung", "Licht", "Farben",

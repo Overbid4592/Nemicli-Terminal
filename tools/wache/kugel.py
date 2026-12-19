@@ -3,8 +3,9 @@
 Rahmenloses, durchsichtiges Qt-Fenster, immer oben, verschiebbar (Lage: Wache/kugel.json).
 Aussehen: Gesicht rund im Leuchtring, dahinter Glut, ringsum Funken (kugelglanz.py). Ring: Türkis-Lila-Pink ruhig · orange offene Alarme · rot „echt“ ·
 dreht sich, solange die Persönlichkeit im Hintergrund arbeitet; dann läuft auch ihr bewegtes Porträt in
-Schleife (ohne Porträt schwebt das Bild, mit Lichtschimmer und kreisenden Lichtpunkten). Maus kurz stillhalten oder Klick öffnet
-das Eingabefeld an der Kugel, die Antwort kommt als Blase; „Verlauf“ öffnet das Chatfenster (Verlauf je
+Schleife (ohne Porträt schwebt das Bild, mit Lichtschimmer und kreisenden Lichtpunkten). Maus kurz stillhalten oder Klick klappt
+die Leiste aus der Kugel (Name, Lage, Eingabe; Rand glüht in den Ringfarben), die Antwort kommt als Blase und mit einer
+Lichtwelle um die Kugel; „Verlauf“ öffnet das Chatfenster (Verlauf je
 Persönlichkeit in Wache/kugel_verlauf_<name>.json). Dazu Grüße (Wache/gruesse.md, eine Zeile je Gruß; {name},
 {nutzer}), freie Momente (/kugel impuls), Ablegen von Dateien, Leben (kugel_leben), Musik
 (kugel_musik, klang.py) und Erinnerungen (erinnerungen.py).
@@ -27,12 +28,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QUrl, Signal
+import shiboken6
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QUrl, Signal,
+                            QVariantAnimation)
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor, QDesktopServices, QFont, QGuiApplication,
                            QLinearGradient, QMovie, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QTextDocument)
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 import kugelglanz as KG
 
@@ -52,7 +55,9 @@ EINLEITUNG = ("Klick auf die Kugel schließt das Fenster. Enter sendet. Hier wir
 GROESSE = 64                 # Durchmesser der Kugel
 RAND = 18                    # Platz für den Lichthof rundherum
 PANEL_BREITE, PANEL_HOEHE = 420, 580
-FELD_BREITE, FELD_HOEHE = 380, 52   # Eingabefeld an der Kugel
+FELD_BREITE, FELD_HOEHE = 380, 58   # Leiste an der Kugel
+LEISTE_AUF_MS, LEISTE_ZU_MS = 280, 170   # Aus- und Einklappen der Leiste
+WELLE_S = 1.1               # so lange läuft eine Lichtwelle von der Kugel nach außen
 VERWEILEN_MS = 550           # so lange still über der Kugel, dann geht das Feld auf (Kreisen = Streicheln)
 ANTWORT_ZEICHEN = 700        # so viel einer Antwort zeigt die Blase, der Rest steht im Verlauf
 BLASE_ANTWORT_S = 30.0
@@ -65,6 +70,8 @@ RING_FARBEN = {
 }
 WECHSEL_S = 0.45            # so lange blendet ein Bild ins nächste über
 DREH_ARBEIT, DREH_RUHE = 200.0, 7.0   # Ring in Grad je Sekunde; dazwischen beschleunigt und bremst er weich
+# Bildtakt (ms): wach rund 30 Bilder je Sekunde; schlafend ohne Maus, Arbeit, Film und Musik-Gespür 10; versteckt 4.
+PULS_MS, PULS_SCHLAF_MS, PULS_VERSTECKT_MS = 33, 100, 250
 SCHWEBEN_S = 7.0            # ein Zug des sanften Schwebens im Standbild beim Arbeiten
 SCHIMMER_S, SCHIMMER_LAUF_S = 3.6, 1.3   # alle 3,6 s zieht ein Lichtschimmer 1,3 s lang übers Gesicht
 FILM_SUCHE_S = 30.0         # so lange gilt die Suche nach dem bewegten Porträt
@@ -364,8 +371,9 @@ def _bilder_zeile(name: str) -> str:
         import kugelmotive
         da = [k for k in steuerung.bilder(name) if k]
         if da:
+            eigene = kugelmotive.eigene_namen(name)
             return ("\nDeine Kugel-Bilder (stimmung): "
-                    + ", ".join(kugelmotive.MOTIVE.get(k, (k, ""))[0] for k in sorted(da)))
+                    + ", ".join(eigene.get(k) or kugelmotive.MOTIVE.get(k, (k, ""))[0] for k in sorted(da)))
     except Exception:
         pass
     return ""
@@ -532,6 +540,7 @@ class _Kugelfenster(QWidget):
         self.atem = 1.0                             # Atemtempo nach Tageszeit
         self._beruehrung = L.Beruehrung()
         self._funken: list[tuple[float, float]] = []   # Sternchen, wenn ihr schwindelig ist
+        self._wellen: list[float] = []              # Lichtwellen (Startzeit): Antwort da, Leiste geht auf
         self.buchstabe = "N"                        # ohne Bild: Anfangsbuchstabe im Kreis
         self._skaliert: tuple[int, int, QPixmap] | None = None   # (cacheKey, Größe, Bild) fürs runde Bild
         self._verweil = QTimer(self)
@@ -627,6 +636,10 @@ class _Kugelfenster(QWidget):
     def funken(self) -> None:
         jetzt = time.time()
         self._funken = [(jetzt + i * 0.12, i * math.tau / 5) for i in range(5)]
+
+    def welle(self) -> None:
+        jetzt = time.time()
+        self._wellen = [w for w in self._wellen if jetzt - w < WELLE_S][-2:] + [jetzt]
 
     def herzen(self) -> None:
         jetzt = time.time()
@@ -787,9 +800,24 @@ class _Kugelfenster(QWidget):
         p.drawPixmap(QRectF(-r * zoom + dx, -r * zoom + dy, 2 * r * zoom, 2 * r * zoom), pix, quelle)
 
     def _extras(self, p: QPainter, m: float) -> None:
-        """Über der Kugel: „z Z“ im Schlaf, aufsteigende Herzen nach dem Streicheln."""
+        """Über der Kugel: Lichtwellen, „z Z“ im Schlaf, aufsteigende Herzen nach dem Streicheln."""
         p.resetTransform()
         p.setOpacity(1.0)
+        jetzt = time.time()
+        if self._wellen:
+            farbe = QColor(self._ring_farben()[1])
+            innen, aussen = self.groesse / 2 + max(3.0, self.groesse * 0.06), m - 1.5
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for start in self._wellen:
+                t = (jetzt - start) / WELLE_S
+                if not 0 <= t < 1:
+                    continue
+                weich = 1 - (1 - t) ** 3                          # schnell raus, sanft auslaufen
+                farbe.setAlpha(int(200 * (1 - t)))
+                p.setPen(QPen(farbe, 0.8 + 2.4 * (1 - t)))
+                r = innen + (aussen - innen) * weich
+                p.drawEllipse(QPointF(m, m), r, r)
+            self._wellen = [w for w in self._wellen if jetzt - w < WELLE_S]
         if self.schlaeft:
             f = QFont("Segoe UI", max(7, int(self.groesse * 0.14)), QFont.Weight.Bold)
             for i, zeichen in enumerate("zZ"):
@@ -874,11 +902,11 @@ class _Kugelfenster(QWidget):
         p.drawPixmap(QRectF(-pix.width() / 2, -pix.height() / 2, pix.width(), pix.height()).toRect(), pix)
 
     def takt(self) -> None:
-        schritt = 0.055 if self.farbe != "rot" else 0.16
-        self.phase += schritt * (0.35 if self.schlaeft else self.atem)
         jetzt = time.monotonic()
         dt = min(0.1, max(0.0, jetzt - self._zuletzt))   # nach Pausen (versteckt) kein Sprung
         self._zuletzt = jetzt
+        schritt = 0.055 if self.farbe != "rot" else 0.16  # je Bild bei PULS_MS; im langsamen Takt gleich schnell
+        self.phase += schritt * (dt * 1000.0 / PULS_MS) * (0.35 if self.schlaeft else self.atem)
         self._dreh += ((DREH_ARBEIT if self.beschaeftigt else DREH_RUHE) - self._dreh) * min(1.0, dt * 2.5)
         self._winkel = (self._winkel + self._dreh * dt) % 360
         self.funken_zeit += dt * (1.0 + (KG.ARBEIT_TEMPO - 1.0) * self.arbeit)
@@ -1045,7 +1073,9 @@ class _Blase(QWidget):
 # ================================================================ Das Eingabefeld an der Kugel
 
 class _Feld(QWidget):
-    """Pille neben der Kugel: tippen, Enter sendet; 💬 öffnet das Chatfenster mit dem Verlauf; Esc schließt."""
+    """Leiste an der Kugel: klappt aus ihr heraus (aufklappen/zuklappen), oben Name und Lage, darunter tippen –
+    Enter sendet; 💬 öffnet das Chatfenster mit dem Verlauf; Esc schließt. Der Rand glüht in den Ringfarben und
+    wandert langsam; denkt sie nach, laufen Punkte hinter der Lage."""
     senden = Signal(str)
     verlauf = Signal()
     zu = Signal()
@@ -1056,40 +1086,158 @@ class _Feld(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)   # beim Drüberfahren kein Fokus-Klau
         self.setFixedSize(FELD_BREITE, FELD_HOEHE)
-        aussen = QHBoxLayout(self)
-        aussen.setContentsMargins(0, 0, 0, 0)
-        pille = QFrame()
-        pille.setObjectName("kugelfeld")
-        pille.setStyleSheet(
-            f"QFrame#kugelfeld {{ background: {THEME['flaeche']}; border: 1px solid {THEME['rand']}; "
-            f"border-radius: 24px; }} QLineEdit {{ background: transparent; border: none; color: {THEME['text']}; "
+        self.anker = "rechts"                       # Seite, an der die Kugel sitzt: von dort klappt die Leiste aus
+        self.auf = 0.0                              # 0 = eingeklappt (ein Kreis an der Kugel) … 1 = ganz offen
+        self.offen = False
+        self.farben = RING_FARBEN["gruen"]
+        self.denkt = False
+        self._lage = ""
+        self._fluss = 0.0                           # wandernder Verlauf am Rand
+        self._anim = QVariantAnimation(self)
+        self._anim.valueChanged.connect(self._auf_setzen)
+        self._anim.finished.connect(self._anim_fertig)
+        self._takt = QTimer(self)
+        self._takt.setInterval(50)
+        self._takt.timeout.connect(self._ticken)
+        self._inhalt = QWidget(self)                # ohne Layout: gleitet mit der Leiste (_auf_setzen)
+        self._inhalt.setObjectName("kugelleiste")
+        self._inhalt.setStyleSheet(
+            f"QWidget#kugelleiste {{ background: transparent; }} QLabel {{ background: transparent; }} "
+            f"QLineEdit {{ background: transparent; border: none; padding: 0 2px; color: {THEME['text']}; "
             f"selection-background-color: {THEME['pink']}; }} QPushButton {{ background: {THEME['flaeche2']}; "
-            f"color: {THEME['text']}; border: none; border-radius: 17px; min-width: 34px; min-height: 34px; }} "
+            f"color: {THEME['text']}; border: none; border-radius: 15px; padding: 0; }} "
             f"QPushButton:hover {{ background: {THEME['flaeche3']}; }} QPushButton#los {{ background: {THEME['pink']}; "
             f"color: #ffffff; }}")
-        aussen.addWidget(pille)
-        h = QHBoxLayout(pille)
-        h.setContentsMargins(18, 4, 7, 4)
+        self._deckung = QGraphicsOpacityEffect(self._inhalt)
+        self._deckung.setOpacity(0.0)
+        self._inhalt.setGraphicsEffect(self._deckung)
+        v = QVBoxLayout(self._inhalt)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        kopf = QHBoxLayout()
+        kopf.setSpacing(6)
+        self.k_name = QLabel()
+        self.k_name.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+        self.k_name.setStyleSheet(f"color: {THEME['text']};")
+        kopf.addWidget(self.k_name)
+        self.k_lage = QLabel()
+        self.k_lage.setFont(QFont("Segoe UI", 8))
+        kopf.addWidget(self.k_lage)
+        for w in (self.k_name, self.k_lage):
+            w.setFixedHeight(16)                        # Kopfzeile 16 + Eingabezeile 30 = Höhe des Inhalts
+        kopf.addStretch(1)
+        v.addLayout(kopf)
+        h = QHBoxLayout()
         h.setSpacing(6)
+        v.addLayout(h)
         self.eingabe = QLineEdit()
         self.eingabe.setFont(QFont("Segoe UI", 10))
+        self.eingabe.setFixedHeight(28)
         self.eingabe.returnPressed.connect(self._senden)
         h.addWidget(self.eingabe, 1)
         self.k_verlauf = QPushButton("💬")
         self.k_verlauf.setToolTip("Verlauf: das große Chatfenster")
         self.k_verlauf.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.k_verlauf.clicked.connect(self.verlauf.emit)
+        self.k_verlauf.setFixedSize(30, 30)
         h.addWidget(self.k_verlauf)
         self.k_los = QPushButton("➤")
         self.k_los.setObjectName("los")
         self.k_los.setToolTip("Senden (Enter)")
         self.k_los.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.k_los.clicked.connect(self._senden)
+        self.k_los.setFixedSize(30, 30)
         h.addWidget(self.k_los)
         self.name_setzen(name)
+        self.lage_setzen("ist für dich da", RING_FARBEN["gruen"], False)
+        self._auf_setzen(0.0)
 
     def name_setzen(self, name: str) -> None:
+        self.k_name.setText(name)
         self.eingabe.setPlaceholderText(f"Schreib {name} etwas …")
+
+    def lage_setzen(self, text: str, farben: tuple[str, str, str], denkt: bool) -> None:
+        """Zeile über der Eingabe: farbiger Punkt und Wort zur Lage; denkt sie nach, laufen Punkte dahinter."""
+        self.farben, self.denkt, self._lage = farben, denkt, text
+        self._lage_zeigen()
+        self.update()
+
+    def _lage_zeigen(self) -> None:
+        punkte = "." * (1 + int(self._fluss * 6) % 3) if self.denkt else ""
+        self.k_lage.setText(f"<span style='color:{self.farben[0]}'>●</span> "
+                            f"<span style='color:{THEME['leise']}'>{self._lage}{punkte}</span>")
+
+    def aufklappen(self) -> None:
+        self.offen = True
+        self.show()
+        self._takt.start()
+        self._fahren(1.0, LEISTE_AUF_MS, QEasingCurve.Type.OutCubic)
+
+    def zuklappen(self) -> None:
+        if not self.offen:
+            return
+        self.offen = False
+        if not self.isVisible():
+            return
+        self._fahren(0.0, LEISTE_ZU_MS, QEasingCurve.Type.InCubic)
+
+    def _fahren(self, ziel: float, ms: int, kurve) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(float(self.auf))
+        self._anim.setEndValue(ziel)
+        self._anim.setDuration(max(1, int(ms * abs(ziel - self.auf))))
+        self._anim.setEasingCurve(kurve)
+        self._anim.start()
+
+    def _auf_setzen(self, wert) -> None:
+        """Der Inhalt gleitet mit der freien Kante der Leiste aus der Kugel und blendet dabei ein; was noch
+        hinter der Kugel steckt, schneidet der Fensterrand ab."""
+        self.auf = max(0.0, min(1.0, float(wert)))
+        self._deckung.setOpacity(max(0.0, min(1.0, (self.auf - 0.35) / 0.65)))
+        voll = self.width() - 34                     # rechts Luft bis zur Rundung der Leiste
+        versatz = int(round(self.pille().left() - 1.5)) if self.anker == "rechts" else \
+            -int(round(self.width() - 3.0 - self.pille().width()))
+        self._inhalt.setGeometry(20 + versatz, 6, voll, self.height() - 12)
+        self.update()
+
+    def _anim_fertig(self) -> None:
+        if not self.offen:
+            self._takt.stop()
+            self.hide()
+
+    def hideEvent(self, e) -> None:
+        self._anim.stop()
+        self._takt.stop()
+        self.auf = 0.0
+        self._deckung.setOpacity(0.0)
+        super().hideEvent(e)
+
+    def _ticken(self) -> None:
+        self._fluss = (self._fluss + 0.006) % 1.0
+        if self.denkt:
+            self._lage_zeigen()
+        self.update()
+
+    def pille(self) -> QRectF:
+        """Fläche der Leiste beim jetzigen Aufklappen – an der Seite der Kugel verankert."""
+        h, w = self.height() - 3.0, self.width() - 3.0
+        breite = h + (w - h) * self.auf
+        x = 1.5 + (w - breite if self.anker == "rechts" else 0.0)
+        return QRectF(x, 1.5, breite, h)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.pille()
+        rund = r.height() / 2
+        p.setOpacity(min(1.0, 0.35 + self.auf))
+        p.setPen(Qt.PenStyle.NoPen)
+        grund = QColor(THEME["flaeche"])
+        grund.setAlpha(246)
+        p.setBrush(grund)
+        p.drawRoundedRect(r, rund, rund)
+        _glut_rand(p, r, rund, self.farben, self._fluss)
+        p.end()
 
     def _senden(self) -> None:
         text = self.eingabe.text().strip()
@@ -1105,6 +1253,99 @@ class _Feld(QWidget):
 
 
 # ================================================================ Das Chatfenster
+
+def _glut_rand(p: QPainter, r: QRectF, rund: float, farben: tuple[str, str, str], fluss: float,
+               stift: float = 1.6) -> None:
+    """Rand im Verlauf der Ringfarben, der mit `fluss` (0…1) langsam wandert – Leiste, Chatfenster, Eingabe."""
+    verlauf = QLinearGradient(r.left() - fluss * r.width(), 0, r.right() - fluss * r.width(), 0)
+    verlauf.setSpread(QLinearGradient.Spread.RepeatSpread)
+    for pos, c in ((0.0, farben[0]), (0.33, farben[1]), (0.66, farben[2]), (1.0, farben[0])):
+        verlauf.setColorAt(pos, QColor(c))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QBrush(verlauf), stift))
+    p.drawRoundedRect(r, rund, rund)
+
+
+class _Portraet(QWidget):
+    """Profilbild rund im Ring der Lagefarben; ohne Bild der Anfangsbuchstabe auf dem Farbverlauf."""
+
+    def __init__(self, d: int) -> None:
+        super().__init__()
+        self.setFixedSize(d, d)
+        self.pix: QPixmap | None = None
+        self.name = ""
+        self.farben = RING_FARBEN["gruen"]
+
+    def setzen(self, pix: QPixmap | None, name: str, farben: tuple[str, str, str] | None = None) -> None:
+        d = self.width() * 2                                     # doppelt, damit es auf hoher Auflösung scharf bleibt
+        self.pix = None if pix is None or pix.isNull() else pix.scaled(
+            d, d, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        self.name = name
+        if farben:
+            self.farben = farben
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(1.2, 1.2, -1.2, -1.2)
+        pfad = QPainterPath()
+        pfad.addEllipse(r)
+        if self.pix is not None:
+            p.save()
+            p.setClipPath(pfad)
+            q = self.pix
+            ziel = QRectF(r)
+            quelle = QRectF((q.width() - min(q.width(), q.height())) / 2, (q.height() - min(q.width(), q.height())) / 2,
+                            min(q.width(), q.height()), min(q.width(), q.height()))
+            p.drawPixmap(ziel, q, quelle)
+            p.restore()
+        else:
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0.0, QColor(self.farben[0]))
+            g.setColorAt(1.0, QColor(self.farben[2]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(g))
+            p.drawEllipse(r)
+            p.setPen(QColor("#ffffff"))
+            f = QFont("Segoe UI")
+            f.setPixelSize(max(8, int(self.height() * 0.45)))
+            f.setWeight(QFont.Weight.Bold)
+            p.setFont(f)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, (self.name or "?")[:1].upper())
+        rand = QConicalGradient(r.center(), 90)
+        for pos, c in ((0.0, self.farben[0]), (0.5, self.farben[1]), (1.0, self.farben[0])):
+            rand.setColorAt(pos, QColor(c))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QBrush(rand), 1.8))
+        p.drawEllipse(r)
+        p.end()
+
+
+class _Pille(QWidget):
+    """Eingabe des Chatfensters als runde Pille: Rand leise, mit Fokus im Verlauf der Ringfarben."""
+
+    def __init__(self, panel: "_Panel") -> None:
+        super().__init__()
+        self.panel = panel
+        self.setObjectName("pille")
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(THEME["flaeche2"]))
+        p.drawRoundedRect(r, 20, 20)
+        if self.panel.eingabe.hasFocus():
+            _glut_rand(p, r, 20, self.panel.farben, self.panel._fluss, 1.4)
+        else:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(THEME["rand"]), 1.0))
+            p.drawRoundedRect(r, 20, 20)
+        p.end()
+
 
 class _Eingabe(QPlainTextEdit):
     senden = Signal()
@@ -1145,7 +1386,8 @@ class _Bild(QLabel):
 
 
 class _Panel(QWidget):
-    """Die Karte: Kopf (Name, Status, + Neu, ✕), Verlauf mit Sprechblasen, Eingabe, Knöpfe."""
+    """Die Karte im Stil der Leiste: Rand im wandernden Verlauf der Ringfarben, Kopf mit Profilbild, Name und Lage
+    (+ Neu, ✕), Verlauf mit Sprechblasen (ihre mit Profilbild), Eingabe als Pille mit ➤, runde Knöpfe."""
 
     geschlossen = Signal()
     neu = Signal()
@@ -1159,27 +1401,48 @@ class _Panel(QWidget):
                          | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(PANEL_BREITE, PANEL_HOEHE)
+        self.farben = RING_FARBEN["gruen"]
+        self._fluss = 0.0
+        self._lage, self._denkt = "ist für dich da", False
+        self._pix: QPixmap | None = None
+        self._name = name
+        self._bildchen: list[_Portraet] = []
+        self.setStyleSheet(                                  # vor dem allgemeinen Aussehen der Wache-Fenster
+            f"QFrame#karte {{ background: transparent; border: none; }} "
+            f"QLabel#name {{ color: {THEME['text']}; font-size: {O._pt(11):.1f}pt; font-weight: bold; }} "
+            f"QLabel#status {{ color: {THEME['leise']}; font-size: {O._pt(8.5):.1f}pt; }} "
+            f"QPlainTextEdit#eingabe {{ background: transparent; border: none; padding: 6px 2px; "
+            f"selection-background-color: {THEME['pink']}; }} "
+            f"QPushButton#rund {{ background: {THEME['flaeche2']}; border: 1px solid {THEME['rand']}; "
+            f"border-radius: 17px; padding: 0; font-size: {O._pt(11):.1f}pt; }} "
+            f"QPushButton#rund:hover {{ background: {THEME['flaeche3']}; border-color: {THEME['cyan']}; }} "
+            f"QPushButton#senden {{ background: {THEME['pink']}; color: #ffffff; border: none; border-radius: 17px; "
+            f"padding: 0; font-size: {O._pt(11):.1f}pt; }} "
+            f"QPushButton#senden:hover {{ background: {THEME['cyan']}; }}")
         aussen = QVBoxLayout(self)
         aussen.setContentsMargins(0, 0, 0, 0)
-        self.karte = QFrame(); self.karte.setObjectName("panel")
+        self.karte = QFrame(); self.karte.setObjectName("karte")
         aussen.addWidget(self.karte)
         lay = QVBoxLayout(self.karte)
-        lay.setContentsMargins(1, 1, 1, 10)
-        lay.setSpacing(6)
+        lay.setContentsMargins(2, 2, 2, 12)
+        lay.setSpacing(8)
 
         self.kopf = QFrame(); self.kopf.setObjectName("kopf")
         self.kopf.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
-        k = QHBoxLayout(self.kopf); k.setContentsMargins(16, 10, 8, 8)
-        self.punkt = QLabel("●"); self.punkt.setStyleSheet(f"color: {THEME['gruen']}; font-size: 12pt;")
+        k = QHBoxLayout(self.kopf); k.setContentsMargins(14, 10, 8, 9); k.setSpacing(10)
+        self.portraet = _Portraet(38)
+        self.portraet.setzen(None, name)
+        namen = QVBoxLayout(); namen.setSpacing(0); namen.setContentsMargins(0, 0, 0, 0)
         self.name = QLabel(name); self.name.setObjectName("name")
-        self.status = QLabel(""); self.status.setObjectName("status")
+        self.status = QLabel(""); self.status.setObjectName("status")   # Lage: ● ist für dich da / denkt nach …
+        namen.addWidget(self.name); namen.addWidget(self.status)
         zu = QPushButton("✕"); zu.setObjectName("zu"); zu.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         zu.clicked.connect(self.geschlossen.emit)
         neu = QPushButton("+ Neu"); neu.setObjectName("neu"); neu.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         neu.setToolTip("Neuer Chat – der bisherige Verlauf wird geleert")
         neu.clicked.connect(self.neu.emit)
-        k.addWidget(self.punkt); k.addWidget(self.name); k.addStretch(1); k.addWidget(self.status)
-        k.addSpacing(6); k.addWidget(neu); k.addWidget(zu)
+        k.addWidget(self.portraet); k.addLayout(namen); k.addStretch(1)
+        k.addWidget(neu); k.addWidget(zu)
         lay.addWidget(self.kopf)
 
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
@@ -1194,29 +1457,96 @@ class _Panel(QWidget):
         bar.rangeChanged.connect(lambda _lo, hi: bar.setValue(hi))
         lay.addWidget(self.scroll, 1)
 
+        self.pille = _Pille(self)
+        self.pille.setFixedHeight(80)
+        pl = QHBoxLayout(self.pille); pl.setContentsMargins(14, 2, 7, 7); pl.setSpacing(6)
         self.eingabe = _Eingabe(); self.eingabe.setObjectName("eingabe")
         self.eingabe.setPlaceholderText(f"Schreib {name} … (Enter sendet, Shift+Enter neue Zeile)")
-        self.eingabe.setFixedHeight(74)
         self.eingabe.senden.connect(self.senden.emit)
-        e = QHBoxLayout(); e.setContentsMargins(12, 0, 12, 0); e.addWidget(self.eingabe)
+        self.eingabe.installEventFilter(self)                 # Fokus: Rand der Pille glüht
+        pl.addWidget(self.eingabe, 1)
+        self.los = QPushButton("➤"); self.los.setObjectName("senden")
+        self.los.setFixedSize(34, 34)
+        self.los.setToolTip("Senden (Enter)")
+        self.los.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.los.clicked.connect(self.senden.emit)
+        pl.addWidget(self.los, 0, Qt.AlignmentFlag.AlignBottom)
+        e = QHBoxLayout(); e.setContentsMargins(12, 0, 12, 0); e.addWidget(self.pille)
         lay.addLayout(e)
 
-        knoepfe = QHBoxLayout(); knoepfe.setContentsMargins(12, 0, 12, 0); knoepfe.setSpacing(6)
-        for text, sig, obj in (("📸 Screenshot", self.screenshot, ""), ("Alles ok?", self.alles_ok, ""),
-                               ("NemiCLI öffnen", self.nemicli, ""), ("Senden", self.senden, "senden")):
-            b = QPushButton(text)
-            if obj:
-                b.setObjectName(obj)
+        knoepfe = QHBoxLayout(); knoepfe.setContentsMargins(14, 0, 14, 0); knoepfe.setSpacing(8)
+        self.knoepfe: list[QPushButton] = []
+        for zeichen, tipp, sig in (("📸", "Screenshot anhängen", self.screenshot),
+                                   ("🩺", "Alles ok? – kurz die Lage der Wache", self.alles_ok),
+                                   ("🖥", "NemiCLI öffnen", self.nemicli)):
+            b = QPushButton(zeichen); b.setObjectName("rund")
+            b.setFixedSize(34, 34)
+            b.setToolTip(tipp)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             b.clicked.connect(sig.emit)
             knoepfe.addWidget(b)
-        knoepfe.insertStretch(3, 1)
+            self.knoepfe.append(b)
+        knoepfe.addStretch(1)
         lay.addLayout(knoepfe)
 
         self._druck: QPoint | None = None
-        self._punkte = 0
-        self._denk_timer = QTimer(self); self._denk_timer.setInterval(400)
-        self._denk_timer.timeout.connect(self._denken_tick)
+        self._takt = QTimer(self); self._takt.setInterval(50)  # wandernder Rand und laufende Punkte
+        self._takt.timeout.connect(self._ticken)
+        self._lage_zeigen()
+
+    # --- Aussehen
+    def showEvent(self, e) -> None:
+        self._takt.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e) -> None:
+        self._takt.stop()
+        super().hideEvent(e)
+
+    def eventFilter(self, obj, e) -> bool:
+        if obj is self.eingabe and e.type() in (e.Type.FocusIn, e.Type.FocusOut):
+            self.pille.update()
+        return super().eventFilter(obj, e)
+
+    def _ticken(self) -> None:
+        self._fluss = (self._fluss + 0.006) % 1.0
+        if self._denkt:
+            self._lage_zeigen()
+        self.update()
+        if self.eingabe.hasFocus():
+            self.pille.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        grund = QColor(THEME["nacht"])
+        grund.setAlpha(250)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grund)
+        p.drawRoundedRect(r, 22, 22)
+        _glut_rand(p, r, 22, self.farben, self._fluss)
+        p.end()
+
+    def profil_setzen(self, pix: QPixmap | None) -> None:
+        """Profilbild für Kopf und Antworten – ohne Bild der Anfangsbuchstabe."""
+        self._pix = None if pix is None or pix.isNull() else pix
+        for w in [self.portraet, *self._bildchen]:
+            w.setzen(self._pix, self._name, self.farben)
+
+    def lage_setzen(self, text: str, farben: tuple[str, str, str], denkt: bool) -> None:
+        if farben != self.farben:
+            self.farben = farben
+            for w in [self.portraet, *self._bildchen]:
+                w.farben = farben
+                w.update()
+        self._lage, self._denkt = text, denkt
+        self._lage_zeigen()
+        self.update()
+
+    def _lage_zeigen(self) -> None:
+        punkte = "." * (1 + int(self._fluss * 6) % 3) if self._denkt else ""
+        self.status.setText(f"<span style='color:{self.farben[0]}'>●</span> {self._lage}{punkte}")
 
     # --- Kopf ziehen
     def mousePressEvent(self, e) -> None:
@@ -1257,6 +1587,8 @@ class _Panel(QWidget):
 
     def nachricht(self, wer: str, text: str, name: str) -> None:
         du = wer == "du"
+        if not du:
+            self._name = name
         blase = QFrame(); blase.setObjectName("blase_du" if du else "blase_sie")
         b = QVBoxLayout(blase); b.setContentsMargins(12, 7, 12, 8); b.setSpacing(2)
         kopf = QLabel("Du" if du else name); kopf.setObjectName("wer_du" if du else "wer_sie")
@@ -1272,17 +1604,27 @@ class _Panel(QWidget):
                 pass
         lbl.setText(text)
         lbl.setWordWrap(True)
-        lbl.setFixedWidth(self._textbreite(text, not du, int(PANEL_BREITE * 0.78) - 26, schrift))
+        lbl.setFixedWidth(self._textbreite(text, not du, int(PANEL_BREITE * 0.78) - (26 if du else 58), schrift))
         lbl.setOpenExternalLinks(False)                  # nur http(s) öffnen – file:// könnte Programme starten
         lbl.linkActivated.connect(_link_oeffnen)
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                     | Qt.TextInteractionFlag.LinksAccessibleByMouse)
         b.addWidget(kopf); b.addWidget(lbl)
-        self._anhaengen(blase, rechts=du)
+        if du:
+            self._anhaengen(blase, rechts=True)
+            return
+        zeile = QWidget()                                    # ihre Antwort: Profilbild unten neben der Blase
+        z = QHBoxLayout(zeile); z.setContentsMargins(0, 0, 0, 0); z.setSpacing(6)
+        bildchen = _Portraet(26)
+        bildchen.setzen(self._pix, name, self.farben)
+        self._bildchen.append(bildchen)
+        z.addWidget(bildchen, 0, Qt.AlignmentFlag.AlignBottom)
+        z.addWidget(blase)
+        self._anhaengen(zeile)
 
     def hinweis(self, text: str) -> None:
         lbl = QLabel(text); lbl.setObjectName("hinweis"); lbl.setWordWrap(True)
-        lbl.setMaximumWidth(PANEL_BREITE - 40)
+        lbl.setFixedWidth(self._textbreite(text, False, PANEL_BREITE - 40, lbl.font()))
         self._anhaengen(lbl)
 
     def bild(self, pfad: Path) -> None:
@@ -1311,22 +1653,14 @@ class _Panel(QWidget):
     def leeren(self) -> None:
         while self.verlauf.count() > 1:          # der Stretch am Ende bleibt
             _weg(self.verlauf.takeAt(0))
+        self._bildchen = []
 
     def denkt(self, an: bool) -> None:
+        """Während sie arbeitet: „denkt nach“ mit laufenden Punkten; danach setzt die Kugel die Lage neu."""
         if an:
-            self._punkte = 0
-            self.status.setText("denkt")
-            self._denk_timer.start()
-        else:
-            self._denk_timer.stop()
-            self.status.setText("")
-
-    def _denken_tick(self) -> None:
-        self._punkte = (self._punkte + 1) % 4
-        self.status.setText("denkt" + " ." * self._punkte)
-
-    def lage(self, farbe: str) -> None:
-        self.punkt.setStyleSheet(f"color: {THEME.get(farbe, THEME['gruen'])}; font-size: 12pt;")
+            self._lage = "denkt nach"
+        self._denkt = an
+        self._lage_zeigen()
 
     def text_nehmen(self) -> str:
         t = self.eingabe.toPlainText().strip()
@@ -1447,7 +1781,7 @@ class Kugel:
         self._zustand_anwenden(z)
         self.fenster.move(*self._lage_laden())
 
-        self._puls = QTimer(); self._puls.setInterval(33); self._puls.timeout.connect(self._tick)
+        self._puls = QTimer(); self._puls.setInterval(PULS_MS); self._puls.timeout.connect(self._tick)
         self._takt = QTimer(); self._takt.setInterval(1500); self._takt.timeout.connect(self._takt_tick)
         self._puls.start(); self._takt.start()
         QTimer.singleShot(0, self._takt_tick)
@@ -1455,6 +1789,10 @@ class Kugel:
     # ------------------------------------------------------------- Takt
 
     def _tick(self) -> None:
+        if not shiboken6.isValid(self.fenster):     # Fenster schon zerstört: Takt beenden statt Fehler je Bild
+            self._puls.stop()
+            self._takt.stop()
+            return
         self.fenster.beschaeftigt = (self._beschaeftigt or steuerung.im_hintergrund()
                                      or time.time() < self._ankuendigung_bis)
         if self._gespuer is not None:
@@ -1463,6 +1801,21 @@ class Kugel:
             self._film_pflegen()
         if self._gezeigt:
             self.fenster.takt()
+        ms = self._puls_ms()
+        if self._puls.interval() != ms:
+            self._puls.setInterval(ms)
+
+    def _puls_ms(self) -> int:
+        """Langsamer Bildtakt, wenn nichts Schnelles zu zeigen ist – spart Rechenzeit im Dauerbetrieb."""
+        f = self.fenster
+        if self._gespuer is not None or f.schleife_laeuft or getattr(f, "_film", None) is not None:
+            return PULS_MS
+        if not self._gezeigt:
+            return PULS_VERSTECKT_MS
+        if (f.schlaeft and not f.beschaeftigt and not f.schwebt and not f.ablage and f._druck is None
+                and f.arbeit == 0.0):
+            return PULS_SCHLAF_MS
+        return PULS_MS
 
     def _film_pflegen(self) -> None:
         """Bewegtes Porträt beim Arbeiten in Schleife (ein Versuch je Arbeitsphase); danach klingt es aus und
@@ -1576,7 +1929,7 @@ class Kugel:
             if stand is None or stand[0] != self.name or jetzt - stand[1] > 30:   # Ordner nicht in jedem Takt lesen
                 stand = self._motiv_stand = (self.name, jetzt, steuerung.bilder(self.name))
             da = stand[2]
-            k = kugelmotive.finden(L.REAKTION.get(art, art), list(da))
+            k = kugelmotive.finden(L.REAKTION.get(art, art), list(da), kugelmotive.eigene_namen(self.name))
             return da.get(k) if k else None
         except Exception:
             return None
@@ -1635,7 +1988,7 @@ class Kugel:
             self.fenster.farbe = self._farbe
             self.fenster.setToolTip(str(s.get("text", "")))
             if self._panel is not None:
-                self._panel.lage(self._farbe)
+                self._feld_lage()
             try:
                 self._zustand_anwenden(steuerung.lesen())
             except Exception:
@@ -1867,7 +2220,8 @@ class Kugel:
         g = _schirm(k.center())
         b = self._blase
         x = max(g.left(), min(k.right() - RAND - b.width() + 8, g.right() - b.width()))
-        y = k.top() + RAND - b.height() - 8                 # über der Kugel: das Feld daneben bleibt frei
+        oben = min(k.top() + RAND, k.center().y() - FELD_HOEHE // 2)
+        y = oben - b.height() - 8                           # über Kugel und Leiste: die Leiste bleibt frei
         if y < g.top():
             y = min(k.bottom() - RAND + 8, g.bottom() - b.height())
         b.move(x, y)
@@ -1887,7 +2241,7 @@ class Kugel:
         Klick klappt es wieder ein. (Der Klick selbst nimmt dem Feld den Fokus, darum zählt, wie es aufging.)"""
         if self._panel is not None:
             self._panel_schliessen()
-        elif self._feld is not None and self._feld.isVisible() and self._feld_klick:
+        elif self._feld is not None and self._feld.offen and self._feld_klick:
             self._feld_weg()
         else:
             self._feld_zeigen(aktiv=True)
@@ -1900,10 +2254,14 @@ class Kugel:
             f.senden.connect(self._feld_senden)
             f.verlauf.connect(self._feld_zum_verlauf)
             f.zu.connect(self._feld_weg)
+            f.eingabe.textEdited.connect(lambda _t: self._tippt())
             self._feld = f
         self._feld.name_setzen(self.name)
+        self._feld_lage()
         self._feld_platzieren()
-        self._feld.show()
+        if not self._feld.offen:
+            self.fenster.welle()
+        self._feld.aufklappen()
         self._feld.raise_()
         if aktiv:
             self._feld.activateWindow()
@@ -1918,17 +2276,47 @@ class Kugel:
         k = self.fenster.geometry()
         g = _schirm(k.center())
         x = k.left() + RAND - FELD_BREITE - 4
+        self._feld.anker = "rechts"                     # die Kugel sitzt rechts der Leiste
         if x < g.left():
             x = min(k.right() - RAND + 4, g.right() - FELD_BREITE)
+            self._feld.anker = "links"
         y = max(g.top(), min(k.center().y() - FELD_HOEHE // 2, g.bottom() - FELD_HOEHE))
         self._feld.move(x, y)
+
+    def _feld_lage(self) -> None:
+        """Lage-Zeile von Leiste und Chatfenster nach Kugel-Zustand: denkt, schläft, Lage der Wache."""
+        if self._feld is None and self._panel is None:
+            return
+        f = self.fenster
+        if self._beschaeftigt:
+            text = "denkt nach"
+        elif f.schlaeft:
+            text = "ruht 🌙"
+        else:
+            text = {"rot": "⚠ echte Warnung – schau ins Wache-Fenster", "gelb": "offene Hinweise",
+                    "grau": "Wache ruht"}.get(f.farbe, "ist für dich da")
+        for w in (self._feld, self._panel):
+            if w is not None:
+                w.lage_setzen(text, f._ring_farben(), self._beschaeftigt)
+
+    def _profil_pix(self) -> QPixmap | None:
+        """Grundbild der Persönlichkeit für das Chatfenster – sonst, was die Kugel gerade zeigt."""
+        try:
+            pfad = steuerung.bilder(self.name).get("")
+        except Exception:
+            pfad = None
+        pix = QPixmap(str(pfad)) if pfad else QPixmap()
+        if pix.isNull() and self.fenster._film is None and self.fenster.bild is not None:
+            pix = self.fenster.bild
+        return None if pix.isNull() else pix
 
     def _feld_pruefen(self) -> None:
         """Feld klappt ein, wenn die Maus weg ist, nichts getippt wurde und es keinen Fokus hat."""
         f = self._feld
-        if f is None or not f.isVisible():
+        if f is None or not f.offen:
             self._feld_takt.stop()
             return
+        self._feld_lage()
         maus = QCursor.pos()
         ueber = self.fenster.frameGeometry().contains(maus) or f.frameGeometry().contains(maus)
         if ueber or f.eingabe.text().strip() or f.isActiveWindow():
@@ -1942,7 +2330,7 @@ class Kugel:
         self._feld_takt.stop()
         self._feld_klick = False
         if self._feld is not None:
-            self._feld.hide()
+            self._feld.zuklappen()
 
     def _feld_zum_verlauf(self) -> None:
         text = self._feld.eingabe.text() if self._feld is not None else ""
@@ -1952,7 +2340,7 @@ class Kugel:
             self._panel.eingabe.setPlainText(text)
 
     def _feld_senden(self, text: str) -> None:
-        """Das Feld bleibt offen. Antwortet sie noch, wartet die Nachricht und geht danach von selbst raus."""
+        """Die Leiste bleibt offen. Antwortet sie noch, wartet die Nachricht und geht danach von selbst raus."""
         if self._beschaeftigt:
             self._wartend.append(text)
             self.blase(f"💭 denkt nach …\n\n📨 {len(self._wartend)} "
@@ -1960,6 +2348,7 @@ class Kugel:
                        titel=self.name)
             return
         self.senden(text, aus_feld=True)
+        self._feld_lage()
         if self._beschaeftigt:
             self.blase("💭 denkt nach …", 300, titel=self.name)
 
@@ -1992,11 +2381,20 @@ class Kugel:
         p.alles_ok.connect(lambda: self.senden("Alles ok bei dir? Gib mir kurz die Lage der Wache."))
         p.nemicli.connect(self._nemicli)
         p.eingabe.textChanged.connect(self._tippt)
-        p.lage(self._farbe)
+        p.profil_setzen(self._profil_pix())
         self._feld_weg()
         self._panel = p
+        self._feld_lage()
         self._panel_platzieren()
+        p.setWindowOpacity(0.0)                        # blendet weich ein, die Kugel schickt eine Lichtwelle
         p.show()
+        p._einblenden = QPropertyAnimation(p, b"windowOpacity", p)
+        p._einblenden.setDuration(220)
+        p._einblenden.setStartValue(0.0)
+        p._einblenden.setEndValue(1.0)
+        p._einblenden.setEasingCurve(QEasingCurve.Type.OutCubic)
+        p._einblenden.start()
+        self.fenster.welle()
         p.hinweis(EINLEITUNG)
         for e in self._verlauf:
             self._eintrag_zeigen(e)
@@ -2113,6 +2511,8 @@ class Kugel:
     def _antwort(self, antwort: str, bilder: list, todo: str = "") -> None:
         self._beschaeftigt = False
         self.fenster.beschaeftigt = False
+        self.fenster.welle()                           # Antwort ist da: Lichtwelle um die Kugel
+        self._feld_lage()
         self._zustand_anwenden(steuerung.lesen())
         if self._panel is not None:
             self._panel.denkt(False)
@@ -2358,8 +2758,9 @@ class Kugel:
 
     def _tippt(self) -> None:
         jetzt = time.time()
-        if (jetzt - self._getippt >= L.REAKTION_S["tippt"] and not self._beschaeftigt and self._panel is not None
-                and self._panel.eingabe.toPlainText().strip()):
+        getippt = ((self._panel is not None and self._panel.eingabe.toPlainText().strip())
+                   or (self._feld is not None and self._feld.offen and self._feld.eingabe.text().strip()))
+        if jetzt - self._getippt >= L.REAKTION_S["tippt"] and not self._beschaeftigt and getippt:
             self._getippt = jetzt
             self._reagieren("tippt")
 

@@ -75,9 +75,14 @@ am System ändern.
    Dienste) – lies sie zuerst. Ein neuer Autostart-Eintrag nach einer
    Installation, die der Nutzer selbst gemacht hat, ist harmlos.
    Schutzsoftware (Virenschutz, Firewall – ihr Ordner steht im Security Center)
-   untersuchst du nicht: keine Signaturen, Prozesse, Dateien oder Befehle dazu.
-   Zeigt die `herkunft:`-Zeile eine gültige Signatur ihres Herstellers, ist sie
-   bekannt; sonst `gesehen` und dem Nutzer melden.
+   darfst du ansehen, nie ändern: `herkunft:`-Zeile, `abfragen` (signatur, hash,
+   datei, prozess, dienste, ereignisse …), `datei_lesen`, `ordner_auflisten`.
+   Eine gültige Signatur ihres Herstellers ist der Beleg: dann `harmlos`. Fehlt sie
+   oder passt der Name nicht, `gesehen` und dem Nutzer melden. `befehl` zu
+   Schutzsoftware bleibt gesperrt.
+   Dasselbe gilt für Programmdateien von NemiCLI (auch Testkopien im Temp-Ordner):
+   `abfragen` signatur und hash gehen; Beleg ist die gültige NemiCLI-Signatur samt
+   „SHA-256 stimmt mit SHA256SUMS.txt“.
    Verdächtig bleibt: Skript-Host aus Office, Programme aus Temp/Downloads mit
    zufälligem Namen, Verbindungen auf 4444/6667/9001, unsignierte Binärdateien
    an ungewöhnlichen Orten, Systemprozesse mit falscher Herkunft.
@@ -102,8 +107,7 @@ am System ändern.
    Prozesses), `echt` (bleibt offen, der Nutzer muss es sehen), `gesehen`
    (unklar, beobachten) oder `unpruefbar`: nach allem, was du sehen kannst,
    harmlos – aber der entscheidende Beleg liegt in einem Bereich, in den die
-   Wache nicht darf (Windows-Systembereich, Registry, Schutzsoftware, Admin-
-   Rechte). In der Begründung steht, was fehlt. `unpruefbar` dämpft nichts und
+   Wache nicht darf (Windows-Systembereich, Registry, Admin-Rechte). In der Begründung steht, was fehlt. `unpruefbar` dämpft nichts und
    lernt nichts: Kommt es wieder, meldet die Wache es wieder.
 5. **Justieren – nur mit gutem Grund.** Schlägt eine Regel wiederholt auf
    dieselbe harmlose Sache an, darfst du mit `wache_justieren` genau dieses
@@ -232,7 +236,7 @@ def auftrag_text(alarme: list[Alarm], speicher, name: str, nachhaken: bool = Fal
               "braucht ein Urteil mit wache_bewerten – vorher bist du nicht fertig; ist einer "
               "unklar, urteile `gesehen` mit Begründung. Spricht alles für harmlos, liegt der "
               "entscheidende Beleg aber in einem Bereich, in den die Wache nicht darf (Windows-"
-              "Systembereich, Registry, Schutzsoftware, Admin), urteile `unpruefbar` und nenne, was "
+              "Systembereich, Registry, Admin), urteile `unpruefbar` und nenne, was "
               "fehlt – im Bericht getrennt zählen, nie als „harmlos bestätigt“. Deine LETZTE Antwort "
               "wird als Bericht gespeichert.]", "",
               *_anleitung_zeilen(speicher), "", "## Die Alarme", ""]

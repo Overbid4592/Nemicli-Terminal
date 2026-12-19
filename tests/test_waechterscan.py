@@ -24,8 +24,7 @@ tearDownModule = qt_testhilfe.aufraeumen
 
 
 def herkunft(status="NotSigned", signierer="", systemort=False):
-    return NS(signatur=lambda p: {"status": status, "signierer": signierer}, ist_systemort=lambda p: systemort,
-              SCHUTZ_STATUS="Schutzsoftware")
+    return NS(signatur=lambda p: {"status": status, "signierer": signierer}, ist_systemort=lambda p: systemort)
 
 
 class _Ordner(unittest.TestCase):

@@ -39,6 +39,7 @@ PUNKTE = {
     "signatur": (60, "Signatur passt nicht zum Inhalt (HashMismatch) oder nicht vertrauenswürdig (NotTrusted)"),
     "systemort": (-25, "liegt an einem geschützten Systemort und ist nicht neu"),
     "unsigniert": (20, "nicht gültig signiert"),
+    "eigen": (-30, "NemiCLI-exe, SHA-256 stimmt mit der Liste ihrer Installation (SHA256SUMS.txt)"),
     "nutzerort": (30, "in einem Nutzer-beschreibbaren Ordner (Benutzer, ProgramData, Temp)"),
     "neu": (30, "seit dem letzten Lauf neu"),
     "skript": (15, "Skript als Ziel (bat, cmd, vbs, js, ps1 …)"),
@@ -523,8 +524,6 @@ def ampel(e: dict) -> tuple[str, str]:
         return GELB, PUNKTE["netzeinstellung"][1]
     if not pfad:
         return GRUEN, "kein Programmpfad (z. B. COM-Handler)"
-    if status == "Schutzsoftware":                     # herkunft.SCHUTZ_STATUS
-        return GRUEN, "Ordner der Schutzsoftware – nicht betreten (Revier des Virenschutzes)"
     gruende: list[str] = []
     endung = os.path.splitext(pfad)[1].lower()
     nutzerort = _nutzerort(pfad)
@@ -544,6 +543,10 @@ def ampel(e: dict) -> tuple[str, str]:
                 gruende.append("systemort")
         elif status != "Valid":
             gruende.append("unsigniert")
+        if status != "HashMismatch":
+            from .herkunft import eigene_bestaetigt
+            if eigene_bestaetigt(pfad):
+                gruende.append("eigen")
         if nutzerort:
             gruende.append("nutzerort")
         if endung in _SKRIPT:                          # Skripte haben meist kein Signaturformat
@@ -559,7 +562,6 @@ def ampel(e: dict) -> tuple[str, str]:
 
 def sammeln(signatur, melden=None) -> tuple[list[dict], list[str]]:
     """Alle Sammler; `signatur(pfad) -> (status, signierer)`. Rückgabe: (Einträge, Fehler)."""
-    from . import herkunft
     raus, fehler = [], []
     for label, fn in SAMMLER:
         if melden:
@@ -573,8 +575,6 @@ def sammeln(signatur, melden=None) -> tuple[list[dict], list[str]]:
             if e["pfad"]:
                 if str(e["pfad"]).replace("/", "\\").startswith("\\\\"):
                     e["status"], e["signierer"] = "Netzwerkpfad", ""     # nicht anfassen (NTLM)
-                elif herkunft.im_schutzrevier(e["pfad"]):
-                    e["status"], e["signierer"] = herkunft.SCHUTZ_STATUS, ""   # nicht betreten, nicht prüfen
                 elif os.path.exists(e["pfad"]):
                     e["status"], e["signierer"] = signatur(e["pfad"])
                 else:

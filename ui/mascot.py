@@ -97,6 +97,12 @@ def gruss_text() -> str:
     return _fuellen(random.choice(zeilen)) if zeilen else ""
 
 
+def eigene_saetze() -> list[str]:
+    """Alles, was die aktive Persönlichkeit selbst geschrieben hat: Begrüßungen, dann Sprüche (ausgefüllt)."""
+    d = _lesen()
+    return [_fuellen(z) for z in d["gruss"] + d["spruch"]]
+
+
 def greet() -> None:
     """Begrüßung beim Start – in der Stimme der aktiven Persönlichkeit."""
     zeilen = _lesen()["gruss"]

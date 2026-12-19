@@ -76,7 +76,7 @@ def schnappschuss(speicher, alarme: list) -> int:
     """Signatur und Stand (SHA-256, Größe, Änderungszeit) des Programms beim Alarm festhalten – später kann die
     Datei fehlen oder getauscht sein; die Dämpfung nach „harmlos“ gilt nur für diesen Stand. Je Programmpfad
     wird einmal geprüft."""
-    from .herkunft import fingerabdruck, signatur_zeile
+    from .herkunft import eigene_summe, fingerabdruck, signatur_zeile
     n = 0
     je_pfad: dict[str, dict] = {}
     for a in alarme:
@@ -87,7 +87,7 @@ def schnappschuss(speicher, alarme: list) -> int:
             werte = je_pfad.get(ev.exe.lower())
             if werte is None:
                 fp = fingerabdruck(ev.exe)
-                werte = {"herkunft": signatur_zeile(ev.exe),
+                werte = {"herkunft": " · ".join(t for t in (signatur_zeile(ev.exe), eigene_summe(ev.exe)) if t),
                          **({k: fp[k] for k in ("sha256", "groesse", "mtime")} if fp else {})}
                 je_pfad[ev.exe.lower()] = werte
             speicher.messwerte_setzen(a.id, {**werte, "zeit": time.time()})

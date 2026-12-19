@@ -15,10 +15,13 @@ Seitenleiste (Chat wie im GUI-Modus „Chat“, ohne Werkzeuge am PC):
     POST /chat      {"text", "seite"?: {"titel","url","text"}, "bild"?: Data-URI}
                     -> NDJSON-Strom der Ereignisse (wie web_converse), Ende = Verbindung zu
     POST /entscheiden {"id", "wahl"}                                -> Antwort auf eine Nachfrage
+    POST /hand      {"id", "ergebnis"}                              -> Ergebnis einer Browser-Hand-Aktion
     POST /zustand   {}                                              -> Persönlichkeit, Modell, Verlauf
     POST /neu       {}                                              -> neuer Chat, dann wie /zustand
     POST /bild      {"pfad"}                                        -> Bilddatei (nur Bilder-Ordner)
     POST /kugelbild {"stimmung"}                                    -> Bild der Kugel zu dieser Stimmung
+    POST /profilbild {}                                             -> Profilbild der Persönlichkeit
+    POST /stopp     {}                                              -> laufende Antwort anhalten (wie Esc)
     GET  /ping   (mit Schlüssel)                                   -> {"ok": true}
 
 Keine Dateien schreiben, keine Befehle über diesen Kanal.
@@ -104,6 +107,15 @@ HINWEIS_ENTWURF = ("\n\n[Seitenleiste] Einen fertigen Text zum Übernehmen (Antw
                    "daran Knöpfe zum Einfügen ins Textfeld der Seite und zum Kopieren.")
 
 
+def empfang_an() -> bool:
+    """Schalter „chrome_empfang“ (nur der Nutzer, Controlcenter → 🐈 Chrome): aus = der Port lauscht gar nicht."""
+    try:
+        import config
+        return config.load().get("chrome_empfang", True) is not False
+    except Exception:
+        return True
+
+
 def port() -> int:
     try:
         import config
@@ -168,11 +180,14 @@ class Bridge:
     gesäuberten Antworttext zurück). Für die Seitenleiste:
     `chatten(auftrag, senden, fragen)` (Coroutine, Ereignisse über senden(dict)),
     `zustand()` und `neu()` (Coroutinen -> dict), `bild_erlaubt(pfad) -> bool`,
-    `kugelbild(stimmung) -> Path | None` (Pfad kommt nie vom Aufrufer)."""
+    `kugelbild(stimmung) -> Path | None` und `profilbild() -> Path | None` (Pfad kommt nie vom Aufrufer),
+    `stoppen() -> None` (hält nur eine laufende Runde an).
+    Browser-Hand: Im Chat-Strom kommt {"t": "hand", "id", "aktion"}; die Leiste führt sie im Tab aus und
+    meldet über /hand zurück. `chatten` bekommt dafür auftrag["hand"](aktion, warten) -> dict."""
 
     def __init__(self, loop: asyncio.AbstractEventLoop, beantworten, key: str,
                  port: int | None = None, *, chatten=None, zustand=None, neu=None,
-                 bild_erlaubt=None, kugelbild=None):
+                 bild_erlaubt=None, kugelbild=None, profilbild=None, stoppen=None):
         self.loop = loop
         self.beantworten = beantworten
         self.key = key
@@ -182,9 +197,12 @@ class Bridge:
         self.neu = neu
         self.bild_erlaubt = bild_erlaubt
         self.kugelbild = kugelbild
+        self.profilbild = profilbild
+        self.stoppen = stoppen
         self.httpd: ThreadingHTTPServer | None = None
         self.letzter_fehler: str | None = None
         self._fragen: dict[int, asyncio.Future] = {}
+        self._hand: dict[int, asyncio.Future] = {}
         self._fid = 0
         self._fid_lock = threading.Lock()
 
@@ -202,6 +220,20 @@ class Bridge:
         def setzen():
             if not fut.done():
                 fut.set_result(wahl)
+        try:
+            self.loop.call_soon_threadsafe(setzen)
+        except RuntimeError:
+            return False
+        return True
+
+    def hand_antworten(self, hid, ergebnis: dict) -> bool:
+        fut = self._hand.get(hid) if isinstance(hid, int) else None
+        if fut is None:
+            return False
+
+        def setzen():
+            if not fut.done():
+                fut.set_result(ergebnis)
         try:
             self.loop.call_soon_threadsafe(setzen)
         except RuntimeError:
@@ -305,7 +337,8 @@ class Bridge:
                     return
                 wege = {"/antwort": self._menue, "/erklaer": self._menue, "/chat": self._chat,
                         "/entscheiden": self._entscheiden, "/zustand": self._zustand,
-                        "/neu": self._zustand, "/bild": self._bild, "/kugelbild": self._kugelbild}
+                        "/neu": self._zustand, "/bild": self._bild, "/kugelbild": self._kugelbild,
+                        "/profilbild": self._profilbild, "/stopp": self._stopp, "/hand": self._hand_ergebnis}
                 weg = wege.get(self.path)
                 if weg is None:
                     self._json(404, {"fehler": "unbekannt"})
@@ -341,6 +374,11 @@ class Bridge:
                 ok = bridge.antworten(daten.get("id"), str(daten.get("wahl") or ""))
                 self._json(200 if ok else 404, {"ok": ok})
 
+            def _hand_ergebnis(self, daten: dict) -> None:
+                erg = daten.get("ergebnis")
+                ok = isinstance(erg, dict) and bridge.hand_antworten(daten.get("id"), erg)
+                self._json(200 if ok else 404, {"ok": ok})
+
             def _bild(self, daten: dict) -> None:
                 pfad = Path(str(daten.get("pfad") or ""))
                 try:
@@ -355,6 +393,20 @@ class Bridge:
                 except OSError:
                     pfad = None
                 self._bilddatei(pfad)
+
+            def _profilbild(self, _daten: dict) -> None:
+                try:
+                    pfad = bridge.profilbild() if bridge.profilbild else None
+                except OSError:
+                    pfad = None
+                self._bilddatei(pfad)
+
+            def _stopp(self, _daten: dict) -> None:
+                if bridge.stoppen is None:
+                    self._json(404, {"fehler": "Stopp nicht verfügbar"})
+                    return
+                bridge.loop.call_soon_threadsafe(bridge.stoppen)
+                self._json(200, {"ok": True})
 
             def _bilddatei(self, pfad: Path | None) -> None:
                 typ = BILD_TYPEN.get(pfad.suffix.lower()) if pfad is not None else None
@@ -400,6 +452,25 @@ class Bridge:
                         bridge._fragen.pop(fid, None)
                         eigene.discard(fid)
 
+                eigene_hand: set[int] = set()
+
+                async def hand(aktion: dict, warten: float) -> dict:
+                    if not offen["ja"]:
+                        return {"ok": False, "fehler": "Die Seitenleiste ist zu."}
+                    hid = bridge._neue_fid()
+                    fut = bridge.loop.create_future()
+                    bridge._hand[hid] = fut
+                    eigene_hand.add(hid)
+                    strom.put({"t": "hand", "id": hid, "aktion": aktion})
+                    try:
+                        return await asyncio.wait_for(fut, warten)
+                    except TimeoutError:
+                        return {"ok": False, "fehler": "Die Seite hat nicht rechtzeitig geantwortet."}
+                    finally:
+                        bridge._hand.pop(hid, None)
+                        eigene_hand.discard(hid)
+
+                auftrag["hand"] = hand
                 zug = asyncio.run_coroutine_threadsafe(
                     bridge.chatten(auftrag, strom.put, fragen), bridge.loop)
                 zug.add_done_callback(lambda _f: strom.put(None))
@@ -427,6 +498,8 @@ class Bridge:
                         offen["ja"] = False
                         for fid in list(eigene):
                             bridge.antworten(fid, "no")
+                        for hid in list(eigene_hand):
+                            bridge.hand_antworten(hid, {"ok": False, "fehler": "Die Seitenleiste ist zu."})
                 if offen["ja"] and not zug.cancelled() and zug.exception() is not None:
                     try:
                         self.wfile.write(json.dumps({"t": "error", "text": str(zug.exception())},
@@ -455,6 +528,8 @@ class Bridge:
             self.httpd = None
         for fid in list(self._fragen):
             self.antworten(fid, "no")
+        for hid in list(self._hand):
+            self.hand_antworten(hid, {"ok": False, "fehler": "NemiCLI beendet die Verbindung."})
 
     @property
     def laeuft(self) -> bool:

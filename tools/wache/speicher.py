@@ -600,12 +600,14 @@ class Speicher:
         return "beurteilt" if da else "fehlt"
 
     def alarme_unbeurteilt(self, regel: str, subjekt: str = "", limit: int = 500, *,
-                           genau: bool = False) -> list[Alarm]:
+                           genau: bool = False, unpruefbar: bool = False) -> list[Alarm]:
         """Alle noch nicht beurteilten Alarme (offen/gesehen) einer Regel – wahlweise nur zu
         einem Subjekt (Prozess, Elternprozess, Ziel, Pfad; Groß/klein egal). Gibt es Alarme mit genau
         diesem Subjekt, nur diese – sonst Teilstring: ein Urteil soll nicht still Ähnliches mitnehmen.
-        `genau=True`: nur genau dieses Subjekt, kein Teilstring."""
-        basis = "SELECT * FROM alarme WHERE status IN ('offen', 'gesehen') AND regel = ?"
+        `genau=True`: nur genau dieses Subjekt, kein Teilstring. `unpruefbar=True`: statt der offenen die
+        „nicht voll prüfbaren“ – für ein späteres, belegtes Urteil."""
+        stati = "('unpruefbar')" if unpruefbar else "('offen', 'gesehen')"
+        basis = f"SELECT * FROM alarme WHERE status IN {stati} AND regel = ?"
         ende = " ORDER BY zeit DESC LIMIT ?"
         with self._lock:
             if not subjekt:

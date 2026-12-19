@@ -7,6 +7,7 @@ und empfängt Klicks über deren Slots und Signale.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +19,9 @@ import design
 
 # Eigener Look: die nativen Windows-Stile übermalen Farben und Rundungen der Bausteine.
 STIL = "Basic"
+# Graustufen-Glättung für Text: Subpixel-Glättung schreibt auf durchsichtigen Teilen Farbe ohne Deckkraft,
+# auf hellem Grund entstehen daraus farbige Säume. Muss vor dem ersten Qt-Quick-Fenster stehen.
+os.environ.setdefault("QSG_DISTANCEFIELD_ANTIALIASING", "gray")
 _ROLLE_0 = int(Qt.ItemDataRole.UserRole)
 
 
@@ -151,11 +155,18 @@ def farben_setzen(ansicht) -> None:
     ansicht.rootContext().setContextProperty("farbe", neu)
 
 
+def esc_anbinden(fenster, stoppen) -> None:
+    """ESC hält im ganzen Fenster die laufende Arbeit an – schließt nichts und verwirft nichts. Ein Feld, das ESC
+    selbst braucht (Suche leeren, Menü zu), bekommt es zuerst."""
+    from PySide6.QtGui import QKeySequence, QShortcut
+    fenster._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), fenster, stoppen)
+
+
 def huelle(datei: str | Path, kontext: dict, titel: str, groesse: tuple[int, int],
            mindest: tuple[int, int] | None = None, klasse=None):
     """Fenster mit QML-Inhalt, der das ganze Fenster füllt. Gibt (Fenster, Warnungen) zurück; das QQuickWidget
     liegt in fenster.ansicht. klasse: eigene QWidget-Unterklasse (z. B. mit closeEvent), sonst QWidget.
-    Weitere Widgets (z. B. eine Kugel) dürfen darüber liegen."""
+    Weitere Widgets (z. B. eine Kugel) dürfen darüber liegen. Hat ein Kontext-Objekt `stoppen`, ruft ESC es auf."""
     from PySide6.QtWidgets import QVBoxLayout, QWidget
 
     import design as D
@@ -170,6 +181,9 @@ def huelle(datei: str | Path, kontext: dict, titel: str, groesse: tuple[int, int
     lay.setContentsMargins(0, 0, 0, 0)
     fenster.ansicht, warnungen = widget(datei, kontext, fenster)
     lay.addWidget(fenster.ansicht)
+    stopper = next((getattr(o, "stoppen") for o in kontext.values() if callable(getattr(o, "stoppen", None))), None)
+    if stopper is not None:
+        esc_anbinden(fenster, stopper)
     return fenster, warnungen
 
 

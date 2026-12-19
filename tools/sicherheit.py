@@ -15,7 +15,7 @@ Jede Aktion hat eine Stufe, die Rückfrage richtet sich danach:
 
 Whitelist für `befehl`: statt "beliebiges PowerShell" gilt ein
 Befehl als harmlos, wenn er (a) nur liest (actions._nur_lesend) oder (b) nur
-aus Kommandos besteht, die in `befehl_whitelist.json` im Programm-Ordner
+aus Kommandos besteht, die in `Einstellungen/befehl_whitelist.json`
 stehen (git status, pip list, python -m unittest …). Die Datei liegt im
 gesperrten Bereich – die KI kann sie nicht erweitern. Fehlt sie, wird sie mit
 der Vorgabe angelegt.
@@ -36,11 +36,12 @@ import time
 from pathlib import Path
 
 try:
-    from paths import INSTALL as _INSTALL
+    from paths import INSTALL as _INSTALL, einstellung as _einstellung
+    WHITELIST_DATEI = _einstellung("befehl_whitelist.json")
 except Exception:
     _INSTALL = Path(__file__).resolve().parent.parent
+    WHITELIST_DATEI = _INSTALL / "Einstellungen" / "befehl_whitelist.json"
 
-WHITELIST_DATEI = _INSTALL / "befehl_whitelist.json"
 LOESCH_LIMIT_STANDARD = 20
 
 # Vorgabe – jeder Eintrag ist ein Befehlsanfang (Kleinschreibung, Wortgrenze).
@@ -489,6 +490,17 @@ _GIT_ROT = re.compile(r"(?i)\bgit\b[^;|&\r\n]*?\s(push|reset\s+--hard|clean|filt
 _SYSTEM_INSTALL = re.compile(r"(?i)(?<![\w-])(winget|choco|chocolatey|scoop|msiexec|npm|npx|pnpm|yarn)(?:\.exe)?\b")
 _PIP_INSTALL = re.compile(r"(?i)(?:^|[;|&\s])&?\s*[\"']?([^\s\"';|&]*?)(pip3?(?:\.exe)?|python3?(?:\.exe)?\s+-m\s+pip|"
                           r"py(?:\.exe)?\s+-m\s+pip)[\"']?\s+install\b")
+# git, das fremden Code aus dem Netz holt (läuft danach im Projekt ohne Frage)
+_GIT_NETZ = re.compile(r"(?i)\bgit\b[^;|&\r\n]*?\s(pull|fetch|clone|submodule\s+update|lfs\s+(?:pull|fetch))\b")
+# Python ohne die Netz-Sperre der Kindprozesse (sitecustomize über PYTHONPATH): -I, -S und -E laden sie nicht,
+# eine geänderte PYTHONPATH ersetzt sie. Die Schalter sind groß geschrieben (-s, -i bedeuten anderes).
+_PY_OHNE_SCHUTZ = re.compile(r"(?i:\b(?:python3?|pythonw|py)(?:\.exe)?)[\"']?(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*[ISE][A-Za-z]*\b"
+                             r"|(?i:\bPYTHONPATH\b|\bPYTHONSTARTUP\b)")
+# Eine Web-Adresse im Browser öffnen: über die Adresse könnten Daten abfließen
+_URL_OEFFNEN = re.compile(r"(?i)\b(?:start-process|saps|start|explorer(?:\.exe)?|rundll32(?:\.exe)?)\b[^;|&\r\n]*https?://")
+# Eigene Netzverbindungen an der Netz-Sperre vorbei (Sockets, Fernzugang)
+_SOCKET = re.compile(r"(?i)net\.sockets|\b(?:tcpclient|udpclient|test-netconnection|tnc|ssh|scp|sftp|ftp|ncat|netcat|"
+                     r"telnet)(?:\.exe)?\b")
 # Python-Code, der schreibt oder löscht (Pfade außerhalb des Projekts fragen dann)
 _PY_AENDERT = re.compile(r"(?i)\b(rmtree|os\.remove|os\.unlink|os\.rmdir|\.unlink\(|\.rmdir\(|write_text|write_bytes|"
                          r"shutil\.(?:copy\w*|move)|os\.rename|os\.replace|send2trash)\b|open\([^)]*[\"'][wax]")
@@ -539,6 +551,14 @@ def coding_grund(act: dict) -> str | None:
         return "der Befehl liefe in der Sandbox statt im Projekt"
     if (m := _GIT_ROT.search(cmd)):
         return f"git {m.group(1).split()[0]} ändert das Repository dauerhaft oder schickt es weg"
+    if (m := _GIT_NETZ.search(cmd)):
+        return f"git {m.group(1).split()[0]} holt fremden Code aus dem Netz"
+    if _PY_OHNE_SCHUTZ.search(cmd):
+        return "Python liefe ohne die Netz-Sperre von NemiCLI (-I, -S, -E oder geänderte PYTHONPATH)"
+    if _URL_OEFFNEN.search(cmd):
+        return "öffnet eine Web-Adresse – über sie könnten Daten abfließen"
+    if _SOCKET.search(cmd):
+        return "baut selbst eine Netzverbindung auf"
     if (m := _SYSTEM_INSTALL.search(cmd)):
         return f"{m.group(1)} installiert etwas für den ganzen Rechner"
     if (m := _PIP_INSTALL.search(cmd)):
@@ -917,6 +937,10 @@ def frage(act: dict) -> str:
 
 
 def _frage_text(act: dict) -> str:
+    if str(act.get("tool") or "").startswith("browser_"):
+        import browserhand
+        if act.get("tool") in browserhand.FRAGEN:       # die Seite ist immer Fremdinhalt – eigene, klare Frage
+            return browserhand.frage(act)
     s = stufe(act)
     if s == RISKANT:
         tool = act.get("tool")
@@ -985,6 +1009,10 @@ def optionen(act: dict) -> list[tuple[str, str]]:
     if act.get("tool") == "todo":
         import coding
         return coding.frage_und_optionen(act)[1]
+    if str(act.get("tool") or "").startswith("browser_"):
+        import browserhand
+        if act.get("tool") in browserhand.FRAGEN:       # nie „Immer“; „auf dieser Seite“ gilt nur bis Antwortende
+            return browserhand.optionen(act)
     s = stufe(act)
     if (s == RISKANT or act.get("tool") in ("befehl", "web_lesen", "coding_start", *NUR_VORDERGRUND)
             or steuerdatei_grund(act)
@@ -1249,6 +1277,10 @@ def sperr_grund(act: dict) -> str | None:
     tool = act.get("tool", "")
     if (grund := _aktion_pfad_grund(act)):              # vor allem anderen: nichts davon fasst das Dateisystem an
         return grund
+    if tool.startswith("browser_"):                     # Browser-Hand: nur Chrome-Zug, keine Passwort-/Zahlungsfelder
+        import browserhand
+        if (grund := browserhand.sperr_grund(act)):
+            return grund
     try:                                                # Persönlichkeits-Datei: ändert nur der Nutzer
         import actions
         if (grund := actions.charakter_md_vorab(act)):
