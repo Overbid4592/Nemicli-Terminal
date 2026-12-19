@@ -250,7 +250,7 @@ class CloudChat:
                          [{"type": "text", "text": g[1]}] + [b for b in inhalt or []
                                                              if not (isinstance(b, dict) and b.get("type") == "text")])
             raus.append(m)
-        return self._mit_stand(raus)
+        return self._mit_stand(GS.alte_ergebnisse_kuerzen(raus))
 
     async def _hintergrund_anhaengen(self, frage: dict, text: str) -> None:
         """Lokales Ollama: Gedächtnis-Treffer und passende Anleitungen vor die neue Nachricht – die kompakte
@@ -269,6 +269,18 @@ class CloudChat:
         teile = [x.strip() for x in teile if x and x.strip()]
         if teile:
             self._gesendet[id(frage)] = (frage, "\n\n".join(teile + [GS.NACHRICHT_MARKE + text]))
+
+    async def _zusatz_anhaengen(self, frage: dict, text: str, schlank: bool) -> None:
+        """Cloud-Anbieter: Gedächtnis-Treffer und nachgereichte Anleitungen vor die neue Nachricht. Der
+        Systemprompt bleibt so gleich, der Verlauf wächst nur am Ende – der Präfix-Cache der Anbieter trifft."""
+        self._gesendet = {k: v for k, v in self._gesendet.items() if any(v[0] is m for m in self.messages)}
+        try:
+            teile = await asyncio.to_thread(persona.runden_teile, text, schlank)
+        except Exception:
+            return
+        schon = "\n".join(g for _, g in self._gesendet.values())
+        if neu := [t for t in teile if t not in schon]:
+            self._gesendet[id(frage)] = (frage, "\n\n".join(neu) + "\n\n" + GS.NACHRICHT_MARKE + text)
 
     async def _kontext_messen(self) -> None:
         """Den Kontext übernehmen, mit dem Ollama das Modell geladen hat – sonst gälte der Richtwert nach
@@ -564,8 +576,11 @@ class CloudChat:
                        "text": f"🧠 knifflige Frage – ich schalte auf {kurz} hoch"}
 
         t = time.monotonic()
+        schlank = not self._lokal and persona.anleitung_schlank()
         if self._lokal:
             await self._hintergrund_anhaengen(self.messages[-1], user_text)
+        else:
+            await self._zusatz_anhaengen(self.messages[-1], user_text, schlank)
         hinweis, self.denk_hinweis = self.denk_hinweis, ""
         anker, self.rollen_anker = self.rollen_anker, ""
         gebeten = bool(hinweis) and not self.denkt_selbst    # <think> im Text ist dann erbetenes Nachdenken
@@ -574,11 +589,9 @@ class CloudChat:
             self._gesendet = {k: v for k, v in self._gesendet.items() if any(v[0] is m for m in self.messages)}
             g = self._gesendet.get(id(frage))
             self._gesendet[id(frage)] = (frage, denkwerk.mit_hinweis(g[1] if g else user_text, zusatz))
-        schlank = not self._lokal and persona.anleitung_schlank()
         sys_msg = {"role": "system",
                    "content": await persona.build_system_prompt_async(
-                       "" if self._lokal else user_text, kompakt_fuer_lokal=self._lokal or schlank,
-                       mit_gedaechtnis=not self._lokal, nachreichen=schlank)}
+                       "", kompakt_fuer_lokal=self._lokal or schlank, mit_gedaechtnis=False)}
         zeiten.append(("Systemprompt", time.monotonic() - t))
         full = ""
         t = time.monotonic()

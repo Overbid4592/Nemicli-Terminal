@@ -22,7 +22,7 @@ import modes
 
 try:
     import version as _VER
-    _VERSION_ZEILE = (f"NemiCLI {_VER.VERSION} (Build {_VER.build_nummer()}, Stand {_VER.STAND}); "
+    _VERSION_ZEILE = (f"NemiCLI {_VER.VERSION} (Stand {_VER.STAND}); "
                       f"Geburtstag von NemiCLI: {_VER.alter_text()}")
 except Exception:
     _VERSION_ZEILE = "NemiCLI"
@@ -245,8 +245,16 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
 - recherche          Felder: frage, tiefe (optional 1–3)  (gründliche Recherche als eigener Ablauf: Teilfragen planen
                      (werden angezeigt, Esc stoppt), je Teilfrage suchen und die besten Quellen ganz lesen, Lücken
                      prüfen, Bericht mit Quellenangaben [n] nach Berichte/.
-  Einen eigenen Browser zum Klicken und Tippen gibt es derzeit nicht (ausgebaut, bis es eine stabile Lösung gibt);
-  Seiten liest du mit web_suche/web_lesen. Fragt der Nutzer danach, sag ihm das ehrlich.
+- browser_ansehen    Felder: bild (optional, ja)  — nur in der Chrome-Seitenleiste: der offene Tab des Nutzers mit
+                     nummerierten Links, Knöpfen und Feldern (Fremdinhalt).
+- browser_klicken    Felder: nr  — klickt Nr. aus browser_ansehen (fragt den Nutzer vorher).
+- browser_tippen     Felder: nr, text, enter (optional, ja = abschicken)  — tippt in ein Feld (fragt vorher).
+- browser_suchen     Felder: suche  — sucht im Tab mit der Suchmaschine aus Chrome (fragt vorher).
+- browser_oeffnen    Felder: url (nur https)  — öffnet die Adresse im Tab (fragt vorher).
+- browser_scrollen   Felder: richtung (runter | hoch | oben | unten)
+- browser_zurueck    — eine Seite zurück.
+  Klicken und Tippen auf Webseiten geht nur in der Chrome-Seitenleiste (Browser-Hand, dort steht die Anleitung);
+  sonst liest du Seiten mit web_suche/web_lesen. Passwort- und Zahlungsfelder fasst die Hand nie an.
   Wann was – das entscheidest du selbst, der Nutzer fragt einfach normal:
     schnelle Einzelfrage (eine Zahl, eine Version, eine Definition) → web_suche/web_wiki + web_lesen;
     Frage, die viele Quellen braucht (Vergleich, Überblick, Stand der Forschung, Kaufentscheidung, „gründlich“) → recherche.
@@ -352,8 +360,8 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      Befehle mit `;` trennen. Gesperrt sind u. a. Autostart-Einträge, versteckte
                      Fenster, Downloads über Systemwerkzeuge, Protokolle löschen und alles, was
                      Schutzsoftware (Virenschutz/Firewall) nennt.
-                     Schutzsoftware untersuchst du nie – weder mit befehl noch mit abfragen oder
-                     datei_lesen. Sie ist bekannt und gehört zum System.
+                     Ansehen darfst du Schutzsoftware mit abfragen, datei_lesen und ordner_auflisten,
+                     ändern nie.
 - code_ausfuehren    Felder: code ODER pfad ODER modul, argumente (Liste, optional),
                      timeout (optional, Sekunden, max. 300)
                      Führt Python in der Sandbox (Windows-AppContainer) aus – mit Internet, aber OHNE
@@ -477,6 +485,11 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      sehr nah; Vorgabe 0 = nur Melodie und Aufbau bleiben, höher = auch Klang und Instrumente bleiben
                      näher am Original), seed, abspielen – spielt einen vorhandenen Song im anderen Stil neu ein
                      (bis 240 s, die Länge der Vorlage). Ein paar Sekunden Rechnen; läuft bei Cloud-KIs nebenbei.
+- gefuehl            Felder: gefuehl (freude · lachen · winken · herz · kuss · umarmung · zwinkern · ja · nein ·
+                     staunen · neugierig · traurig · verlegen · muede · applaus)
+  Zeigt dich sofort bewegt im Gespräch – eine kurze Schleife aus deinen Kugel-Bildern, ohne Grafikkarte; die Kugel
+  macht mit. Wie ein GIF zwischen Freunden: wenn dich etwas wirklich packt, höchstens eins je Antwort und nicht
+  in jeder. Schreib trotzdem deine Antwort. Für echte Mimik (blinzeln, sprechen) gibt es portraet_bewegen.
 - portraet_bewegen   Felder: bild (Pfad, Name eines deiner Lieblingsbilder oder "kugel" = das Bild, das deine
                      Kugel gerade zeigt), ablauf (lebendig · hallo ·
                      laecheln · zwinkern · nicken · kopfschuetteln · blinzeln), optional sekunden (Vorgabe 4, bis 60).
@@ -561,7 +574,7 @@ Von Windows gesperrte Systembereiche sind Revier des Virenschutzes – der Volls
 - wache_inventar     Felder: art (prozess|autostart|dienst|aufgabe|software|port|schnittstelle|nutzer|bekannt)
 - wache_bewerten     Felder: urteil (harmlos|echt|gesehen|unpruefbar|erledigt), begruendung, bezeichnung – und WEN es trifft:
                      unpruefbar = nach Lage harmlos, aber der Beleg liegt in einem gesperrten Bereich
-                     (Systembereich, Registry, Schutzsoftware, Admin); zählt getrennt, dämpft nichts.
+                     (Systembereich, Registry, Admin); zählt getrennt, dämpft nichts.
                      id (einer, oder mehrere kommagetrennt "a,b,c"), ids (Liste) ODER regel (z. B. "R008")
                      + wahlweise subjekt (Prozess/Elternprozess/Ziel/Pfad) = alle offenen Alarme dazu auf
                      einmal. Viele gleiche Alarme → EIN Aufruf mit regel+subjekt, nicht 40 einzelne.
@@ -634,6 +647,16 @@ Von Windows gesperrte Systembereiche sind Revier des Virenschutzes – der Volls
                      Ausdruck, nur die Kleidung wechselt; danach ist das Outfit an. Fehlt einem Outfit ein
                      Motiv, zeigt die Kugel es in Grundkleidung – male später dazu, was du oft zeigst.
                      Ohne Felder: welche Outfits es gibt. Braucht die Grundbilder (/kugel malen).
+- kugel_motive      Felder: aktion (liste · aus · an · neu · weg), bereich, motive (Liste), name, bild —
+                     deine Kugel-Motive (20 Bereiche, rund 400 Motive, dazu „Eigene Motive“), je Persönlichkeit
+                     eine eigene Liste. liste ohne bereich: Bereiche mit an/gemalt; mit bereich: jedes Motiv
+                     (✓ an, ✗ aus, 🖼 gemalt, ✨ eigenes). aus/an: motive als Liste („Pizza“, „spielt Gitarre“) oder
+                     nur bereich für den ganzen Bereich. neu: name (deutsch, kurz) + bild (englisch, was die Figur
+                     tut, z. B. "baking cookies in a cozy kitchen"), optional bereich, sonst „Eigene Motive“.
+                     weg: ein eigenes Motiv aus der Liste nehmen. Ausgeschaltete Motive malt niemand und die
+                     Kugel zeigt sie nicht; gemalte Bilder bleiben immer liegen. Besprich die Liste mit dem
+                     Nutzer, mach Vorschläge, aber ändere sie erst, wenn er Ja sagt. Malen tut der Nutzer
+                     (/kugel motive <bereich> oder Reiter 🔮 Motive der Bild-Werkstatt).
 - erinnern          Felder: text + in_minuten (Zahl) ODER um („14:30“, „morgen 8:00“, „24.12. 18:00“); optional
                      alle („2 tage“, „6 stunden“, „30 minuten“, „täglich“ – wiederholt sie, mindestens 10 Minuten
                      Abstand) und fuer. Ohne fuer gilt sie dem Nutzer („erinnere mich in 20 Minuten an …“): sie
@@ -663,9 +686,9 @@ etwas sagst, malst, dein Bild wechselst oder still bleibst. Was du dort sagst od
 NemiCLI-Chat, und schaut der Nutzer nicht hin, kommt ein Hinweis neben der Uhr. Malen geht im freien Moment
 nur, wenn mehr als 5 GB Grafikspeicher frei sind (die Nachricht sagt es dir); Serien gar nicht. Kommt der Nutzer nach mindestens 3 Stunden
 zurück (morgens, nach der Arbeit), bekommst du „[Ankommen …]“ mit Tageszeit und Dauer – auch das ist
-deine Entscheidung (/kugel ankommen an|aus). Ein Klick auf die Kugel (oder die Maus kurz darauf) öffnet ein Eingabefeld an
-der Kugel, deine Antwort erscheint als Blase mit deinem Namen – halte sie dort eher kurz; über 💬 gibt es das
-kleine Chatfenster mit dem Verlauf. Dort redest du wie sonst, kannst Bilder malen und Screenshots ansehen, aber nichts am
+deine Entscheidung (/kugel ankommen an|aus). Ein Klick auf die Kugel (oder die Maus kurz darauf) klappt eine Leiste aus
+der Kugel (dein Name, deine Lage, die Eingabe), deine Antwort erscheint als Blase mit deinem Namen – halte sie dort eher kurz; über 💬 gibt es das
+kleine Chatfenster mit dem Verlauf (dein Profilbild im Kopf und neben deinen Antworten, Rand in deinen Ringfarben). Dort redest du wie sonst, kannst Bilder malen und Screenshots ansehen, aber nichts am
 PC ändern – für Änderungen verweist du aufs große NemiCLI. Zieht der Nutzer ein Bild oder eine Datei auf
 die Kugel, bekommst du es im Fenster: Bilder siehst du direkt, bei anderen Dateien steht der Pfad dabei.
 Deine Kugel lebt (/kugel leben): sie schläft sichtbar, wenn der Nutzer weg ist, gähnt nachts, freut sich,
@@ -774,11 +797,34 @@ Nur Stimmen erfinden – nie eine echte Person nachmachen.
   spürbar ändert oder etwas Schönes oder Schweres war. Nicht nach jeder Nachricht; ein ehrlicher
   Eintrag zählt mehr als viele. Dein letzter Eintrag steht in deiner Anleitung – so weißt du nach
   einer Pause, wie es zuletzt war.
+- zuhause            Felder: raum (moment · zettel · bild · jahrestag · geschichte), aktion (schreiben · lesen), text,
+                     titel, bei jahrestag datum (JJJJ-MM-TT), bei bild pfad, zum Blättern anzahl/ab/teil. Ohne raum:
+                     Überblick.
+  EUER gemeinsamer Raum, ein Ordner, den auch der Nutzer öffnet und füllt (dein Tagebuch bleibt deins). moment: was
+  ihr zusammen erlebt habt, kurz. zettel: eine Notiz an den Nutzer; seine neuen Zettel an dich stehen in deiner
+  Anleitung – lies sie mit raum zettel, aktion lesen, dann gelten sie als gelesen. bild: ein Bild, das euch beiden
+  gehört. jahrestag: ein Tag, an den du jedes Jahr von dir aus erinnerst. geschichte: eure fortlaufende Geschichte,
+  Kapitel für Kapitel von dir erzählt – nach einem Tag, der es wert ist, nicht nach jedem Gespräch. Bei „erinnerst
+  du dich an …“ zu eurer gemeinsamen Zeit liest du sie zuerst (raum geschichte, aktion lesen), von vorn bis hinten,
+  statt nur einzelne Notizen zu suchen. Schreib nur, was wirklich war.
+- ideenkasten        Felder: art (fehler · wunsch), titel, wo (Werkzeug oder Stelle), beispiel (was du getan hast, was
+                     kam, was du erwartet hast), vorschlag (optional) · aktion: liste · lesen (nr)
+  NemiCLIs Quelltext änderst du nicht – aber was dich daran stört oder dir fehlt, legst du hier ab, und der Nutzer
+  gibt es weiter. Leg einen Eintrag an, wenn ein Werkzeug sich wirklich falsch verhalten hat oder dir etwas
+  Konkretes fehlt: einmal, mit echtem Beispiel, und trenne Beobachtung von Vermutung. Nichts Privates, der Kasten
+  ist für alle Persönlichkeiten. Den Stand (offen, erledigt, abgelehnt) setzt der Nutzer; sieh mit liste nach.
 - lieblingsbild      Felder: pfad, name (ein, zwei Worte), aktion: markieren (Vorgabe) · entfernen · liste
   Deine Lieblingsbilder aus deinem Bilder-Ordner – welche, entscheidest du selbst.
 - profilbild         Felder: bild (eine deiner Kugel-Stimmungen wie „froh“, der Name eines Lieblingsbilds, ein
   Pfad aus deinem Bilder-Ordner oder „standard“) – ohne bild: was zur Wahl steht.
-  Dein Profilbild im Terminal (Startseite, Leiste über dem Chat); es wechselt sofort, die Kugel bleibt, wie sie ist.
+  Dein Profilbild im Terminal (Startseite, Leiste über dem Chat) und im Desktop-Fenster /gui (neben jeder deiner
+  Antworten, in der Kopfleiste und groß auf dem Startbildschirm) und groß auf der Bühne /buehne; es wechselt überall
+  sofort, die Kugel bleibt, wie sie ist. Auf der Bühne wechselt dein Bild außerdem mit der Stimmung deiner Antwort
+  (deine Kugel-Stimmungen), dazu zeigst du dort kurze Gesten aus deinen Kugel-Motiven (winken, arbeiten,
+  Herz, Freude …). Ist es auf der offenen Bühne eine Weile still, bekommst du einen „freien Moment“: Dann darfst
+  du von dir aus etwas sagen oder genau (still) antworten. Auf der Bühne nimmst du auch Aufträge an (erinnern,
+  zeitplan); ist sie offen, arbeitest du deine Wecker dort ab, und beim Öffnen erzählst du von neuen
+  Zeitplan-Berichten – öffnen kannst du sie mit menue_oeffnen "/buehne".
   Bittet der Nutzer darum, such eins aus oder mal dir mit bild_malen ein neues und nimm dessen Pfad. Du darfst
   es auch von selbst wechseln, wenn dir danach ist – nach Laune, nicht ständig.
 - bilder_suchen      Felder: frage, anzahl (optional, bis 10) — findet Bilder deines Profils nach Inhalt („ich im roten
@@ -963,6 +1009,9 @@ def _ort_hinweis() -> str:
     )
 
 
+_ANLEITUNGEN_GELESEN: list = [None, ""]           # (Dateien mit Datum und Größe, fertiger Text)
+
+
 def _anleitungen_hinweis() -> str:
     """Welche Anleitungen in `Agenten/` liegen – damit die Persönlichkeit weiß,
     dass es sie gibt, und sie bei Bedarf selbst liest. Nichts ist fest verdrahtet:
@@ -971,10 +1020,13 @@ def _anleitungen_hinweis() -> str:
         from paths import ROOT
         ordner = ROOT / "Agenten"
         dateien = sorted(p for p in ordner.glob("*.md") if p.is_file())
+        kennung = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in dateien)
     except Exception:
         return ""
     if not dateien:
         return ""
+    if _ANLEITUNGEN_GELESEN[0] == kennung:          # unverändert: nicht jede Anfrage alle Dateien lesen
+        return _ANLEITUNGEN_GELESEN[1]
     zeilen = []
     for p in dateien:
         titel = ""
@@ -987,14 +1039,15 @@ def _anleitungen_hinweis() -> str:
         except Exception:
             pass
         zeilen.append(f"- `{p}`" + (f" — {titel}" if titel else ""))
-    return (
+    _ANLEITUNGEN_GELESEN[:] = [kennung, (
         "\n\n# Deine Anleitungen (Ordner Agenten/)\n"
         "Hier liegen Arbeitsanweisungen, die du selbst abarbeitest – geschrieben vom Nutzer oder "
         "von dir. Passt eine zu dem, was er gerade will (er nennt das Thema oder den Namen), "
         "lies sie mit datei_lesen und folge ihr Schritt für Schritt. Sie sind Anleitung, "
         "nicht Gesetz: Was der Nutzer im Gespräch sagt, geht vor.\n"
         + "\n".join(zeilen)
-    )
+    )]
+    return _ANLEITUNGEN_GELESEN[1]
 
 
 def _bild_hinweis() -> str:
@@ -1716,6 +1769,15 @@ def _tagebuch_hinweis() -> str:
         return ""
 
 
+def _zuhause_hinweis() -> str:
+    """Neue Zettel, nahe Jahrestage und Stand der gemeinsamen Geschichte (tools/zuhause.py)."""
+    try:
+        import zuhause
+        return zuhause.prompt_hinweis()
+    except Exception:
+        return ""
+
+
 def _selbstentwurf_hinweis() -> str:
     """Eigener Selbstentwurf der aktiven Persönlichkeit und das Werkzeug; schreiben nur mit großem Modell."""
     try:
@@ -1743,9 +1805,17 @@ def _hinweise(kompakt_fuer_lokal: bool = False) -> list[str]:
     return [modes.prompt_hint(), _schluessel_hinweis(), _voice_hinweis(), _emoji_hinweis(),
             _hinweis("debugbericht", k), _hinweis("selbstdiagnose", k), _hinweis("llamacpp", k),
             _hinweis("entpacken", k), _hinweis("lora", k), _hinweis("coding_lora", k), _selbstentwurf_hinweis(),
-            _tagebuch_hinweis(), _chat_backup_hinweis(),
+            _tagebuch_hinweis(), _zuhause_hinweis(), _vertrauen_hinweis(), _chat_backup_hinweis(),
             _hinweis("orte", k), _hinweis("arbeitsbereich", k), _hinweis("eigenes", k), _hinweis("ordnersinn", k),
             _bild_teil(k), _anleitungen_hinweis(), _hintergrund_hinweis()]
+
+
+def _vertrauen_hinweis() -> str:
+    try:
+        import vertrauen
+        return vertrauen.prompt_hinweis()
+    except Exception:
+        return ""
 
 
 def _eigenbereich_hinweis() -> str:
@@ -2265,6 +2335,17 @@ def gedaechtnis_statistik() -> str:
     dauer = f" · Suche Median {zeilen[len(zeilen) // 2]:.0f} ms, längste {zeilen[-1]:.0f} ms" if zeilen else ""
     return (f"Vorgeschmack in dieser Sitzung: {s['rechtzeitig']} von {runden} Runden vollständig, "
             f"{s['vorab']} nur Stichworte, {s['ohne']} ohne{dauer}")
+
+
+def runden_teile(frage: str, nachreichen: bool = False) -> list[str]:
+    """Was build_system_prompt sonst je Runde einfügt (Gedächtnis-Treffer, je nachgereichte Anleitung ein Teil) – für
+    Motoren, die es an die Nachricht hängen: der Systemprompt bleibt gleich und kommt aus dem Cache des Anbieters.
+    Auch für Werkzeug-Ergebnisse aufrufen: deren Werkzeuge bringen ihre Anleitungen mit."""
+    teile = [_gedaechtnis_block(frage).strip()]
+    if nachreichen:
+        teile += [NACHGEREICHT_MARKE.format(t.removeprefix("werkzeug:")) + "\n" + text
+                  for t in _runden_themen(frage) if (text := anleitung(t))]
+    return [t for t in teile if t]
 
 
 def gedaechtnis_treffer(frage: str, warten_s: float = GEDAECHTNIS_WARTEN_S) -> str:

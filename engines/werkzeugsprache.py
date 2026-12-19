@@ -90,6 +90,49 @@ def _wert_text(wert) -> str:
     return "" if wert is None else str(wert)
 
 
+# Windows-Pfade mit EINEM Backslash ("E:\Bilder") sind kein gültiges JSON. Repariert wird wie bei ```aktion-Blöcken
+# (actions._json_reparieren): erst ungültige Escapes verdoppeln, zur Not alle Backslashes.
+_UNGUELTIGES_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+
+
+def _objekt_ende(text: str, pos: int) -> int | None:
+    """Ende des JSON-Objekts ab `pos` nach Klammern, Text in Anführungszeichen zählt nicht mit."""
+    tiefe, im_text, i = 0, False, pos
+    while i < len(text):
+        c = text[i]
+        if im_text:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                im_text = False
+        elif c == '"':
+            im_text = True
+        elif c in "{[":
+            tiefe += 1
+        elif c in "}]":
+            tiefe -= 1
+            if tiefe == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def json_ab(text: str, pos: int):
+    """(Objekt, Ende) des JSON ab `pos`, mit Backslash-Reparatur. ValueError, wenn es nicht lesbar ist."""
+    try:
+        return json.JSONDecoder().raw_decode(text, pos)
+    except ValueError:
+        if not text.startswith("{", pos) or (ende := _objekt_ende(text, pos)) is None:
+            raise
+    roh = text[pos:ende]
+    for kandidat in (_UNGUELTIGES_ESCAPE.sub(r"\\\\", roh), roh.replace("\\", "\\\\")):
+        try:
+            return json.loads(kandidat), ende
+        except ValueError:
+            continue
+    raise ValueError("JSON nicht lesbar")
+
+
 def _wert_lesen(text: str):
     """Gegenstück: JSON-artige Werte (Zahlen, true/false, Listen, Objekte) zurück, sonst Text."""
     if _JSON_WERT.match(text.strip()):
@@ -228,7 +271,7 @@ class Dialekt:
         while start < len(text) and text[start].isspace():
             start += 1
         try:
-            felder, ende = json.JSONDecoder().raw_decode(text, start)
+            felder, ende = json_ab(text, start)
         except (ValueError, RecursionError):   # auch riesige Zahlen (int-Grenze)
             return None
         return (m.group(1), felder, ende) if isinstance(felder, dict) else None
@@ -243,7 +286,7 @@ class Dialekt:
         while pos < len(text) and text[pos].isspace():
             pos += 1
         try:
-            obj, pos = json.JSONDecoder().raw_decode(text, pos)
+            obj, pos = json_ab(text, pos)
             felder = obj.get("arguments", {}) if isinstance(obj, dict) else None
             if isinstance(felder, str):
                 felder = json.loads(felder) if felder.strip() else {}

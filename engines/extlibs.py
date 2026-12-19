@@ -61,6 +61,28 @@ def find_torch_dir() -> Path | None:
         return None
 
 
+def nvidia_bin_ordner(site: Path) -> list[Path]:
+    """DLL-Ordner der NVIDIA-Pakete (nvidia/<paket>/bin, cu13: bin/x86_64)."""
+    try:
+        return sorted(p for p in (site / "nvidia").glob("*/bin*") if p.is_dir()) + \
+            sorted(p for p in (site / "nvidia").glob("*/bin/x86_64") if p.is_dir())
+    except OSError:
+        return []
+
+
+def _nvidia_dlls(site: Path) -> None:
+    """Neuere torch-Bauten laden cuDNN, cuBLAS & Co. aus eigenen nvidia-Paketen. Der Paketsucher
+    von torch erkennt das venv in der exe nicht; über DLL-Ordner und PATH findet er sie."""
+    ordner = nvidia_bin_ordner(site)
+    for p in ordner:
+        try:
+            os.add_dll_directory(str(p))
+        except Exception:
+            pass
+    if ordner:
+        os.environ["PATH"] = os.pathsep.join([str(p) for p in ordner] + [os.environ.get("PATH", "")])
+
+
 def enable() -> dict:
     """Bindet das eigene venv in die exe ein.
 
@@ -102,6 +124,7 @@ def enable() -> dict:
             os.add_dll_directory(str(site / "torch" / "lib"))
     except Exception:
         pass
+    _nvidia_dlls(site)
     if find_torch_dir() is None:
         _state.update(aktiv=False, pfad=str(site), grund=(
             "Im eigenen venv fehlt torch – /einrichten installiert es."))

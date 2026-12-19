@@ -49,13 +49,40 @@ def _kontext(device: torch.device) -> None:
         torch.zeros(1, device=device)
 
 
-def ram_reicht(n_bytes: int) -> bool:
-    """Bleiben nach dem Festsetzen von `n_bytes` noch RAM_REST frei? Ohne psutil: ja."""
+def _ram_frei() -> int | None:
+    """Freier RAM in Bytes: psutil, sonst direkt vom System (Windows, Linux); None, wenn unbekannt."""
     try:
         import psutil
-        return psutil.virtual_memory().available - int(n_bytes) >= RAM_REST
+        return int(psutil.virtual_memory().available)
     except Exception:
-        return True
+        pass
+    try:
+        import os
+        if os.name == "nt":
+            class _Stand(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            stand = _Stand()
+            stand.dwLength = ctypes.sizeof(_Stand)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stand)):
+                return int(stand.ullAvailPhys)
+            return None
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for zeile in f:
+                if zeile.startswith("MemAvailable:"):
+                    return int(zeile.split()[1]) * 1024
+    except Exception:
+        pass
+    return None
+
+
+def ram_reicht(n_bytes: int) -> bool:
+    """Bleiben nach dem Festsetzen von `n_bytes` noch RAM_REST frei? Ist der freie RAM unbekannt: ja."""
+    frei = _ram_frei()
+    return True if frei is None else frei - int(n_bytes) >= RAM_REST
 
 
 def empty(n_bytes: int, device) -> torch.Tensor:

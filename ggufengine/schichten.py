@@ -17,7 +17,7 @@ from . import cudakern
 from .gguf import GGML_TYPES, GGUFFile
 
 _VIER_BIT = {"Q4_0", "Q4_1", "Q4_K"}
-_INT8_WEG = {"Q4_K", "Q6_K"}            # bleiben im Blockformat (mmvq), wenn NVRTC da ist
+_INT8_WEG = {"Q4_K", "Q5_K", "Q6_K", "Q8_0"}  # bleiben im Blockformat (mmvq), wenn NVRTC da ist
 _ACHT_BIT = {"Q8_0", "Q5_0", "Q5_1", "Q5_K", "Q6_K"}
 MIN_WERTE = 1 << 20                     # kleinere Matrizen bleiben im VRAM (wie qlinear.quantizable)
 BAND_PLAETZE = 4                        # VRAM-Plätze des Fließbands (models.common.Fliessband)
@@ -25,12 +25,12 @@ _SCHICHT = re.compile(r"blk\.(\d+)\.(.+)$")
 
 
 def int8_weg_da() -> bool:
-    """Q4_K/Q6_K-Matrizen bleiben im Blockformat, wenn die int8-Kerne (mmvq, NVRTC) übersetzbar sind."""
+    """Q4_K/Q5_K/Q6_K/Q8_0-Matrizen bleiben im Blockformat, wenn die int8-Kerne (mmvq, NVRTC) übersetzbar sind."""
     return cudakern._nvrtc_pfad() is not None
 
 
 def vram_bytes(name: str, ti, gebunden: bool) -> int:
-    """VRAM eines Tensors, wie die Engine ihn ablegt: Q4_K/Q6_K-Matrizen im Blockformat (int8-Kerne),
+    """VRAM eines Tensors, wie die Engine ihn ablegt: Q4_K/Q5_K/Q6_K/Q8_0-Matrizen im Blockformat (int8-Kerne),
     andere 4-Bit-Blöcke als int4 mit bf16-Skala und -Nullpunkt je 32 Werte (5 Bit/Wert), 5- bis
     8-Bit-Blöcke als zwei solche Matrizen (10 Bit/Wert), Einbettungstabellen und Formate ohne
     int4-Weg (cudakern.IMMER_GEPACKT) unverändert im Blockformat, der Rest bf16 (Vektoren float32)."""

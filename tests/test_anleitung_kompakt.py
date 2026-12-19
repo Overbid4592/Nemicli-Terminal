@@ -148,8 +148,8 @@ class SchlankCloudTests(unittest.TestCase):
         self.assertIn("kompakt_fuer_lokal=self._lokal or schlank", cloud_src)
         chat_src = (ROOT / "engines" / "chat.py").read_text(encoding="utf-8")
         self.assertIn("schlank = persona.anleitung_schlank()", chat_src)
-        for src in (cloud_src, chat_src):
-            self.assertIn("nachreichen=schlank", src)
+        for src in (cloud_src, chat_src):          # Anleitungen kommen mit der Nachricht, nicht im Systemprompt
+            self.assertIn("persona.runden_teile, text, schlank", src)
 
     def test_helfer_kompakt(self):
         helfer = persona.helfer_prompt("Leser", "Lies etwas")

@@ -8,33 +8,47 @@
 </head>
 <body>
   <header id="kopf">
-    <div class="avatar gross"></div>
+    <div class="portraet" id="kopfbild"><span class="buchstabe">N</span></div>
     <div class="wer">
-      <div id="persona" class="verlauf-text">NemiCLI</div>
-      <div id="modell" class="dim">verbinde …</div>
+      <div id="persona">NemiCLI</div>
+      <div id="lage"><i class="punkt"></i><span id="lage-text">verbinde …</span></div>
     </div>
-    <button id="neu" class="knopf-klein" title="Neuer Chat">＋ Neu</button>
+    <button id="neu" class="knopf-rund" title="Neuer Chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
   </header>
 
   <div id="hinweis" hidden></div>
 
   <main id="chat">
     <div id="leer" class="leer">
-      <div class="logo"></div>
-      <div class="leer-titel">Frag mich etwas</div>
-      <div class="dim">📄 schickt die Seite mit, 📸 ein Bildschirmfoto.</div>
+      <div class="portraet gross" id="startbild"><span class="buchstabe">N</span></div>
+      <div class="leer-titel" id="leer-titel">Frag mich etwas</div>
+      <div class="dim">Ich sehe die Seite, wenn du sie mitschickst.</div>
+      <div class="schnell">
+        <button data-schnell="zusammenfassen">Seite zusammenfassen</button>
+        <button data-schnell="erklaeren">Markiertes erklären</button>
+        <button data-schnell="antworten">Auf diese Nachricht antworten</button>
+      </div>
     </div>
   </main>
 
   <footer id="unten">
     <div id="anhaenge"></div>
-    <div class="eingabe">
+    <div class="pille">
       <textarea id="feld" rows="1" placeholder="Frag NemiCLI …"></textarea>
       <div class="leiste">
-        <button id="seite" class="knopf-anhang" title="Diese Seite mitschicken (oder den markierten Text)">📄 Seite</button>
-        <button id="foto" class="knopf-anhang" title="Bildschirmfoto der Seite mitschicken">📸 Foto</button>
+        <button id="seite" class="knopf-rund klein" title="Diese Seite mitschicken (oder den markierten Text)">
+          <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4"/></svg>
+        </button>
+        <button id="foto" class="knopf-rund klein" title="Bildschirmfoto der Seite mitschicken">
+          <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5zM9 12.5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"/></svg>
+        </button>
         <span class="frei"></span>
-        <button id="senden" class="senden" title="Senden (Enter)" disabled>➤</button>
+        <button id="senden" class="senden" title="Senden (Enter)" disabled>
+          <svg class="pfeil" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+          <svg class="halt" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>
+        </button>
       </div>
     </div>
   </footer>

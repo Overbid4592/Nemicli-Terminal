@@ -1,6 +1,7 @@
 """High-Level-API: GGUF-Modell laden und Text erzeugen."""
 from __future__ import annotations
 
+import contextlib
 import gc
 import itertools
 import sys
@@ -233,13 +234,11 @@ class Engine:
     @schliesst_bei_fehler()
     def __init__(self, path: str, device: Optional[str] = None, dtype: str = "bf16",
                  n_ctx: int = 8192, thinking: bool = False, verbose: bool = True, weights: str = "quant",
-                 progress=None, max_tok_s: Optional[float] = None, kv_bits: int = 16,
+                 progress=None, kv_bits: int = 16,
                  experts_vram: Optional[int] = None, kv_gpu_tokens: Optional[int] = None,
                  weights_vram: Optional[int] = None):
         """`denk_budget` (Attribut): max. Denk-Tokens je Antwort in chat() (None: keine Grenze).
         progress: optionaler callback(Anteil 0..1) für den Ladefortschritt (von der GUI genutzt).
-        max_tok_s: Obergrenze für erzeugte Tokens pro Sekunde (None = so schnell wie möglich);
-        die GPU pausiert zwischen den Schritten, statt unter Volllast zu laufen.
         kv_bits: 16 = KV-Cache im Rechen-dtype, 8 = int8 mit einer Skala je 32 Werte
         (etwa halbes VRAM je Kontext-Token), 4 = rotierte 4-Bit-Stufen (etwa 28 %).
         experts_vram: VRAM-Budget in Bytes für MoE-Experts (None: alle im VRAM, 0: alle im pinned
@@ -257,7 +256,6 @@ class Engine:
         if self.device.type == "cpu" and self.dtype == torch.float16:
             self.dtype = torch.bfloat16   # fp16-matmul ist auf der CPU sehr langsam
         self.verbose = verbose
-        self.max_tok_s = max_tok_s if max_tok_s and max_tok_s > 0 else None
         t0 = time.time()
         self.load_phases: dict = {}   # Sekunden je Phase: Datei, Tokenizer, Gewichte, Warmup (+ Vision)
         self.gg = GGUFFile(path)
@@ -287,15 +285,20 @@ class Engine:
         self.schichten_plan = None
         if weights_vram is not None and self.device.type == "cuda":
             self.schichten_plan = schichten.planen(self.gg, weights_vram)
+        self.trainiert = self._trainingslaenge()
+        # Kontext über der Trainingslänge: RoPE wird gestreckt (YaRN), sonst sähe das Modell unbekannte Positionen
+        self.gestreckt = n_ctx / self.trainiert if self.trainiert and n_ctx > self.trainiert else None
         with GPU_SPERRE:
             _common.KV_GPU_SLOTS = kv_gpu_tokens if kv_gpu_tokens and kv_gpu_tokens < n_ctx else None
             _common.SCHICHTEN_RAM = self.schichten_plan.ram if self.schichten_plan else frozenset()
+            _common.ROPE_STRECKEN = self.trainiert if self.gestreckt else None
             try:
                 self.model = build_model(self.gg, self.device, self.dtype, n_ctx, progress,
                                          quant=(weights == "quant"), kv_bits=kv_bits, experten_vram=experts_vram)
             finally:
                 _common.KV_GPU_SLOTS = None
                 _common.SCHICHTEN_RAM = frozenset()
+                _common.ROPE_STRECKEN = None
             if any(c.geteilt for c in self._full_caches()):
                 self.model.graph = None                  # RAM-Kopien lassen sich nicht aufnehmen
             if self.device.type == "cuda":
@@ -348,6 +351,14 @@ class Engine:
         self._vorrat: list = []          # (vorgeschlagenes Token, Logits danach), noch nicht übernommen
 
     # -- Debug-Log -------------------------------------------------------------
+    def _trainingslaenge(self) -> Optional[int]:
+        """Kontextlänge, mit der das Modell trainiert ist (`<arch>.context_length`), sonst None."""
+        try:
+            n = int(self.gg.get(f"{self.gg.architecture}.context_length") or 0)
+        except (TypeError, ValueError):
+            return None
+        return n if n > 0 else None
+
     def _log_model_header(self, path, weights, n_ctx):
         gg = self.gg
         arch = gg.architecture
@@ -499,21 +510,44 @@ class Engine:
         self.chat_format.image_marks = vision.marks
         self.vision = vision
 
+    @contextlib.contextmanager
+    def vision_geladen(self):
+        """Hält die Vision-Gewichte über mehrere `encode_image()`-Aufrufe hinweg auf der GPU
+        (spart bei Bilderserien oder Video-Frames das ständige Laden/Entladen)."""
+        if self.vision is None:
+            raise RuntimeError("no vision projector attached (enable_vision)")
+        war_geladen = self.vision.loaded
+        self._vision_halten = getattr(self, "_vision_halten", 0) + 1
+        try:
+            if not war_geladen:
+                with GPU_SPERRE:
+                    self.vision.load()
+                    if self.device.type == "cuda":
+                        release_pinned_memory()
+            yield
+        finally:
+            self._vision_halten -= 1
+            if self._vision_halten == 0 and not war_geladen and self.vision is not None:
+                self.vision.unload()
+
     def encode_image(self, image, tokens: Optional[int] = None) -> torch.Tensor:
         """PIL-Bild -> Bild-Embeddings (CPU-Tensor) für `Message.images`.  Die Vision-
-        Gewichte werden nur für diesen Aufruf auf die GPU geladen.  Encoder mit Token-Raster
-        hinterlegen es in `.grid` (rows, cols)."""
+        Gewichte werden nur für diesen Aufruf auf die GPU geladen (in `with engine.vision_geladen():`
+        bleiben sie für die ganze Serie).  Encoder mit Token-Raster hinterlegen es in `.grid` (rows, cols)."""
         if self.vision is None:
             raise RuntimeError("no vision projector attached (enable_vision)")
         t0 = time.time()
+        halten = getattr(self, "_vision_halten", 0) > 0
         try:
-            with GPU_SPERRE:
-                self.vision.load()            # OOM mitten im Laden: finally räumt die halben Gewichte ab
-                if self.device.type == "cuda":
-                    release_pinned_memory()
+            if not self.vision.loaded:
+                with GPU_SPERRE:
+                    self.vision.load()            # OOM mitten im Laden: finally räumt die halben Gewichte ab
+                    if self.device.type == "cuda":
+                        release_pinned_memory()
             out = self.vision.encode(image, tokens or self.vision.default_tokens)
         finally:
-            self.vision.unload()
+            if not halten:
+                self.vision.unload()
         grid = None
         if isinstance(out, tuple):
             out, grid = out
@@ -719,8 +753,6 @@ class Engine:
             logits = self.feed(prompt_ids, keys=prompt_keys, own=prompt_own)
         self._lager_umsortieren()                            # was der Prompt gewählt hat, kommt ins VRAM
         self._prefill_seconds = time.time() - t0
-        step = 1.0 / self.max_tok_s if self.max_tok_s else 0.0
-        next_at = time.perf_counter()
         dry = cfg.dry_multiplier > 0
         breaker, word_start = self._breakers() if dry else (None, None)
         erzeugt = b""                                        # für Codeblöcke: DRY bleibt darin aus
@@ -758,13 +790,6 @@ class Engine:
                             logits = self.feed(zu, own=[True] * len(zu))
                             drin, denk_budget = False, None
                             continue
-                if step:
-                    next_at += step
-                    wait = next_at - time.perf_counter()
-                    if wait > 0:
-                        time.sleep(wait)
-                    else:
-                        next_at = time.perf_counter()   # langsamer als die Grenze: nicht aufholen
                 if dry:
                     erzeugt += self.tokenizer.token_bytes(tid)
                 logits = self._weiter(tid, entwurf)
@@ -1022,7 +1047,8 @@ class Engine:
         form = flat(state, "state")
         meta = {"format": str(self.PREFIX_FORMAT), "fingerprint": fingerprint, "cut": str(cut),
                 "keys": json.dumps(keys), "state": json.dumps(form)}
-        tmp = path + ".tmp"
+        import threading
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"     # eigener Name je Faden: kein Gerangel
         save_file({k: v.detach().cpu() for k, v in tensors.items()}, tmp, metadata=meta)
         os.replace(tmp, path)
         self.checkpoint_new = False

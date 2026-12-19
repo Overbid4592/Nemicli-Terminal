@@ -24,7 +24,7 @@ def _programm() -> list[str]:
     import debugbericht as D
     import paths
     import version
-    zeilen = [f"- Version: {version.build_label()}",
+    zeilen = [f"- Version: {version.label()}",
               f"- Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}, "
               f"{'exe' if paths.FROZEN else 'Skript'}",
               f"- Programm-Ordner: {paths.INSTALL}",

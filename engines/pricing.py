@@ -83,8 +83,21 @@ def context_window(ref: str | None) -> int:
 # Varianten (mini/nano) stehen vor ihrer Familie. Eine kleine Variante ohne eigenen Eintrag bekommt keinen
 # Preis (None) statt des Grundpreises der Familie (_KLEIN).
 _PRICE: list[tuple[str, float, float]] = [
+    ("claude-fable-5-2",  8.0,  40.0),
+    ("claude-fable",     10.0,  50.0),
+    ("claude-mythos-5-2", 8.0,  40.0),
+    ("claude-mythos",    10.0,  50.0),
+    ("claude-opus-5-5",   4.0,  20.0),
+    ("claude-opus-5",     5.0,  25.0),
+    ("claude-opus-4-8",   5.0,  25.0),
+    ("claude-opus-4-7",   5.0,  25.0),
+    ("claude-opus-4-6",   5.0,  25.0),
+    ("claude-opus-4-5",   5.0,  25.0),
     ("claude-opus",     15.0,   75.0),
+    ("claude-sonnet-5",  2.0,   10.0),
     ("claude-sonnet",    3.0,   15.0),
+    ("claude-haiku-5",   0.10,   0.50),
+    ("claude-haiku-4-5", 1.0,    5.0),
     ("claude-haiku",     0.80,   4.0),
     ("claude",           3.0,   15.0),
     ("gpt-4.1-mini",     0.40,   1.60),
@@ -302,10 +315,17 @@ def weggefallen_holen(backend) -> list[dict]:
     return weg
 
 
-def cost(ref: str | None, in_tok: int, out_tok: int) -> float:
-    """Grobe Kosten eines Zuges in US-Dollar (0.0 bei lokal/unbekannt)."""
+# Prompt-Cache (Anthropic): Lesen kostet ein Zehntel der Eingabe, Hineinlegen (5 Minuten) das 1,25-Fache.
+CACHE_LESEN, CACHE_SCHREIBEN = 0.1, 1.25
+
+
+def cost(ref: str | None, in_tok: int, out_tok: int, cache_lesen: int = 0, cache_schreiben: int = 0) -> float:
+    """Grobe Kosten eines Zuges in US-Dollar (0.0 bei lokal/unbekannt). `in_tok` ist die ganze Eingabe; die
+    Cache-Anteile darin werden mit ihrem Faktor gerechnet."""
     pp = price_per_million(ref)
     if pp is None:
         return 0.0
     pin, pout = pp
-    return (in_tok * pin + out_tok * pout) / 1_000_000
+    normal = max(0, in_tok - cache_lesen - cache_schreiben)
+    eingabe = normal + cache_lesen * CACHE_LESEN + cache_schreiben * CACHE_SCHREIBEN
+    return (eingabe * pin + out_tok * pout) / 1_000_000

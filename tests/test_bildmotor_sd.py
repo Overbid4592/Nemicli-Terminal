@@ -431,7 +431,7 @@ class Controllcenter(_Daten):
 
 class Bruecke(unittest.TestCase):
     def test_sd_ops_in_der_sitzung(self):
-        quelle = (R / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (R / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         for op in ('"sd": sd_senden', '"sd_setzen": sd_setzen', '"sd_vorlage": sd_vorlage',
                    '"sd_vorlagen_einlesen": sd_vorlagen_einlesen'):
             self.assertIn(op, quelle)

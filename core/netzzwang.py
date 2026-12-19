@@ -12,7 +12,7 @@ Nach `installieren()` gilt für den ganzen Prozess:
 - Nach `ohne_netz()` verbindet sich der Prozess (samt Kindern) nur noch mit Loopback-IPs.
 
 Abgefangen werden httpx (auch in den Anbieter-Bibliotheken), http.client (urllib), urllib3 (requests)
-und socket.bind/connect. Befehle und Code der KI prüft `text_pruefen`: Dort steht nie http://; einen
+und socket.bind/connect. Anfragen an Cloud-Sprachmodelle schwärzt privatschutz.py auf demselben Weg. Befehle und Code der KI prüft `text_pruefen`: Dort steht nie http://; einen
 lokalen Dienst spricht die KI mit dem Codewort `lokal:PORT` an, `codewort_einsetzen` setzt die Adresse ein.
 """
 
@@ -277,21 +277,24 @@ def _httpx_patchen() -> None:
     except ImportError:
         return
 
-    def pruefen(request) -> None:
+    def pruefen(request):
         u = request.url
         if (m := ziel_pruefen(u.scheme, u.host, u.port)):
             raise httpx.ConnectError(m, request=request)
+        try:                                     # Cloud-Sprachmodelle bekommen keine Geheimnisse (privatschutz)
+            import privatschutz
+            return privatschutz.httpx_anfrage(request, loopback(u.host))
+        except Exception:
+            return request
 
     alt = httpx.HTTPTransport.handle_request
     alt_async = httpx.AsyncHTTPTransport.handle_async_request
 
     def handle_request(self, request):
-        pruefen(request)
-        return alt(self, request)
+        return alt(self, pruefen(request))
 
     async def handle_async_request(self, request):
-        pruefen(request)
-        return await alt_async(self, request)
+        return await alt_async(self, pruefen(request))
 
     httpx.HTTPTransport.handle_request = handle_request
     httpx.AsyncHTTPTransport.handle_async_request = handle_async_request

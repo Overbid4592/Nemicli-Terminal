@@ -115,10 +115,10 @@ NemiCLI erzeugt keine Videos aus Text; bewegt werden Porträts und der Tagesrüc
 | Terminal-Fenster (`NemiCLI.exe`) | selbst gezeichnet, Reiter, Reiter „🤖 KI“ mit jedem Befehl der KI live, Suche, Cockpit (`F3`) |
 | Desktop-Fenster (`/gui`) | ruhige Chat-Oberfläche mit Galerie, Skills, Persönlichkeiten und Vorlesen |
 | Controllcenter (`/control`) | alle Befehle und Einstellungen nach Bereichen, als Karten mit Schaltern, Suche über alles, Favoriten, Gesundheit, Tresor für API-Schlüssel |
-| Nemi Office (`/office`) | Schreiben (.md .docx .odt …) mit Beschriftungen, Fußnoten, Inhaltsverzeichnis, Kopf-/Fußzeile, Rechtschreibung und Vorlesen; Tabelle (.ods .xlsx .csv …) mit Zahlenformaten, Rahmen, SVERWEIS und Diagrammen; Malen; Datenbank (eigene Felder, Liste, Formular, Import/Export); Planer (Termine mit Erinnerung, Aufgaben); hell, dunkel oder wie Windows, automatisch gesichert; die KI arbeitet sichtbar im Dokument |
+| Nemi Office (`/office`) | Schreiben (.md .docx .odt …) mit Beschriftungen, Fußnoten, Inhaltsverzeichnis, Kopf-/Fußzeile, Rechtschreibung und Vorlesen; Tabelle (.ods .xlsx .csv …) mit Zahlenformaten, Rahmen, SVERWEIS und Diagrammen; Malen; Datenbank (eigene Felder, Liste, Formular, Import/Export); Planer (Termine mit Erinnerung, Aufgaben); hell, dunkel oder wie Windows, automatisch gesichert; die KI arbeitet sichtbar im Dokument. Auf Wunsch als eigene Verknüpfung auf dem Desktop, startet auch ohne NemiCLI |
 | Krea-Atelier (`/atelier`) | Bilder malen mit allen Einstellungen |
 | WebUI (`/webui`) | lesefreundlich im Browser, nur 127.0.0.1 mit Token |
-| Chrome-Erweiterung | Seitenleisten-Chat und Rechtsklick „Antworten“ / „Erklären“ ([Anleitung](../chrome-erweiterung/LIESMICH.md)) |
+| Chrome-Erweiterung | Seitenleisten-Chat und Rechtsklick „Antworten“ / „Erklären“ ([Anleitung](../chrome-erweiterung/LIESMICH.md)); Empfang auf 127.0.0.1:9000 im Controlcenter abschaltbar |
 | Windows-Rechtsklick (`/kontextmenue`) | Bildschirm erfassen, Bild ansehen |
 | Spiele (`/spiel`) | Schach, Mühle, Dame, TicTacToe gegen die Persönlichkeit |
 
@@ -128,6 +128,9 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
 
 - **Persönlichkeiten** mit eigenem Profil, Gedächtnis, Bildern und Stimme; sie sehen die Bereiche der anderen
   nicht. Ein eigener Bereich (`/eigenes`) gehört nur der KI.
+- **Zuhause** (`/eigenes zuhause`): Momente, Zettel, Bilder und eine fortlaufende Geschichte von Persönlichkeit und
+  Nutzer. Im **Ideen-Kasten** (`/eigenes ideen`) legt die KI Fehler und Wünsche ab.
+- **Bewegte Gefühle:** kurze Schleifen aus den Kugel-Bildern, ohne Grafikkarte, mitten im Gespräch.
 - **Schwebekugel** (`/kugel`): ist kein Terminal offen, schwebt die Persönlichkeit als Kugel auf dem Desktop –
   Eingabefeld direkt an der Kugel, Antwort als Blase, Ring in der Farbe der Wache. Sie reagiert auf die Maus,
   zeigt passende Motive, spielt beim Arbeiten ihr bewegtes Porträt und kann beim Spielen zuschauen
@@ -143,18 +146,31 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
 
 - Sensoren für Prozesse, Netz und Dateien, Systeminventar, Regeln (MITRE ATT&CK), Sigma-Regeln und lernende
   Modelle; ein Vollscan auf Wunsch oder nach Zeitplan.
+- **Schnellscan und Vollscan** (Wache-Fenster → Werkzeuge): „Starten“ öffnet ein eigenes Scan-Fenster mit
+  Fortschritt, Pause, Weiter und Stopp; es läuft auch ohne NemiCLI. Der Schnellscan prüft in Sekunden bis Minuten
+  laufende Programme, Autostart, Dienste, Aufgaben, Treiber, Netz und Startbares in Temp und Downloads; rote Funde
+  werden Alarme. Beide schreiben einen Bericht, den NemiCLI lesen, aber nicht auslösen kann.
 - Schutzlage im Inventar (`/wache inventar schutz`): Firewall-Profile und eingehende Freigaben, Virenschutz,
   Netzwerk-Typ, Fernzugriff (RDP, Remoteunterstützung), UAC, Secure Boot, Stammzertifikate, Konten, Freigaben,
   USB-Geräte und Browser-Erweiterungen; Unsicheres und Neues melden die Regeln R025–R033.
-- Alarme bewertet die aktive Persönlichkeit mit einem Cloud-Modell; das Wache-Fenster (`/wache fenster`) zeigt
-  ein Status-Schild mit 14 Tagen Verlauf, die Alarme nach Programm gruppiert und jeden Alarm in einem Satz; den
-  lokalen Vorprüfer richtet ein Knopf ein.
+- Alarme bewertet die aktive Persönlichkeit mit einem Cloud-Modell. Das Wache-Fenster (`/wache fenster`) hat
+  links Übersicht · Schutz · Alarme · Werkzeuge · Einstellungen: die Lage mit 14 Tagen Verlauf, je Wächter eine Karte
+  mit Schalter, die Alarme nach Programm gruppiert und jeden Alarm in einem Satz; den lokalen Vorprüfer richtet ein
+  Knopf ein.
+- **Ordnerwache** (Wache-Fenster → Schutz): ausgewählte Ordner mit SHA-256 je Datei und verschlüsselten Kopien
+  (AES-256-GCM) im eigenen Tresor der Wache. Geänderte Dateien kommen in die Quarantäne und das Original zurück,
+  neue werden isoliert, gelöschte gemeldet. In der Quarantäne entscheidet der Nutzer: übernehmen, zurückholen oder
+  drin lassen. Tresor und Quarantäne erreichen die Werkzeuge der KI nicht.
 - Ohne Administratorrechte und ohne Eingriff in andere Schutzsoftware – **sie ergänzt den Virenschutz, sie
   ersetzt ihn nicht.**
 
 ## Sicherheit
 
 - Verändernde Aktionen fragen; Papierkorb mit `/undo`, Lösch-Limit, Aktions-Protokoll (`/protokoll`).
+- **Freigaben** (`/control` → Freigaben): Bei neuen Textdateien, Ordnern, Kopien, PDFs und Sicherungen wählt der Nutzer
+  Ja · Immer ja, nicht mehr fragen · Nein. Die Seite zeigt alle Ausnahmen und wo die KI fragt; ein Klick ändert sie. Dazu
+  gehört das Weiterschreiben an Textdateien, die die KI in dieser Sitzung selbst angelegt und niemand sonst geändert hat.
+  Nie Fremdes überschreiben oder löschen, nichts nach Inhalt aus dem Netz.
 - Systemordner und der Programm-Ordner sind für die KI gesperrt, Umwege über Pfade werden vorher aufgelöst.
 - Keine Administratorrechte für die KI; PowerShell nur nach Rückfrage.
 - Netz nur über HTTPS mit Allowlist und Schutzliste gegen Schad- und Phishing-Adressen; lokale Dienste nur auf

@@ -233,5 +233,59 @@ class SchleifenTests(unittest.TestCase):
         self.assertEqual(aus, "Anfang\n" + self.ZEILE + "\n" + B.SCHLEIFE_HINWEIS)
 
 
+class TestAmStueck(unittest.TestCase):
+    def setUp(self):
+        self.zuege = []
+        aussen = self
+
+        class Engine:
+            vision = None
+
+            def restore(self): aussen.zuege.append("hin")
+            def offload(self): aussen.zuege.append("zurück")
+            def reset(self): pass
+            def encode_image(self, bild, n): return "emb"
+
+            def chat(self, *a, **k):
+                if aussen.fehler:
+                    raise RuntimeError("x")
+                yield "ja"
+
+        import contextlib
+
+        @contextlib.contextmanager
+        def karte():
+            self.tiefe += 1
+            try:
+                yield
+            finally:
+                self.tiefe -= 1
+
+        self.tiefe, self.fehler, engine = 0, False, Engine()
+        for p in (patch.object(B, "_engine", return_value=engine), patch.object(B, "_helfer", ("m", engine)),
+                  patch.object(B.gguflokal, "gpu_fuer_bild", karte), patch.object(B, "_nachlauf_stellen", lambda: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_bleibt_zwischen_fragen_auf_der_karte(self):
+        with B.am_stueck():
+            B.fragen_roh(None, "a")
+            B.fragen_roh(None, "b")
+            self.assertNotIn("zurück", self.zuege)
+            self.assertEqual(1, self.tiefe)                  # kein Chat-Modell dazwischen
+        self.assertEqual((1, 0), (self.zuege.count("zurück"), self.tiefe))
+        B.fragen_roh(None, "c")                              # danach wieder einzeln
+        self.assertEqual(2, self.zuege.count("zurück"))
+
+    def test_fehler_und_leerer_block(self):
+        with B.am_stueck():
+            pass
+        self.assertEqual([], self.zuege)
+        self.fehler = True
+        with self.assertRaises(RuntimeError), B.am_stueck():
+            B.fragen_roh(None, "a")
+        self.assertEqual(("zurück", 0), (self.zuege[-1], self.tiefe))
+
+
 if __name__ == "__main__":
     unittest.main()

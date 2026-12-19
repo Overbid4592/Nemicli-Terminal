@@ -76,6 +76,7 @@ class ClaudeWerkzeugKetteTests(unittest.TestCase):
         ])
         with mock.patch.object(C, "AsyncAnthropic", lambda **kw: client), \
                 mock.patch.object(C.persona, "build_system_prompt_async", mock.AsyncMock(return_value="SYS")), \
+                mock.patch.object(C.persona, "runden_teile", lambda *_a: []), \
                 mock.patch.object(C.pricing, "kuerzen", lambda b: None), \
                 mock.patch.object(C.pricing, "aufraeum_hinweis", lambda b: None):
             chat = C.Chat(model="claude-test")
@@ -95,6 +96,48 @@ class ClaudeWerkzeugKetteTests(unittest.TestCase):
             verlauf = client.aufrufe[2]["messages"]
             self.assertTrue(all(isinstance(m["content"], str) for m in verlauf))
             self.assertEqual([m["role"] for m in chat.messages], ["user", "assistant"] * 3)
+
+    def test_cache_punkte_und_zusatz_an_der_nachricht(self):
+        """Werkzeuge und Systemprompt tragen den Cache-Punkt und bleiben über die Runden gleich; Treffer der Runde
+        stehen vor der letzten echten Nachricht, alte lange Ergebnisse sind gekürzt."""
+        aufruf = _Block(type="tool_use", id="t1", name="datei_lesen", input={"pfad": "a.txt"})
+        client = _Client([(["a"], [_Block(type="text", text="a")]), (["b"], [_Block(type="text", text="b"), aufruf]),
+                          (["c"], [_Block(type="text", text="c")])])
+        zusatz = iter([["TREFFER-1"], ["TREFFER-2"], ["TREFFER-2", "ANLEITUNG-WERKZEUG"]])
+        with mock.patch.object(C, "AsyncAnthropic", lambda **kw: client), \
+                mock.patch.object(C.persona, "build_system_prompt_async", mock.AsyncMock(return_value="SYS")), \
+                mock.patch.object(C.persona, "runden_teile", lambda *_a: next(zusatz)), \
+                mock.patch.object(C.pricing, "kuerzen", lambda b: None), \
+                mock.patch.object(C.pricing, "aufraeum_hinweis", lambda b: None):
+            chat = C.Chat(model="claude-test")
+            chat.messages = [{"role": "user", "content": "alt"}, {"role": "assistant", "content": "x"},
+                             {"role": "user", "content": "Ergebnis von 'web_lesen' (ok):\n" + "w" * 9000},
+                             {"role": "assistant", "content": "y"}]
+            self._lauf(chat, "Frage eins")
+            self._lauf(chat, "Frage zwei")
+            self._lauf(chat, "Ergebnis von 'datei_lesen' (erfolgreich):\nHallo")
+        systeme = [a["system"] for a in client.aufrufe]
+        self.assertEqual(systeme[0], [{"type": "text", "cache_control": {"type": "ephemeral"}, "text": "SYS"}])
+        self.assertTrue(all(s == systeme[0] for s in systeme))
+        self.assertEqual({"type": "ephemeral"}, client.aufrufe[0]["tools"][-1]["cache_control"])
+        erste = client.aufrufe[0]["messages"]
+        self.assertTrue(erste[-1]["content"].startswith("TREFFER-1\n\n" + C.GS.NACHRICHT_MARKE))
+        self.assertIn("Zeichen gekürzt", erste[2]["content"])
+        self.assertEqual("Frage eins", chat.messages[4]["content"])          # gespeichert ohne Zusatz
+        kette = client.aufrufe[2]["messages"]                              # Werkzeug-Schritt: Zusatz bleibt vorn
+        echte = [m for m in kette if m["role"] == "user" and isinstance(m["content"], str)]
+        self.assertTrue(echte[-2]["content"].startswith("TREFFER-1"))       # bleibt an seiner Nachricht
+        self.assertTrue(echte[-1]["content"].startswith("TREFFER-2"))
+        self.assertEqual("tool_result", kette[-1]["content"][0]["type"])
+        self.assertEqual({"type": "text", "text": "ANLEITUNG-WERKZEUG"}, kette[-1]["content"][-1])  # nur das Neue
+        self.assertEqual(client.aufrufe[1]["messages"], kette[:len(client.aufrufe[1]["messages"])])  # wächst nur
+        self.assertEqual({"type": "ephemeral"}, client.aufrufe[0]["extra_body"]["cache_control"])
+
+    def test_nutzung_zaehlt_den_cache_mit(self):
+        n = C.nutzung(NS(input_tokens=100, output_tokens=7, cache_read_input_tokens=9000,
+                         cache_creation_input_tokens=500))
+        self.assertEqual((n["input"], n["cache_lesen"], n["cache_schreiben"], n["output"]), (9600, 9000, 500, 7))
+        self.assertEqual(C.nutzung(NS(input_tokens=5, output_tokens=1))["input"], 5)
 
     def test_ergebnisse_den_aufrufen_zuordnen(self):
         text = "Ergebnis von 'a' (erfolgreich):\nx\n\nErgebnis von 'b' (fehlgeschlagen):\ny"

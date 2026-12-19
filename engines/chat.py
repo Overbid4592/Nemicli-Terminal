@@ -18,6 +18,7 @@ die laufende Kette hält Chat die echten Blöcke (`_kette`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -25,9 +26,14 @@ from typing import AsyncIterator
 
 from anthropic import AsyncAnthropic
 
+import gespraechsstand as GS
 import persona
 import models as M
 import pricing
+
+# Prompt-Caching: Werkzeuge und Systemprompt bleiben über die Runden gleich und werden aus dem Cache gelesen
+# (Lesen kostet ein Zehntel). Was sich je Runde ändert, hängt an der Nachricht.
+CACHE = {"type": "ephemeral"}
 
 
 def _claude_content(text: str, images: list[str] | None):
@@ -43,6 +49,17 @@ def _claude_content(text: str, images: list[str] | None):
         blocks.append({"type": "image", "source": {
             "type": "base64", "media_type": mime, "data": data}})
     return blocks
+
+
+def _mit_vorsatz(m: dict, vorsatz: str) -> dict:
+    """Nachricht in der gesendeten Fassung: Hintergrund (Treffer, nachgereichte Anleitungen) davor; bei
+    Werkzeug-Ergebnissen dahinter (tool_result-Blöcke müssen vorn stehen)."""
+    inhalt = m.get("content")
+    if isinstance(inhalt, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in inhalt):
+        return dict(m, content=list(inhalt) + [{"type": "text", "text": vorsatz.strip()}])
+    kopf = vorsatz.strip() + "\n\n" + GS.NACHRICHT_MARKE
+    return dict(m, content=kopf + inhalt if isinstance(inhalt, str)
+                else [{"type": "text", "text": kopf}] + list(inhalt or []))
 
 
 def _mit_hinweis(verlauf: list[dict], hinweis: str) -> list[dict]:
@@ -65,13 +82,25 @@ INTERLEAVED_BETA = "interleaved-thinking-2025-05-14"     # ältere Claude-4-Mode
 
 
 def werkzeug_schemas() -> list[dict]:
-    """NemiCLIs Werkzeuge als Tool-Definitionen; Bedeutung und Felder erklärt der System-Prompt."""
+    """NemiCLIs Werkzeuge als Tool-Definitionen; Bedeutung und Felder erklärt der System-Prompt. Die letzte trägt
+    den Cache-Punkt: die ganze Liste kommt ab der zweiten Anfrage aus dem Cache."""
     import actions
-    return [{"name": name,
-             "description": f"NemiCLI-Werkzeug '{name}' (Felder und Wirkung: siehe Werkzeug-Liste im System-Prompt).",
+    raus = [{"name": name, "description": "Siehe Werkzeug-Liste im System-Prompt.",
              "input_schema": {"type": "object", "properties": {f: {} for f in a.get("felder", [])},
                               "required": list(a.get("felder", [])), "additionalProperties": True}}
             for name, a in actions.ACTIONS.items()]
+    if raus:
+        raus[-1]["cache_control"] = CACHE
+    return raus
+
+
+def nutzung(u) -> dict:
+    """Token-Zahlen einer Antwort: `input` ist die ganze Eingabe (auch aus dem Cache gelesen oder neu hineingelegt),
+    damit die Kontext-Anzeige stimmt; die Cache-Anteile stehen getrennt für die Kosten."""
+    lesen = getattr(u, "cache_read_input_tokens", 0) or 0
+    schreiben = getattr(u, "cache_creation_input_tokens", 0) or 0
+    return {"type": "usage", "input": (getattr(u, "input_tokens", 0) or 0) + lesen + schreiben,
+            "output": getattr(u, "output_tokens", 0) or 0, "cache_lesen": lesen, "cache_schreiben": schreiben}
 
 
 def als_aktion(name: str, eingabe: dict) -> str:
@@ -103,13 +132,36 @@ class Chat:
         self._tools: list[dict] | None = None
         self.denk_hinweis = ""                     # Denkwerk: nur mit der nächsten gesendeten Nachricht
         self.rollen_anker = ""                     # Ich-Form/Sprechweise: ebenso
+        # Gedächtnis-Treffer und nachgereichte Anleitungen je Nachricht (id → (Nachricht, Text)). Sie bleiben an
+        # ihrer Nachricht: der gesendete Verlauf wächst nur am Ende und kommt aus dem Prompt-Cache.
+        self._vorsaetze: dict[int, tuple[dict, str]] = {}
         self._kette_leeren()
 
     denkt_selbst = True                            # adaptives Thinking ist immer an
 
     def reset(self) -> None:
         self.messages = []
+        self._vorsaetze = {}
         self._kette_leeren()
+
+    async def _vorsatz_merken(self, frage: dict, text: str, schlank: bool) -> None:
+        """Hintergrund für die neue Nachricht: nur, was im gesendeten Verlauf noch nicht steht."""
+        da = self.messages + (self._kette or [])
+        self._vorsaetze = {k: v for k, v in self._vorsaetze.items() if any(v[0] is m for m in da)}
+        try:
+            teile = await asyncio.to_thread(persona.runden_teile, text, schlank)
+        except Exception:
+            return
+        schon = "\n".join(v[1] for v in self._vorsaetze.values())
+        if neu := [t for t in teile if t not in schon]:
+            self._vorsaetze[id(frage)] = (frage, "\n\n".join(neu))
+
+    def _mit_vorsaetzen(self, verlauf: list[dict]) -> list[dict]:
+        raus = []
+        for m in verlauf:
+            v = self._vorsaetze.get(id(m))
+            raus.append(_mit_vorsatz(m, v[1]) if v is not None and v[0] is m else m)
+        return raus
 
     def _kette_leeren(self) -> None:
         self._kette: list[dict] | None = None     # echte Blöcke der laufenden Werkzeug-Kette
@@ -124,6 +176,13 @@ class Chat:
             return self.messages[:self._kette_ab] + self._kette
         self._kette_leeren()
         return self.messages
+
+    def _gesendet(self, user_text: str) -> list[dict]:
+        """Verlauf für die API mit gekürzten alten Werkzeug-Ergebnissen; die laufende Kette bleibt ganz."""
+        verlauf = self._api_verlauf(user_text)
+        if self._kette is not None and verlauf is not self.messages:
+            return GS.alte_ergebnisse_kuerzen(self.messages[:self._kette_ab]) + self._kette
+        return GS.alte_ergebnisse_kuerzen(verlauf)
 
     async def ask_once(self, prompt: str, system: str) -> str:
         """Eine fokussierte Einzel-Antwort (für Helfer-Agenten), ohne den Hauptverlauf."""
@@ -174,7 +233,10 @@ class Chat:
         pricing.kuerzen(self)
         if len(self.messages) < vorher:                # Kette verschoben: diesmal als Text
             self._kette_leeren()
-        api_verlauf = _mit_hinweis(self._api_verlauf(user_text),
+        schlank = persona.anleitung_schlank()
+        verlauf = self._gesendet(user_text)
+        await self._vorsatz_merken(verlauf[-1] if self._kette else self.messages[-1], user_text, schlank)
+        api_verlauf = _mit_hinweis(self._mit_vorsaetzen(verlauf),
                                    "\n\n".join(t for t in (self.denk_hinweis, self.rollen_anker) if t))
         self.denk_hinweis = self.rollen_anker = ""
         if self._tools is None:
@@ -186,11 +248,12 @@ class Chat:
         extra_body = {
             "thinking": {"type": "adaptive", "display": "summarized"},
             "output_config": {"effort": M.effort_for(self.strength)},
+            "cache_control": CACHE,                 # dritter Cache-Punkt: der Verlauf bis zur neuen Nachricht
         }
 
-        schlank = persona.anleitung_schlank()
-        system_prompt = await persona.build_system_prompt_async(user_text, kompakt_fuer_lokal=schlank,
-                                                                nachreichen=schlank)
+        system_prompt = [{"type": "text", "cache_control": CACHE,
+                           "text": await persona.build_system_prompt_async("", kompakt_fuer_lokal=schlank,
+                                                                           mit_gedaechtnis=False)}]
         full = ""
         try:
             async with self.client.messages.stream(
@@ -208,9 +271,7 @@ class Chat:
                     if et == "message_start":
                         u = getattr(event.message, "usage", None)
                         if u:
-                            yield {"type": "usage",
-                                   "input": getattr(u, "input_tokens", 0) or 0,
-                                   "output": getattr(u, "output_tokens", 0) or 0}
+                            yield nutzung(u)
                         continue
                     if et == "message_delta":
                         u = getattr(event, "usage", None)

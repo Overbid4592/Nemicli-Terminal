@@ -65,6 +65,38 @@ def ist_ergebnis(inhalt) -> bool:
     return text_von(inhalt).lstrip().startswith(_ERGEBNIS)
 
 
+# Werkzeug-Ergebnisse vor der letzten echten Nachricht: Cloud-Modelle behalten mehr vom Anfang als der eigene Motor
+# (gguflokal hat eigene, kleinere Grenzen).
+ERGEBNIS_LANG = 4000
+ERGEBNIS_ANFANG = 1500
+
+
+def ergebnis_kurz(text: str, lang: int = ERGEBNIS_LANG, anfang: int = ERGEBNIS_ANFANG) -> str:
+    """Langes Werkzeug-Ergebnis → Anfang + Vermerk. Nachgereichte Anleitungen und Gedächtnis-Treffer davor (bis
+    NACHRICHT_MARKE) bleiben ganz."""
+    vor, marke, nach = text.rpartition(NACHRICHT_MARKE)
+    if not marke:
+        vor, nach = "", text
+    teile = []
+    for block in re.split(r"(?m)^(?=Ergebnis von ')", nach):
+        if len(block) > lang:
+            block = (block[:anfang].rstrip() + f"\n… [{len(block) - anfang:,} Zeichen gekürzt – das "
+                     "ganze Ergebnis steht im Chat-Verlauf (gedaechtnis_suchen) oder erneut über das "
+                     "Werkzeug]\n").replace(",", ".")
+        teile.append(block)
+    return vor + marke + "".join(teile)
+
+
+def alte_ergebnisse_kuerzen(verlauf: list[dict]) -> list[dict]:
+    """Der Verlauf mit gekürzten Werkzeug-Ergebnissen vor der letzten echten Nachricht des Gegenübers. Die laufende
+    Werkzeug-Kette bleibt ganz; einmal gekürzt bleibt es gleich gekürzt (der Präfix-Cache der Anbieter trifft)."""
+    letzte = max((i for i, m in enumerate(verlauf) if m.get("role") == "user" and not ist_ergebnis(m.get("content"))),
+                 default=-1)
+    return [dict(m, content=ergebnis_kurz(m["content"]))
+            if i < letzte and isinstance(m.get("content"), str) and ist_ergebnis(m["content"]) else m
+            for i, m in enumerate(verlauf)]
+
+
 def teilen(stand: str) -> tuple[str, list[str]]:
     """Stand → (Zusammenfassung des Modells, wörtliche Nachrichten)."""
     zusammenfassung, kopf, rest = (stand or "").partition(ZITATE_KOPF)

@@ -85,6 +85,13 @@ _LOKAL_CACHE: dict[str, tuple[float, bool]] = {}
 _LOKAL_TTL = 15.0
 
 
+def ist_lokal(ref: str | None) -> bool:
+    """Rechnet das Modell „anbieter:name“ auf diesem Rechner (kein bekannter Cloud-Anbieter)?"""
+    anbieter, doppelpunkt, _ = (ref or "").partition(":")
+    prov = get(anbieter) if doppelpunkt else None
+    return prov is None or prov.keyless
+
+
 def lokal_erreichbar(url: str | None) -> bool:
     """Antwortet ein lokaler Server auf /models? Kurz gemerkt, damit /model nicht bei jedem Öffnen wartet."""
     if not url:

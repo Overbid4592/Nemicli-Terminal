@@ -1,7 +1,7 @@
 """
 config.py - Merkt sich Einstellungen zwischen den Starts (Modell, Theme).
 
-Speichert in einer kleinen JSON-Datei neben dem Programm.
+Speichert in einer kleinen JSON-Datei (Ort: paths.einstellung).
 """
 
 from __future__ import annotations
@@ -20,11 +20,13 @@ import keyvault
 try:                 # Config und .env gehoeren zum PROGRAMM, nicht zu den Daten.
     import paths as _paths                 # (sonst dreht es sich im Kreis:
     _ROOT = _paths.INSTALL                 #  paths liest die Config, um DATEN zu finden)
+    _FILE = _paths.CONFIG_DATEI
     if _paths._testlauf():                 # Test-Suite: echte Einstellungen und Schlüssel bleiben unberührt
         _ROOT = _paths.TESTDATEN
+        _FILE = _ROOT / "nemicli.config.json"
 except Exception:
     _ROOT = Path(__file__).resolve().parent.parent            # Projekt-Wurzel
-_FILE = _ROOT / "nemicli.config.json"
+    _FILE = _ROOT / "Einstellungen" / "nemicli.config.json"
 _ENV = _ROOT / ".env"
 
 

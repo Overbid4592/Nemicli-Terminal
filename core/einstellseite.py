@@ -153,6 +153,34 @@ EINTRAEGE: list[tuple] = [
      ("motor an", "motor aus")),
 ]
 
+# Bereiche der Einstellungsseite in /gui: (id, Titel, Symbol aus Ikon.qml, Satz, Befehle oder Controllcenter-Seiten)
+GRUPPEN: tuple[tuple, ...] = (
+    ("ki", "Persönlichkeit", "brain", "Wie die KI arbeitet, nachdenkt und spricht.",
+     ("/voice", "/modus", "/denken", "/staerke", "/emoji", "/reflektieren", "/skills", "/uebung", "/subagenten")),
+    ("aussehen", "Aussehen", "palette", "Farben, Schrift und wie NemiCLI startet.",
+     ("/theme", "/schriftgröße", "/startart")),
+    ("terminal", "Terminal", "keyboard", "Das Terminal-Fenster und der Befehls-Kompass.", ("/terminal", "/kompass")),
+    ("kugel", "Kugel", "spark", "Was die Kugel auf dem Desktop von selbst tut.", ("/kugel",)),
+    ("modell", "Modell & Gedächtnis", "database", "Kontext, Gedächtnis-Modell und Konten.",
+     ("/kontext", "/embeddings", "/model")),
+    ("system", "Netz & System", "plug", "Fremde Seiten, Windows und Berichte.", ("/web", "/kontextmenue", "/debug")),
+    ("bilder", "Bilder", "image", "Gilt ab dem nächsten Bild.", ("bild", "kennzeichnung", "nachbearbeitung", "motoren")),
+    ("freigaben", "Freigaben", "check", "Was die KI allein darf und wo sie dich fragt.", ("freigaben",)),
+    ("privatschutz", "Privatschutz", "lock", "Was Cloud-Sprachmodelle von deinem Rechner nicht zu sehen bekommen.",
+     ("privatschutz",)),
+    ("ressourcen", "Speicher & Ressourcen", "gauge", "Was geladen ist, wer wie viel Speicher belegt – und Freigeben.",
+     ("ressourcen",)),
+    ("office", "Nemi Office", "file", "Schreiben, Tabelle, Malen, Datenbank und Planer.", ("office",)),
+)
+_GRUPPE_VON = {befehl: g[0] for g in GRUPPEN for befehl in g[4] if befehl.startswith("/")}
+
+
+def gruppen() -> list[dict]:
+    """Bereiche für die Seitennavigation; „seiten“ = Controllcenter-Seiten (kontrollzentrum.einstell_daten)."""
+    return [{"id": i, "titel": t, "ikon": k, "satz": s, "seiten": [x for x in w if not x.startswith("/")]}
+            for i, t, k, s, w in GRUPPEN]
+
+
 _UEBERSPRINGEN = {"", "anzeigen", "huggingface", "jetzt", "text"}
 
 
@@ -184,7 +212,7 @@ def seite() -> list[dict]:
             continue
         if optionen:
             aus.append({"bereich": bereich, "befehl": befehl, "titel": titel, "erklaerung": erklaerung,
-                        "optionen": optionen})
+                        "optionen": optionen, "gruppe": _GRUPPE_VON.get(befehl, "system")})
     return aus
 
 

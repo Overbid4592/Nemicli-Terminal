@@ -37,7 +37,7 @@ def _tui_active():
     return None
 
 
-def _review_app(question: str, preview: str):
+def _review_app(question: str, preview: str, immer: bool = False):
     """Eigenständiger Vollbild-Leser für die klassische CLI; keine Textkürzung."""
     buffer = Buffer(document=Document(f"{question}\n\n{preview}", cursor_position=0),
                     read_only=True)
@@ -48,6 +48,11 @@ def _review_app(question: str, preview: str):
     @bindings.add("f8", eager=True)
     def _approve(event):
         event.app.exit(result=True)
+
+    if immer:
+        @bindings.add("f9", eager=True)
+        def _always(event):
+            event.app.exit(result="immer")
 
     @bindings.add("escape", eager=True)
     @bindings.add("c-c", eager=True)
@@ -73,7 +78,7 @@ def _review_app(question: str, preview: str):
     header = Window(FormattedTextControl("  Aktion prüfen · vollständige Vorschau"),
                     height=1, style="bold")
     footer = Window(FormattedTextControl(lambda: ui.input_hints(
-        app.output.get_size().columns, reviewing_action=True)),
+        app.output.get_size().columns, reviewing_action=True, immer=immer)),
         height=1, style="bg:#11131d")
     app = Application(
         layout=Layout(HSplit([header, reader, footer]), focused_element=reader),
@@ -83,13 +88,15 @@ def _review_app(question: str, preview: str):
     return app
 
 
-async def review_action(question: str, preview: str) -> bool:
-    """Nur ausdrückliches F8 autorisiert die vollständig sichtbare Aktion."""
+async def review_action(question: str, preview: str, immer: bool = False) -> bool | str:
+    """F8 autorisiert die vollständig sichtbare Aktion. immer=True: F9 gibt "immer" zurück (Ja, nicht mehr fragen)."""
     tui = _tui_active()
     if tui is not None:
-        return await tui.review_action(question, preview)
+        return await (tui.review_action(question, preview, immer=True) if immer
+                      else tui.review_action(question, preview))
     try:
-        return (await _review_app(question, preview).run_async()) is True
+        antwort = await _review_app(question, preview, immer).run_async()
+        return "immer" if immer and antwort == "immer" else antwort is True
     except (KeyboardInterrupt, EOFError):
         return False
 

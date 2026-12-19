@@ -44,9 +44,9 @@ class SetupsAufraeumen(unittest.TestCase):
 
 class GesperrteBuilds(unittest.TestCase):
     def test_notrufnummern_werden_nicht_vergeben(self):
-        for nummer in ("10.25.110", "10.25.112", "11.3.1110", "12.0.2112"):
+        for nummer in ("11.10", "11.12", "10.25.110", "12.0.2112"):
             self.assertIsNotNone(build_exe.build_gesperrt(nummer), nummer)
-        for nummer in ("10.25.111", "10.25.113", "10.25.000", "10.110.105", "10.25"):
+        for nummer in ("11.04", "11.11", "11.13", "12.00", "10.25.111"):
             self.assertIsNone(build_exe.build_gesperrt(nummer), nummer)
 
     def test_dieser_stand_liefert_ergebnis_ohne_fehler(self):

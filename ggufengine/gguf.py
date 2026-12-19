@@ -324,7 +324,7 @@ class GGUFFile:
             for w in werte:
                 if isinstance(w, float) and w.is_integer():
                     w = int(w)
-                if not isinstance(w, int) or not lo <= w <= hi:
+                if isinstance(w, bool) or not isinstance(w, int) or not lo <= w <= hi:
                     raise GGUFError(f"{key}: implausible value {w!r} (allowed {lo}..{hi})")
 
     @classmethod

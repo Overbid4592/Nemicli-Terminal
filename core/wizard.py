@@ -341,7 +341,8 @@ def modell_ordner() -> dict:
 
 def erster_start() -> bool:
     """War NemiCLI hier noch nie eingerichtet? (dann Assistent anbieten)"""
-    return not (INSTALL / "nemicli.config.json").exists()
+    import paths
+    return not paths.einstellung("nemicli.config.json").exists()
 
 
 if __name__ == "__main__":         # Selbsttest: python core/wizard.py

@@ -85,6 +85,17 @@ class ActionReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.screen.buffer.text, draft.text)
         self.assertEqual(self.screen.buffer.cursor_position, draft.cursor_position)
 
+    async def test_f9_nur_mit_immer(self):
+        for immer, erwartet in ((True, "immer"), (False, True)):
+            task = asyncio.create_task(self.screen.review_action("Test", "Volltext", immer=immer))
+            await asyncio.sleep(0)
+            press(self.screen.app, Keys.F9)
+            await asyncio.sleep(0)
+            if not immer:                                    # ohne „Immer“ tut F9 nichts
+                self.assertFalse(task.done())
+                press(self.screen.app, Keys.F8)
+            self.assertEqual(erwartet, await task)
+
     async def test_escape_and_ctrl_c_reject(self):
         for key in (Keys.Escape, Keys.ControlC):
             task = asyncio.create_task(self.screen.review_action("Test", "Volltext"))

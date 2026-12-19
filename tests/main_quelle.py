@@ -1,8 +1,11 @@
 """Quelltext von main.py samt seiner Teile – für Tests, die den Code von main.py lesen."""
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TEILE = ("main.py", "main_dienste.py", "main_befehle.py", "main_start.py")
+TEILE = ("main.py", "Hauptprogramm/main_dienste.py", "Hauptprogramm/main_befehle.py", "Hauptprogramm/main_start.py")
+if str(ROOT / "Hauptprogramm") not in sys.path:
+    sys.path.append(str(ROOT / "Hauptprogramm"))
 
 
 def text() -> str:

@@ -146,7 +146,9 @@ class Themes(unittest.TestCase):
         rollen = set(design.PALETTEN["klassik"])
         for name, palette in design.PALETTEN.items():
             self.assertEqual(set(palette), rollen, name)
-            if name != "klassik":
+            if name in design.HELL.values():                         # helles Gegenstück, nur für Fenster
+                self.assertIn(name.removesuffix("_hell"), ui.THEMES)
+            elif name != "klassik":
                 self.assertIn(name, ui.THEMES)                       # /theme <name> färbt auch die Fenster
 
     def test_theme_waehlt_die_palette(self):

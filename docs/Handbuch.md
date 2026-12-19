@@ -26,6 +26,6 @@ Weitere Dokumente:
 
 ## Version und Lizenz
 
-Die Version besteht aus Haupt- und Paketnummer (z. B. 10.29 Alpha), die Build-Nummer zählt die einzelnen Stände;
-`/version` zeigt beides. NemiCLI steht unter der [GPL-3.0](../LICENSE) · © 2026 D. Hoffmann. Das eingebaute
+Die Version besteht aus Haupt- und Paketnummer (z. B. 11.05 Alpha); jede neue Funktion und jede exe zählt eins weiter.
+`/version` zeigt sie. NemiCLI steht unter der [GPL-3.0](../LICENSE) · © 2026 D. Hoffmann. Das eingebaute
 Unpackt (`tools/unpackt.py`) steht unter MIT. Erstellt mit Claude Code (Claude Opus 5.5, Anthropic).

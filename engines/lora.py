@@ -249,6 +249,22 @@ class LoraStapel:
     def dazu_teil(self, teil: "Teil", staerke: float) -> None:
         self.teile.append(Teil(teil.art, teil.t, teil.skala * float(staerke), teil.n_out, teil.n_in))
 
+    def zusammenlegen(self) -> None:
+        """Alle klassischen LoRAs dieser Schicht (auch die eigene Figuren-LoRA darunter) als eine rechnen:
+        Σ s·B·A = [s₁B₁ s₂B₂ …]·[A₁; A₂; …] – ein Durchgang statt einem je LoRA."""
+        import torch
+        klassisch = [t for t in self.teile if not isinstance(t, Teil)]
+        eigen = isinstance(self.basis, LoraLinear)
+        if eigen:
+            klassisch.insert(0, (self.basis.A.detach(), self.basis.B.detach(), self.basis.skala))
+        if len(klassisch) < 2 or len({(a.device, a.dtype) for a, _b, _s in klassisch}) > 1:
+            return
+        a = torch.cat([a for a, _b, _s in klassisch])
+        b = torch.cat([(b.float() * s).to(b.dtype) for _a, b, s in klassisch], dim=1)
+        if eigen:
+            self.basis = self.basis.basis
+        self.teile = [(a, b, 1.0)] + [t for t in self.teile if isinstance(t, Teil)]
+
     def __call__(self, x):
         y = _basis_rechnen(self.basis, x)
         roh = getattr(x, "x", x)

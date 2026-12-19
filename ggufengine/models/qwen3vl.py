@@ -107,7 +107,7 @@ class Qwen3VLModel:
         sections = gg.get(k("rope.dimension_sections")) or []
         if not isinstance(sections, list) or len(sections) > 4 or sum(sections[:3]) * 2 > hp["rope_dim"]:
             raise GGUFError("invalid rope.dimension_sections")
-        rope = MRoPE(hp["rope_dim"], hp["rope_base"], sections[:3], device)
+        rope = MRoPE(hp["rope_dim"], hp["rope_base"], sections[:3], device, n_ctx)
         self._roff = torch.zeros(1, dtype=torch.long, device=device)    # see Qwen35Model
         self.blocks: List[_Block] = [_Block(ld, i, hp, rope, n_ctx) for i in range(n_layer)]
         self.n_vocab = self.embed.n_vocab

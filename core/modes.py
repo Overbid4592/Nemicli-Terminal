@@ -55,8 +55,8 @@ _current = DEFAULT
 _auto_until: float | None = None     # monotonic-Zeit, zu der der Zünder auslöst
 
 # Werkzeuge, die auch im Chat-Modus frei bleiben (schreiben nur nach learned/).
-MEMORY_TOOLS = {"merken", "skill_merken", "tagebuch", "selbstentwurf", "lieblingsbild", "profilbild",
-                "vorschau_schliessen", "gedaechtnis_aufraeumen", "gedaechtnis_einlesen", "bild_bewerten"}
+MEMORY_TOOLS = {"merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", "selbstentwurf", "lieblingsbild", "profilbild", "kugel_motive",
+                "vorschau_schliessen", "gefuehl", "gedaechtnis_aufraeumen", "gedaechtnis_einlesen", "bild_bewerten"}
 
 # Reine LESE-Werkzeuge: NUR diese dürfen im Modus „lesen" laufen. Alles andere
 # blockt dort – ausdrücklich als Allowlist, damit ein neues oder unbekanntes
@@ -72,6 +72,8 @@ READ_TOOLS = {
     "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
     "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "skill_laden", "bilder_suchen", "medien_suchen",
     "prompt_suchen",
+    # Browser-Hand: die offene Seite im Chrome-Tab nur ansehen
+    "browser_ansehen",
     # feste Systemabfragen (systemabfrage.py) + Zeitplan ansehen
     "abfragen", "zeitplan_anzeigen",
     # nachsehen, welche Programme ein Update haben (winget, nichts wird installiert)
@@ -95,14 +97,16 @@ READ_TOOLS = {
 # nach Bilder/ – das Kugel-Fenster soll Bilder liefern können. Dateien, Befehle,
 # Löschen bleiben gesperrt: dafür gibt es das große NemiCLI.
 WACHE_URTEIL_TOOLS = {"wache_bewerten", "wache_justieren", "wache_programm", "merken", "skill_merken", "bild_malen",
-                      "bildschirm_ansehen", "kugel", "tagebuch", "lieblingsbild", "profilbild", "portraet_bewegen",
-                      "vorschau_schliessen", "erinnern", "kugel_anziehen"}
+                      "bildschirm_ansehen", "kugel", "tagebuch", "zuhause", "ideenkasten", "lieblingsbild", "profilbild", "portraet_bewegen",
+                      "vorschau_schliessen", "gefuehl", "erinnern", "kugel_anziehen"}
 # Nach Inhalt aus dem Netz zusätzlich gesperrt: die Erkennung verstellen oder dem Nutzer
 # etwas ausrichten. Im Hintergrund fragt niemand nach – deshalb Sperre statt Rückfrage.
 WACHE_NACH_NETZ_GESPERRT = {"wache_justieren", "wache_programm", "erinnern"}
 _wache_dienst = False
 # Fragen in jedem Modus, auch Auto; „Immer“ gibt es dafür nicht (sicherheit.optionen).
-IMMER_FRAGEN = {"entpacken"}
+IMMER_FRAGEN = {"entpacken",
+                # Browser-Hand: Klicken, Tippen, Suchen, Öffnen im Tab des Nutzers (sicherheit.optionen: kein „Immer“)
+                "browser_klicken", "browser_tippen", "browser_suchen", "browser_oeffnen"}
 
 # Im Kugel-Gespräch gesperrt: Suchläufe ohne Größengrenze lesen ganze Dateibäume in
 # den Speicher des Wache-Prozesses. Der Weckruf ist davon nicht betroffen.

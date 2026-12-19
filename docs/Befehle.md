@@ -43,7 +43,7 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `<lora:name:0.8>` im Bild-Prompt | LoRA aus der Ablage `KI-Modelle/KI-Bild/LoRA/<bauart>/` – freigeben im Controllcenter (🧩 LoRAs) |
 | `/charakter` | Charakter-Fenster: Galerie, Kern (der Körper, ohne Kleidung), Kopf-Editor, Aussehen |
 | `/gruppe` | Gruppenrunde: 2–4 Persönlichkeiten im Gruppenchat, mit Rollen, Passen und Bildern |
-| `/office` | Nemi Office |
+| `/office [verknüpfung an\|aus]` | Nemi Office · Verknüpfung auf dem Desktop |
 | `/kugel` | Schwebekugel |
 
 ## Gedächtnis

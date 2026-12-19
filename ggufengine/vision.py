@@ -45,6 +45,20 @@ IMAGE_TOKENS = 280          # Soft-Tokens je Bild (transformers-Standard)
 MIN_IMAGE_TOKENS = 70       # llama.cpp-Grenzen für gemma4v
 MAX_IMAGE_TOKENS = 1120
 MAX_PIXELS = 64 << 20                   # Obergrenze für image_max_pixels aus der Datei
+VORAB_PIXEL = 4096 * 4096               # größere Bilder vor der Umwandlung verkleinern (alle Encoder nehmen weniger)
+
+
+def _rgb(image):
+    """PIL-Bild -> RGB. Sehr große Bilder werden vorher ganzzahlig verkleinert (Seitenverhältnis bleibt), damit die
+    Umwandlung das Riesenbild nicht ein zweites Mal im RAM anlegt."""
+    w, h = image.size
+    if w * h > VORAB_PIXEL:
+        try:
+            image = image.reduce(math.ceil(math.sqrt(w * h / VORAB_PIXEL)))
+        except (ValueError, OSError):           # Modus ohne reduce (z. B. Palette): erst umwandeln
+            pass
+    return image.convert("RGB")
+
 
 
 class _Clipped:
@@ -156,7 +170,7 @@ class Gemma4Vision:
     def pixels(self, image, tokens: int = IMAGE_TOKENS) -> torch.Tensor:
         """PIL-Bild -> (3, H, W) float in [0, 1], H und W Vielfache von patch * merge."""
         from PIL import Image
-        img = image.convert("RGB")
+        img = _rgb(image)
         nx, ny = self.grid_for(img.width, img.height, tokens)
         unit = self.patch * self.merge
         img = img.resize((nx * unit, ny * unit), Image.BICUBIC)
@@ -410,7 +424,7 @@ class Qwen3VLVision:
     def pixels(self, image, tokens: int) -> torch.Tensor:
         """PIL-Bild -> (3, H, W) normalisiert, H und W Vielfache von patch * merge."""
         from PIL import Image
-        img = image.convert("RGB")
+        img = _rgb(image)
         tokens = max(self.min_tokens, min(int(tokens), self.max_tokens))
         nx, ny = _fit_grid(img.width, img.height, tokens)
         unit = self.patch * self.merge
@@ -580,7 +594,7 @@ class PixtralVision:
     def pixels(self, image, tokens: int) -> torch.Tensor:
         """PIL-Bild -> (3, H, W) normalisiert, H und W Vielfache von patch * merge."""
         from PIL import Image
-        img = image.convert("RGB")
+        img = _rgb(image)
         nx, ny = self.grid_for(img.width, img.height, tokens)
         unit = self.patch * self.merge
         img = img.resize((nx * unit, ny * unit), Image.BICUBIC)
@@ -764,7 +778,7 @@ class Lfm3Vision:
     def pixels(self, image, tokens: int) -> torch.Tensor:
         """PIL-Bild -> (3, H, W), normalisiert."""
         from PIL import Image
-        img = image.convert("RGB")
+        img = _rgb(image)
         img = img.resize(self.groesse(img.width, img.height, tokens), Image.BICUBIC)
         raw = torch.frombuffer(bytearray(img.tobytes()), dtype=torch.uint8)
         x = raw.view(img.height, img.width, 3).permute(2, 0, 1).float() / 255.0

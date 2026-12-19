@@ -3,7 +3,8 @@ main.py - NemiCLI: Chat im Terminal mit Cloud-Anbietern (Schlüssel in .env) ode
 Normaler Text geht ans aktive Modell, /befehle steuern das Programm.
 """
 
-# main.py ist auf vier Dateien verteilt (siehe _teil_laden): Imports nutzen die Teile mit, Namen kommen von dort.
+# main.py ist auf vier Dateien verteilt, die übrigen drei liegen in Hauptprogramm/ (siehe _teil_laden):
+# Imports nutzen die Teile mit, Namen kommen von dort.
 # ruff: noqa: F401, F821
 import asyncio
 import contextlib
@@ -29,7 +30,7 @@ for _stream in (sys.stdout, sys.stderr):
 # --- Kategorie-Ordner auf den Suchpfad (in der exe liegen die Module flach im Bündel) ---
 _ROOT = Path(__file__).resolve().parent
 if not getattr(sys, "frozen", False):
-    for _sub in ("core", "engines", "tools", "ui"):
+    for _sub in ("core", "engines", "tools", "ui", "Hauptprogramm"):
         sys.path.insert(0, str(_ROOT / _sub))
 
 import paths                 # weiß, wo gespeichert wird (neben der exe)
@@ -104,6 +105,7 @@ import gesetzbuch
 import denkwerk
 import pruefer
 import sicherheit
+import vertrauen
 import snapshot
 import coding
 import notstopp
@@ -112,6 +114,7 @@ import plan
 import modes
 import ersatzbank
 import webanzeige
+import browserhand
 import stats
 import ablauf
 from commands import SlashCompleter, parse, PERSONA_CMDS
@@ -298,16 +301,18 @@ def _action_key(act: dict) -> str:
         return json.dumps(act, sort_keys=True, ensure_ascii=False)
     except Exception:
         return repr(sorted(act.items()))
-AUTO_ALLOW: set[str] = set()    # Werkzeuge, die diese Sitzung nicht mehr abgefragt werden
+AUTO_ALLOW: set[str] = vertrauen.SITZUNG    # Werkzeuge, die diese Sitzung nicht mehr abgefragt werden
 
 WEB_BRIDGE = None               # aktive WebUI-Brücke (None = kein /webui gestartet)
 GUI_BRUECKE = None              # Verbindung zum GUI-Fenster (None = kein /gui gestartet)
 MUSIK_BRUECKE = None            # Verbindung zum Musik-Fenster (/musik)
 GRUPPE_BRUECKE = None           # Verbindung zur Gruppenrunde (/gruppe)
+BUEHNE_BRUECKE = None              # Verbindung zur Bühne (/buehne)
 OFFICE_BRUECKE = None           # Verbindung zu Nemi Office (/office)
 CONTROL_BRUECKE = None          # Verbindung zum Nemi Controllcenter (/control)
 WACHE_FENSTER_BRUECKE = None    # Verbindung zum Wache-Fenster (/wache fenster)
 BILD_BRUECKE = None             # Verbindung zur Bild-Werkstatt (/pic, /atelier, /lora)
+MOTIVE_SENDER = None            # schickt dem Reiter 🔮 Motive der Bild-Werkstatt die Liste neu
 CHARAKTER_BRUECKE = None        # Verbindung zur Charakter-Galerie (/charaktere)
 KERN_BRUECKE = None             # Verbindung zum Kern-Fenster (/kern → ändern)
 KOPF_BRUECKE = None             # Verbindung zum Kopf-Editor (/charakter kopf)
@@ -317,7 +322,7 @@ CHAT_WERKZEUGE = frozenset({"plan", "bild_malen", "bild_serie", "portraet_bewege
                             "bild_ansehen", "bild_fragen", "bild_protokoll", "bilder_suchen", "medien_suchen", "prompt_suchen",
                             "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_aufraeumen", "gedaechtnis_einlesen",
                             "gedaechtnis_status", "merken", "bild_bewerten",
-                            "tagebuch", "lieblingsbild",
+                            "tagebuch", "zuhause", "ideenkasten", "gefuehl", "lieblingsbild", "kugel_motive",
                             "profilbild",
                             "vorschau_schliessen",
                             "skill_laden", "skill_schreiben", "skill_ausbessern", "anleitung_lesen"})
@@ -400,14 +405,15 @@ def _stopp_taste() -> bool:
     return False
 
 
-def _update_session_meters(in_toks: int, out_toks: int) -> None:
+def _update_session_meters(in_toks: int, out_toks: int, cache_lesen: int = 0, cache_schreiben: int = 0) -> None:
     """Nach einem Zug die Statusleisten-Werte angleichen: Kontext-Füllung
     (aktuelle Eingabe-Größe ≈ wie voll das Gedächtnis ist) und Kosten."""
     ref = SESSION.get("model")
     SESSION["ctx_max"] = pricing.context_window(ref)
     if in_toks:                                  # echte Zahl vom Anbieter
         SESSION["ctx"] = in_toks + out_toks
-    SESSION["cost"] += pricing.cost(ref, in_toks, out_toks)
+    SESSION["cost"] += pricing.cost(ref, in_toks, out_toks, cache_lesen, cache_schreiben)
+    SESSION["cache_lesen"] = SESSION.get("cache_lesen", 0) + cache_lesen
 
 
 def _render(thinking_txt: str, answer: str, think_secs: float | None = None,
@@ -662,10 +668,18 @@ async def _freigabe(act: dict, *, frage, pruefe, zeige_aktion, wer: str,
         protokoll.schreibe(tool, desc, "rejected", veraendernd=True, wer=wer, stufe=stufe)
         return "rejected", None
     confirm = (urteil == "ask" and not _immer_erlaubt(act) and not (frei and id(act) in frei))
+    if confirm and browserhand.ohne_frage(act):     # Browser-Hand: „Ja, auf dieser Seite“ gilt bis Antwortende
+        confirm = False
+        act["_frei"] = "auf dieser Seite freigegeben"
+        desc = actions.describe(act)
     if confirm and sicherheit.arbeitsbereich(act):
         # Im eigenen Daten-Ordner ohne Rückfrage; Protokoll und Papierkorb bleiben.
         confirm = False
         act["_frei"] = "Arbeitsbereich"
+        desc = actions.describe(act)
+    if confirm and vertrauen.darf(act):             # vom Nutzer freigegeben: nur Neues und Eigenes der KI
+        confirm = False
+        act["_frei"] = "von dir freigegeben"
         desc = actions.describe(act)
     if confirm or tool not in webanzeige.WERKZEUGE or not getattr(zeige_aktion, "web_live", False):
         zeige_aktion(desc, confirm, act)      # sonst zeigt die lebendige Web-Zeile (_web_live) das Ziel selbst
@@ -676,16 +690,25 @@ async def _freigabe(act: dict, *, frage, pruefe, zeige_aktion, wer: str,
     except (ValueError, OSError) as exc:
         res = actions.ActionResult(f"Vorschau nicht möglich: {exc}", ok=False)
         return "no_run", res
+    bereich = vertrauen.bereich(act)                # hier gibt es „Immer ja, nicht mehr fragen“
     if preview is not None:
         titel = ("Skill prüfen" if tool in actions.SKILL_AENDERN
                  else "Einstellung prüfen" if tool == "einstellung_aendern"
                  else "Theme prüfen" if tool == "theme_erstellen" else "Dateiänderung prüfen")
-        choice = "yes" if await pruefe(titel, preview) else "no"
+        antwort = await (pruefe(titel, preview, immer=True) if bereich else pruefe(titel, preview))
+        choice = antwort if bereich and antwort == "immer" else "yes" if antwort else "no"
     else:
-        choice = await frage(sicherheit.frage(act), sicherheit.optionen(act))
+        choice = await frage(sicherheit.frage(act), [("yes", "Ja"), vertrauen.IMMER, ("no", "Nein")] if bereich
+                             else sicherheit.optionen(act))
         if choice == "yes" and sicherheit.doppelt_fragen(act):
             zweite, optionen = sicherheit.zweite_frage(act)
             choice = await frage(zweite, optionen)
+    if choice == "seite":                       # Browser-Hand: dieser Host, bis die Antwort fertig ist
+        browserhand.seite_freigeben(act)
+        choice = "yes"
+    if bereich and choice == "immer":
+        _immer_freigeben(bereich)
+        choice = "yes"
     if choice not in ("yes", "always"):
         protokoll.schreibe(tool, desc, "rejected", veraendernd=True, wer=wer, stufe=stufe)
         return "rejected", None
@@ -696,6 +719,13 @@ async def _freigabe(act: dict, *, frage, pruefe, zeige_aktion, wer: str,
     if choice == "always":
         AUTO_ALLOW.add(tool)
     return "run", None
+
+
+def _immer_freigeben(bereich: str) -> None:
+    if vertrauen.setzen(bereich, True):
+        ui.info(f"✅ {vertrauen.titel(bereich)}: ab jetzt ohne Frage. Ändern kannst du es in /control auf der Seite Freigaben.")
+    else:
+        ui.warn("Nicht gespeichert – die Einstellungsdatei ist gerade gesperrt. Dieses Mal läuft es.")
 
 
 def _immer_erlaubt(act: dict) -> bool:
@@ -715,13 +745,21 @@ async def _buendel_freigabe(acts: list[dict], frage) -> tuple[set, set]:
     def _fragt(a: dict) -> bool:
         return (modes.decide(a, actions.needs_confirm(a)) == "ask"
                 and not _immer_erlaubt(a)
+                and not vertrauen.darf(a)
                 and not sicherheit.steuerdatei_grund(a))      # Wächter fragt einzeln, mit Grund
     idx = sicherheit.buendel(acts, _fragt)
     if not idx:
         return set(), set()
     text, optionen = sicherheit.buendel_frage(acts, idx, actions.describe)
+    bereiche = {vertrauen.bereich(acts[i]) for i in idx}
+    if None not in bereiche:
+        optionen.insert(1, vertrauen.IMMER)
     wahl = await frage(text, optionen)
     ids = {id(acts[i]) for i in idx}
+    if wahl == "immer" and None not in bereiche:
+        for k in sorted(bereiche):
+            _immer_freigeben(k)
+        return ids, set()
     if wahl == "all":
         return ids, set()
     if wahl == "no":
@@ -756,7 +794,7 @@ def _helfer_executor(records: list, *, zeige_aktion, zeige_ergebnis, frage, prue
             records.append({"tool": tool, "status": "not_run"})
             return notstopp.GESPERRT_TEXT
 
-        async def _pruefe(titel, preview):
+        async def _pruefe(titel, preview, immer=False):      # Helfer bekommen nie „Immer ja“ (vertrauen.bereich)
             return (await pruefe(f"{lab}: {titel}", preview)) in ("yes", True)
 
         async def _frage(text, optionen):
@@ -1208,11 +1246,12 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
         if r is None:                        # Fehler schon gemeldet
             return
         SESSION["tokens"] += r["tokens"]
-        _update_session_meters(r["eingabe"], r["tokens"])
+        cache = (r.get("cache_lesen", 0), r.get("cache_schreiben", 0))
+        _update_session_meters(r["eingabe"], r["tokens"], *cache)
         try:
             stats.record_turn(SESSION.get("model"), PS.active().name, modes.current(),
                               r["eingabe"], r["tokens"],
-                              pricing.cost(SESSION.get("model"), r["eingabe"], r["tokens"]))
+                              pricing.cost(SESSION.get("model"), r["eingabe"], r["tokens"], *cache))
         except Exception:
             pass
         if r["abgebrochen"]:                 # ESC/Ctrl-C mitten in der Antwort
@@ -1519,10 +1558,9 @@ async def _terminal_antworten(backend, next_input, imgs) -> dict:
                 ev = payload
                 et = ev.get("type")
                 if et == "usage":
-                    if "input" in ev:
-                        usage["input"] = ev["input"]
-                    if "output" in ev:
-                        usage["output"] = ev["output"]
+                    for k in ("input", "output", "cache_lesen", "cache_schreiben"):
+                        if k in ev:
+                            usage[k] = ev[k]
                     have_usage = True
                 elif et == "thinking":
                     if think["start"] is None:
@@ -1567,7 +1605,8 @@ async def _terminal_antworten(backend, next_input, imgs) -> dict:
     if think["start"] is not None and think["secs"] is None:
         think["secs"] = time.monotonic() - think["start"]
     return {"antwort": answer, "denken": thinking_txt, "denk_s": think["secs"], "note": note,
-            "eingabe": usage["input"], "tokens": _tokens(), "sekunden": elapsed, "abgebrochen": aborted}
+            "eingabe": usage["input"], "tokens": _tokens(), "sekunden": elapsed, "abgebrochen": aborted,
+            "cache_lesen": usage.get("cache_lesen", 0), "cache_schreiben": usage.get("cache_schreiben", 0)}
 
 
 def _terminal_ausgabe() -> dict:
@@ -1637,7 +1676,7 @@ def _terminal_ausgabe() -> dict:
             return await _befehl_live(act)
         if tool in webanzeige.WERKZEUGE:
             return await _web_live(act)
-        with ui.thinking("führe aus"):
+        with ui.thinking("führt aus"):
             return await _warten_mit_stopp(asyncio.create_task(actions.run(act)))
 
     def nach_aktion(act, tool, res, sekunden, vorher, abgehakt, uris) -> None:
@@ -1659,6 +1698,10 @@ def _terminal_ausgabe() -> dict:
                 _plan_zeigen()
         if tool in ("todo", "coding_start") and res.ok:
             _todo_zeigen()
+        if tool == "gefuehl" and res.ok:
+            with contextlib.suppress(Exception):    # Beigabe: ohne Fenster oder Figur bleibt die Zeile im Chat
+                import gefuehle
+                gefuehle.im_terminal(str(act.get("gefuehl") or ""), res.text)
         if tool in ("bild_malen", "bild_serie") and res.ok:
             _bild_vorschau(res.text)
         if uris:
@@ -1702,8 +1745,9 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
             async for ev in backend.stream(next_input, images=imgs):
                 et = ev.get("type")
                 if et == "usage":
-                    usage["input"] = ev.get("input", usage["input"])
-                    usage["output"] = ev.get("output", usage["output"])
+                    for k in ("input", "output", "cache_lesen", "cache_schreiben"):
+                        if k in ev:
+                            usage[k] = ev[k]
                     have_usage = True
                 elif et == "thinking":
                     thinking_txt += ev["text"]
@@ -1720,7 +1764,8 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
             return None
         tokens = usage["output"] if (have_usage and usage["output"]) else (len(answer) + len(thinking_txt)) // 4
         return {"antwort": answer, "denken": thinking_txt, "denk_s": None, "note": "", "eingabe": usage["input"],
-                "tokens": tokens, "sekunden": time.monotonic() - t0, "abgebrochen": False}
+                "tokens": tokens, "sekunden": time.monotonic() - t0, "abgebrochen": False,
+                "cache_lesen": usage.get("cache_lesen", 0), "cache_schreiben": usage.get("cache_schreiben", 0)}
 
     def antwort_zeigen(r, acts, cleaned) -> None:
         emit({"t": "answer_end",
@@ -1729,9 +1774,11 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
               "elapsed": round(r["sekunden"], 2),
               "tps": round(r["tokens"] / r["sekunden"], 1) if r["sekunden"] > 0.3 else None})
 
-    async def pruefe(titel, preview):
-        return (await confirm(titel, [("yes", "Gezeigten Inhalt freigeben"), ("no", "Ablehnen")],
-                              preview=preview)) == "yes"
+    async def pruefe(titel, preview, immer=False):
+        optionen = ([("yes", "Ja"), vertrauen.IMMER, ("no", "Nein")] if immer
+                    else [("yes", "Gezeigten Inhalt freigeben"), ("no", "Ablehnen")])
+        wahl = await confirm(titel, optionen, preview=preview)
+        return "immer" if immer and wahl == "immer" else wahl == "yes"
 
     async def ausfuehren(act, tool, titel):
         if tool in _FORTSCHRITT_WERKZEUGE:
@@ -1751,6 +1798,8 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
 
     def nach_aktion(act, tool, res, sekunden, vorher, abgehakt, uris) -> None:
         ev = {"t": "action_result", "ok": res.ok, "text": res.text, "returncode": res.returncode}
+        if tool in browserhand.WERKZEUGE:            # die Seite selbst bekommt nur das Modell
+            ev["text"] = browserhand.kurz(res.text)
         if tool in webanzeige.WERKZEUGE and getattr(res, "anzeige", None):
             ev.update(web=res.anzeige, sekunden=round(sekunden, 1))
         emit(ev)
@@ -1760,6 +1809,8 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
               "stufe": sicherheit.stufe(a)}
         if not c and str((a or {}).get("tool") or "") in webanzeige.WERKZEUGE:
             ev["web"] = webanzeige.laeuft(a)          # das Fenster zeigt dazu die lebendige Web-Zeile
+        if c and (ziel := browserhand.zeigen(a or {})):
+            ev["hand"] = ziel                          # Chrome-Leiste markiert das Element, solange sie fragt
         emit(ev)
 
     note = lambda t: emit({"t": "note", "text": t})       # noqa: E731
@@ -1909,7 +1960,7 @@ async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, 
 
 async def do_reflect(ctx: "Ctx") -> list[tuple[str, str]]:
     """/reflektieren: Reflexion mit Anzeige; danach gleich in den Index."""
-    with ui.thinking("reflektiere über das Gespräch"):
+    with ui.thinking("reflektiert über das Gespräch"):
         try:
             saved = await reflexion(ctx.backend)
         except Exception as e:
@@ -2033,7 +2084,7 @@ async def skill_pflegen(backend, kennung: str, anlass: str) -> tuple[str, str | 
 
 
 def _teil_laden(name: str) -> None:
-    """main.py ist auf vier Dateien verteilt; die übrigen laufen hier im selben Namensraum."""
+    """main.py ist auf vier Dateien verteilt; die übrigen (Hauptprogramm/) laufen hier im selben Namensraum."""
     import importlib.util
     spec = importlib.util.find_spec(name)
     exec(spec.loader.get_code(name), globals())

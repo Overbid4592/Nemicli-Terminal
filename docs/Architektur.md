@@ -32,9 +32,9 @@ Aufbau des Programms für Entwickler. Bedienung und Funktionen beschreibt das [H
 
 ```
 main.py                 Einstieg, Chat-Schleife, Aktions-Steuerung
-main_dienste.py         Dienste und Fenster-Brücken
-main_befehle.py         Slash-Befehle
-main_start.py           Start, Wache, Hintergrund-Aufträge
+Hauptprogramm/          Teile von main.py: main_dienste.py (Dienste, Fenster-Brücken),
+                        main_befehle.py (Slash-Befehle), main_start.py (Start, Wache, Aufträge)
+Einstellungen/          Einstellungs-Dateien (siehe Konfiguration)
 core/                   Grundbausteine
 engines/                Chat-, Bild-, Musik- und Stimm-Motoren
 ggufengine/             eigener GGUF-Motor
@@ -74,6 +74,7 @@ tests/                  Offline-Tests
 | `cloud.py` · `openai_responses.py` | OpenAI-kompatible Anbieter · OpenAI Responses API |
 | `models.py` · `providers.py` | Modell-Referenzen `anbieter:modell` · Anbieterliste |
 | `gguflokal.py` | Anbindung des eigenen GGUF-Motors an die Sitzung |
+| `direktladen.py` | Krea-2-Gewichte direkt von der Platte in den RAM (Windows, NVIDIA) |
 | `krea.py` · `bildmotoren/` · `bildstempel.py` | Krea 2 · weitere Bild-Modelle · KI-Vermerk und Stempel |
 | `liveportrait/` · `musik/` · `stimme.py` | Porträt · Musik (ACE-Step) · Stimme (Qwen3-TTS) |
 | `bildbeschreiber.py` | lokales Seh-Modell für Modelle ohne Sehen |
@@ -90,10 +91,11 @@ Kernel-Zwischenspeicher liegt in `%LOCALAPPDATA%\NemiCli\kernel-cache` und wird 
 
 | Bereich | Module |
 |---|---|
-| Werkzeuge und Freigabe | `actions.py` (alle Werkzeuge, Pfadprüfung), `sicherheit.py`, `fremddaten.py` (Rahmen für Fremdinhalt) |
+| Werkzeuge und Freigabe | `actions.py` (alle Werkzeuge, Pfadprüfung), `sicherheit.py`, `vertrauen.py` (Freigaben auf Widerruf), `fremddaten.py` (Rahmen für Fremdinhalt) |
 | Ausführen | `sandbox.py` (AppContainer), `systemabfrage.py` (nur lesend, ohne PowerShell), `zeitplan.py` |
 | Gedächtnis | `memory.py`, `indexdb.py` (Stichworte + Vektoren), `wissen.py`, `skills.py`, `skillwaechter.py`, `lernschleife.py` |
 | Netz | `webfetch.py` (HTTPS, Allowlist, SSRF-Schutz), `schutzliste.py`, `recherche.py`, `fachquellen.py`, `chromebridge.py`, `webui.py` |
+| Persönlichkeit | `zuhause.py`, `ideenkasten.py`, `gefuehle.py` |
 | Einstellungen | `kontrollzentrum.py` (Controllcenter) |
 | Wache | `tools/wache/`: Sensoren, Regeln, Modelle, Speicher, Schwebekugel, Steuerung durch die Persönlichkeit |
 
@@ -104,6 +106,9 @@ Desktop-Fenster (`gui_fenster.py`), Controllcenter, Office, Atelier und Wache-Fe
 (`design.py`) und die Fenster-Kugel (`office_kugel.py`). Alle Fenster sind PySide6.
 
 ## Konfiguration
+
+Im Quelltext liegen die JSON-Dateien in `Einstellungen/`, bei der exe neben der exe. Dateien am früheren
+Platz im Programmordner gelten weiter (`paths.einstellung`).
 
 | Datei | Inhalt |
 |---|---|

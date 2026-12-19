@@ -305,8 +305,9 @@ def packed_type(ggml_type: int) -> bool:
 
 
 # Formate, die im Blockformat bleiben und über die int8-Kerne (mmvq) rechnen statt über den int4-Weg:
-# kleiner (Q4_K 4,5 statt 5, Q6_K 6,56 statt 10 Bit je Gewicht), beim Schreiben schneller und genauer.
-MMVQ_STATT_INT4 = frozenset(("Q4_K", "Q6_K"))
+# kleiner (Q4_K 4,5 statt 5, Q5_K 5,5 statt 10, Q6_K 6,56 statt 10, Q8_0 8,5 statt 10 Bit je Gewicht),
+# beim Schreiben schneller und genauer.
+MMVQ_STATT_INT4 = frozenset(("Q4_K", "Q5_K", "Q6_K", "Q8_0"))
 
 
 def mmvq_weg(ggml_type: int, n_in: int, device) -> bool:
@@ -597,6 +598,9 @@ def group_rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float, groups: int) ->
 
 
 _ROPE_STUECK = 1 << 16                 # Positionen je Stück beim Anlegen der RoPE-Tabellen
+# Trainingslänge des Modells, wenn ein größerer Kontext gewählt ist (Engine setzt sie beim Laden): jede RoPE ohne
+# eigene Streckung bekommt dann YaRN mit Faktor Kontext/Trainingslänge, wie bei llama.cpp --rope-scaling yarn.
+ROPE_STRECKEN: Optional[int] = None
 
 
 class RoPE:
@@ -616,6 +620,11 @@ class RoPE:
                  yarn: Optional[tuple] = None, mscale: float = 1.0):
         self.dim = dim
         self.neox = neox
+        self.gestreckt = 1.0
+        if yarn is None and scale == 1.0 and ROPE_STRECKEN and max_pos > ROPE_STRECKEN:
+            self.gestreckt = max_pos / ROPE_STRECKEN
+            yarn = (self.gestreckt, ROPE_STRECKEN)
+            mscale = mscale * (0.1 * math.log(self.gestreckt) + 1.0)        # YaRN-Attention-Faktor
         inv = 1.0 / (base ** (torch.arange(0, dim, 2, device=device, dtype=torch.float32) / dim))
         if yarn is not None:
             inv = _yarn_inv_freq(inv, dim, base, *yarn)

@@ -18,7 +18,7 @@ ROOT = Path(SPECPATH)
 # Die Module liegen in Kategorie-Ordnern, werden aber flach importiert
 # (import ui, import models ...) - deshalb kommen die Ordner in den Suchpfad.
 SUBDIRS = ["core", "engines", "tools", "ui"]
-PATHEX = [str(ROOT)] + [str(ROOT / d) for d in SUBDIRS]
+PATHEX = [str(ROOT)] + [str(ROOT / d) for d in SUBDIRS + ["Hauptprogramm"]]
 
 # Alles, was flach importiert wird - explizit nennen, damit auch die
 # Imports mitkommen, die erst mitten im Code passieren (import foldersense ...).
@@ -46,7 +46,7 @@ HIDDEN += ["nemiview"] + ["nemiview." + f.stem for f in sorted((ROOT / "nemiview
 HIDDEN += ["wache"] + ["wache." + f.stem for f in sorted((ROOT / "tools" / "wache").glob("*.py")) if f.stem != "__init__"]
 # Nemi Office: Formate und Formel-Rechner (reines Python)
 HIDDEN += ["buero"] + ["buero." + f.stem for f in sorted((ROOT / "tools" / "buero").glob("*.py")) if f.stem != "__init__"]
-# main.py ist auf vier Dateien verteilt; die Teile lädt main._teil_laden (kein import)
+# main.py ist auf vier Dateien verteilt; die Teile (Hauptprogramm/) lädt main._teil_laden (kein import)
 HIDDEN += ["main_dienste", "main_befehle", "main_start"]
 # Porträt-Motor (LivePortrait-Nachbau) – Paket unter engines/
 HIDDEN += ["liveportrait"] + ["liveportrait." + f.stem for f in sorted((ROOT / "engines" / "liveportrait").glob("*.py"))
@@ -65,7 +65,7 @@ HIDDEN += [
     "tkinter",                     # Ordner-Auswahl (core/reich.py, /start)
     "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",   # Wache: Kugel, Chat, Tray (oberflaeche.py)
     "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtQuickWidgets",
-    "quickbasis", "control_quick", "gui_quick", "office_quick", "charakter_quick", "bildwerkstatt", "atelier_quick", "lora_quick", "zeitplan_quick", "cockpit_quick", "musik_quick", "entpacken_quick", "kompass_quick", "kopf_quick", "wache_quick", "termin_quick", "kern_quick",       # Fenster mit Qt Quick / QML
+    "quickbasis", "control_quick", "gui_quick", "office_quick", "charakter_quick", "bildwerkstatt", "atelier_quick", "galerie_quick", "motive_quick", "lora_quick", "zeitplan_quick", "cockpit_quick", "musik_quick", "entpacken_quick", "kompass_quick", "kopf_quick", "wache_quick", "termin_quick", "kern_quick",       # Fenster mit Qt Quick / QML
     "encodings.oem", "encodings.cp850", "encodings.cp1252",   # Konsolen-Ausgabe
 ]
 
@@ -100,13 +100,13 @@ for _pkg in _STDLIB:
 HIDDEN = sorted(set(HIDDEN))
 
 # Mitgelieferte Dateien (Daten, kein Code).
-DATAS = [(str(ROOT / "allowlist.json"), "."),
+DATAS = [(str(ROOT / "Einstellungen" / "allowlist.json"), "."),
          (str(ROOT / "core" / "netzzwang.py"), ".")]      # Quelle für den Netz-Zwang in Python-Kindprozessen
 # Momentaufnahme der Schutzliste (build_exe.py lädt sie vor dem Bau; nur Kürzel, keine Adressen)
 for _moment in ("schutzliste_moment.bin", "schutzliste_moment.json"):
     if (ROOT / "build" / _moment).is_file() and (ROOT / "build" / _moment).stat().st_size:
         DATAS.append((str(ROOT / "build" / _moment), "."))
-for extra in ("README.md", "CHANGELOG.md", "LICENSE", ".env.example", "requirements.txt", "nemicli.ico"):
+for extra in ("README.md", "CHANGELOG.md", "LICENSE", ".env.example", "requirements.txt", "nemicli.ico", "office.ico"):
     if (ROOT / extra).exists():
         DATAS.append((str(ROOT / extra), "."))
 DATAS.append((str(ROOT / "engines" / "liveportrait" / "LIZENZ.txt"), "liveportrait"))   # MIT-Hinweis des Originals
@@ -128,12 +128,12 @@ for _zusatz in ("LIZENZ.txt", "gemma-4-E2B-it-Q4_K_M.safetensors", "gemma-4-E4B-
     if (ROOT / "einrichtungshelfer" / "lora" / _zusatz).is_file():
         DATAS.append((str(ROOT / "einrichtungshelfer" / "lora" / _zusatz), "einrichtungshelfer/lora"))
 
-# Build-Nummer in die exe: dort gibt es kein Git, das die Commits zählt.
+# Version als Datei in die exe: Das Setup liest sie, ohne das Programm zu starten (aufspielen.BUILD_DATEI).
 _sys.path.insert(0, str(ROOT / "core"))
 import version as _version
 _BUILD_TXT = ROOT / "build" / "build.txt"
 _BUILD_TXT.parent.mkdir(parents=True, exist_ok=True)
-_BUILD_TXT.write_text(_version.build_nummer() + "\n", encoding="utf-8")
+_BUILD_TXT.write_text(_version.nummer() + "\n", encoding="utf-8")
 DATAS.append((str(_BUILD_TXT), "."))
 
 # Bewusst draußen: die schweren Bild-Pakete (siehe Kopf) und Bau-Werkzeug.
@@ -141,6 +141,7 @@ EXCLUDES = [
     "torch", "torchvision", "torchaudio", "diffusers", "transformers",
     "tensorrt_rtx",                                  # NVIDIA-Lizenz: nie mitliefern, kommt aus dem venv
     "numpy", "scipy", "cv2", "PIL", "safetensors", "accelerate",
+    "tokenizers",                  # nur mit torch/transformers aus dem venv genutzt: dieselbe Fassung wie diese
     "matplotlib", "pandas", "IPython", "pytest", "setuptools", "pip",
     "ruff",                        # Programm im venv; extlibs bindet es zur Laufzeit ein
     # Freistellen (rembg) und Porträt (onnxruntime) brauchen numpy aus dem venv: ganz von dort, nicht gemischt

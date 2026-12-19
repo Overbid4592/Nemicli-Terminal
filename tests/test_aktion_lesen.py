@@ -62,6 +62,33 @@ class MehrereJeBlock(unittest.TestCase):
         self.assertTrue(all(not any(k.startswith("_") for k in a) for a in acts))
 
 
+class ZaunResteTests(unittest.TestCase):
+    """Nach dem Herausschneiden der Aktion bleiben keine leeren oder einzelnen ``` im Text."""
+    A = '{"tool": "gedaechtnis_lesen", "ref": "x"}'
+
+    def _rest(self, text):
+        aktionen, rest = actions.parse_actions(text)
+        self.assertEqual(1, len(aktionen))
+        return rest
+
+    def test_doppelter_zaun(self):
+        self.assertEqual("Text\n\nDanach", self._rest(f"Text\n```json\n```aktion\n{self.A}\n```\n```\nDanach"))
+
+    def test_invoke_im_zaun(self):
+        t = 'Text\n```\n<invoke name="gedaechtnis_lesen"><parameter name="ref">x</parameter></invoke>\n```\nDanach'
+        self.assertEqual("Text\n\nDanach", self._rest(t))
+
+    def test_vier_backticks(self):
+        self.assertEqual("Text\n\nDanach", self._rest(f"Text\n````aktion\n{self.A}\n````\nDanach"))
+
+    def test_ueberzaehliger_schlusszaun(self):
+        self.assertEqual("Text\n\nDanach", self._rest(f"Text\n```aktion\n{self.A}\n```\n```\nDanach"))
+
+    def test_anderer_codeblock_bleibt(self):
+        code = "```python\nprint(1)\n```"
+        self.assertEqual(f"{code}\n\nDanach", self._rest(f"{code}\n```aktion\n{self.A}\n```\nDanach"))
+
+
 class InvokeForm(unittest.TestCase):
     """Werkzeugaufrufe in Auszeichnungsform werden wie ```aktion-Blöcke gelesen."""
 

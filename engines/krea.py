@@ -78,7 +78,7 @@ DEFAULTS = {
     "entladen_nach": 300,               # Sekunden Ruhe, dann auch RAM frei (nächstes Bild lädt neu)
     "gesicht": True,                    # Gesichter nach dem Malen vergrößert nachmalen
     "gesicht_staerke": 0.35,            # Rauschstärke beim Nachmalen: Augen und Mund bleiben, wo sie sind
-    "gesicht_schritte": 10,
+    "gesicht_schritte": 6,
     "gesicht_kante": 1024,              # Arbeitsgröße des Ausschnitts (längere Kante)
 }
 
@@ -286,6 +286,14 @@ _GEZEICHNET = re.compile(r"(?i)\b(anime|manga|cartoon|illustration|illustrated|d
 # Von hinten gesehen: Gesichts- und Augenangaben würden das Bild zur Kamera drehen – diese Teile fallen weg.
 _HINTEN = re.compile(r"(?i)\b(from behind|from the back|seen from the back|back view|rear view|back to the camera|"
                      r"facing away|turned away)\b")
+# „Sharp focus on the face and eyes“ holt das Gesicht groß heran, auch wenn der Prompt den ganzen Körper verlangt.
+# Gesichts- und Augenangaben deshalb nur, wenn eine Nahaufnahme gemeint ist. Poren und Härchen ziehen die Kamera
+# ebenso an die Haut (abgeschnittene Köpfe): bei Ganzkörper und Entfernung fallen auch sie weg.
+_NAH = re.compile(r"(?i)\b(close[- ]?ups?|portraits?|head ?shots?|head[- ]and[- ]shoulders|face shot|selfie|macro)\b")
+_GANZ = re.compile(r"(?i)\b(full[- ]?bod(?:y|ies)|(?:whole|entire)[- ]bod(?:y|ies)|full[- ]length|head[- ]to[- ]toe|"
+                   r"wide[- ](?:angle )?shot|long shot|far away|from a distance)\b")
+_HALB = re.compile(r"(?i)\b(three[- ]quarter|knee[- ]up|waist[- ]up|upper body|medium shot)\b")
+_HAUT_TEIL = re.compile(r"(?i)\b(skin|pores?|vellus|freckles?|retouch(?:ed|ing)?|unretouched)\b")
 _GESICHT_TEIL = re.compile(r"(?i)\b(face|faces|eyes?|iris|irises|eyelash(?:es)?|lashes|pupils?|lips|gaze)\b")
 
 
@@ -298,16 +306,19 @@ def detail_satz() -> str:
 
 def mit_detail(prompt: str, satz: str | None = None) -> str:
     """Prompt mit angehängtem Detail-Satz – nur mit Person und ohne gezeichneten Stil. Teile des Satzes (zwischen
-    Kommas), deren Wörter schon alle im Prompt stehen, fallen weg, von hinten gesehen auch die Teile zu Gesicht und
-    Augen. Passt er nicht mehr in MAX_TEXT, bleibt der Prompt, wie er ist: die Szene geht vor."""
+    Kommas), deren Wörter schon alle im Prompt stehen, fallen weg; die Teile zu Gesicht und Augen bleiben nur bei
+    Nahaufnahmen und Porträts, die zur Haut nicht bei Ganzkörper-Bildern. Passt er nicht mehr in MAX_TEXT, bleibt der Prompt, wie er ist: die Szene geht vor."""
     satz = detail_satz() if satz is None else satz
     if not satz or not _PERSON.search(prompt or "") or _GEZEICHNET.search(prompt or ""):
         return prompt
     da = set(re.findall(r"[a-z]{4,}", prompt.lower()))
     teile = [t for t in re.split(r"\s*,\s*", satz.strip().rstrip(".")) if t]
     neu = [t for t in teile if not set(re.findall(r"[a-z]{4,}", t.lower())) <= da]
-    if _HINTEN.search(prompt):
+    ganz = _GANZ.search(prompt)
+    if ganz or not _NAH.search(prompt) or _HALB.search(prompt) or _HINTEN.search(prompt):
         neu = [t for t in neu if not _GESICHT_TEIL.search(t)]
+    if ganz:
+        neu = [t for t in neu if not _HAUT_TEIL.search(t)]
     if not neu:
         return prompt
     rest = ", ".join(neu)
@@ -444,6 +455,18 @@ def _lade(path: Path, device, prefix: str = "", skip: tuple = ()) -> dict:
                 continue
             out[k[len(prefix):]] = f.get_tensor(k).to(device)
     return out
+
+
+def _direkt(path: Path, device, prefix: str, skip: tuple = ()):
+    """Gewichte gleich in den festgenagelten RAM (direktladen) – None, wenn das hier nicht geht."""
+    import direktladen
+    if not direktladen.moeglich(device):
+        return None
+    try:
+        return direktladen.laden(path, device, prefix=prefix, skip=skip)
+    except Exception as exc:
+        _DBG.ereignis(f"Bildmotor: {path.name} nicht direkt geladen ({exc}) – üblicher Weg")
+        return None
 
 
 _ALTE_FORMATE = {"nvfp4", "float8_e4m3fn", "float8_e5m2"}
@@ -636,7 +659,7 @@ class _Linear:
             bs = sd.pop(name + ".weight_scale")
             self.out_f, self.in_f = w.shape[0], w.shape[1] * 2
             self.q = w                                      # uint8, zwei Werte je Byte
-            if _fp4_bereit(w.device):
+            if _fp4_bereit(getattr(sd, "ziel", None) or w.device):       # im RAM gebaut: die spätere Karte zählt
                 self.art = "nvfp4_mm"
                 self.bs, self.ts = bs.reshape(-1), ts
                 self.scale = None                           # entpackt nur bei Bedarf (LoRA-Rückweg)
@@ -722,11 +745,13 @@ def _rms(x, w, eps):
 class _Qwen3Text:
     HEADS, KV_HEADS, HEAD_DIM, EPS, THETA = 32, 8, 128, 1e-6, 5_000_000.0
 
-    def __init__(self, path: Path, device, dtype):
-        n_layers = max(_TAPS)                      # Schicht 35 und die Schluss-Norm braucht es nicht
-        skip = ("model.visual.", "lm_head.", "model.norm.") + tuple(
-            f"model.layers.{i}." for i in range(n_layers, 64))
-        sd = _lade(path, device, prefix="model.", skip=skip)
+    N_LAYERS = max(_TAPS)                          # Schicht 35 und die Schluss-Norm braucht es nicht
+    SKIP = ("model.visual.", "lm_head.", "model.norm.") + tuple(f"model.layers.{i}." for i in range(max(_TAPS), 64))
+
+    def __init__(self, path: Path, device, dtype, sd: dict | None = None):
+        n_layers = self.N_LAYERS
+        if sd is None:
+            sd = _lade(path, device, prefix="model.", skip=self.SKIP)
         self.dtype = dtype
         self.embed = sd.pop("embed_tokens.weight").to(dtype)
         self.layers = []
@@ -844,7 +869,11 @@ def _text_einbetten(prompt: str, pfad: Path, device, dtype):
         _TEXT_CACHE[schluessel] = ctx                # zuletzt benutzt nach hinten
         _DBG.ereignis("Bildmotor: Text aus dem Zwischenspeicher")
         return ctx.to(device)
-    te = _auf_gpu("text", pfad, lambda: _Qwen3Text(pfad, device, dtype), device)
+    def im_ram():
+        sd = _direkt(pfad, device, "model.", _Qwen3Text.SKIP)
+        return None if sd is None else _Qwen3Text(pfad, device, dtype, sd=sd)
+
+    te = _auf_gpu("text", pfad, lambda: _Qwen3Text(pfad, device, dtype), device, im_ram)
     ctx = _encode(prompt, te, device)
     del te
     _TEXT_CACHE[schluessel] = ctx.to("cpu")
@@ -940,8 +969,9 @@ def _rope_apply(x, rope):
 class _DiT:
     PATCH, CH = 2, 16
 
-    def __init__(self, path: Path, device, dtype, on_status=None):
-        sd = _lade_dit(path, device)
+    def __init__(self, path: Path, device, dtype, on_status=None, sd: dict | None = None):
+        if sd is None:
+            sd = _lade_dit(path, device)
         self.dtype = dtype
         n = 1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks."))
         self.first = _Linear(sd, "first", dtype)
@@ -1146,6 +1176,9 @@ def loras_einsetzen(dit: _DiT, loras: list[tuple[Path, float]], device, dtype) -
                 hinweise.append(f"{pfad.stem}: {info['unbekannt']} Schichten gibt es in Krea 2 nicht, übersprungen")
             if info["text_encoder"]:
                 hinweise.append(f"{pfad.stem}: Teil für den Text-Encoder übersprungen")
+        for halter, attr in orte.values():
+            if isinstance(schicht := getattr(halter, attr), L.LoraStapel):
+                schicht.zusammenlegen()
     except Exception:
         lora_abnehmen(dit)
         raise
@@ -1424,7 +1457,7 @@ def _kopie(obj, device, pin: bool = False):
     if isinstance(obj, torch.Tensor):
         if device == "cpu":
             t = obj.to("cpu")
-            return t.pin_memory() if pin and torch.cuda.is_available() else t
+            return t.pin_memory() if pin and torch.cuda.is_available() and not t.is_pinned() else t
         return obj.to(device, non_blocking=True)
     if isinstance(obj, list):
         return [_kopie(x, device, pin) for x in obj]
@@ -1443,8 +1476,9 @@ def _kopie(obj, device, pin: bool = False):
     return obj
 
 
-def _auf_gpu(art: str, pfad: Path, bauen, device):
+def _auf_gpu(art: str, pfad: Path, bauen, device, im_ram=None):
     """Arbeitskopie für die Karte: aus dem RAM, beim ersten Mal von der Platte.
+    `im_ram()` baut die RAM-Fassung ohne Umweg über die Karte (None: geht nicht, dann `bauen()`).
 
     Die Gewichte ändern sich nie. Deshalb bleibt die RAM-Fassung stehen, und
     nach dem Rechenschritt wird die Kopie auf der Karte nur verworfen.
@@ -1458,6 +1492,10 @@ def _auf_gpu(art: str, pfad: Path, bauen, device):
         _frei()
         _host_leeren()
     _DBG.ereignis(f"Bildmotor: {art} von der Platte")
+    obj = im_ram() if im_ram is not None else None
+    if obj is not None:
+        _RAM[art] = (pfad, _kopie(obj, "cpu", pin=True))     # nagelt nur fest, was beim Bauen umgerechnet wurde
+        return _kopie(_RAM[art][1], device)
     obj = bauen()
     _RAM[art] = (pfad, _kopie(obj, "cpu", pin=True))
     return obj
@@ -1493,9 +1531,11 @@ def entladen() -> None:
 
 
 def _host_leeren() -> None:
-    """Gepinnten Arbeitsspeicher aus dem Zwischenlager von torch an Windows zurückgeben."""
+    """Gepinnten Arbeitsspeicher an Windows zurückgeben: tote Blöcke von direktladen, dann das Lager von torch."""
     try:
         import torch
+        if (blocklager := sys.modules.get("ggufengine.hostmem")) is not None:
+            blocklager.flush()
         leeren = getattr(torch._C, "_host_emptyCache", None)
         if leeren and torch.cuda.is_available():
             leeren()
@@ -1635,7 +1675,11 @@ def _dit_holen(pfad: Path, device, dtype, on_status, trt: bool = True):
             dit.bloecke = bloecke
             _DBG.ereignis("Bildmotor: Blöcke über TensorRT")
             return dit
-    dit = _auf_gpu("dit", pfad, lambda: _DiT(pfad, device, dtype, on_status), device)
+    def im_ram():
+        sd = _direkt(pfad, device, "model.diffusion_model.") if _bisheriger_weg(pfad) else None
+        return None if sd is None else _DiT(pfad, device, dtype, on_status, sd=sd)
+
+    dit = _auf_gpu("dit", pfad, lambda: _DiT(pfad, device, dtype, on_status), device, im_ram)
     if tb is not None:
         try:
             tb.einmessen(pfad, dit)

@@ -60,6 +60,18 @@ class ChatDB(unittest.TestCase):
         c.close()
         self.assertEqual(chatstore.letzter()["id"], 41)
 
+    def test_eigene_nur_mit_runden_neueste_zuerst(self):
+        chatstore.save(1, _verlauf(2), ["Erster"], "m")
+        chatstore.save(2, [], [], "m")                                  # leerer Chat: nicht in der Liste
+        chatstore.save(3, _verlauf(2), ["Dritter"], "m")
+        c = sqlite3.connect(str(chatstore.db_pfad(self.ort)))
+        c.execute("UPDATE chats SET aktualisiert='2026-10-12 09:00' WHERE id=1")
+        c.execute("UPDATE chats SET aktualisiert='2026-10-11 09:00' WHERE id=3")
+        c.commit()
+        c.close()
+        self.assertEqual([1, 3], [x["id"] for x in chatstore.eigene()])
+        self.assertEqual(chatstore.letzter()["id"], 1)
+
     def test_ende_laden_und_weiterspeichern_behaelt_den_anfang(self):
         import pricing
         alles = _verlauf(40)

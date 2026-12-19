@@ -139,6 +139,8 @@ Protokolle werden nicht automatisch übertragen. Zur Weitergabe an ein Cloud-Mod
 Eine Auswahl der im Code umgesetzten Grenzen (Überblick: [Funktionen](Funktionen.md#sicherheit)).
 
 - Verändernde Aktionen zeigen vorher ein Prüffenster mit Vorher/Nachher und werden erst mit F8 freigegeben.
+  Ausnahme auf Widerruf: Was der Nutzer mit „Immer ja“ oder in `/control` → Freigaben erlaubt, darf ohne Frage neu angelegt werden
+  (nur Dokumente und Medien, nie überschreiben, nicht nach Inhalt aus dem Netz; `vertrauen.py`).
 - Gelöschte und überschriebene Dateien landen im Papierkorb (`/undo`); mehr als 20 Löschungen je Sitzung werden
   gestoppt.
 - Systemordner und die System-Registry sind nur lesbar. Eigene Sperrorte lassen sich in `schreibsperre.json` festlegen;

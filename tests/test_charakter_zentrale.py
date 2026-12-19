@@ -58,7 +58,7 @@ class Register(unittest.TestCase):
             self.assertIn(zusatz, bekannt.get(befehl, set()), was)
 
     def test_verteiler(self):
-        quelle = (ROOT / "main_befehle.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8")
         self.assertIn('elif cmd == "/charakter" and not arg.strip():\n        await charakter_zentrale(ctx)', quelle)
         self.assertIn('elif cmd in PERSONA_CMDS and not arg.strip():\n        await charakter_zentrale(ctx)', quelle)
         self.assertIn('elif cmd in ("/charaktere", "/galerie"):\n        await charakter_zentrale(ctx)', quelle)

@@ -440,12 +440,16 @@ def list_chats() -> list[dict]:
     return out
 
 
-def letzter() -> dict | None:
-    """Das zuletzt benutzte Gespräch der aktiven Persönlichkeit (mit mindestens einer Runde) – damit geht
-    es beim Start weiter."""
+def eigene() -> list[dict]:
+    """Gespräche der aktiven Persönlichkeit mit mindestens einer Runde, neueste zuerst."""
     eigen = ordner()
     profil = "" if eigen == CHATS_DIR else eigen.parent.name
-    return next((c for c in list_chats() if c["profil"] == profil and c["turns"]), None)
+    return [c for c in list_chats() if c["profil"] == profil and c["turns"]]
+
+
+def letzter() -> dict | None:
+    """Das zuletzt benutzte Gespräch der aktiven Persönlichkeit – damit geht es beim Start weiter."""
+    return next(iter(eigene()), None)
 
 
 # ---------------------------------------------------------------------------

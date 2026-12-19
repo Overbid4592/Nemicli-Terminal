@@ -395,7 +395,7 @@ class Tokenizer:
             v = gg.get(key, default)
             if v is None:
                 return None
-            if not isinstance(v, int) or not 0 <= v < self.n_vocab:
+            if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v < self.n_vocab:
                 raise GGUFError(f"{key} out of range")
             return v
 
@@ -432,8 +432,8 @@ class Tokenizer:
     def _pretokenize(self, text: str) -> List[str]:
         if self.spm_style:
             # "[^\n]+|[\n]+" über Text, dessen Leerzeichen als U+2581 maskiert sind
-            out, i, n = [], 0, len(text.replace(" ", "\u2581"))
             text = text.replace(" ", "\u2581")
+            out, i, n = [], 0, len(text)
             while i < n:
                 j = i + 1
                 nl = text[i] == "\n"

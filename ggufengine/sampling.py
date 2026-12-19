@@ -1,10 +1,10 @@
 """Token-Sampling: Temperature, top-k, top-p, min-p, Repetition-/Presence-Penalty,
-DRY („don't repeat yourself“) gegen Phrasen, die das Modell aus seinen eigenen früheren Antworten kopiert;
-die empfohlenen Werte je Modell (`empfohlen`)."""
+DRY („don't repeat yourself“) gegen Phrasen, die das Modell aus seinen eigenen früheren Antworten kopiert,
+`JsonFilter` für garantiert gültiges JSON / Tool-Calls; die empfohlenen Werte je Modell (`empfohlen`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import torch
 
@@ -140,6 +140,268 @@ def dry_penalties(history, own, breaker, cfg: SamplerConfig, max_match: int = 64
     return strafe
 
 
+# --- JSON-Zwang (Grammatik-Filter ohne externe Pakete) ----------------------------------------
+
+_WS = frozenset(" \t\r\n")
+_HEX = frozenset("0123456789abcdefABCDEF")
+_ZIFFERN = frozenset("0123456789")
+_ESC = frozenset('"\\/bfnrt')
+_LITERALE = {"t": "true", "f": "false", "n": "null"}
+
+
+def _json_schritt(zustand: tuple, zeichen: str) -> Optional[tuple]:
+    """Ein Zeichen im JSON-Zustandsautomaten. Gibt den neuen Zustand zurück oder None (ungültig).
+
+    Zustand = (modus, stack, extra):
+      modus: 'wert', 'obj_start', 'obj_key', 'obj_doppel', 'obj_nach', 'arr_start', 'arr_nach',
+             'str', 'str_esc', 'str_u', 'zahl', 'lit', 'fertig'
+      stack: Tupel aus '{' und '[' (offene Container)
+      extra: Zusatzinfo je Modus (z. B. ob String ein Key ist, Rest des Literals, Zahl-Unterzustand)
+    """
+    modus, stack, extra = zustand
+
+    def nach_wert(st: tuple) -> tuple:
+        if not st:
+            return ("fertig", (), None)
+        return ("obj_nach" if st[-1] == "{" else "arr_nach", st, None)
+
+    if modus == "fertig":
+        return zustand if zeichen in _WS else None
+
+    if modus == "str":
+        if zeichen == '"':
+            if extra == "key":
+                return ("obj_doppel", stack, None)
+            return nach_wert(stack)
+        if zeichen == "\\":
+            return ("str_esc", stack, extra)
+        if ord(zeichen) < 0x20:
+            return None
+        return zustand
+
+    if modus == "str_esc":
+        if zeichen in _ESC:
+            return ("str", stack, extra)
+        if zeichen == "u":
+            return ("str_u", stack, (extra, 4))
+        return None
+
+    if modus == "str_u":
+        if zeichen not in _HEX:
+            return None
+        art, rest = extra
+        return ("str", stack, art) if rest == 1 else ("str_u", stack, (art, rest - 1))
+
+    if modus == "lit":
+        if zeichen != extra[0]:
+            return None
+        return nach_wert(stack) if len(extra) == 1 else ("lit", stack, extra[1:])
+
+    if modus == "zahl":
+        # extra: 'minus' | 'null' | 'ganz' | 'punkt' | 'bruch' | 'exp' | 'exp_vor' | 'exp_z'
+        if extra == "minus":
+            if zeichen == "0":
+                return ("zahl", stack, "null")
+            if zeichen in "123456789":
+                return ("zahl", stack, "ganz")
+            return None
+        if extra == "null":
+            if zeichen == ".":
+                return ("zahl", stack, "punkt")
+            if zeichen in "eE":
+                return ("zahl", stack, "exp")
+            return _json_schritt(nach_wert(stack), zeichen)
+        if extra == "ganz":
+            if zeichen in _ZIFFERN:
+                return zustand
+            if zeichen == ".":
+                return ("zahl", stack, "punkt")
+            if zeichen in "eE":
+                return ("zahl", stack, "exp")
+            return _json_schritt(nach_wert(stack), zeichen)
+        if extra == "punkt":
+            return ("zahl", stack, "bruch") if zeichen in _ZIFFERN else None
+        if extra == "bruch":
+            if zeichen in _ZIFFERN:
+                return zustand
+            if zeichen in "eE":
+                return ("zahl", stack, "exp")
+            return _json_schritt(nach_wert(stack), zeichen)
+        if extra == "exp":
+            if zeichen in "+-":
+                return ("zahl", stack, "exp_vor")
+            return ("zahl", stack, "exp_z") if zeichen in _ZIFFERN else None
+        if extra == "exp_vor":
+            return ("zahl", stack, "exp_z") if zeichen in _ZIFFERN else None
+        if extra == "exp_z":
+            if zeichen in _ZIFFERN:
+                return zustand
+            return _json_schritt(nach_wert(stack), zeichen)
+
+    # Whitespace ist zwischen allen strukturellen Tokens erlaubt
+    if zeichen in _WS:
+        return zustand
+
+    if modus == "obj_start":
+        if zeichen == "}":
+            return nach_wert(stack[:-1])
+        if zeichen == '"':
+            return ("str", stack, "key")
+        return None
+
+    if modus == "obj_key":
+        return ("str", stack, "key") if zeichen == '"' else None
+
+    if modus == "obj_doppel":
+        return ("wert", stack, None) if zeichen == ":" else None
+
+    if modus == "obj_nach":
+        if zeichen == ",":
+            return ("obj_key", stack, None)
+        if zeichen == "}":
+            return nach_wert(stack[:-1])
+        return None
+
+    if modus == "arr_start":
+        if zeichen == "]":
+            return nach_wert(stack[:-1])
+        return _json_schritt(("wert", stack, None), zeichen)
+
+    if modus == "arr_nach":
+        if zeichen == ",":
+            return ("wert", stack, None)
+        if zeichen == "]":
+            return nach_wert(stack[:-1])
+        return None
+
+    if modus == "wert":
+        if zeichen == "{":
+            return ("obj_start", stack + ("{",), None)
+        if zeichen == "[":
+            return ("arr_start", stack + ("[",), None)
+        if zeichen == '"':
+            return ("str", stack, "val")
+        if zeichen == "-":
+            return ("zahl", stack, "minus")
+        if zeichen == "0":
+            return ("zahl", stack, "null")
+        if zeichen in "123456789":
+            return ("zahl", stack, "ganz")
+        if zeichen in _LITERALE:
+            return ("lit", stack, _LITERALE[zeichen][1:])
+        return None
+
+    return None
+
+
+def _json_text(zustand: tuple, text: str) -> Optional[tuple]:
+    """Prüft einen ganzen Token-Text gegen den JSON-Automaten."""
+    z = zustand
+    for ch in text:
+        z = _json_schritt(z, ch)
+        if z is None:
+            return None
+    return z
+
+
+class JsonFilter:
+    """Logit-Filter für gültiges JSON (z. B. für Tool-Calls oder strukturierte Antworten).
+
+    Nutzung:
+        jf = JsonFilter(engine.tokenizer)
+        tid = sampler.sample(logits, history, logit_filter=jf)
+
+    `nur_objekt=True` erzwingt ein JSON-Objekt `{...}` statt beliebiger JSON-Werte.
+    Die erlaubten Token-Masken werden je Zustand zwischengespeichert, sodass das Filtern
+    nach dem ersten Besuch eines Zustands praktisch keine Zeit kostet."""
+
+    def __init__(self, tokenizer, nur_objekt: bool = False, max_tiefe: int = 32):
+        self.tok = tokenizer
+        self.nur_objekt = nur_objekt
+        self.max_tiefe = max_tiefe
+        self._texte: List[Optional[str]] = []
+        self._stop_ids = set(getattr(tokenizer, "stop_ids", ()))
+        for tid in range(tokenizer.n_vocab):
+            if tokenizer.is_control(tid):
+                self._texte.append(None)
+                continue
+            try:
+                s = tokenizer.token_bytes(tid).decode("utf-8")
+            except Exception:
+                self._texte.append(None)
+                continue
+            self._texte.append(s if s else None)
+        # Vorauswahl für schnelles Maskieren: normale Text-Tokens ohne '"', '\\' oder Steuerzeichen
+        self._einfach_str = torch.tensor(
+            [bool(s) and '"' not in s and "\\" not in s and all(ord(c) >= 0x20 for c in s)
+             for s in self._texte],
+            dtype=torch.bool,
+        )
+        self._cache: Dict[Tuple, torch.Tensor] = {}
+        self.reset()
+
+    def reset(self) -> None:
+        self.zustand: tuple = ("wert", (), None)
+        self._gestartet = False
+
+    @property
+    def fertig(self) -> bool:
+        return self.zustand[0] == "fertig"
+
+    def _maske_fuer(self, device: torch.device, n_logits: int) -> torch.Tensor:
+        modus, stack, extra = self.zustand
+        # Cache-Schlüssel mit dem ganzen Stapel: ein Token wie "}]" schließt mehrere Container, ob das
+        # gültig ist, hängt also nicht nur vom obersten ab
+        key = (modus, stack, extra, self.nur_objekt and not self._gestartet)
+        maske = self._cache.get(key)
+        if maske is None:
+            n = len(self._texte)
+            erlaubt = torch.zeros(n, dtype=torch.bool)
+            if modus == "fertig":                     # danach nur noch das Ende (kein Leerraum ohne Schluss)
+                for tid in self._stop_ids:
+                    if 0 <= tid < n:
+                        erlaubt[tid] = True
+            else:
+                if modus == "str":
+                    erlaubt |= self._einfach_str
+                for tid, s in enumerate(self._texte):
+                    if s is None or erlaubt[tid]:
+                        continue
+                    if self.nur_objekt and not self._gestartet:
+                        stripped = s.lstrip(" \t\r\n")
+                        if stripped and not stripped.startswith("{"):
+                            continue
+                    neu = _json_text(self.zustand, s)
+                    if neu is not None and len(neu[1]) <= self.max_tiefe:
+                        erlaubt[tid] = True
+            maske = self._cache[key] = erlaubt
+        if maske.shape[0] < n_logits:
+            pad = torch.zeros(n_logits, dtype=torch.bool)
+            pad[:maske.shape[0]] = maske
+            return pad.to(device)
+        return maske[:n_logits].to(device)
+
+    def maskieren(self, logits: torch.Tensor) -> torch.Tensor:
+        """Setzt alle im aktuellen JSON-Zustand ungültigen Tokens auf -inf."""
+        maske = self._maske_fuer(logits.device, logits.numel())
+        if not bool(maske.any()):
+            return logits
+        return logits.masked_fill(~maske, float("-inf"))
+
+    def zufuegen(self, tid: int) -> None:
+        """Übernimmt das gezogene Token in den JSON-Zustand."""
+        if tid in self._stop_ids or not 0 <= tid < len(self._texte):
+            return
+        s = self._texte[tid]
+        if not s:
+            return
+        if not self._gestartet and s.strip():
+            self._gestartet = True
+        neu = _json_text(self.zustand, s)
+        if neu is not None:
+            self.zustand = neu
+
+
 class Sampler:
     def __init__(self, cfg: SamplerConfig, device, n_vocab: Optional[int] = None):
         """n_vocab: Tokens, die der Tokenizer kennt – Ausgabezeilen darüber hinaus (Padding) werden nie gewählt."""
@@ -152,7 +414,8 @@ class Sampler:
             self.gen.seed()
 
     @torch.inference_mode()
-    def sample(self, logits: torch.Tensor, history: List[int], own=None, breaker=None, word_start=None) -> int:
+    def sample(self, logits: torch.Tensor, history: List[int], own=None, breaker=None, word_start=None,
+               logit_filter=None) -> int:
         cfg = self.cfg
         if self.n_vocab and logits.numel() > self.n_vocab:
             logits = logits[:self.n_vocab]
@@ -172,12 +435,17 @@ class Sampler:
             if cfg.repeat_penalty != 1.0:
                 vals = torch.where(vals > 0, vals / cfg.repeat_penalty, vals * cfg.repeat_penalty)
             logits[recent] = vals - cfg.presence_penalty
+        if logit_filter is not None:
+            logits = logit_filter.maskieren(logits)
         if cfg.temperature <= 0:
             bester = torch.argmax(logits)
             # NaN gewinnt argmax: ohne Prüfung käme Müll bis max_tokens (wie unten bei T > 0)
             if not bool(torch.isfinite(logits[bester])):
                 raise RuntimeError("model produced invalid values (NaN/Inf) – generation stopped")
-            return int(bester.item())
+            tid = int(bester.item())
+            if logit_filter is not None:
+                logit_filter.zufuegen(tid)
+            return tid
 
         # nur mit den top-k-Kandidaten arbeiten (k = Vokabulargröße, wenn top-k aus ist)
         k = cfg.top_k if 0 < cfg.top_k < logits.numel() else logits.numel()
@@ -191,4 +459,7 @@ class Sampler:
         if not bool(torch.isfinite(probs).all()):        # multinomial bräche sonst die CUDA-Sitzung ab
             raise RuntimeError("model produced invalid values (NaN/Inf) – generation stopped")
         choice = torch.multinomial(probs, 1, generator=self.gen)
-        return int(idx[choice].item())
+        tid = int(idx[choice].item())
+        if logit_filter is not None:
+            logit_filter.zufuegen(tid)
+        return tid

@@ -77,12 +77,18 @@ class Baum(_Config):
     def test_alle_befehle_und_seiten(self):
         aeste = KZ.baum()
         ids = [a["id"] for a in aeste]
-        self.assertEqual(ids[:5], ["gruppe:Übersicht", "gesetzbuch", "favoriten", "gesundheit", "system"])
+        self.assertEqual(ids[:3], ["gruppe:Übersicht", "favoriten", "gruppe:Einstellungen"])
         self.assertEqual([a["titel"] for a in aeste if a.get("gruppe")], list(KZ.GRUPPEN))
-        self.assertEqual(ids[-2:], ["gruppe:Info", f"thema:{C.INFO_THEMA}"])         # Version & Updates zuletzt
-        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]], ["/update"])
-        for seite in ("gesundheit", "system", "modelle", "terminal", "krea", "sd", "tresor"):
+        self.assertEqual(ids[-1], "thema:Version & Updates")                         # Version & Updates zuletzt
+        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]][0], "/update")
+        self.assertNotIn("thema:Weitere", ids)                                        # jeder Befehl hat ein Zuhause
+        bilder = ids[ids.index("gruppe:Bilder") + 1:ids.index("gruppe:Daten")]
+        self.assertEqual(["thema:Malen & Modell", "bild", "kennzeichnung", "nachbearbeitung", "krea", "sd",
+                          "motoren", "loras"], bilder)
+        for seite in ("gesundheit", "system", "modelle", "terminal", "krea", "sd", "tresor", "gesetzbuch"):
             self.assertIn(seite, ids)
+        befehle = [k["befehl"] for a in aeste if a["id"].startswith("thema:") for k in a["kinder"]]
+        self.assertEqual(len(befehle), len(set(befehle)))                             # keiner doppelt
         im_baum = {k["befehl"] for a in aeste if a["id"].startswith("thema:") for k in a["kinder"]}
         self.assertTrue({c.name for c in C.COMMAND_LIST} - C.VERSTECKT <= im_baum)
         fav = next(a for a in aeste if a["id"] == "favoriten")
@@ -92,7 +98,9 @@ class Baum(_Config):
     def test_eintrag(self):
         e = KZ.eintrag("/wache", [("status", "Lage", None), ("trigger {}", "Ab …", "Wie viele?")])
         self.assertTrue(e["gesperrt"])
-        self.assertEqual(e["auswahl"][1], {"zusatz": "trigger {}", "text": "Ab …", "frage": "Wie viele?"})
+        self.assertEqual(e["auswahl"], [{"zusatz": "status", "text": "Lage", "frage": ""}])   # Rest im Wache-Fenster
+        e = KZ.eintrag("/kontext", [("", "Anzeigen", None), ("{}", "Größe …", "Wie groß?")])
+        self.assertEqual(e["auswahl"][1], {"zusatz": "{}", "text": "Größe …", "frage": "Wie groß?"})
         self.assertFalse(KZ.eintrag("/theme", [])["gesperrt"])
         self.assertIsNone(KZ.eintrag("/gibtsnicht"))
 
@@ -102,13 +110,12 @@ class Krea(_Config):
 
     def test_werte_pruefen(self):
         werte, fehler = KZ.krea_werte_pruefen({"negativ": "  worst quality,\n text ", "cfg": "1.5",
-                                               "sampler": "euler", "shift": 2, "schritte": 12, "detail": False, "stempel": False,
+                                               "sampler": "euler", "shift": 2, "schritte": 12, "detail": False,
                                                "detail_satz": "  Sharp eyes,  crisp skin. "})
         self.assertIsNone(fehler)
         self.assertEqual({"bild_krea_negativ": "worst quality, text", "bild_krea_cfg": 1.5,
                           "bild_krea_sampler": "euler", "bild_krea_shift": 2.0, "bild_krea_schritte": 12,
-                          "bild_krea_detail": False, "bild_krea_detail_satz": "Sharp eyes, crisp skin.",
-                          "bild_stempel": False}, werte)
+                          "bild_krea_detail": False, "bild_krea_detail_satz": "Sharp eyes, crisp skin."}, werte)
         for falsch in ({"cfg": 9}, {"cfg": 0.5}, {"shift": 5}, {"sampler": "dpm"}, {"schritte": 40},
                        {"negativ": "x" * 5000}, {"cfg": "abc"}, {"detail_satz": "x" * 500}):
             self.assertIsNotNone(KZ.krea_werte_pruefen(falsch)[1], falsch)
@@ -124,7 +131,7 @@ class Krea(_Config):
         self.assertEqual((["k2"], "k2", True, False), (d["modelle"], d["gewaehlt"], d["aktiv"], d["raw"]))
         self.assertEqual((1.6, "text", "euler"), (d["cfg"], d["negativ"], d["sampler"]))
         self.assertEqual(1.0, d["standard"]["cfg"])
-        self.assertTrue(d["stempel"] and d["standard"]["stempel"])
+        self.assertNotIn("stempel", d)                                  # eigenes Zuhause: 🏷 Kennzeichnung
         self.assertIn("krea", KZ._SEITEN)
 
     def test_seite_im_fenster(self):
@@ -141,7 +148,7 @@ class Krea(_Config):
         self.assertIn({"op": "krea"}, gesendet)
         f._ereignis({"t": "krea", "modelle": ["k2"], "gewaehlt": "k2", "aktiv": True, "raw": False, "cfg": 1.0,
                      "negativ": "text", "sampler": "euler_ancestral", "shift": 1.15, "schritte": 10,
-                     "detail": False, "detail_satz": "Sharp eyes.", "stempel": True,
+                     "detail": False, "detail_satz": "Sharp eyes.",
                      "bereich": {"cfg": (1.0, 5.0), "shift": (0.5, 3.0), "schritte": (8, 16), "negativ": 1500},
                      "sampler_liste": ["euler_ancestral", "euler"],
                      "standard": {"cfg": 1.0, "negativ": "", "sampler": "euler_ancestral", "shift": 1.15,
@@ -153,12 +160,10 @@ class Krea(_Config):
         s.cfg.setValue(1.5)
         self.assertFalse(s.warnung.text())
         s.sampler.setCurrentText("euler")
-        self.assertTrue(s.stempel.isChecked())
-        s.stempel.setChecked(False)
         s._speichern()
         self.assertEqual({"op": "krea_setzen", "negativ": "text", "cfg": 1.5, "sampler": "euler", "zeitplan": "simple",
-                          "shift": 1.15, "schritte": 10, "detail": False, "detail_satz": "Sharp eyes.",
-                          "stempel": False}, gesendet[-1])
+                          "shift": 1.15, "schritte": 10, "detail": False, "detail_satz": "Sharp eyes."},
+                         gesendet[-1])
         s.zeitplan.setCurrentText("beta")
         s._speichern()
         self.assertEqual("beta", gesendet[-1]["zeitplan"])
@@ -244,6 +249,7 @@ class Finden(unittest.TestCase):
     def test_suchen_mit_tippfehler_und_bedeutung(self):
         self.assertTrue(KZ.suchen("reflecktieren").split("\n")[1].startswith("- /reflektieren"))
         self.assertTrue(KZ.suchen("office").split("\n")[1].startswith("- /office"))
+        self.assertIn("seite office", KZ.suchen("office"))                      # gleichnamige Seite danach
         treffer = KZ.suchen("Bilder malen")
         self.assertIn("- /bild – ", treffer)
         self.assertIn("- /office – ", treffer)
@@ -275,7 +281,7 @@ class Finden(unittest.TestCase):
                          ["befehl"], "/reflektieren")
 
     def test_sitzung_loest_auf_und_sucht(self):
-        quelle = (ROOT / "main_dienste.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
         self.assertIn("KZ.aktion_aufloesen(aktion)", quelle)
         self.assertIn("KZ.suchen(", quelle)
 
@@ -339,15 +345,15 @@ class Fenster(_Config):
         CF, baum = self.CF, self.f.baum
         oben = [baum.topLevelItem(i) for i in range(baum.topLevelItemCount())]
         gruppen = [it for it in oben if it.data(0, CF.ROLLE_ART) == "gruppe"]
-        self.assertEqual([it.text(0) for it in gruppen], ["Übersicht", "Einstellungen", "Daten & Werkzeuge",
+        self.assertEqual([it.text(0) for it in gruppen], ["Übersicht", "Einstellungen", "Bilder", "Daten",
                                                           "Info & Prüfen"])
         self.assertFalse(gruppen[0].flags() & CF.Qt.ItemFlag.ItemIsSelectable)      # Überschrift: nicht wählbar
         self.assertEqual([oben[1].data(0, CF.ROLLE_ID), oben[2].data(0, CF.ROLLE_ID)], ["start", "favoriten"])
         self.assertEqual(oben[-1].data(0, CF.ROLLE_ID), "thema:Version & Updates")
-        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), 1)
+        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), len(self.f.bereich_daten["thema:Version & Updates"]["befehle"]))
         self.assertTrue(all(it.childCount() == 0 for it in oben))                   # Befehle stehen als Karten rechts
         theme = self.f._item("befehl:/theme")                                        # sein Bereich in der Leiste
-        self.assertEqual(theme.data(0, CF.ROLLE_ID), "thema:Aussehen & Bedienung")
+        self.assertEqual(theme.data(0, CF.ROLLE_ID), "thema:Aussehen")
         self.assertIsInstance(baum.itemDelegate(), CF._BaumZeichner)
         self.f._geklickt(gruppen[1])                                                 # Klick auf eine Überschrift
         self.assertEqual(self.f.gewaehlt, "")
@@ -380,7 +386,7 @@ class Fenster(_Config):
         self.assertTrue(self.f.kugel_da)
         self.assertEqual(self.f.stapel.currentIndex(), self.CF.SEITEN["bereich"])
         auftrag = self.gesendet[-1]
-        self.assertEqual(("bereich", "thema:Aussehen & Bedienung"), (auftrag["op"], auftrag["id"]))
+        self.assertEqual(("bereich", "thema:Aussehen"), (auftrag["op"], auftrag["id"]))
         self.assertIn("/theme", auftrag["befehle"])
         self.f.waehlen_id("gesundheit")
         self.assertIn({"op": "gesundheit"}, self.gesendet)
@@ -393,7 +399,7 @@ class Fenster(_Config):
     def test_bereich_karten_bedienen(self):
         CF = self.CF
         self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten", "favoriten": []})
-        self.f.waehlen_id("thema:Aussehen & Bedienung")
+        self.f.waehlen_id("thema:Aussehen")
         kennung = self.gesendet[-1]["id"]
         theme = {"name": "/theme", "kurz": "Farbschema wechseln", "lang": "", "aufruf": "/theme [name]",
                  "auswahl": [{"zusatz": "klassik", "text": "klassik  ✔️"}, {"zusatz": "neon", "text": "neon"},
@@ -545,6 +551,11 @@ class Vollstaendig(_Config):
         for name in ("/model", "/charakter", "/einrichten", "/appstore", "/help", "/gui"):
             self.assertTrue(KZ.eintrag(name, [])["auswahl"], name)
         self.assertEqual(KZ.mit_extra("/version", []), [])
+
+    def test_wache_im_controllcenter_nur_fenster_und_lage(self):
+        werte = [z for z, _, _ in KZ.mit_extra("/wache", C.UNTERMENUES["/wache"])]
+        self.assertEqual(["fenster", "status"], werte)              # Start, Stopp, Scans … nur im Wache-Fenster
+        self.assertIn("stop", [z for z, _, _ in C.UNTERMENUES["/wache"]])   # im Terminal bleibt alles
 
     def test_bild_hat_prompts_und_schmied(self):
         werte = [z for z, _, _ in C.UNTERMENUES["/bild"]]

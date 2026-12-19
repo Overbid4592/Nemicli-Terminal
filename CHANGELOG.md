@@ -3,6 +3,200 @@
 Kurzfassung je Version, neueste zuerst. Die ausführlichen Einträge stehen in der Git-Historie dieses
 Repositorys. Überblick: [README](README.md) · Beschreibung: [Handbuch](docs/Handbuch.md).
 
+### 11.20 – 19.12.2026: Q5_K/Q8_0-Kerne, Kontext strecken, Nebenfrage ohne Neu-Lesen
+
+- **🚀 Schneller:** Q5_K und Q8_0 rechnen auf eigenen int8-Kernen (weniger Grafikspeicher, schnelleres Schreiben); die übrigen Kerne werden je Format erst bei Bedarf übersetzt.
+- **📐 Kontext strecken:** Stufen über der Trainingslänge des Modells sind wählbar, der Motor streckt die Positionen mit YaRN.
+- **💾 Nebenfrage ohne Neu-Lesen:** Einzelfragen sichern das Gespräch im RAM und spielen es danach zurück.
+- **🧩 Weiteres:** Nachsortieren gepackt, JSON-Filter im Sampler als Baustein, Bild-Serien ohne Umladen, kleinere Härtungen.
+
+### 11.19 – 18.12.2026: Motor ohne Bremse, Kontext bis 1M
+
+- **⚡ Behoben:** Ab torch 2.16 liegt NVRTC in `nvidia\cu13\bin\x86_64`; die eigenen GGUF-Kerne werden dort jetzt gefunden. Vorher rechnete der Motor still über den langsamen Ersatzweg.
+- **🚀 Ohne Token-Bremse:** `gguf_tok_s` entfällt, der Motor läuft so schnell, wie die Karte kann.
+- **📏 Kontext bis 1M:** `/kontext` bietet 8k bis 1M (bis zu dem, was das Modell kann), auch als `1m`; was nicht in den VRAM passt, liegt im RAM.
+- **🖥 Oberfläche:** keine doppelte Statusleiste mehr, keine leeren ``` nach einer Aktion.
+
+### 11.18 – 18.12.2026: Bilder malen mit torch 2.16
+
+- **🔥 Behoben:** Ab torch 2.16 (cu135) liegen cuDNN, cuBLAS & Co. in eigenen `nvidia\…\bin`-Ordnern. Die exe gibt sie jetzt frei; vorher meldete der Bild-Motor „Es fehlt: PyTorch“ und beim Start erschien eine cuda-pathfinder-Warnung.
+
+### 11.17 – 18.12.2026: Feinschliff
+
+- **🛡 Schutz:** Dateien, die nach Zugangsdaten aussehen (SSH-Schlüssel, `.env`, Passwort-Datenbanken, Browser-Profile), liest die KI nur nach Rückfrage; vor der Cloud werden mehr Geheimnisse geschwärzt (z. B. `db_password`, GitLab-Token, Passwörter in Links). Coding „frei“ fragt zusätzlich bei Python mit `-I`/`-S`/`-E` oder geänderter `PYTHONPATH`, `git pull/fetch/clone`, dem Öffnen von Web-Adressen und eigenen Netzverbindungen.
+- **💶 Cloud günstiger:** Prompt-Cache bei Claude (Werkzeuge, Systemprompt, Verlauf); Gedächtnis-Treffer und Anleitungen stehen an der Nachricht statt im Systemprompt; alte lange Werkzeug-Ergebnisse gekürzt; Preise aktualisiert, Kosten mit Cache-Anteil.
+- **🍃 Ruhiger:** torch lädt nur mit Lern-LoRA; die Wache-Kugel zeichnet schlafend seltener; Animationen laufen nur im aktiven Fenster; der Bibliothekar öffnet unveränderte Medien nicht; der Vollscan prüft gleiche Dateien nicht neu.
+- **🧭 Bedienung:** ESC hält in allen Qt-Quick-Fenstern an; die Wache im Controlcenter zeigt nur Fenster und Lage; `/freigaben` heißt dort „Schutzregeln“.
+- **🧹 Aufgeräumt:** unbenutzte Importe entfernt, `tokenizers` kommt aus der Umgebung.
+
+### 11.16 – 17.12.2026: Chrome-Empfang abschaltbar
+
+- **🐈 Empfang an/aus:** Controlcenter → Verbindungen → 🐈 Chrome (oder `/chrome an|aus`). Aus schließt Port 9000 auf 127.0.0.1 sofort und öffnet ihn auch beim nächsten Start nicht. Nur der Nutzer schaltet.
+
+### 11.15 – 17.12.2026: Aufruf im Zitat bleibt nicht mehr still
+
+- **💬 Hinweis:** Steht ein Werkzeugaufruf am Ende der Antwort in `…` oder einer Zitatzeile, wird er wie bisher nicht ausgeführt – jetzt aber mit Hinweis, und die KI erfährt es. Beispiele in Code-Blöcken bleiben still.
+
+### 11.14 – 17.12.2026: Eigenes Scan-Fenster der Wache
+
+- **🪟 Scan-Fenster** für Schnell- und Vollscan, als eigener Prozess: Schild im Ring mit Fortschritt, Stand, Zahlen (Geprüft, Zeit; nach dem Schnellscan Rot, Gelb, neue Alarme), Funde und die Knöpfe Pause/Weiter, Stopp, Starten, Bericht öffnen. Ein Fenster je Scan-Art; ein Vollscan nach Zeitplan öffnet keins.
+- **⏸ Pause** für beide Scans: Der Scan-Prozess wird angehalten und läuft später genau dort weiter.
+- **NemiCLI liest nur:** `/wache fullscan` zeigt Stand und Zeitplan und öffnet das Scan-Fenster, startet aber nichts mehr; der Scan-Balken in der Statuszeile ist weg.
+- **Bericht des Schnellscans** in `Berichte/Schnellscan_….md`, im Gedächtnis unter der Quelle „wache“ oder „schnellscan“.
+
+### 11.13 – 17.12.2026: Schnellscan und Vollscan per Klick
+
+- **⚡ Schnellscan** (Wache-Fenster → Werkzeuge): laufende Programme, Autostart, Dienste, Aufgaben, Treiber, Netz und Startbares in Temp und Downloads – in Sekunden bis Minuten, als eigener Prozess und nur lesend. Unsigniertes, das der letzte Vollscan kennt, bleibt grün; Neues wird gelb; rot bei kaputter Signatur oder einem unsignierten Programm aus Temp oder Downloads. Rote Funde werden Alarme.
+- **🔍 Vollscan per Klick:** Starten, Anhalten und Fortschritt direkt im Wache-Fenster.
+- **🔧 `<tool_call>`:** unsichtbare Zeichen hinter der Marke stören nicht mehr; eine bloße Erwähnung im Satz meldet keinen kaputten Aufruf.
+
+### 11.11 – 17.12.2026: Ordnerwache mit Tresor und Quarantäne
+
+- **📁 Ordnerwache:** Im Wache-Fenster unter Schutz lassen sich Ordner bewachen. Die Wache merkt sich jede Datei mit SHA-256 und legt verschlüsselte Kopien (AES-256-GCM, Schlüssel im Windows-Schloss) in ihren eigenen Tresor. Geänderte Dateien kommen in die Quarantäne und das Original zurück, neue werden isoliert, gelöschte gemeldet und auf Klick zurückgeholt. Ordner von Windows, Programmen, Schutzsoftware und NemiCLI nimmt sie nicht.
+- **🔒 Quarantäne:** übernehmen, zurückholen oder drin lassen. Die Wache löscht nichts von sich aus. Tresor und Quarantäne liegen an einem Ort, den die Werkzeuge der KI nicht erreichen.
+
+### 11.09 – 17.12.2026: Wache-Fenster neu geordnet
+
+- **🛡 Neue Leiste:** Übersicht · Schutz · Alarme · Werkzeuge · Einstellungen, oben das Schild mit der Lage.
+- **Schutz:** eine Karte je Wächter; Netzwächter, Windows-Protokolle, Folgen-Netz, Schwachstellen-Runde und Vollscan nach Plan lassen sich dort ein- und ausschalten. Die Schalter gibt es nur im Wache-Fenster.
+- Blasse Karten zeigen, was noch kommt.
+
+### 11.08 – 17.12.2026: Pfade im eigenen Werkzeug-Format
+
+- **🔧 Behoben:** Schreibt ein Modell einen Werkzeugaufruf in seinem eigenen Format (`<tool_call>{…}`) mit einem Windows-Pfad mit einfachem Backslash, kam „Aktionsblock nicht lesbar“ und nichts lief. Jetzt wird er wie ein ```aktion-Block repariert und gelesen.
+
+### 11.07 – 17.12.2026: Immer ja – und eine Seite für alle Freigaben
+
+- **✅ Drei Antworten:** Bei neuen Textdateien, Ordnern, Kopien, PDFs und Sicherungen gibt es jetzt Ja · Immer ja, nicht mehr fragen · Nein. Das Mitzählen bis fünf und `/freigaben vertrauen` entfallen, frühere Freigaben bleiben gültig. Ein Nein oder `/undo` nimmt eine Freigabe nicht mehr zurück, das geht nur noch auf der neuen Seite.
+- **🎛 Seite „Freigaben“ in `/control` und `/gui`:** zeigt, was die KI allein darf, welche Ausnahmen es gibt und wo sie fragt. Ein Klick auf den Schalter gilt sofort.
+- **✍️ Weiterschreiben:** Mit der Freigabe für neue Textdateien darf die KI auch an ihren eigenen neuen Dateien dieser Sitzung weiterschreiben, solange niemand sonst sie geändert hat.
+- **👀 Mehr Abfragen ohne Frage:** geplante Aufgaben, Geräte, Freigaben, installierte Apps, Hauptplatine und Netzwerkkarten – nur lesend.
+
+### 11.06 – 17.12.2026: Emojis ohne Reste
+
+- **❤️‍🔥 Behoben:** Hinter zusammengesetzten Emojis stand im Terminal manchmal „[0m“, der Rest eines Farbbefehls. Jetzt erscheint nur noch das Emoji in seiner einfachen Form.
+- **📋 Versionsliste:** `version_log.txt` nennt alle Versionen mit Grund und Datum.
+
+### 11.05 – 16.12.2026: Kugel, Terminal und Office teilen ein Gedächtnis
+
+- **🔮 Gemeinsames Gedächtnis:** Die OfficeAI kennt die letzten Gespräche aus Terminal, Schwebekugel und Gruppenrunden. Aufträge im Office stehen mit dem Namen des Dokuments im selben Gedächtnis, Terminal und Kugel knüpfen daran an.
+- **🗂 Behoben:** Die OfficeAI war weg, sobald das Terminal schloss. Jetzt öffnet immer die Wache das Office, auch bei `/office`. Nur bei ausgeschalteter Wache oder einem lokalen Modell im Terminal hängt es am Terminal.
+
+### 11.04 – 16.12.2026: Eine Nummer reicht
+
+- **🔢 Version:** Die Build-Nummer entfällt. Auf 11.00.004 folgt 11.04, auch im Namen der Setup-Datei; jede neue Funktion und jede exe zählt eins weiter.
+
+### 11.00 – 16.12.2026: Nemi Office auf dem Desktop
+
+- **🖇 Desktop-Verknüpfung:** Nemi Office lässt sich freiwillig als eigene Verknüpfung auf den Desktop legen – über eine einmalige Frage beim fünften Öffnen, im Controllcenter oder mit `/office verknüpfung an|aus`. Ein Terminal ist dafür nicht nötig: Ist keines offen, öffnet die Wache das Office und die OfficeAI hilft mit. Ist die Wache ausgeschaltet, startet NemiCLI klein in der Taskleiste.
+- **🎚 Controllcenter:** deutlich sichtbare Kippschalter auf den Einstellungsseiten.
+- **🔢 Version:** Nach 10.99 folgt 11.00, der Build beginnt wieder bei 000. Die Fenster zeigen nur noch „NemiCLI v11.00“, der Build steht in `/version`.
+- **🔮 Schwebekugel:** Schreibt ein Modell die Kugel-Aktion als Text, wird sie ausgeführt und nur der gesprochene Satz angezeigt.
+- **🛡 Wache:** Fehlt auf einem frischen Rechner die Arbeits-Umgebung, nennt sie `/einrichten`, statt mit einem Fehlerfenster abzubrechen.
+- **🗂 Anzeige:** Die Knöpfe in der Blase der KI brechen um, statt Wörter abzuschneiden.
+
+### 10.99 – 15.12.2026: Vertrauen, Stufe 1
+
+- **🌱 Vertrauen:** Nach fünfmal Ja in Folge fragt NemiCLI einmal, ob die KI diesen Bereich künftig allein darf: neue Textdateien und Ordner, Kopien einzelner Dateien, PDFs, Sicherungen.
+- **🛡 Grenzen:** nur Neues, nur Dokumente und Medien, nur im Modus Normal, nie nach Inhalt aus dem Netz. Überschreiben, Verschieben, Löschen und Befehle fragen wie bisher.
+- **Zurück:** Ein Nein oder ein `/undo` nimmt die Freigabe. `/freigaben vertrauen` zeigt und schaltet den Stand, die KI hat kein Werkzeug dafür.
+
+### 10.98 – 15.12.2026: Bewegte Gefühle im Gespräch
+
+- **🎞 15 Gefühle** als kurze Schleife aus den Kugel-Bildern der Persönlichkeit, in unter einer Sekunde und ohne Grafikkarte. Zu sehen im Desktop-Fenster, auf der Bühne, an der Kugel, in der Chrome-Seitenleiste und im Terminal.
+- Das Desktop-Fenster spielt bewegte WebP- und GIF-Bilder jetzt ab.
+
+### 10.97 – 15.12.2026: Ideen-Kasten
+
+- **💡 Ideen-Kasten:** Persönlichkeiten legen Fehler und Wünsche mit Beispiel und Vorschlag ab. Die Startseite zeigt offene Einträge, erledigen oder ablehnen kann sie nur der Nutzer (`/eigenes ideen`).
+
+### 10.96 – 15.12.2026: Gemeinsames Zuhause
+
+- **🏡 Zuhause** (`/eigenes zuhause`): Momente, Zettel, Bilder, Jahrestage und eine fortlaufende Geschichte, je Persönlichkeit getrennt.
+- **🛡 Wache:** Nicht voll prüfbare Alarme lassen sich über Regel und Subjekt neu beurteilen.
+
+### 10.95 – 15.12.2026: Mehr Leserechte
+
+- **👀 Ansehen erlaubt:** Signatur, SHA-256 und Abfragen gehen auch bei Schutzsoftware und den Programmdateien von NemiCLI. Ändern bleibt gesperrt, jetzt auch auf anderen Laufwerken.
+
+### 10.94.016 – 15.12.2026: Krea 2 schneller, Ganzkörper-Bilder repariert
+
+- **⚡ Laden:** Krea 2 liest seine Modelle direkt von der Platte in den RAM, auf dem Testrechner in rund 9 statt 31 Sekunden, und belegt dabei rund 17 statt 24 GB RAM.
+- **🎨 Detail-Satz:** Ganzkörper-Bilder werden nicht mehr zur Nahaufnahme. Angaben zu Gesicht und Augen gelten nur noch bei Nahaufnahmen und Porträts.
+- **😊 Gesicht nachmalen** mit 6 statt 10 Schritten (einstellbar), die Gesichtssuche lädt das Seh-Modell nur einmal. Mehrere LoRAs rechnen zusammengelegt und damit schneller.
+
+### 10.94.014 – 15.12.2026: Schnellerer erster Start des GGUF-Motors
+
+- **⚡ GGUF-Motor:** Die Kernel werden beim ersten Mal auf mehreren Prozessorkernen übersetzt, auf dem Testrechner in gut 3 statt gut 10 Minuten. Fertige Kernel gelten weiter, Rechentempo und Ergebnisse sind unverändert.
+- **🗂 Ordner:** Die Teile von `main.py` liegen in `Hauptprogramm/`, die Einstellungs-Dateien in `Einstellungen/`. Dateien am früheren Platz gelten weiter.
+- **Python 3.14.11** in der exe.
+
+### 10.94 – 14.12.2026: Browser-Hand in der Chrome-Seitenleiste
+
+- **🖱 Browser-Hand:** In der Seitenleiste sieht die KI den offenen Tab als nummerierte Liste aus Links, Knöpfen und Feldern und kann klicken, tippen, scrollen, zurückgehen, mit der Suchmaschine aus Chrome suchen oder eine `https://`-Adresse öffnen. Ein leuchtender Zeiger gleitet zum Ziel, die echte Maus bleibt frei.
+- **🛡 Kontrolliert:** Klicken, Tippen, Suchen und Öffnen fragen in jedem Modus; „Ja – auf dieser Seite“ gilt nur bis Antwortende, Kaufen, Absenden, Löschen und Anmelden fragen immer einzeln. Passwort- und Zahlungsfelder sind gesperrt, Seiteninhalt ist Fremdinhalt. ⏹ oder Esc hält sofort an.
+- **🐈 Seitenleiste** springt beim Neuladen nicht mehr in die Mitte; ein gemaltes Bild erscheint nicht mehr doppelt.
+
+### 10.93 – 14.12.2026: Chrome-Seitenleiste im neuen Stil
+
+- **🐈 Seitenleiste wie das Fenster:** Farben aus dem Farbschema von NemiCLI (auch hell), oben das Profilbild im drehenden Glut-Ring mit dem, was die Persönlichkeit gerade tut, ihr kleines Bild neben jeder Antwort.
+- **💊 Eingabe als Pille:** runde Knöpfe für Seite und Bildschirmfoto; während sie antwortet, wird Senden zu ⏹ Stopp (auch Esc).
+- **✨ Startbild** mit drei Schnellknöpfen: Seite zusammenfassen, Markiertes erklären, Auf diese Nachricht antworten.
+- **🔑 Einrichtung direkt in der Leiste:** Port und Schlüssel eintragen, verbinden. Sicherheit unverändert: nur `127.0.0.1`, nur mit Schlüssel, nur diese Erweiterung.
+- **🎭 Die Bühne heißt jetzt `/buehne`** (vorher `/bot`); ältere Einträge unten nennen noch `/bot`.
+
+### 10.92 – 14.12.2026: Auf der Bühne arbeitet sie für dich
+
+- **⏰ Aufträge:** Auf der Bühne nimmt die Persönlichkeit Wecker (`erinnern`) und Zeitplan-Aufträge (nur als Vorschlag) an. Klingelt ihr eigener Wecker, während die Bühne offen ist, arbeitet sie ihn dort ab – mit denselben Werkzeugen und Freigaben wie im Terminal.
+- **📋 Zurück auf der Bühne:** Beim Öffnen erzählt sie kurz, was Zeitplan-Aufträge seit dem letzten Besuch herausgefunden haben – oder bleibt still.
+
+### 10.91 – 14.12.2026: Auf der Bühne lebt sie
+
+- **👋 Gesten** aus den Kugel-Motiven: Sie winkt beim Öffnen, arbeitet sichtbar bei Aktionen und antwortet mit einer kurzen Geste (Herz zurück, Kopf schief bei einer Rückfrage, Grinsen, Freude).
+- **✨ Von sich aus:** Ist es auf der offenen Bühne ein paar Minuten still, darf sie selbst etwas sagen – höchstens einmal je Stille, nie beim Tippen oder minimiert. Schalter „Von sich aus“ in der Kopfzeile.
+
+### 10.90 – 14.12.2026: Bühne `/bot`
+
+- **🎭 Bühne** – eigenes Fenster: die aktive Persönlichkeit groß in der Mitte, rund im drehenden Glut-Ring, vor einem Himmel nach Tageszeit mit steigenden Funken. Ihre Antwort läuft als Untertitel mit, ihr Bild wechselt mit der Stimmung der Antwort, beim Nachdenken dreht der Ring schneller, jede Antwort schickt Lichtwellen. Mit Stimme liest sie vor. Dasselbe Gespräch wie im Terminal, mit den Werkzeugen des Chat-Modus.
+- Weil die Bühne ein besonderes Paket ist, springt die Version von 10.87 auf 10.90, und die Build-Nummer beginnt wieder bei 000.
+
+### 10.86 – 14.12.2026: Kugel-Chatfenster im Stil der Leiste
+
+- **💬 Chatfenster der Kugel** – Rand im wandernden Verlauf der Ringfarben, Profilbild im Kopf und neben jeder Antwort der Persönlichkeit, Lage mit laufenden Punkten beim Nachdenken, Eingabe als Pille mit ➤, runde Knöpfe 📸 🩺 🖥; blendet weich ein, mit Lichtwelle an der Kugel.
+- **Leiste repariert** – ihre Knöpfe sind wieder runde 30 × 30 und liegen ganz in der Leiste.
+
+### 10.84–10.85 – 14.12.2026: Profilbild im Desktop-Fenster, Kugel-Leiste
+
+- **🖼 10.84 Profilbild in `/gui`** – das Profilbild der Persönlichkeit rund im Glut-Ring neben jeder Antwort, klein mit Namen in der Kopfleiste und groß über dem Gruß; wechselt sofort mit jeder Wahl und jedem Persönlichkeitswechsel. Ohne Bild bleibt das Glut-Zeichen.
+- **🔮 10.85 Kugel-Leiste** – Maus auf der Schwebekugel oder Klick: eine Leiste gleitet aus der Kugel (Name, Lage, Eingabe), ihr Rand glüht in den Ringfarben; eine Lichtwelle läuft um die Kugel, wenn eine Antwort kommt.
+
+### 10.83 – 14.12.2026: Kugel-Motive auswählen
+
+- **🔮 10.83 Kugel-Motive je Persönlichkeit** – neuer Reiter 🔮 Motive der Bild-Werkstatt (`/kugel motive`): Motive per Klick an- und ausschalten, Suche, „Fehlende malen“; eigene Motive mit deutschem Namen und englischer Bildbeschreibung. Ausgeschaltete Motive malt niemand und die Kugel zeigt sie nicht, gemalte Bilder bleiben. Die KI bespricht die Liste mit dem Werkzeug `kugel_motive` und ändert sie nur mit Bestätigung.
+
+### 10.75–10.82 – 14.12.2026: Desktop-Fenster `/gui` neu
+
+- **🔥 10.75 Farbschema funke** – Glut aus Koralle und Bernstein auf tiefer Tinte für Terminal und alle Fenster (`/theme funke`), Kontrast mindestens 4,5 : 1; im Desktop-Fenster mit hellem Gegenstück.
+- **📚 10.76 Chatverlauf** – die Seitenleiste listet frühere Gespräche der Persönlichkeit nach Tagen, Suche mit Strg+K; ein Klick führt ein Gespräch weiter.
+- **🧭 10.77 Kopfleiste** – Modell per Menü wechseln, Status, Schalter Hell/Dunkel (`gui_hell`).
+- **🌅 10.78 Startbildschirm** – Aurora, Datum und Uhrzeit, Gruß zur Tageszeit, Sätze der Persönlichkeit, 2×2 Vorschläge. Qt Quick glättet Schrift in Graustufen (keine farbigen Säume auf hellem Grund).
+- **⌨ 10.79 Eingabe** – Anhänge, Bild-Modus (1–4 Bilder), Denkstufe, Stopp per Knopf oder ESC, Dateien auf den Chat ziehen.
+- **💬 10.80 Antworten** – Avatar mit Name und Modell, dunkle Codekästen mit Sprache, Syntaxfarben und Kopieren, Zitate mit Akzentbalken.
+- **⚙ 10.81 Einstellungen** – Bereiche und Suche links, Schalter, Segmente, Aufklapplisten und Zahlenfelder rechts; Bilder, Privatschutz und Ressourcen kommen aus dem Controllcenter und werden dort geprüft.
+- **🗺 10.82 Karten** – die KI setzt `[[karte: Ort | Zoom]]`, das Fenster zeigt eine verschiebbare, zoombare Karte aus OpenStreetMap mit Nadel und Quellenangabe. Ortssuche und Kacheln nur über Allowlist, https und den Netz-Zwang; Kacheln 14 Tage im Zwischenspeicher (`tools/karte.py`).
+
+### 10.71–10.74 – 13.12.2026
+
+- **🕶 10.71 Privatschutz** – vor jeder Anfrage an ein Cloud-Sprachmodell werden Schlüssel und Passwörter zu `[GEHEIM]`, Benutzerordner zu `%USERPROFILE%`, Benutzer- und Rechnername zu `user`/`PC`; Aktionen der KI bekommen den echten Ordner zurück. Gilt am Transport (Netz-Zwang) für alle Anbieter. Verlauf der Verbindungen und Vorschau der letzten Cloud-Anfrage im Controllcenter (`core/privatschutz.py`).
+- **⏱ 10.72 Tempo-Test** – misst Lese- und Schreibtempo, Zeit bis zum ersten Wort, Grafikspeicher-Spitze und Temperatur des aktiven Modells; Verlauf mit Vergleich zur letzten Messung (`tools/tempotest.py`).
+- **🧮 10.73 Speicher & Ressourcen** – was gerade geladen ist, Grafikspeicher je Prozess, Knöpfe zum Freigeben (`tools/ressourcen.py`).
+- **🕰 10.74 Zeitleiste einer Datei** – `/backup datei <pfad>` zeigt alle älteren Stände aus Papierkorb und Backups, mit Vergleich und Holen als Kopie (`tools/zeitreise.py`).
+
+### 10.69–10.70 – 12.12.2026
+
+- **🗂 10.69 Controllcenter neu geordnet** – Leiste nach Sachen (Einstellungen, 🖼 Bilder, Daten, Info & Prüfen), jede Einstellung an genau einem Ort, Suche auch über Einstellungen.
+- **🖼 10.70 Galerie** – eigener Reiter der Bild-Werkstatt: je Motiv eine Karte, Kugel-Bilder getrennt, mehrere Bilder auf einmal bewerten (`ui/galerie_quick.py`).
+
 ### 10.68 – 12.12.2026
 
 - **🏷 Kennzeichnung „Generated by NemiCLI“** – Jedes Bild der lokalen Bild-Motoren (Krea 2 samt Gesicht-Nachmalen, Z-Image, FLUX, Qwen-Image, Chroma, Stable Diffusion) trägt in der PNG-Datei `Software: NemiCLI` und einen maschinenlesbaren KI-Vermerk (`ki_erzeugt`). Dazu klein unten rechts „Generated by [Symbol] NemiCLI“ in einer halbtransparenten Pille; der Stempel ist nur im Controllcenter (🎛 Krea 2) schaltbar, es gibt keinen Befehl und kein KI-Werkzeug dafür. Die Pixel unter dem Stempel liegen komprimiert im PNG: Gesicht-Nachmalen, Weitermalen mit Vorlage, LoRA-Training und Bildtexte arbeiten ohne Stempel. Cloud-Bilder bleiben unverändert (`engines/bildstempel.py`).

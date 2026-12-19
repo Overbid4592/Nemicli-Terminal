@@ -22,6 +22,7 @@ dasselbe Bild mit derselben Frage wird von dort beantwortet. `neustart()` lädt 
 from __future__ import annotations
 
 import collections
+import contextlib
 import threading
 import time
 import traceback
@@ -91,6 +92,7 @@ HINWEIS = ("Du siehst das Bild nicht selbst – das ist die Beschreibung eines k
            "Werkzeug bild_fragen (Felder: pfad, frage).")
 
 _lock = threading.Lock()
+_faden = threading.local()                           # am_stueck: offen, karte (gehaltenes gpu_fuer_bild)
 _helfer = None                                       # (Modell-Datei, Engine)
 _zuletzt = 0.0                                       # Ende der letzten Nutzung (monotonic)
 _wecker: threading.Timer | None = None
@@ -267,13 +269,41 @@ def beschreiben(pfad, frage: str | None = None) -> str:
     return antwort
 
 
+@contextlib.contextmanager
+def am_stueck():
+    """Mehrere Fragen hintereinander: Das Seh-Modell bleibt dazwischen auf der Karte statt jedes Mal in den RAM zu
+    ziehen. Ohne Frage im Block geschieht nichts."""
+    if getattr(_faden, "offen", False):
+        yield
+        return
+    _faden.offen, _faden.karte = True, None
+    try:
+        yield
+    finally:
+        karte, _faden.offen, _faden.karte = _faden.karte, False, None
+        if karte is not None:
+            try:
+                with _lock:
+                    if _helfer is not None:
+                        _helfer[1].offload()
+                        _DBG.ereignis("Bildbeschreiber in den RAM")
+                        _nachlauf_stellen()
+            finally:
+                karte.__exit__(None, None, None)
+
+
 def fragen_roh(bild, text: str, max_tokens: int = MAX_ANTWORT, klein: bool = False) -> str:
     """`text` wörtlich zu einem PIL-Bild fragen (ohne Vorlage), temperatur 0. Blockiert.
     Auch für Aufgaben ohne Chat-Modell, z. B. Gesichter finden (gesichter.py, `klein`: kleinstes Sehmodell)."""
     global _letzter_fehler
     from ggufengine import Message, SamplerConfig
     t0 = time.monotonic()
+    bleibt = getattr(_faden, "offen", False)
     try:
+        if bleibt and _faden.karte is None:              # bis zum Ende von am_stueck: kein Chat-Modell dazwischen
+            karte = gguflokal.gpu_fuer_bild()
+            karte.__enter__()
+            _faden.karte = karte
         with gguflokal.gpu_fuer_bild(), _lock:
             engine = _engine(klein)
             engine.restore()
@@ -290,8 +320,9 @@ def fragen_roh(bild, text: str, max_tokens: int = MAX_ANTWORT, klein: bool = Fal
                         break
                 antwort = schleife_kuerzen("".join(teile))
             finally:
-                engine.offload()
-                _DBG.ereignis("Bildbeschreiber in den RAM")
+                if not bleibt:
+                    engine.offload()
+                    _DBG.ereignis("Bildbeschreiber in den RAM")
                 _nachlauf_stellen()
     except Exception as e:
         _letzter_fehler = f"{time.strftime('%H:%M:%S')}\n{traceback.format_exc()}"

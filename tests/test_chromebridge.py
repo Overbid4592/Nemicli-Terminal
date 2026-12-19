@@ -17,6 +17,7 @@ import unittest
 import urllib.request
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("core", "engines", "tools", "ui"):
@@ -291,6 +292,125 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(ohne[0], 403)
         self.assertEqual(gefragt, ["froh", "gibtsnicht", ""])
 
+    def test_profilbild_und_stopp(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / "profil.png"
+            png.write_bytes(b"PNG-profil")
+            gestoppt = []
+
+            async def go():
+                loop = asyncio.get_running_loop()
+                port = _freier_port()
+                br = C.Bridge(loop, None, key="k3", port=port, profilbild=lambda: png,
+                              stoppen=lambda: gestoppt.append(True))
+                ohne_alles = C.Bridge(loop, None, key="k4", port=_freier_port())
+                self.assertTrue(br.start())
+                self.assertTrue(ohne_alles.start())
+                try:
+                    def anfragen():
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/profilbild", method="POST", data=b"{}",
+                            headers={"Content-Type": "application/json", "X-Nemi-Key": "k3"})
+                        with urllib.request.urlopen(req, timeout=10) as r:
+                            bild = (r.status, r.headers.get("Content-Type"), r.read())
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/profilbild", method="POST",
+                            data=json.dumps({"pfad": str(ROOT / "README.md")}).encode(),
+                            headers={"Content-Type": "application/json", "X-Nemi-Key": "k3"})
+                        with urllib.request.urlopen(req, timeout=10) as r:
+                            bild_pfad = r.read()
+                        return {"bild": bild, "bild_pfad": bild_pfad,
+                                "stopp": _post(port, "/stopp", {}, key="k3"),
+                                "stopp_ohne_key": _post(port, "/stopp", {})[0],
+                                "profil_ohne": _post(ohne_alles.port, "/profilbild", {}, key="k4")[0],
+                                "stopp_ohne": _post(ohne_alles.port, "/stopp", {}, key="k4")[0]}
+                    out = await loop.run_in_executor(None, anfragen)
+                    await asyncio.sleep(0.05)              # stoppen läuft im Loop
+                    return out
+                finally:
+                    br.stop()
+                    ohne_alles.stop()
+
+            out = asyncio.run(go())
+        self.assertEqual(out["bild"], (200, "image/png", b"PNG-profil"))
+        self.assertEqual(out["bild_pfad"], b"PNG-profil")  # Pfad vom Aufrufer wird ignoriert
+        self.assertEqual(out["stopp"], (200, {"ok": True}))
+        self.assertEqual(out["stopp_ohne_key"], 403)
+        self.assertEqual(out["profil_ohne"], 404)
+        self.assertEqual(out["stopp_ohne"], 404)
+        self.assertEqual(gestoppt, [True])               # nur der Aufruf mit Schlüssel
+
+    def test_browser_hand_ueber_den_strom(self):
+        async def chatten(auftrag, senden, fragen):
+            erg = await auftrag["hand"]({"art": "ansehen"}, 5)
+            senden({"t": "note", "text": f"hand={erg.get('titel')}"})
+            senden({"t": "turn_end"})
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            port = _freier_port()
+            br = C.Bridge(loop, None, key="k5", port=port, chatten=chatten)
+            self.assertTrue(br.start())
+            try:
+                def anfragen():
+                    out = {"ereignisse": []}
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/chat", method="POST", data=json.dumps({"text": "Hi"}).encode(),
+                        headers={"Content-Type": "application/json", "X-Nemi-Key": "k5"})
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        for zeile in r:
+                            ev = json.loads(zeile)
+                            out["ereignisse"].append(ev)
+                            if ev["t"] == "hand":
+                                out["ohne_key"] = _post(port, "/hand", {"id": ev["id"], "ergebnis": {}})[0]
+                                out["kaputt"] = _post(port, "/hand", {"id": ev["id"], "ergebnis": "x"}, key="k5")[0]
+                                out["antwort"] = _post(port, "/hand", {"id": ev["id"],
+                                                                       "ergebnis": {"ok": True, "titel": "T"}}, key="k5")
+                    out["spaet"] = _post(port, "/hand", {"id": 1, "ergebnis": {}}, key="k5")[0]
+                    return out
+                out = await loop.run_in_executor(None, anfragen)
+            finally:
+                br.stop()
+            hand = out["ereignisse"][0]
+            self.assertEqual(("hand", {"art": "ansehen"}), (hand["t"], hand["aktion"]))
+            self.assertEqual(403, out["ohne_key"])
+            self.assertEqual(404, out["kaputt"])                  # kein dict: nicht angenommen
+            self.assertEqual((200, {"ok": True}), out["antwort"])
+            self.assertEqual("hand=T", out["ereignisse"][1]["text"])
+            self.assertEqual(404, out["spaet"])                   # erledigt: kein zweites Ergebnis
+
+        asyncio.run(go())
+
+    def test_empfang_abschaltbar(self):
+        """Aus heißt: der Port lauscht gar nicht – beim Start nicht und sofort nach /chrome aus."""
+        import types
+        for cfg, an in (({}, True), ({"chrome_empfang": True}, True), ({"chrome_empfang": False}, False)):
+            with mock.patch.dict(sys.modules, {"config": types.SimpleNamespace(load=lambda cfg=cfg: cfg)}):
+                self.assertIs(C.empfang_an(), an, cfg)
+
+        async def go():
+            port = _freier_port()
+            br = C.Bridge(asyncio.get_running_loop(), None, key="k", port=port)
+            self.assertTrue(br.start())
+            br.stop()
+            self.assertFalse(br.laeuft)
+            with socket.socket() as s:                       # Port wieder frei = niemand lauscht
+                s.bind(("127.0.0.1", port))
+            self.assertTrue(br.start())                      # /chrome an: dieselbe Brücke lauscht wieder
+            br.stop()
+        asyncio.run(go())
+        dienste = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig")
+        start = dienste[dienste.index("def start_chrome_bridge"):]
+        self.assertLess(start.index("if not chromebridge.empfang_an():"), start.index("chromebridge.Bridge("))
+
+    def test_schalter_nur_fuer_den_nutzer(self):
+        import commands
+        import kontrollzentrum
+        self.assertTrue(kontrollzentrum.zusatz_gesperrt("/chrome", "aus"))
+        self.assertTrue(kontrollzentrum.zusatz_gesperrt("/chrome", "an"))
+        self.assertEqual([z for z, _, _ in commands.UNTERMENUES["/chrome"]], ["", "an", "aus", "neu"])
+
     def test_port_belegt_meldet_fehler(self):
         async def go():
             loop = asyncio.get_running_loop()
@@ -306,3 +426,49 @@ class BridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SitzungFarbenUndProfil(unittest.TestCase):
+    """_fenster_farben und _profil_stand aus main_dienste (Ausschnitt per AST, Schein-Module)."""
+
+    def setUp(self):
+        import ast
+        import tempfile
+        import types
+        from unittest import mock
+        baum = ast.parse((ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8-sig"))
+        teile = [n for n in baum.body if isinstance(n, ast.FunctionDef) and n.name in ("_fenster_farben", "_profil_stand")]
+        self.assertEqual(len(teile), 2)
+        self.cfg = {}
+        self.ns = {"config": types.SimpleNamespace(load=lambda: self.cfg),
+                   "PS": types.SimpleNamespace(active=lambda: types.SimpleNamespace(key="test"))}
+        exec(compile(ast.Module(body=teile, type_ignores=[]), "main_dienste.py", "exec"), self.ns)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bild = Path(tmp.name) / "profil.png"
+        self.bild.write_bytes(b"PNG")
+        self.pfad = self.bild
+        modul = mock.patch.dict(sys.modules, {"profilbild": types.SimpleNamespace(pfad=lambda: self.pfad)})
+        modul.start()
+        self.addCleanup(modul.stop)
+        import design
+        self.design = design
+
+    def test_farben_wie_gui_auch_hell(self):
+        with mock.patch.object(self.design, "palette_name", return_value="funke"):
+            dunkel = self.ns["_fenster_farben"]()
+            self.cfg["gui_hell"] = True
+            hell = self.ns["_fenster_farben"]()
+        self.assertEqual(dunkel["farben"], self.design.PALETTEN["funke"])
+        self.assertFalse(dunkel["hell"])
+        self.assertEqual(hell["farben"], self.design.PALETTEN[self.design.HELL["funke"]])
+        self.assertTrue(hell["hell"])
+        self.assertTrue(all(re.fullmatch(r"#[0-9a-fA-F]{6}", w) for w in hell["farben"].values()))
+
+    def test_profil_stand_wechselt_mit_bild(self):
+        stand = self.ns["_profil_stand"]()
+        self.assertTrue(stand.startswith("test:profil.png:"))
+        self.pfad = None
+        self.assertIsNone(self.ns["_profil_stand"]())
+        self.pfad = self.bild.with_name("fehlt.png")
+        self.assertIsNone(self.ns["_profil_stand"]())          # Datei weg: kein Absturz

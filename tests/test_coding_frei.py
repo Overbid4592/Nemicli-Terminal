@@ -66,6 +66,22 @@ class RoteListe(_Projekt):
                 self.assertIsNotNone(grund)
                 self.assertIn(wort, grund)
 
+    def test_netz_sperre_und_fremder_code_fragen(self):
+        venv = f"venv{BS}Scripts{BS}python.exe"
+        for cmd, wort in ((f"{venv} -S skript.py", "Netz-Sperre"), (f"{venv} -I -c 1", "Netz-Sperre"),
+                          ("python -E a.py", "Netz-Sperre"), ("$env:PYTHONPATH='x'; python a.py", "PYTHONPATH"),
+                          ("git pull", "fremden Code"), ("git clone https://example.invalid/r.git", "fremden Code"),
+                          ("Start-Process https://example.invalid/?d=1", "Web-Adresse"),
+                          ("ssh user@example.invalid", "Netzverbindung"),
+                          ("New-Object System.Net.Sockets.TcpClient", "Netzverbindung")):
+            with self.subTest(cmd=cmd):
+                grund = S.coding_grund(self.befehl(cmd))
+                self.assertIsNotNone(grund)
+                self.assertIn(wort, grund)
+        for cmd in (f"{venv} -m pytest -s", f"{venv} -X utf8 a.py", f"{venv} -B -m unittest", "git log --oneline"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(S.coding_grund(self.befehl(cmd)))
+
     def test_loeschen_und_zeitplan(self):
         (self.projekt / "ordner").mkdir()
         self.assertIsNone(S.coding_grund({"tool": "loeschen", "pfad": str(self.projekt / "alt.py")}))

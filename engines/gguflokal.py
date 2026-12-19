@@ -78,7 +78,6 @@ except Exception:                                    # Selbsttest ohne Bootstrap
 PROVIDER = "gguf"
 VORGABE_KONTEXT = 0                    # 0 = so viel, wie das Modell kann; wird es voll, räumen Doppelpuffer und /compact auf
 KONTEXT_UNBEKANNT = 131072             # Modell ohne Kontext-Angabe
-VORGABE_TOK_S = 30
 MAX_ANTWORT = 8192
 ANLEITUNG_MARKE = GS.ANLEITUNG_MARKE
 # Stehen Treffer oder Anleitungen vor der Nachricht, markiert das, worauf geantwortet wird.
@@ -98,19 +97,9 @@ PUFFER_BEHALTEN = GS.PUFFER_BEHALTEN
 
 
 def _ergebnis_kurz(text: str) -> str:
-    """Langes Werkzeug-Ergebnis → Anfang + Vermerk. Nachgereichte Anleitungen und Gedächtnis-
-    Treffer davor (bis NACHRICHT_MARKE) bleiben ganz."""
-    vor, marke, nach = text.rpartition(NACHRICHT_MARKE)
-    if not marke:
-        vor, nach = "", text
-    teile = []
-    for block in re.split(r"(?m)^(?=Ergebnis von ')", nach):
-        if len(block) > ERGEBNIS_LANG:
-            block = (block[:ERGEBNIS_ANFANG].rstrip() + f"\n… [{len(block) - ERGEBNIS_ANFANG:,} Zeichen gekürzt – das "
-                     "ganze Ergebnis steht im Chat-Verlauf (gedaechtnis_suchen) oder erneut über das "
-                     "Werkzeug]\n").replace(",", ".")
-        teile.append(block)
-    return vor + marke + "".join(teile)
+    """Langes Werkzeug-Ergebnis → Anfang + Vermerk (gespraechsstand.ergebnis_kurz mit den Grenzen des eigenen
+    Motors)."""
+    return GS.ergebnis_kurz(text, ERGEBNIS_LANG, ERGEBNIS_ANFANG)
 
 # Ein fertiger Werkzeug-Block: Zaun, JSON mit "tool", schließender Zaun
 _BLOCK_FERTIG = re.compile(r'```(?:aktion|json)?[ \t]*\n\s*\{.*?"tool".*?\}\s*```', re.DOTALL)
@@ -136,7 +125,13 @@ def _config() -> dict:
         return {}
 
 
-KONTEXT_STUFEN = (8192, 16384, 32768, 65536, 131072)
+# Wählbare Stufen bis 1M; was nicht in die Grafikkarte passt, legt der Erkenner (verteilen) in den RAM
+KONTEXT_STUFEN = (8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576)
+
+
+def kontext_text(n: int) -> str:
+    """Token-Zahl kurz: 128k, 256k, 1M."""
+    return f"{n // 1048576}M" if n >= 1048576 and n % 1048576 == 0 else f"{n // 1024}k"
 
 
 def kontext_einstellung() -> int:
@@ -148,14 +143,19 @@ def kontext_einstellung() -> int:
 
 
 def kontext(name: str | None = None) -> int:
-    """Eingestellter Kontext (`gguf_kontext`, 0 = max); mit `name` höchstens so viel,
-    wie das Modell kann."""
+    """Eingestellter Kontext (`gguf_kontext`, 0 = so viel, wie das Modell trainiert ist). Mehr als die
+    Trainingslänge ist erlaubt: der Motor streckt RoPE dann mit YaRN (bis zur größten Stufe)."""
     wert = kontext_einstellung()
     grenze = kontext_max(name) if name else None
     if wert <= 0:
         return grenze or KONTEXT_UNBEKANNT
-    wert = max(2048, wert)
-    return min(wert, grenze) if grenze else wert
+    return min(max(2048, wert), max(KONTEXT_STUFEN[-1], grenze or 0))
+
+
+def gestreckt(name: str, n: int) -> bool:
+    """Liegt `n` über der Trainingslänge des Modells (dann streckt der Motor RoPE mit YaRN)?"""
+    grenze = kontext_max(name)
+    return bool(grenze) and n > grenze
 
 
 def setze_kontext(token: int) -> None:
@@ -272,7 +272,7 @@ def kv_gpu_token(name: str, ctx: int, frei: int | None = None, budget: int | Non
     frei = _frei_vram() if frei is None else frei
     if frei is None or datei is None or not pro_token:
         return None
-    passt = max(1024, (frei - _gewichte_im_vram(name, datei, budget, schichten) - RESERVE) // pro_token)
+    passt = max(1024, (frei - _gewichte_im_vram(name, datei, budget, schichten) - _reserve(name, ctx)) // pro_token)
     return None if passt >= ctx else int(passt)
 
 
@@ -324,15 +324,6 @@ def _kv_bytes(gg) -> int | None:
         return sum(kv[i] for i in schichten) * d * 2 * 2
     except Exception:
         return None
-
-
-def tok_s() -> float | None:
-    """Obergrenze Token/s (schont die Karte); 0 = ohne Grenze."""
-    try:
-        wert = float(_config().get("gguf_tok_s", VORGABE_TOK_S))
-    except (TypeError, ValueError):
-        wert = VORGABE_TOK_S
-    return wert if wert > 0 else None
 
 
 def denken() -> bool:
@@ -553,6 +544,44 @@ def _torch_bereit() -> None:
 
 
 RESERVE = int(1.5 * 2**30)
+_rope_werte: dict = {}             # (Datei, Änderungszeit) -> Bytes je Position
+
+
+def rope_bytes_pro_token(name: str) -> int:
+    """Die RoPE-Tabellen (cos und sin, float32) liegen für den ganzen Kontext im VRAM – bei 1M Positionen
+    bis zu einigen GB. Volle und Fenster-Schichten können eigene Tabellen haben."""
+    datei = modelle().get(name)
+    if datei is None:
+        return 0
+    try:
+        schluessel = (str(datei), datei.stat().st_mtime)
+    except Exception:                                # gesperrt, weg oder kein Pfad
+        return 0
+    if schluessel not in _rope_werte:
+        wert = 0
+        try:
+            from ggufengine.gguf import GGUFFile
+            gg = GGUFFile(str(datei), fremde_typen=True)
+            try:
+                a = gg.architecture
+                for endung in ("", "_swa"):
+                    dim = gg.get(f"{a}.rope.dimension_count{endung}") or gg.get(f"{a}.attention.key_length{endung}")
+                    if not dim and not endung:
+                        koepfe = gg.get(f"{a}.attention.head_count") or 1
+                        dim = int(gg.get(f"{a}.embedding_length") or 0) // int(
+                            koepfe[0] if isinstance(koepfe, list) else koepfe)
+                    wert += int(dim or 0) * 4            # dim/2 Frequenzen × cos und sin × 4 Byte
+            finally:
+                gg.close()
+        except Exception:
+            wert = 0
+        _rope_werte[schluessel] = wert
+    return _rope_werte[schluessel]
+
+
+def _reserve(name: str, ctx: int) -> int:
+    """Fester Abstand zum vollen VRAM samt den RoPE-Tabellen für `ctx` Positionen."""
+    return RESERVE + rope_bytes_pro_token(name) * ctx
 
 
 def _frei_vram() -> int | None:
@@ -582,9 +611,10 @@ def experten_budget(name: str, ctx: int, frei: int | None = None, bits: int = 16
     if frei is None:
         return None
     kv = (kv_bytes_pro_token(name, bits) or 0) * ctx + _sehen_bytes(name)
-    if gesamt + kv + RESERVE <= frei:
+    reserve = _reserve(name, ctx)
+    if gesamt + kv + reserve <= frei:
         return None
-    return max(0, frei - (gesamt - experten) - kv - RESERVE)
+    return max(0, frei - (gesamt - experten) - kv - reserve)
 
 
 SCHICHTEN_MODI = ("auto", "vram", "ram")
@@ -643,7 +673,7 @@ def schichten_budget(name: str, ctx: int, frei: int | None = None, bits: int = 1
     if gesamt is None or frei is None:
         return None
     kv = (kv_bytes_pro_token(name, bits) or 0) * ctx
-    platz = frei - kv - RESERVE - _sehen_bytes(name)
+    platz = frei - kv - _reserve(name, ctx) - _sehen_bytes(name)
     return None if gesamt <= platz else max(0, platz)
 
 
@@ -684,7 +714,7 @@ def passender_kontext(name: str, ctx: int, frei: int | None = None, budget: int 
     frei = _frei_vram() if frei is None else frei
     if frei is None or datei is None or not pro_token:
         return ctx
-    platz = frei - _gewichte_im_vram(name, datei, budget, schichten) - RESERVE
+    platz = frei - _gewichte_im_vram(name, datei, budget, schichten) - _reserve(name, ctx)
     if pro_token * ctx <= platz:
         return ctx
     stufen = [s for s in KONTEXT_STUFEN if s < ctx and pro_token * s <= platz]
@@ -932,7 +962,7 @@ def _motor_laden(name: str):
                   f"{v.kv_vram}, frei {frei}, Experten-Budget {v.experten}, Schichten-Budget {v.schichten})")
     meldung = None
     try:
-        engine = Engine(str(datei), n_ctx=v.n_ctx, verbose=False, max_tok_s=tok_s(), kv_bits=v.bits,
+        engine = Engine(str(datei), n_ctx=v.n_ctx, verbose=False, kv_bits=v.bits,
                         experts_vram=v.experten, kv_gpu_tokens=v.kv_vram, weights_vram=v.schichten)
     except Exception as e:
         # Nur den Text behalten: der Traceback hielte die halb geladene Engine (Datei-Abbild, festgenagelter
@@ -2100,20 +2130,67 @@ class GgufChat:
     async def ask_once(self, prompt: str, system: str) -> str:
         import persona
         system = persona.mit_gesetzbuch(system)
-        _im_cache_setzen()                           # der Cache hält gleich eine Einzelfrage, kein Gespräch
-        try:
-            return await self._einmal(system, [{"role": "user", "content": prompt}])
-        finally:
-            self._nach_nebenfrage()
+        return await self._nebenfrage(lambda: self._einmal(system, [{"role": "user", "content": prompt}]))
 
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         import persona
         system = persona.mit_gesetzbuch(system)
-        _im_cache_setzen()
+        return await self._nebenfrage(lambda: self._einmal(system, messages, max_tokens=4096))
+
+    async def _nebenfrage(self, aufruf) -> str:
+        """Eine Einzelfrage belegt den Cache mit ihrem eigenen Prompt. Das Gespräch im Cache wird vorher in den RAM
+        gesichert und danach zurückgespielt (Sekunden statt alles neu lesen); geht das nicht, liest der
+        Doppelpuffer den Gesprächsanfang wie bisher neu."""
+        stand = await asyncio.to_thread(self._stand_sichern)
+        _im_cache_setzen()                           # der Cache hält gleich eine Einzelfrage, kein Gespräch
         try:
-            return await self._einmal(system, messages, max_tokens=4096)
+            return await aufruf()
         finally:
-            self._nach_nebenfrage()
+            if stand is None or not await asyncio.to_thread(self._stand_zurueck, stand):
+                self._nach_nebenfrage()
+
+    NEBEN_RAM_ANTEIL = 4                         # die Sicherung belegt höchstens ein Viertel des freien RAMs
+
+    def _stand_sichern(self):
+        """Gespräch im Cache des eigenen Motors sichern -> (engine, Inhalt, Cache-Merker) oder None."""
+        engine = self._geladen()
+        if (engine is None or ist_fremd(engine) or getattr(engine, "_pos", 0) <= 0 or _bild_tiefe
+                or not hasattr(engine, "kontext_sichern")):
+            return None
+        merk = dict(_im_cache)
+        try:
+            from ggufengine import hostmem
+            frei = hostmem._ram_frei()
+            groesse = sum(2 * c.heads * c.head_dim * engine._pos * c.k.element_size() for c in engine._full_caches())
+            if frei is not None and groesse * self.NEBEN_RAM_ANTEIL > frei:
+                return None
+            with _rechnen(engine, lambda: _esc() or _bild_tiefe > 0):
+                if _bild_tiefe or self._geladen() is not engine:
+                    return None
+                inhalt = engine.kontext_sichern()
+        except Exception as exc:                       # dann eben neu lesen
+            _fehler_melden("Gespräch sichern", exc, False)
+            return None
+        return (engine, inhalt, merk) if inhalt else None
+
+    def _stand_zurueck(self, stand) -> bool:
+        """Gesichertes Gespräch zurück in den Cache; False, wenn das Modell inzwischen gewechselt hat oder es scheitert."""
+        engine, inhalt, merk = stand
+        if self._geladen() is not engine:
+            return False
+        try:
+            with _rechnen(engine, lambda: _esc() or _bild_tiefe > 0):
+                if _bild_tiefe or self._geladen() is not engine:
+                    return False
+                n = engine.kontext_laden(inhalt["kopf"], inhalt["nutzlast"], int(inhalt["kopf"]["n"]))
+        except Exception as exc:
+            _fehler_melden("Gespräch zurückspielen", exc, False)
+            return False
+        if not n:
+            return False
+        _im_cache.update(merk)
+        _DBG.ereignis(f"Nebenfrage: {_de(n)} Token Gespräch zurückgespielt statt neu gelesen")
+        return True
 
     async def stream(self, user_text: str, images: list[str] | None = None) -> AsyncIterator[dict]:
         with runde():
@@ -2149,6 +2226,9 @@ class GgufChat:
             if frisch and getattr(engine, "kv_im_vram", None):
                 yield {"type": "note", "text": f"🧠 Gesprächsspeicher: {engine.kv_im_vram // 1024}k im Grafikspeicher, "
                                                f"bis {engine.n_ctx // 1024}k im RAM – ab da langsamer."}
+            if frisch and getattr(engine, "gestreckt", None):
+                yield {"type": "note", "text": f"📐 Kontext {kontext_text(engine.n_ctx)} gestreckt (YaRN, trainiert "
+                                               f"{kontext_text(engine.trainiert)})."}
             if engine.n_ctx < kontext(self.name):
                 yield {"type": "note", "text": f"⚠ Kontext auf {engine.n_ctx // 1024}k begrenzt – mehr passt "
                                                "neben dem Modell nicht in den Grafikspeicher (/kontext)."}

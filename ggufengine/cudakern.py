@@ -9,14 +9,15 @@ ein Kernel-Gerüst je Format macht daraus y[e, row] = W_ids[e][row, :] . x_e, wo
 x_e entweder eine von allen Experten geteilte Eingabe oder die eigene Eingabe jedes Experten ist.
 Ein zweites (`mm`) multipliziert eine Matrix mit wenigen Eingabezeilen und liest die Gewichte einmal.
 
-Der CUDA-Quelltext wird zur Laufzeit mit NVRTC übersetzt, das im PyTorch-Wheel mitkommt
-(kein Toolkit, kein Host-Compiler), und über die Driver-API auf dem aktuellen Stream von torch
-gestartet, sodass sich die Starts in CUDA-Graphs aufzeichnen lassen.  Ohne NVRTC oder bei Fehlern
-weichen die Aufrufer auf das Entpacken mit torch aus (quant.py).
+Der CUDA-Quelltext wird zur Laufzeit pro benötigtem Format mit NVRTC übersetzt (Lazy-Compile),
+das im PyTorch-Wheel mitkommt (kein Toolkit, kein Host-Compiler), und über die Driver-API auf dem
+aktuellen Stream von torch gestartet, sodass sich die Starts in CUDA-Graphs aufzeichnen lassen.
+Ohne NVRTC oder bei Fehlern weichen die Aufrufer auf das Entpacken mit torch aus (quant.py).
 """
 from __future__ import annotations
 
 import ctypes
+import functools
 import glob
 import os
 import threading
@@ -52,6 +53,17 @@ FORMATE = {
 IMMER_GEPACKT = frozenset(("Q2_K", "Q3_K", "IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS",
                            "IQ3_S", "IQ4_NL", "IQ4_XS", "MXFP4", "Q1_0", "Q2_0", "PQ2_0", "TQ2_0", "TQ1_0",
                            "PTQ1_0"))
+
+# Welche IQ-Gittertabellen ein Format braucht (alle übrigen Formate brauchen keine)
+_IQ_TABELLEN_FUER = {
+    "IQ2_XXS": (("IQ2XXS_GRID", "u64"),),
+    "IQ2_XS": (("IQ2XS_GRID", "u64"),),
+    "IQ2_S": (("IQ2S_GRID", "u64"),),
+    "IQ3_XXS": (("IQ3XXS_GRID", "u32"),),
+    "IQ3_S": (("IQ3S_GRID", "u32"),),
+    "IQ1_S": (("IQ1S_GRID", "u64"),),
+    "IQ1_M": (("IQ1S_GRID", "u64"),),
+}
 
 _GRUNDLAGEN = r'''
 typedef unsigned char u8;
@@ -135,12 +147,51 @@ template <class X> __device__ __forceinline__ RT grid4(u32 g, u32 sg, X x) {
     }
     return s;
 }
+template <class X> __device__ __forceinline__ RT iq1_grid(u64 g, X x, RT* sx) {
+    RT s = RT(), t = RT();
+    #pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        s += (float)(signed char)((g >> (8 * j)) & 255) * x[j];
+        t += x[j];
+    }
+    *sx = t;
+    return s;
+}
+// 6-bit scale and min of sub-block s from the 12 packed bytes (ggml get_scale_min_k4)
+__device__ __forceinline__ void skala_k4(const u8* sc, int s, float* d, float* m) {
+    if (s < 4) { *d = (float)(sc[s] & 63); *m = (float)(sc[s + 4] & 63); }
+    else {
+        *d = (float)((sc[s + 4] & 15) | ((sc[s - 4] >> 6) << 4));
+        *m = (float)((sc[s + 4] >> 4) | ((sc[s] >> 6) << 4));
+    }
+}
+// five trits per byte (3^5 = 243 < 256) as a fixed-point fraction: trit n of v = ((v 3^n) & 255) 3 >> 8
+__device__ __forceinline__ float trit(u32 v, int n) {
+    const u32 p = n == 0 ? 1u : n == 1 ? 3u : n == 2 ? 9u : n == 3 ? 27u : 81u;
+    return (float)((((v * p) & 255u) * 3u) >> 8);
+}
+// qs in two stages of A and B columns (five values per byte each), then QH bytes of four values
+template <int A, int B, int QH, class X> __device__ __forceinline__ RT dot_trits(const u8* b, int s, X x) {
+    RT r = RT(), ax = RT();
+    #pragma unroll
+    for (int t = 0; t < 32; ++t) {
+        const int e = 32 * s + t;
+        int i, n;
+        if (e < 5 * A) { i = e % A; n = e / A; }
+        else if (e < 5 * (A + B)) { const int f = e - 5 * A; i = A + f % B; n = f / B; }
+        else { const int f = e - 5 * (A + B); i = A + B + f % QH; n = f / QH; }
+        r += trit(b[i], n) * x[t];
+        ax += x[t];
+    }
+    return r - ax;
+}
 __constant__ float KV_IQ4NL[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
 __constant__ float KV_MXFP4[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
 '''
 
-# dot_<FORMAT>(Block, Einheit s aus 32 Werten im Block, x dieser 32 Werte, Werttabellen)
-_FORMATE = r'''
+# dot_<FORMAT>(Block, Einheit s aus 32 Werten im Block, x dieser 32 Werte, Werttabellen) – einzeln je Format
+_FORMAT_CODE = {
+    "Q2_K": r'''
 template <class X> __device__ __forceinline__ RT dot_Q2_K(const u8* b, int s, X x, const float* kv) {
     const float d = h2f(ld16(b + 80)), dmin = h2f(ld16(b + 82));
     const u8* q = b + 16 + (s >> 2) * 32;
@@ -159,7 +210,8 @@ template <class X> __device__ __forceinline__ RT dot_Q2_K(const u8* b, int s, X 
     }
     return r;
 }
-
+''',
+    "Q3_K": r'''
 template <class X> __device__ __forceinline__ RT dot_Q3_K(const u8* b, int s, X x, const float* kv) {
     const u8* hm = b;
     const u8* q = b + 32 + (s >> 2) * 32;
@@ -183,7 +235,8 @@ template <class X> __device__ __forceinline__ RT dot_Q3_K(const u8* b, int s, X 
     }
     return r;
 }
-
+''',
+    "IQ2_XXS": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ2_XXS(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 2 + 8 * s;
     const u32 aux0 = ld32(q), aux1 = ld32(q + 4);
@@ -193,7 +246,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ2_XXS(const u8* b, int s,
         r += grid8(IQ2XXS_GRID[(aux0 >> (8 * l)) & 255], ksign7((aux1 >> (7 * l)) & 127), x + 8 * l);
     return h2f(ld16(b)) * (0.125f + 0.25f * (float)(aux1 >> 28)) * r;
 }
-
+''',
+    "IQ2_XS": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ2_XS(const u8* b, int s, X x, const float* kv) {
     const float d = h2f(ld16(b));
     const u32 sc = b[66 + s];
@@ -206,7 +260,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ2_XS(const u8* b, int s, 
     }
     return r;
 }
-
+''',
+    "IQ2_S": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ2_S(const u8* b, int s, X x, const float* kv) {
     const float d = h2f(ld16(b));
     const u8* qs = b + 2; const u8* sg = b + 34; const u32 qh = b[66 + s], sc = b[74 + s];
@@ -219,7 +274,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ2_S(const u8* b, int s, X
     }
     return r;
 }
-
+''',
+    "IQ3_XXS": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ3_XXS(const u8* b, int s, X x, const float* kv) {
     const u8* qs = b + 2 + 8 * s;
     const u32 aux = ld32(b + 66 + 4 * s);
@@ -231,7 +287,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ3_XXS(const u8* b, int s,
     }
     return h2f(ld16(b)) * (0.25f + 0.5f * (float)(aux >> 28)) * r;
 }
-
+''',
+    "IQ3_S": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ3_S(const u8* b, int s, X x, const float* kv) {
     const u8* qs = b + 2 + 8 * s; const u32 qh = b[66 + s]; const u8* sg = b + 74 + 4 * s;
     const u32 sc = (b[106 + (s >> 1)] >> (4 * (s & 1))) & 15;
@@ -244,18 +301,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ3_S(const u8* b, int s, X
     }
     return h2f(ld16(b)) * (float)(1 + 2 * sc) * r;
 }
-
-template <class X> __device__ __forceinline__ RT iq1_grid(u64 g, X x, RT* sx) {
-    RT s = RT(), t = RT();
-    #pragma unroll
-    for (int j = 0; j < 8; ++j) {
-        s += (float)(signed char)((g >> (8 * j)) & 255) * x[j];
-        t += x[j];
-    }
-    *sx = t;
-    return s;
-}
-
+''',
+    "IQ1_S": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ1_S(const u8* b, int s, X x, const float* kv) {
     const u32 qh = ld16(b + 34 + 2 * s);
     const float dl = h2f(ld16(b)) * (float)(2 * ((qh >> 12) & 7) + 1);
@@ -268,7 +315,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ1_S(const u8* b, int s, X
     }
     return dl * (r + delta * ax);
 }
-
+''',
+    "IQ1_M": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ1_M(const u8* b, int s, X x, const float* kv) {
     const u32 s0 = ld16(b + 48), s1 = ld16(b + 50), s2 = ld16(b + 52), s3 = ld16(b + 54);
     const u32 dbits = (s0 >> 12) | ((s1 >> 8) & 0xF0) | ((s2 >> 4) & 0xF00) | (s3 & 0xF000);
@@ -285,7 +333,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ1_M(const u8* b, int s, X
     }
     return r;
 }
-
+''',
+    "IQ4_NL": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ4_NL(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 2;
     RT r = RT();
@@ -293,7 +342,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ4_NL(const u8* b, int s, 
     for (int j = 0; j < 16; ++j) r += kv[q[j] & 15] * x[j] + kv[q[j] >> 4] * x[j + 16];
     return h2f(ld16(b)) * r;
 }
-
+''',
+    "IQ4_XS": r'''
 template <class X> __device__ __forceinline__ RT dot_IQ4_XS(const u8* b, int s, X x, const float* kv) {
     const u32 sh = ld16(b + 2);
     const int ls = ((b[4 + (s >> 1)] >> (4 * (s & 1))) & 15) | (((sh >> (2 * s)) & 3) << 4);
@@ -303,7 +353,8 @@ template <class X> __device__ __forceinline__ RT dot_IQ4_XS(const u8* b, int s, 
     for (int j = 0; j < 16; ++j) r += kv[q[j] & 15] * x[j] + kv[q[j] >> 4] * x[j + 16];
     return h2f(ld16(b)) * (float)(ls - 32) * r;
 }
-
+''',
+    "Q8_0": r'''
 template <class X> __device__ __forceinline__ RT dot_Q8_0(const u8* b, int s, X x, const float* kv) {
     const signed char* q = (const signed char*)(b + 2);
     RT r = RT();
@@ -311,7 +362,8 @@ template <class X> __device__ __forceinline__ RT dot_Q8_0(const u8* b, int s, X 
     for (int j = 0; j < 32; ++j) r += (float)q[j] * x[j];
     return h2f(ld16(b)) * r;
 }
-
+''',
+    "Q4_0": r'''
 template <class X> __device__ __forceinline__ RT dot_Q4_0(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 2;
     RT r = RT();
@@ -319,7 +371,8 @@ template <class X> __device__ __forceinline__ RT dot_Q4_0(const u8* b, int s, X 
     for (int j = 0; j < 16; ++j) r += (float)((q[j] & 15) - 8) * x[j] + (float)((q[j] >> 4) - 8) * x[j + 16];
     return h2f(ld16(b)) * r;
 }
-
+''',
+    "Q4_1": r'''
 template <class X> __device__ __forceinline__ RT dot_Q4_1(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 4;
     RT r = RT(), ax = RT();
@@ -330,7 +383,8 @@ template <class X> __device__ __forceinline__ RT dot_Q4_1(const u8* b, int s, X 
     }
     return h2f(ld16(b)) * r + h2f(ld16(b + 2)) * ax;
 }
-
+''',
+    "Q5_0": r'''
 template <class X> __device__ __forceinline__ RT dot_Q5_0(const u8* b, int s, X x, const float* kv) {
     const u32 qh = ld32(b + 2);
     const u8* q = b + 6;
@@ -342,7 +396,8 @@ template <class X> __device__ __forceinline__ RT dot_Q5_0(const u8* b, int s, X 
     }
     return h2f(ld16(b)) * r;
 }
-
+''',
+    "Q5_1": r'''
 template <class X> __device__ __forceinline__ RT dot_Q5_1(const u8* b, int s, X x, const float* kv) {
     const u32 qh = ld32(b + 4);
     const u8* q = b + 8;
@@ -355,16 +410,8 @@ template <class X> __device__ __forceinline__ RT dot_Q5_1(const u8* b, int s, X 
     }
     return h2f(ld16(b)) * r + h2f(ld16(b + 2)) * ax;
 }
-
-// 6-bit scale and min of sub-block s from the 12 packed bytes (ggml get_scale_min_k4)
-__device__ __forceinline__ void skala_k4(const u8* sc, int s, float* d, float* m) {
-    if (s < 4) { *d = (float)(sc[s] & 63); *m = (float)(sc[s + 4] & 63); }
-    else {
-        *d = (float)((sc[s + 4] & 15) | ((sc[s - 4] >> 6) << 4));
-        *m = (float)((sc[s + 4] >> 4) | ((sc[s] >> 6) << 4));
-    }
-}
-
+''',
+    "Q4_K": r'''
 template <class X> __device__ __forceinline__ RT dot_Q4_K(const u8* b, int s, X x, const float* kv) {
     float sc, mn;
     skala_k4(b + 4, s, &sc, &mn);
@@ -375,7 +422,8 @@ template <class X> __device__ __forceinline__ RT dot_Q4_K(const u8* b, int s, X 
     for (int t = 0; t < 32; ++t) { r += (float)((q[t] >> sh) & 15) * x[t]; ax += x[t]; }
     return h2f(ld16(b)) * sc * r - h2f(ld16(b + 2)) * mn * ax;
 }
-
+''',
+    "Q5_K": r'''
 template <class X> __device__ __forceinline__ RT dot_Q5_K(const u8* b, int s, X x, const float* kv) {
     float sc, mn;
     skala_k4(b + 4, s, &sc, &mn);
@@ -390,7 +438,8 @@ template <class X> __device__ __forceinline__ RT dot_Q5_K(const u8* b, int s, X 
     }
     return h2f(ld16(b)) * sc * r - h2f(ld16(b + 2)) * mn * ax;
 }
-
+''',
+    "Q6_K": r'''
 template <class X> __device__ __forceinline__ RT dot_Q6_K(const u8* b, int s, X x, const float* kv) {
     const int n = s >> 2, g = s & 3;
     const u8* ql = b + 64 * n + 32 * (g & 1);
@@ -405,7 +454,8 @@ template <class X> __device__ __forceinline__ RT dot_Q6_K(const u8* b, int s, X 
     }
     return h2f(ld16(b + 208)) * ((float)sc[0] * r0 + (float)sc[1] * r1);
 }
-
+''',
+    "MXFP4": r'''
 template <class X> __device__ __forceinline__ RT dot_MXFP4(const u8* b, int s, X x, const float* kv) {
     const u32 e = b[0];
     const float d = __uint_as_float(e < 2 ? 0x00200000u << e : (e - 1) << 23);
@@ -415,8 +465,8 @@ template <class X> __device__ __forceinline__ RT dot_MXFP4(const u8* b, int s, X
     for (int j = 0; j < 16; ++j) r += kv[16 + (q[j] & 15)] * x[j] + kv[16 + (q[j] >> 4)] * x[j + 16];
     return d * r;
 }
-
-// ternary and 1-bit formats: code q stands for (q - 1) * d, so the sum is d * (sum q x - sum x)
+''',
+    "Q2_0": r'''
 template <class X> __device__ __forceinline__ RT dot_Q2_0(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 2 + 8 * s;                  // value j: byte j / 4, bits 2 * (j % 4)
     RT r = RT(), ax = RT();
@@ -424,11 +474,17 @@ template <class X> __device__ __forceinline__ RT dot_Q2_0(const u8* b, int s, X 
     for (int t = 0; t < 32; ++t) { r += (float)((q[t >> 2] >> (2 * (t & 3))) & 3) * x[t]; ax += x[t]; }
     return h2f(ld16(b)) * (r - ax);
 }
-
+''',
+    "PQ2_0": r'''
 template <class X> __device__ __forceinline__ RT dot_PQ2_0(const u8* b, int s, X x, const float* kv) {
-    return dot_Q2_0(b, s, x, kv);                 // same layout, 128 values per block
+    const u8* q = b + 2 + 8 * s;                  // same layout as Q2_0, 128 values per block
+    RT r = RT(), ax = RT();
+    #pragma unroll
+    for (int t = 0; t < 32; ++t) { r += (float)((q[t >> 2] >> (2 * (t & 3))) & 3) * x[t]; ax += x[t]; }
+    return h2f(ld16(b)) * (r - ax);
 }
-
+''',
+    "TQ2_0": r'''
 template <class X> __device__ __forceinline__ RT dot_TQ2_0(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 32 * (s >> 2);
     const int sh = 2 * (s & 3);
@@ -437,7 +493,8 @@ template <class X> __device__ __forceinline__ RT dot_TQ2_0(const u8* b, int s, X
     for (int t = 0; t < 32; ++t) { r += (float)((q[t] >> sh) & 3) * x[t]; ax += x[t]; }
     return h2f(ld16(b + 64)) * (r - ax);
 }
-
+''',
+    "Q1_0": r'''
 template <class X> __device__ __forceinline__ RT dot_Q1_0(const u8* b, int s, X x, const float* kv) {
     const u8* q = b + 2 + 4 * s;                  // bit set: +d, clear: -d
     RT r = RT(), ax = RT();
@@ -445,36 +502,18 @@ template <class X> __device__ __forceinline__ RT dot_Q1_0(const u8* b, int s, X 
     for (int t = 0; t < 32; ++t) { r += (float)((q[t >> 3] >> (t & 7)) & 1) * x[t]; ax += x[t]; }
     return h2f(ld16(b)) * (2.f * r - ax);
 }
-
-// five trits per byte (3^5 = 243 < 256) as a fixed-point fraction: trit n of v = ((v 3^n) & 255) 3 >> 8
-__device__ __forceinline__ float trit(u32 v, int n) {
-    const u32 p = n == 0 ? 1u : n == 1 ? 3u : n == 2 ? 9u : n == 3 ? 27u : 81u;
-    return (float)((((v * p) & 255u) * 3u) >> 8);
-}
-// qs in two stages of A and B columns (five values per byte each), then QH bytes of four values
-template <int A, int B, int QH, class X> __device__ __forceinline__ RT dot_trits(const u8* b, int s, X x) {
-    RT r = RT(), ax = RT();
-    #pragma unroll
-    for (int t = 0; t < 32; ++t) {
-        const int e = 32 * s + t;
-        int i, n;
-        if (e < 5 * A) { i = e % A; n = e / A; }
-        else if (e < 5 * (A + B)) { const int f = e - 5 * A; i = A + f % B; n = f / B; }
-        else { const int f = e - 5 * (A + B); i = A + B + f % QH; n = f / QH; }
-        r += trit(b[i], n) * x[t];
-        ax += x[t];
-    }
-    return r - ax;
-}
-
+''',
+    "TQ1_0": r'''
 template <class X> __device__ __forceinline__ RT dot_TQ1_0(const u8* b, int s, X x, const float* kv) {
     return h2f(ld16(b + 52)) * dot_trits<32, 16, 4>(b, s, x);
 }
-
+''',
+    "PTQ1_0": r'''
 template <class X> __device__ __forceinline__ RT dot_PTQ1_0(const u8* b, int s, X x, const float* kv) {
     return h2f(ld16(b + 26)) * dot_trits<16, 8, 2>(b, s, x);
 }
-'''
+''',
+}
 
 # y[e, row] = W_ids[e][row, :] . x_e  mit x_e = x + e * x_stride (x_stride 0: geteilte Eingabe).
 # Ein Warp je Zeile, ein Block läuft über mehrere Zeilen (x wird einmal je Block geladen); im Shared
@@ -561,26 +600,40 @@ def _tabelle(name: str, typ: str, werte) -> str:
     return f"__device__ const {typ} {name}[{len(werte)}] = {{{zahlen}}};\n"
 
 
-def _quelle() -> str:
-    from . import iqtabellen as it
-    tabellen = (_tabelle("IQ2XXS_GRID", "u64", it.IQ2XXS_GRID) + _tabelle("IQ2XS_GRID", "u64", it.IQ2XS_GRID)
-                + _tabelle("IQ2S_GRID", "u64", it.IQ2S_GRID) + _tabelle("IQ3XXS_GRID", "u32", it.IQ3XXS_GRID)
-                + _tabelle("IQ3S_GRID", "u32", it.IQ3S_GRID) + _tabelle("IQ1S_GRID", "u64", it.IQ1S_GRID))
-    kernel = "".join(_GERUEST.replace("{F}", f).replace("{BS}", str(bs)).replace("{TS}", str(ts))
-                     + "".join(_MM_HUELLE.replace("{F}", f).replace("{M}", str(m)) for m in MM_GROESSEN)
-                     for f, (bs, ts) in FORMATE.items())
-    return f"#define MM_SPALTEN {MM_SPALTEN}\n#define MM_JE_WARP {MM_JE_WARP}\n" + _GRUNDLAGEN + tabellen + _FORMATE + kernel
+def _quelle(fmt: str) -> str:
+    """CUDA-Quelle nur für das angeforderte Format `fmt` (samt seiner IQ-Tabelle, falls nötig)."""
+    bs, ts = FORMATE[fmt]
+    tabellen = ""
+    if fmt in _IQ_TABELLEN_FUER:
+        from . import iqtabellen as it
+        tabellen = "".join(_tabelle(name, typ, getattr(it, name)) for name, typ in _IQ_TABELLEN_FUER[fmt])
+    kernel = (_GERUEST.replace("{F}", fmt).replace("{BS}", str(bs)).replace("{TS}", str(ts))
+              + "".join(_MM_HUELLE.replace("{F}", fmt).replace("{M}", str(m)) for m in MM_GROESSEN))
+    return (f"#define MM_SPALTEN {MM_SPALTEN}\n#define MM_JE_WARP {MM_JE_WARP}\n"
+            + _GRUNDLAGEN + tabellen + _FORMAT_CODE[fmt] + kernel)
 
 
 _SPERRE = threading.Lock()
-_MODULE: dict = {}            # Geräteindex -> {Format: CUfunction} oder None (nicht verfügbar)
+_MODULE: dict = {}            # (Geräteindex, Format) -> {Name: CUfunction} oder None
+_GERAET_INFO: dict = {}       # Geräteindex -> (max_n_in, sm, mm_bis, geteilt)
 _cu = None
 
 
 def _nvrtc_pfad() -> Optional[str]:
-    lib = os.path.join(os.path.dirname(torch.__file__), "lib")
-    treffer = [p for p in glob.glob(os.path.join(lib, "nvrtc64_*.dll")) if "builtins" not in p]
-    return sorted(treffer)[-1] if treffer else None
+    """NVRTC aus torch/lib (ältere Bauten) oder aus den NVIDIA-Paketen daneben (ab torch 2.16:
+    nvidia/cu13/bin/x86_64 unter Windows, nvidia/<paket>/lib unter Linux)."""
+    torch_dir = os.path.dirname(torch.__file__)
+    nvidia = os.path.join(os.path.dirname(torch_dir), "nvidia")
+    if os.name == "nt":
+        name, orte = "nvrtc64_*.dll", [os.path.join(torch_dir, "lib"), os.path.join(nvidia, "*", "bin"),
+                                       os.path.join(nvidia, "*", "bin", "x86_64")]
+    else:
+        name, orte = "libnvrtc.so*", [os.path.join(torch_dir, "lib"), os.path.join(nvidia, "*", "lib")]
+    for ort in orte:
+        treffer = [p for p in glob.glob(os.path.join(ort, name)) if "builtins" not in os.path.basename(p)]
+        if treffer:
+            return sorted(treffer)[-1]
+    return None
 
 
 def _treiber():
@@ -596,9 +649,22 @@ def _treiber():
     return _cu
 
 
+def _geraet_info(device: torch.device) -> tuple:
+    """(max_n_in, sm, mm_bis, geteilt) aus den Geräteeigenschaften – ohne NVRTC-Aufruf."""
+    idx = device.index if device.index is not None else torch.cuda.current_device()
+    if idx not in _GERAET_INFO:
+        eig = torch.cuda.get_device_properties(device)
+        # dynamischer Shared Memory über die 48-KiB-Vorgabe hinaus (Opt-in), abzüglich der statischen Tabellen
+        geteilt = int(getattr(eig, "shared_memory_per_block_optin", 0) or 49152) - 1024
+        max_n_in = geteilt // 4 * 32 // 33 // 256 * 256
+        mm_b = max((m for m in MM_GROESSEN if _mm_bytes(m) <= geteilt), default=1)
+        _GERAET_INFO[idx] = (max_n_in, int(eig.multi_processor_count), mm_b, geteilt)
+    return _GERAET_INFO[idx]
+
+
 def _cache_ordner() -> Optional[str]:
-    """Fertige Kernel (CUBIN) liegen je Quelle/Karte/NVRTC auf der Platte: einmal übersetzen (mehrere
-    Minuten für 320 Kernel), danach nur laden."""
+    """Fertige Kernel (CUBIN) liegen je Format/Quelle/Karte/NVRTC auf der Platte: einmal übersetzen
+    (wenige Sekunden je Format), danach nur laden."""
     basis = os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP")
     if not basis:
         return None
@@ -610,8 +676,10 @@ def _cache_ordner() -> Optional[str]:
         return None
 
 
-def _uebersetzen(device: torch.device) -> dict:
-    return bauen(device, _quelle(), _laden, _nvrtc_uebersetzen, "GGUF-Kernel")
+def _uebersetzen(device: torch.device, fmt: str) -> dict:
+    return bauen(device, _quelle(fmt), functools.partial(_laden, fmt=fmt),
+                 functools.partial(_nvrtc_uebersetzen, programm=f"gguf_{fmt}.cu".encode()),
+                 f"GGUF-Kernel ({fmt})")
 
 
 def bauen(device: torch.device, quelle: str, laden, uebersetzen, name: str) -> dict:
@@ -693,14 +761,23 @@ def _cache_lesen(datei: Optional[str]) -> tuple:
     return ctypes.create_string_buffer(daten, len(daten)), soll is None
 
 
+_NVRTC_UNBEKANNTE_OPTION = 5  # NVRTC_ERROR_INVALID_OPTION
+
+
 def _nvrtc_uebersetzen(pfad: str, quelle: str, arch: str, datei: Optional[str], programm: bytes = b"gguf.cu"):
-    """Quelle mit NVRTC zu CUBIN übersetzen und (wenn möglich) mit Prüfsumme in den Cache legen."""
+    """Quelle mit NVRTC zu CUBIN übersetzen und (wenn möglich) mit Prüfsumme in den Cache legen. Verteilt auf
+    mehrere Prozessorkerne (zwei bleiben frei); ein NVRTC ohne --split-compile übersetzt auf einem."""
     nvrtc = ctypes.CDLL(pfad)
     prog = ctypes.c_void_p()
     if nvrtc.nvrtcCreateProgram(ctypes.byref(prog), quelle.encode(), programm, 0, None, None):
         raise RuntimeError("nvrtcCreateProgram")
-    opts = (ctypes.c_char_p * 2)(arch.encode(), b"--use_fast_math")
-    if nvrtc.nvrtcCompileProgram(prog, 2, opts):
+    grund = [arch.encode(), b"--use_fast_math"]
+    faeden = max(1, (os.cpu_count() or 1) - 2)
+    for optionen in (grund + [f"--split-compile={faeden}".encode()], grund):
+        fehler = nvrtc.nvrtcCompileProgram(prog, len(optionen), (ctypes.c_char_p * len(optionen))(*optionen))
+        if fehler != _NVRTC_UNBEKANNTE_OPTION:
+            break
+    if fehler:
         n = ctypes.c_size_t()
         nvrtc.nvrtcGetProgramLogSize(prog, ctypes.byref(n))
         log = ctypes.create_string_buffer(n.value)
@@ -723,12 +800,10 @@ def _nvrtc_uebersetzen(pfad: str, quelle: str, arch: str, datei: Optional[str], 
     return cubin
 
 
-def _laden(device: torch.device, cubin) -> dict:
-    """CUBIN als Modul laden und die Funktionen holen; scheitert es, bleibt kein Modul liegen."""
+def _laden(device: torch.device, cubin, fmt: str) -> dict:
+    """CUBIN als Modul laden und die Funktionen für `fmt` holen; scheitert es, bleibt kein Modul liegen."""
     cu = _treiber()
-    eig = torch.cuda.get_device_properties(device)
-    # dynamischer Shared Memory über die 48-KiB-Vorgabe hinaus (Opt-in), abzüglich der statischen Tabellen
-    geteilt = int(getattr(eig, "shared_memory_per_block_optin", 0) or 49152) - 1024
+    max_n_in, sm, mm_b, geteilt = _geraet_info(device)
     with torch.cuda.device(device):
         torch.zeros(1, device=device)                   # der primäre Kontext von torch ist aktuell
         mod = ctypes.c_void_p()
@@ -742,14 +817,11 @@ def _laden(device: torch.device, cubin) -> dict:
                 if bytes_ > 49152 and cu.cuFuncSetAttribute(fn, _MAX_DYNAMIC_SHARED, ctypes.c_int(bytes_)):
                     raise RuntimeError(f"cuFuncSetAttribute {name}")
                 return fn
-            fns = {"_max_n_in": geteilt // 4 * 32 // 33 // 256 * 256, "_sm": int(eig.multi_processor_count)}
-            mm_bis = max((m for m in MM_GROESSEN if _mm_bytes(m) <= geteilt), default=1)
-            fns["_mm_bis"] = mm_bis
-            for name in FORMATE:
-                fns[name] = holen(f"mv_{name}", geteilt)
-                for m in MM_GROESSEN:
-                    if m <= mm_bis:
-                        fns[f"mm{m}_{name}"] = holen(f"mm{m}_{name}", _mm_bytes(m))
+            fns = {"_max_n_in": max_n_in, "_sm": sm, "_mm_bis": mm_b, "_mod": mod,
+                   fmt: holen(f"mv_{fmt}", geteilt)}
+            for m in MM_GROESSEN:
+                if m <= mm_b:
+                    fns[f"mm{m}_{fmt}"] = holen(f"mm{m}_{fmt}", _mm_bytes(m))
         except BaseException:
             cu.cuModuleUnload(mod)
             raise
@@ -757,29 +829,31 @@ def _laden(device: torch.device, cubin) -> dict:
     return fns
 
 
-def _funktionen(device: torch.device) -> Optional[dict]:
-    if device.type != "cuda":
+def _funktionen(device: torch.device, fmt: str) -> Optional[dict]:
+    if device.type != "cuda" or fmt not in FORMATE:
         return None
     idx = device.index if device.index is not None else torch.cuda.current_device()
-    if idx not in _MODULE:
+    key = (idx, fmt)
+    if key not in _MODULE:
         with _SPERRE:
-            if idx not in _MODULE:
+            if key not in _MODULE:
                 try:
-                    _MODULE[idx] = _uebersetzen(torch.device("cuda", idx))
-                    dbg.event("GGUF-Kernel übersetzt (NVRTC)")
+                    _MODULE[key] = _uebersetzen(torch.device("cuda", idx), fmt)
+                    dbg.event(f"GGUF-Kernel ({fmt}) übersetzt (NVRTC)")
                 except Exception as exc:                # stattdessen der torch-Weg
-                    _MODULE[idx] = None
-                    dbg.event(f"GGUF-Kernel nicht verfügbar: {exc}")
-    return _MODULE[idx]
+                    _MODULE[key] = None
+                    dbg.event(f"GGUF-Kernel ({fmt}) nicht verfügbar: {exc}")
+    return _MODULE[key]
 
 
 def verfuegbar(device, fmt: str, n_in: int) -> bool:
     """Kernel für dieses Format und diese Zeilenlänge auf diesem Gerät."""
     device = torch.device(device)
-    if fmt not in FORMATE or n_in % FORMATE[fmt][0]:
+    if device.type != "cuda" or fmt not in FORMATE or n_in % FORMATE[fmt][0]:
         return False
-    fns = _funktionen(device)
-    return fns is not None and n_in <= fns["_max_n_in"]
+    if n_in > _geraet_info(device)[0]:
+        return False
+    return _funktionen(device, fmt) is not None
 
 
 def zu_lang(device, fmt: str, n_in: int) -> bool:
@@ -787,14 +861,15 @@ def zu_lang(device, fmt: str, n_in: int) -> bool:
     device = torch.device(device)
     if device.type != "cuda" or fmt not in FORMATE or n_in % FORMATE[fmt][0]:
         return False
-    fns = _funktionen(device)
-    return fns is not None and n_in > fns["_max_n_in"]
+    return _nvrtc_pfad() is not None and n_in > _geraet_info(device)[0]
 
 
 def mm_bis(device) -> int:
     """Höchstzahl an Eingabezeilen eines `mm`-Aufrufs auf diesem Gerät (1: keiner)."""
-    fns = _funktionen(torch.device(device))
-    return fns["_mm_bis"] if fns is not None else 1
+    device = torch.device(device)
+    if device.type != "cuda" or _nvrtc_pfad() is None:
+        return 1
+    return _geraet_info(device)[2]
 
 
 def _starten(fn, grid: tuple, bytes_: int, args: list) -> None:
@@ -812,7 +887,7 @@ def mv(fmt: str, raw: torch.Tensor, ids: torch.Tensor, x: torch.Tensor, n_out: i
     ist die eigene Eingabe jedes Experten.  adressen (n_exp,) int64 auf der GPU: wo die Bytes jedes
     Experten liegen (VRAM-Slot oder RAM) – dann wird raw nicht gelesen.  -> (k, n_out) float32."""
     geraet = x.device
-    fns = _funktionen(geraet)
+    fns = _funktionen(geraet, fmt)
     ids = ids.to(geraet, torch.int64).contiguous()
     x = x.to(torch.bfloat16).contiguous()
     k = ids.numel()
@@ -830,7 +905,7 @@ def mm(fmt: str, raw: torch.Tensor, x: torch.Tensor, n_out: int, n_in: int) -> t
     """raw: eine Matrix (n_out Zeilen) im Blockformat auf der GPU, x (M, n_in) mit
     2 <= M <= mm_bis(device) -> (M, n_out) float32; jedes Gewicht wird einmal gelesen und dekodiert."""
     geraet = x.device
-    fns = _funktionen(geraet)
+    fns = _funktionen(geraet, fmt)
     M = x.shape[0]
     if not 2 <= M <= fns["_mm_bis"]:
         raise ValueError(f"mm: {M} rows (2..{fns['_mm_bis']})")

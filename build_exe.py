@@ -3,11 +3,11 @@ build_exe.py - Macht aus NemiCLI eine NemiCLI.exe.
 
 Aufruf:   python build_exe.py              exe bauen + Setup-Datei
           python build_exe.py --nur-setup  nur die Setup-Datei aus dem vorhandenen dist/NemiCLI
-          python build_exe.py --msi        exe bauen + dist/NemiCLI-<Build>.msi (Windows Installer)
+          python build_exe.py --msi        exe bauen + dist/NemiCLI-<Version>.msi (Windows Installer)
           python build_exe.py --nur-msi    nur die MSI aus dem vorhandenen dist/NemiCLI
 Ergebnis: dist/NemiCLI/NemiCLI.exe  +  dist/NemiCLI/NemiCLIT2/  (Python, Bibliotheken, Code)
           dist/NemiCLI/SHA256SUMS.txt    (Prüfsummen der exe-Dateien)
-          dist/NemiCLI-Setup-<Build>.exe (eine Datei: installiert oder aktualisiert .nemicli im Benutzerordner)
+          dist/NemiCLI-Setup-<Version>.exe (eine Datei: installiert oder aktualisiert .nemicli im Benutzerordner)
 
 Liegt ein Code-Signatur-Zertifikat "CN=NemiCLI" im Zertifikatsspeicher des
 Nutzers (anlegen: python zertifikat.py), werden die exe-Dateien signiert.
@@ -46,18 +46,18 @@ def _step(msg: str) -> None:
     print(f"\n=== {msg} ===")
 
 
-# Build-Nummern mit diesem Ende werden nie vergeben (Notrufnummern): vorher einen weiteren Commit anlegen.
+# Versionen, die ohne Punkt so enden, werden nie vergeben (Notrufnummern): die nächste nehmen.
 GESPERRTE_BUILDS = ("110", "112")
 
 
 def build_gesperrt(nummer: str | None = None) -> str | None:
-    """Das gesperrte Ende, auf das die Build-Nummer (Vorgabe: dieser Stand) endet – sonst None."""
+    """Das gesperrte Ende, auf das die Version (Vorgabe: dieser Stand) ohne Punkt endet – sonst None."""
     if nummer is None:
         if str(ROOT / "core") not in sys.path:
             sys.path.insert(0, str(ROOT / "core"))
         import version
-        nummer = version.build_nummer()
-    n = str(nummer).rsplit(".", 1)[-1]
+        nummer = version.nummer()
+    n = str(nummer).replace(".", "")
     return next((g for g in GESPERRTE_BUILDS if n.endswith(g)), None)
 
 
@@ -178,8 +178,8 @@ def pruefsummen() -> Path:
 
 
 def msi_bauen() -> Path | None:
-    """dist/NemiCLI-<Build>.msi aus dist/NemiCLI, signiert, mit .sha256 daneben.
-    Die Build-Nummer kommt aus build.txt im Bau, damit MSI und exe gleich heißen."""
+    """dist/NemiCLI-<Version>.msi aus dist/NemiCLI, signiert, mit .sha256 daneben.
+    Die Version kommt aus build.txt im Bau, damit MSI und exe gleich heißen."""
     _step("Windows Installer (MSI)")
     if not EXE.exists():
         print(f"  Kein Bau in {ZIEL} – erst ohne --nur-msi bauen.")
@@ -212,7 +212,7 @@ def msi_bauen() -> Path | None:
 
 
 def setup_bauen() -> Path | None:
-    """dist/NemiCLI-Setup-<Build>.exe: eine Datei, die dist/NemiCLI als ZIP trägt und es in eine
+    """dist/NemiCLI-Setup-<Version>.exe: eine Datei, die dist/NemiCLI als ZIP trägt und es in eine
     vorhandene Installation (.nemicli im Benutzerordner) aufspielt oder neu installiert (installer/nemicli_setup.py).
     Sie packt sich nur zum Installieren aus, NemiCLI selbst startet weiter aus seinem Ordner."""
     import zipfile
@@ -299,8 +299,8 @@ def main() -> int:
     if not check():
         return 1
     if (gesperrt := build_gesperrt()):
-        print(f"ABBRUCH: Die Build-Nummer endet auf {gesperrt} – diese Nummer wird nicht vergeben. "
-              "Erst einen weiteren Commit anlegen.")
+        print(f"ABBRUCH: Die Version endet ohne Punkt auf {gesperrt} – diese Nummer wird nicht vergeben. "
+              "VERSION in core/version.py auf die nächste setzen.")
         return 1
     daten = eigene_daten_im_ziel()
     if daten:

@@ -22,6 +22,7 @@ single-token step can be captured as a CUDA graph.
 """
 from __future__ import annotations
 
+import math
 from typing import List, Optional
 
 import torch
@@ -210,10 +211,17 @@ class MRoPE:
     position on all three axes, which is exactly ordinary 1-D RoPE.
     Positions are computed per call from (L, 3) tensors – CUDA-graph safe."""
 
-    def __init__(self, dim: int, base: float, sections, device):
+    def __init__(self, dim: int, base: float, sections, device, max_pos: int = 0):
+        """max_pos: Kontext; liegt er über der Trainingslänge (common.ROPE_STRECKEN), streckt YaRN wie bei RoPE."""
+        from . import common
         self.dim = dim
         half = dim // 2
         self.inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, device=device, dtype=torch.float32) / dim))
+        self.mscale, self.gestreckt = 1.0, 1.0
+        if common.ROPE_STRECKEN and max_pos > common.ROPE_STRECKEN:
+            self.gestreckt = max_pos / common.ROPE_STRECKEN
+            self.inv_freq = common._yarn_inv_freq(self.inv_freq, dim, base, self.gestreckt, common.ROPE_STRECKEN)
+            self.mscale = 0.1 * math.log(self.gestreckt) + 1.0
         axis = torch.zeros(half, dtype=torch.long)
         s = list(sections) + [0, 0, 0]
         for i in range(half):
@@ -227,6 +235,8 @@ class MRoPE:
         """x: (L, H, D) float32, pos3: (L, 3) long.  NeoX rotation of x[..., :dim]."""
         ang = pos3.index_select(1, self.axis).float() * self.inv_freq      # (L, dim/2)
         cos, sin = ang.cos().unsqueeze(1), ang.sin().unsqueeze(1)
+        if self.mscale != 1.0:
+            cos, sin = cos * self.mscale, sin * self.mscale
         h = self.dim // 2
         xr, xp = x[..., :self.dim], x[..., self.dim:]
         x1, x2 = xr[..., :h], xr[..., h:]
@@ -471,7 +481,7 @@ class Qwen35Model:
         sections = gg.get(k("rope.dimension_sections")) or []
         if not isinstance(sections, list) or len(sections) > 4 or sum(sections[:3]) * 2 > hp["rope_dim"]:
             raise GGUFError("invalid rope.dimension_sections")
-        rope = MRoPE(hp["rope_dim"], hp["rope_base"], sections[:3], device)
+        rope = MRoPE(hp["rope_dim"], hp["rope_base"], sections[:3], device, n_ctx)
         # rotary position of text = cache slot + offset (the offset moves when images
         # take fewer positions than tokens); one element, read by the CUDA graphs
         self._roff = torch.zeros(1, dtype=torch.long, device=device)

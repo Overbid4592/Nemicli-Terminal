@@ -286,7 +286,7 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
             self.bruecke.handlers["urteil"]({"pfad": "a.png", "wertung": "schlecht", "gruende": ["Hände"], "text": "krumm"})
             bewerten.assert_called_once_with({"warum": "Hände – krumm", "urteil": "schlecht", "bild": "a.png"})
             self.bruecke.handlers["urteil"]({"pfad": "a.png", "wertung": "gut"})
-            schlicht.assert_called_once_with("a.png", "gut")
+            schlicht.assert_called_once_with("a.png", "gut", "", "")          # ohne PNG: kein Modell, kein Prompt
         self.assertEqual(2, sum(1 for e in self.bruecke.ereignisse if e["t"] == "bewertet"))
         with mock.patch.object(AT, "galerie", return_value=[{"pfad": "x", "zeit": "", "urteil": ""}] * 3) as gal:
             self.bruecke.handlers["galerie"]({"anzahl": 120})
@@ -442,15 +442,16 @@ class Verdrahtung(unittest.TestCase):
         self.assertIn("--bildwerkstatt", fensterstart._VOR_CHARAKTERE)                   # exe: eigenes Fenster
         self.assertIn("--bildwerkstatt", fensterstart.NEBENFENSTER)
         self.assertIsNone(fensterstart.ziel(["NemiCLI.exe", "--bildwerkstatt", "lora"], True, True))   # kein Terminal
-        quelle = (ROOT / "main_start.py").read_text(encoding="utf-8")
+        quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")
         self.assertIn('"--bildwerkstatt" in sys.argv', quelle)
         self.assertIn('cmd in ("/atelier", "/pic")', quelle)
-        self.assertIn('await bildwerkstatt_oeffnen(ctx, "malen")', quelle)
+        self.assertIn('await bildwerkstatt_oeffnen(ctx, "galerie" if arg.strip().lower() == "galerie" else "malen")',
+                      quelle)
         self.assertIn('await bildwerkstatt_oeffnen(ctx, "lora")',
-                      (ROOT / "main_befehle.py").read_text(encoding="utf-8"))
+                      (ROOT / "Hauptprogramm" / "main_befehle.py").read_text(encoding="utf-8"))
         self.assertIn("_AT.abholen()", (ROOT / "ui" / "screen_tx.py").read_text(encoding="utf-8"))
         self.assertIn('"atelier": lambda _a: __import__("atelier").wuenschen()',
-                      (ROOT / "main_dienste.py").read_text(encoding="utf-8"))
+                      (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

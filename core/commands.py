@@ -39,8 +39,9 @@ class Cmd:
 COMMAND_LIST: list[Cmd] = [
     Cmd("/control", "🎛 Nemi Controllcenter: alle Einstellungen, Gesundheit, System und Favoriten an einem Ort",
         "",
-        "🎛 Öffnet das Nemi Controllcenter (eigenes Fenster): links der Einstellungsbaum mit allen Befehlen nach "
-        "Thema, ⚖️ Gesetzbuch (deine Richtlinien für alle KIs mit höchstem Rang – nur du trägst ein und gewichtest "
+        "🎛 Öffnet das Nemi Controllcenter (eigenes Fenster): links die Leiste nach Sachen – Einstellungen, 🖼 "
+        "Bilder (Allgemein, Kennzeichnung, Nachbearbeitung, Krea 2, Stable Diffusion, weitere Motoren, LoRAs), "
+        "Daten, Info & Prüfen; oben die Suche über Befehle und Einstellungen; ⚖️ Gesetzbuch (deine Richtlinien für alle KIs mit höchstem Rang – nur du trägst ein und gewichtest "
         "mit − und +, die KI hilft beim Formulieren und schlägt aus deinen Gesprächen vor), ⭐ Favoriten, 🩺 "
         "Gesundheit, 💻 System, ⬇️ Hugging Face (Modelle suchen und laden – Chat, Bild, "
         "Sehen, Stimme, Musik, Gedächtnis; die Verbindung öffnet sich erst nach deinem OK und schließt sich mit dem "
@@ -119,7 +120,7 @@ COMMAND_LIST: list[Cmd] = [
         "den Denkanstoß. Jede Persönlichkeit merkt sich ihre eigene Denkweise. Wie tief: /staerke. "
         "Kündigt die KI etwas an („ich male jetzt …“), ohne es aufzurufen, bekommt sie einmal einen Stups 🤝."),
     Cmd("/theme", "Farbschema wechseln", "[name]",
-        "Eingebaut: cyan · matrix · amber · cyber (nur Terminal), nachtglas · pastell · neon · tigra (Terminal und alle Fenster; tigra: Violett und Cyan, dazu Rosé und Gold, ♥ neben der Version). Die Wahl bleibt nach einem Neustart. Eigene Themes legt die KI mit theme_erstellen an. Text hat in jedem Theme mindestens 4,5 : 1 Kontrast, auch wenn der Hintergrund des Terminal-Fensters durchscheint; Rahmen dürfen leiser sein. Schrift größer: /schriftgröße."),
+        "Eingebaut: cyan · matrix · amber · cyber (nur Terminal), nachtglas · pastell · neon · tigra · funke (Terminal und alle Fenster; tigra: Violett und Cyan, dazu Rosé und Gold, ♥ neben der Version; funke: Glut aus Koralle und Bernstein auf tiefer Tinte). Die Wahl bleibt nach einem Neustart. Eigene Themes legt die KI mit theme_erstellen an. Text hat in jedem Theme mindestens 4,5 : 1 Kontrast, auch wenn der Hintergrund des Terminal-Fensters durchscheint; Rahmen dürfen leiser sein. Schrift größer: /schriftgröße."),
     Cmd("/anzeige", "Werkzeug-Anzeige: kompakt oder mit Rahmen", "kompakt · rahmen",
         "kompakt (Vorgabe): eine Zeile „● Befehl(git status)“, darunter eingerückt „⎿ Ergebnis“; "
         "nach einer Dateiänderung ein rot/grüner Diff mit Zeilennummern. Im Vollbild klappt ein Klick "
@@ -141,8 +142,10 @@ COMMAND_LIST: list[Cmd] = [
         "'/persönlichkeiten neu' legt per Fragen eine neue an – als Markdown-Datei "
         "in Persoenlichkeiten/, die du frei umschreiben kannst. Gilt sofort, bleibt gespeichert."),
     Cmd("/bild", "Bilder 🎨: malen · Krea-Atelier · Bild-Modell · Schritte · Gesichts-Korrektur",
-        "<beschreibung> [--figur] | atelier | modell [name] | schritte | gesicht [an|aus]",
-        "Ohne Zusatz ein Menü. `/bild atelier` öffnet die Bild-Werkstatt (Malen und LoRA, auch /pic), `/bild modell` wählt den "
+        "<beschreibung> [--figur] | atelier | galerie | modell [name] | schritte | gesicht [an|aus]",
+        "Ohne Zusatz ein Menü. `/bild atelier` öffnet die Bild-Werkstatt (Malen, Galerie und LoRA, auch /pic), "
+        "`/bild galerie` gleich die Galerie (Bilder markieren und mit 👍/👎 bewerten, Kugel-Bilder getrennt, je Motiv "
+        "eine Karte), `/bild modell` wählt den "
         "Bild-Motor (früher /bildmodel). "
         "Malt ein Bild mit dem aktiven Motor, den Prompt genau so, wie er dasteht. Mit --figur malt es die Figur der "
         "aktiven Persönlichkeit: der 🔒 Kern steht davor, dazu ihr Seed und die gebundene Bild-LoRA (Kern · [name] · "
@@ -260,7 +263,7 @@ COMMAND_LIST: list[Cmd] = [
         "📊 Sammelt lokal, wie du NemiCLI nutzt: Befehle, Werkzeuge, Modelle, "
         "Persönlichkeiten, Modi, Tokens, Kosten, Bilder, aktivste Zeiten. Keine "
         "Chat-Inhalte. '/statistik reset' setzt zurück."),
-    Cmd("/version", "Version, Build, Python, Modell anzeigen"),
+    Cmd("/version", "Version, Python, Modell anzeigen"),
     Cmd("/protokoll", "Aktions-Protokoll 📜: was wann lief, mit Befehl", "[anzahl]",
         "📜 Jede Aktion steht dauerhaft in learned/aktionen.log – Zeit, ändert/liest, "
         "Werkzeug, ausgeführt/abgelehnt/gesperrt, wer (auch Helfer), Beschreibung. "
@@ -287,14 +290,20 @@ COMMAND_LIST: list[Cmd] = [
         "musik an|aus · zuschauen an|aus · auto an|aus · vorne an|aus · erinnerungen · weg · ordner]",
         "🔮 Die Kugel zeigt das Gesicht rund im Leuchtring (ohne Bild den Anfangsbuchstaben): Türkis-Lila-Pink in "
         "Ruhe, orange bei offenen Alarmen, rot bei echten, der Ring dreht sich, solange sie arbeitet. Maus kurz "
-        "ruhen lassen oder klicken öffnet ein Eingabefeld an der Kugel (Enter sendet, Esc schließt, 💬 öffnet das "
-        "Chatfenster mit dem Verlauf); mit der Maus kreisen streichelt sie weiterhin. "
+        "ruhen lassen oder klicken klappt eine Leiste aus der Kugel: Name, Lage (denkt nach, offene Hinweise …) und "
+        "Eingabe, der Rand glüht in den Ringfarben (Enter sendet, Esc klappt sie ein, 💬 öffnet das Chatfenster "
+        "mit dem Verlauf – im selben Stil: glühender Rand, Profilbild im Kopf und neben ihren Antworten, Eingabe "
+        "als Pille mit ➤, runde Knöpfe 📸 Screenshot, 🩺 Alles ok?, 🖥 NemiCLI öffnen); kommt die Antwort, läuft eine Lichtwelle um die Kugel. Mit der Maus kreisen streichelt "
+        "sie weiterhin. "
         "`/kugel malen` lässt die aktive Persönlichkeit sich "
         "selbst beschreiben und malt vier Stimmungsbilder (neutral, froh, ernst, denkt) mit festem "
         "Seed über den Bild-Motor, stellt sie frei und legt sie in Persoenlichkeiten/<Name>/ ab. "
-        "`/kugel malen <beschreibung>` nimmt deine Beschreibung. `/kugel motive` zeigt 20 Bereiche "
-        "mit 400 Motiven; `/kugel malen <nummer|bereich>` oder `alle` malt die fehlenden mit derselben "
-        "Figur (10 Schritte je Bild). `/kugel malen figur` malt dieselbe Figur ganz und sitzend in 10 Posen "
+        "`/kugel malen <beschreibung>` nimmt deine Beschreibung. `/kugel motive` öffnet den Reiter 🔮 Motive der "
+        "Bild-Werkstatt: 20 Bereiche mit rund 400 Motiven und „Eigene Motive“, je Persönlichkeit eine eigene "
+        "Auswahl – ein Klick schaltet ein Motiv an oder aus, ausgeschaltete malt niemand und die Kugel zeigt sie "
+        "nicht (gemalte Bilder bleiben liegen); besprechen, an- und ausschalten und eigene Motive anlegen geht "
+        "auch im Gespräch mit der KI (Werkzeug kugel_motive, mit Bestätigung). `/kugel malen <nummer|bereich>` "
+        "oder `alle` malt die fehlenden eingeschalteten mit derselben Figur (10 Schritte je Bild). `/kugel malen figur` malt dieselbe Figur ganz und sitzend in 10 Posen "
         "(sitzt, winkt, denkt nach, prüft, arbeitet, freut sich, Herz, grinst, neugierig, döst) für die Figur rechts "
         "im eigenen Terminal-Fenster (Persoenlichkeiten/<Name>/Figur/, /terminal figur an|aus). `/kugel impuls an`: ab und an (alle 1–3 h) ein freier Moment – "
         "sie entscheidet selbst, ob sie etwas sagt, malt oder still bleibt; das steht auch im NemiCLI-Chat, und schaust "
@@ -325,7 +334,7 @@ COMMAND_LIST: list[Cmd] = [
         "recherchiert im Netz und bewertet selbst – nach Netz-Text „harmlos“ nur bei gültiger Signatur auf diesem "
         "Rechner; was du besser selbst entscheidest, legt sie dir als Karte mit Ja/Nein vor. "
         "Die Wache läuft als Hintergrund-Prozess mit Symbol in der Taskleiste: Prozesse, "
-        "Netz und Dateien werden beobachtet, 15 Regeln und ein eigener Isolation Forest "
+        "Netz und Dateien werden beobachtet, feste Regeln (R001 ff.) und ein eigener Isolation Forest "
         "bewerten, ab 200 Ereignissen wird trainiert, dann alle 200 von selbst. Dazu ein "
         "Folgen-Netz (GRU), das ungewöhnliche Abläufe in Prozess-Ketten erkennt – zuerst im "
         "Schattenmodus (nur Protokoll); scharf schaltest nur du mit /wache dl warnen. Bei Alarm "
@@ -360,8 +369,9 @@ COMMAND_LIST: list[Cmd] = [
         "größte Ordner; dazu Autostart, Dienste, Aufgaben, Treiber und Netz mit Ampel; mit Windows-Build "
         "und Updates, fortsetzbar, das Modell lernt den Stand mit. Von Windows gesperrte Systembereiche "
         "sind Revier des Virenschutzes und bleiben zu. Die Schwebekugel schwebt "
-        "auf dem Desktop, wenn kein Terminal offen ist – Maus kurz darauf ruhen lassen oder klicken öffnet ein "
-        "Eingabefeld an der Kugel, die Antwort kommt als Blase; 💬 öffnet das Chatfenster mit dem Verlauf."),
+        "auf dem Desktop, wenn kein Terminal offen ist – Maus kurz darauf ruhen lassen oder klicken klappt eine "
+        "Leiste mit Name, Lage und Eingabe aus der Kugel, die Antwort kommt als Blase; 💬 öffnet das Chatfenster "
+        "mit dem Verlauf."),
     Cmd("/cve", "CVE-Liste ⚠: bekannte Schwachstellen als Gefahrenwissen",
         "[status · laden <ordner> [voll] · stopp · suchen <…>]",
         "⚠ Lädt die offizielle CVE-Liste (cvelistV5, entpackt, Ordner mit Unterordner cves) als Gefahrenwissen nach "
@@ -387,7 +397,7 @@ COMMAND_LIST: list[Cmd] = [
         "heraus; der Bericht jedes Laufs landet in Berichte/. Schlägt die KI einen Auftrag vor, geht das Fenster mit "
         "dem Vorschlag auf – eingetragen wird erst mit deinem Klick. 'liste' zeigt alles als Text."),
     Cmd("/backup", "Backup 💾: Teil (Bilder, Persönlichkeiten, Profile) oder vollständig – Zip mit SHA-256, danach Nachträge · auspacken",
-        "[teil · voll · voll modelle · … ganz · auto [jetzt] · pruefen · auspacken <name> · ordner]",
+        "[teil · voll · voll modelle · … ganz · auto [jetzt] · pruefen · auspacken <name> · datei <pfad> · ordner]",
         "💾 Sichert als Zip mit .sha256 daneben in den Ordner Backup/ im Daten-Ordner. 'teil' = Bilder, "
         "Persönlichkeiten, Profile. 'voll' = ganzer Daten-Ordner und Programm (ohne venv, Cache, Modelle); "
         "'voll modelle' auch mit Modelldateien (sehr groß). Gibt es schon ein volles Backup derselben Art "
@@ -398,7 +408,9 @@ COMMAND_LIST: list[Cmd] = [
         "Gedächtnis, Profile, Persönlichkeiten, Agenten, Skills, Zeitplan und Config (ohne Bilder, Modelle, "
         "Datenbanken) und überschreibt dabei NemiCLI_auto_aktuell.zip – der Stand davor bleibt als "
         "NemiCLI_auto_vorher.zip. Ist das Gedächtnis kaputt oder plötzlich halb leer, hält sie an und sagt es; "
-        "'auto jetzt' sichert sofort, auch dann."),
+        "'auto jetzt' sichert sofort, auch dann. 'datei <pfad>' zeigt die 🕰 Zeitleiste einer Datei: alle "
+        "älteren Stände aus Papierkorb und Backups; '… vergleich <nr>' zeigt, was sich seitdem geändert hat, "
+        "'… holen <nr>' legt den alten Stand als Kopie daneben (überschreibt nichts)."),
     Cmd("/undo", "Papierkorb 🗑: Gelöschtes/Überschriebenes zurückholen", "",
         "🗑 Vor jedem loeschen, datei_schreiben, datei_bearbeiten und Überschreiben beim "
         "verschieben landet der alte Stand in Papierkorb/ (im Daten-Ordner). Hier siehst du "
@@ -419,7 +431,8 @@ COMMAND_LIST: list[Cmd] = [
         "✅ Sonst fragt `befehl` einmal, wenn das Kommando nur liest oder auf der Whitelist steht "
         "(git status, pip list …) – sonst zweimal, rot markiert. Im Modus Auto laufen dazu die "
         "Einträge der Auto-Liste und Python-Skripte im Arbeitsordner; alles andere hält an. "
-        "'/whitelist git push' prüft einen Befehl. Die Liste liegt in befehl_whitelist.json im Programm-Ordner."),
+        "'/whitelist git push' prüft einen Befehl. Die Liste liegt in befehl_whitelist.json "
+        "im Programm-Ordner (Quelltext: Einstellungen/)."),
     Cmd("/update", "Aktualisieren ⬇: venv prüfen – Lücken, fehlende Pakete, Updates · torch = nur PyTorch",
         "[torch]",
         "⬇ Prüft das venv neben NemiCLI gegen requirements.txt und die Bild-Bausteine: fehlt etwas, "
@@ -513,9 +526,10 @@ COMMAND_LIST: list[Cmd] = [
         "[pc · selbsttest · version · debug … · statistik …]",
         "🩺 Ohne Zusatz ein Menü. Früher eigene Befehle, die weiter gehen: /systemcheck (pc), /selbsttest, "
         "/version, /debug, /statistik."),
-    Cmd("/freigaben", "Freigaben 🛡: Befehls-Whitelist · Lösch-Limit · Schlüssel auf Zeit · Sandbox · Aktions-Protokoll",
+    Cmd("/freigaben", "Schutzregeln 🛡: Befehls-Whitelist · Lösch-Limit · Schlüssel auf Zeit · Sandbox · Aktions-Protokoll",
         "[whitelist · limit · schluessel · sandbox · protokoll]",
-        "🛡 Ohne Zusatz ein Menü – nur für dich, eine KI öffnet es nicht. Früher eigene Befehle, die weiter "
+        "🛡 Ohne Zusatz ein Menü – nur für dich, eine KI öffnet es nicht. Was die KI allein darf, steht in /control "
+        "auf der Seite „Freigaben ✅“. Früher eigene Befehle, die weiter "
         "gehen: /whitelist, /limit, /schluessel, /sandbox, /protokoll."),
     Cmd("/einstellungen", "⚙ Einstellungen: die wichtigsten Schalter auf einen Blick · Für Profis", "",
         "⚙ Dieselbe Seite wie im Desktop-Fenster, hier im Terminal: vorne Stimme, Arbeitsweise, Nachdenken, Farben, "
@@ -586,6 +600,25 @@ COMMAND_LIST: list[Cmd] = [
         "Personen, Aussehen aus den Charakter-Dateien, Bildsperre wie immer); das Bild erscheint im Verlauf und "
         "liegt in ihrem Bilder-Ordner. Jede merkt sich die Runde (Erlebnisse, im Terminal und an der Kugel), das "
         "Protokoll liegt in Profile/<Name>/Gespraeche/Gruppe_….md."),
+    Cmd("/buehne", "🎭 Bühne: deine Persönlichkeit groß im eigenen Fenster – reden wie von Angesicht zu Angesicht",
+        "",
+        "Eigenes Fenster im Funke-Look: Die aktive Persönlichkeit steht groß in der Mitte, rund im drehenden "
+        "Glut-Ring, vor einem Himmel nach Tageszeit (Morgen, Tag, Abend, Nacht) mit steigenden Funken. Ihre Antwort "
+        "läuft als Untertitel unter ihr mit; ihr Bild wechselt mit der Stimmung der Antwort (froh, traurig, "
+        "überrascht, stolz, ernst, müde – die Stimmungsbilder der Kugel, sonst ihr Profilbild), beim Nachdenken "
+        "dreht der Ring schneller und das Denk-Bild erscheint, jede Antwort schickt Lichtwellen. Tippst du, beugt "
+        "sie sich ein wenig vor. 🔊 Stimme an: Sie liest ihre Antworten mit ihrer Stimme vor (Stimm-Modell nötig, "
+        "/voice aus gilt auch hier) und wiegt sich dabei; ein bewegtes Porträt spielt beim Sprechen. Bilder, die "
+        "sie malt, liegen als Karten neben ihr (Klick öffnet). Es ist dasselbe Gespräch wie im Terminal und in "
+        "/gui, mit den Werkzeugen des Chat-Modus; Freigaben fragt die Bühne selbst. Esc oder ⏹ hält an. "
+        "Gesten aus ihren Kugel-Motiven: Sie winkt beim Öffnen, arbeitet sichtbar bei Aktionen und antwortet mit "
+        "einer kurzen Geste (Herz zurück, Kopf schief bei einer Rückfrage, Grinsen, Freude). ✨ Von sich aus (an): "
+        "Ist es auf der offenen Bühne ein paar Minuten still, darf sie von sich aus etwas sagen – höchstens einmal "
+        "je Stille, nie beim Tippen oder minimiert; sie darf auch still bleiben. ⏰ Aufträge: Sie stellt sich "
+        "Wecker (erinnern) und schlägt Zeitplan-Aufträge vor; ist die Bühne offen, arbeitet sie ihre Wecker hier ab "
+        "(mit denselben Werkzeugen und Freigaben wie im Terminal). Öffnest du die Bühne, erzählt sie von neuen "
+        "Zeitplan-Berichten seit deinem letzten Besuch (gehört zu „Von sich aus“). Ein Mikrofon-Eingang fehlt "
+        "noch – du schreibst, sie spricht."),
     Cmd("/musik", "Musik 🎵: Fenster für Songwünsche – die KI arbeitet Stil und Liedtext aus, dann komponieren",
         "",
         "🎵 Wunsch auf Deutsch eintippen (Länge, mit oder ohne Gesang). ✨ Ausarbeiten: die KI macht daraus einen "
@@ -596,8 +629,9 @@ COMMAND_LIST: list[Cmd] = [
         "Ohne Fenster: einfach der KI sagen, welchen Song sie machen oder covern soll."),
     Cmd("/atelier", "🎨 Bild-Werkstatt: Malen mit allen Einstellungen von Krea 2, Galerie, A/B-Vergleich – und LoRAs",
         "",
-        "Ein Fenster mit zwei Reitern: 🎨 Malen (hier beschrieben) und 🧬 LoRA (wie /lora: eigene LoRAs "
-        "trainieren). Malen mit Krea 2. Links Klappgruppen: 📐 Format & Seed (Kacheln für die "
+        "Ein Fenster mit drei Reitern: 🎨 Malen (hier beschrieben), 🖼 Galerie (alle Bilder, je Motiv eine Karte, "
+        "Kugel-Bilder getrennt; markieren und mit 👍/👎 bewerten, einzeln oder mehrere auf einmal – auch /bild galerie) "
+        "und 🧬 LoRA (wie /lora: eigene LoRAs trainieren). Malen mit Krea 2. Links Klappgruppen: 📐 Format & Seed (Kacheln für die "
         "Seitenverhältnisse, Breite, Höhe, Seed mit 🎲 zufällig und 📌 letzten festhalten, Chips ✨ Detail, 😊 Gesicht "
         "nachmalen, 🧍 Figur), ⚙ Rechnen (Sampler euler/euler_ancestral, Zeitplan simple/beta, Schritte, CFG, "
         "Verschiebung), 🧠 Modelle (Bildmodell, Text-Encoder, VAE), ⚖ A/B-Vergleich (gleicher Seed, eine Einstellung "
@@ -609,10 +643,12 @@ COMMAND_LIST: list[Cmd] = [
         "Vorlagen als Chips im Kopf (＋ merken), ⭐ als Standard für alle Krea-Bilder. Unten rechts die Kugel: die KI verbessert den Prompt, "
         "stellt ein, malt, vergleicht und schaut sich das Ergebnis an – ihr lila Zeiger fliegt sichtbar zu jedem "
         "Feld. Auch /pic und /bild atelier."),
-    Cmd("/pic", "🎨 Kurz für /atelier: die Bild-Werkstatt öffnen (Malen und LoRA)", ""),
+    Cmd("/pic", "🎨 Kurz für /atelier: die Bild-Werkstatt öffnen (Malen, Galerie und LoRA)", ""),
     Cmd("/office", "Nemi Office 🗂: ✍️ Schreiben, 📊 Tabelle, 🎨 Malen, 🗃 Datenbank und 📅 Planer – die 🔮 OfficeAI-Kugel "
         "arbeitet selbst im Dokument",
         "",
+        "🖇 /office verknüpfung an legt „Nemi Office“ auf den Desktop, … aus nimmt es wieder weg (auch in /control); "
+        "es startet dann auch ohne NemiCLI. "
         "🗂 Startseite mit App-Kacheln und „zuletzt benutzt“ (mit Vorschau), Reiter für mehrere offene Dokumente, "
         "Dateien einfach ins Fenster ziehen. Oben ☀ Hell · 🌙 Dunkel · 🖥 System (folgt Windows), dazu vier "
         "Farbschemas (Lila, Rosé, Minze, Sonne) – gemerkt fürs nächste Mal. Die Werkzeuge stehen in einem Band mit "
@@ -679,8 +715,8 @@ COMMAND_LIST: list[Cmd] = [
         "App es ist (ID, Version, Dateien), fragt, was stört, und du tippst auf die Stelle (oder schickst ohne "
         "Stelle). Die KI ändert sie (Rückfragen im debugAI-Bereich); vorher wird die App gesichert. Danach ⇆ vorher "
         "→ nachher nebeneinander, ✓ Behalten oder ↶ Zurück. Zwei Beispiel-Apps kommen mit (Würfel, Farbmischer)."),
-    Cmd("/chrome", "Chrome-Erweiterung 🐈: Seitenleisten-Chat + Rechtsklick · Port & Schlüssel · 'neu' = Schlüssel neu",
-        "[neu]",
+    Cmd("/chrome", "Chrome-Erweiterung 🐈: Seitenleisten-Chat + Rechtsklick · Port & Schlüssel · an/aus · 'neu' = Schlüssel neu",
+        "[an · aus · neu]",
         "🐈 Seitenleiste: Klick aufs Symbol in Chrome öffnet einen Chat mit dieser Sitzung (wie /gui im Modus "
         "„Chat“, Antwort live, Kugel-Bild der Persönlichkeit). 📄 Seite schickt die Seite oder den markierten "
         "Text mit, 📸 Foto ein Bildschirmfoto – beides als Fremdinhalt. Vorgeschriebene Texte stehen dort als "
@@ -689,13 +725,14 @@ COMMAND_LIST: list[Cmd] = [
         "erklär mir das“. Die Erweiterung "
         "liegt in chrome-erweiterung/ (chrome://extensions → Entwicklermodus → Entpackte "
         "Erweiterung laden). NemiCLI hört dafür NUR auf 127.0.0.1 (Port aus der Config, "
-        "Standard 9000) und verlangt den Geheimschlüssel. '/chrome neu' würfelt ihn neu."),
+        "Standard 9000) und verlangt den Geheimschlüssel. '/chrome neu' würfelt ihn neu. Wer die Erweiterung nicht "
+        "braucht, schaltet den Empfang mit '/chrome aus' ab (nur der Nutzer): Dann lauscht der Port gar nicht."),
     Cmd("/emoji", "Wie viele Emojis die KI nimmt · Kürzel-Liste", "low · middle · strong · frei · kuerzel",
         "low: selten, höchstens eins · middle: ab und zu · strong: gerne und lebendig, aber passend · "
         "frei (Vorgabe): die Persönlichkeit entscheidet. kuerzel: Smileys & :kürzel: zum Tippen."),
     Cmd("/nemi", "Maskottchen sagt was 💬"),
-    Cmd("/eigenes", "Eigener Bereich 🗝️: wo die KI ihre Notizen und Ideen ablegt – Stand, versiegelt, freigeben (nur du)",
-        "[oeffnen · freigeben]",
+    Cmd("/eigenes", "Eigener Bereich 🗝️: wo die KI ihre Notizen und Ideen ablegt, und euer Zuhause 🏡",
+        "[oeffnen · zuhause · zettel [text] · geschichte · ideen [nr [erledigt|abgelehnt|offen]] · freigeben]",
         "🗝️ Jede Persönlichkeit hat unter Profile/<Name>/Eigenes/ einen Bereich nur für sich: Dort legt die KI ohne "
         "Rückfrage Notizen, Ideen, Pläne und Entwürfe in eigenen Ordnern ab. Jeder Ordner, den sie mit ihren "
         "Werkzeugen anlegt, bekommt ein Siegel (HMAC-SHA256 über Pfad und Kennung, mit einem Schlüssel je "
@@ -794,7 +831,7 @@ THEMEN: list[tuple[str, str, tuple[str, ...]]] = [
     ("✨", "Aussehen & Bedienung", ("/control", "/gui", "/aussehen", "/ablauf")),
     ("🧠", "Modell & Wissen", ("/model", "/denken", "/vision", "/gedaechtnis", "/lernen", "/skills", "/subagenten")),
     ("🎨", "Erschaffen", ("/bild", "/lora", "/musik", "/office", "/appstore", "/spiel", "/code")),
-    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/gruppe", "/name", "/eigenes", "/nemi")),
+    ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/buehne", "/gruppe", "/name", "/eigenes", "/nemi")),
     ("🛡️", "Sicherheit", ("/wache", "/wächter", "/cve", "/web", "/freigaben", "/backup", "/zip")),
     ("🔧", "Wartung", ("/llamacpp", "/einrichten", "/system")),
     ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
@@ -1101,7 +1138,8 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("schritte", "🔢 Krea-2-Schritte einstellen (8 bis max. 16, bleibt gespeichert)", None),
         ("gesicht an", "✨ Gesichts-Korrektur an (Gesichter nach dem Malen vergrößert nachmalen)", None),
         ("gesicht aus", "✨ Gesichts-Korrektur aus", None),
-        ("atelier", "🎨 Bild-Werkstatt öffnen (Malen mit allen Einstellungen, Galerie, A/B-Vergleich · LoRA)", None),
+        ("atelier", "🎨 Bild-Werkstatt öffnen (Malen mit allen Einstellungen, A/B-Vergleich · Galerie · LoRA)", None),
+        ("galerie", "🖼 Galerie: alle Bilder ansehen, markieren und bewerten", None),
         ("modell", "🖌 Bild-Modell wählen (Krea 2, Z-Image, FLUX.2 … oder Cloud)", None),
         ("prompts", "📚 Prompt-Bibliothek: Stand", None),
         ("prompts einlesen", "📚 Prompts vorhandener Krea-Bilder einlesen und vektorisieren", None),
@@ -1152,6 +1190,12 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
     "/eigenes": [
         ("", "🗝️ Stand: Ort, versiegelt, gesperrte Ordner", None),
         ("oeffnen", "📂 Im Explorer öffnen", None),
+        ("zuhause", "🏡 Euer Zuhause öffnen: Momente, Zettel, Bilder, Jahrestage, Geschichte", None),
+        ("zettel", "💌 Zettel lesen", None),
+        ("zettel {}", "✍️ Der KI einen Zettel hinlegen", "Was soll auf dem Zettel stehen?"),
+        ("geschichte", "📖 Eure Geschichte lesen", None),
+        ("ideen", "💡 Ideen-Kasten: Fehler und Wünsche der Persönlichkeiten", None),
+        ("ideen {}", "✅ Eintrag lesen oder abhaken", "Nummer, dazu optional erledigt, abgelehnt oder offen (z. B. 3 erledigt)"),
         ("freigeben", "🔓 Gesperrte Ordner nach Prüfung freigeben", None),
     ],
     "/kompass": [
@@ -1193,7 +1237,7 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
     "/kugel": [
         ("", "🔮 Status", None),
         ("malen {}", "🎨 Gesicht malen lassen", "Wie soll sie aussehen? (leer = aus der Charakter-Datei, sonst beschreibt sie sich selbst)"),
-        ("motive", "🖼 Motive: 20 Bereiche, was schon gemalt ist", None),
+        ("motive", "🔮 Motive: an- und ausschalten, was schon gemalt ist", None),
         ("motive {}", "🎨 Motive malen", "Bereich (Nummer oder Name) oder alle"),
         ("malen figur", "🐾 Figur fürs Terminal malen (beweglicher Körper vorn/hinten + 10 Posen)", None),
         ("auto an", "✨ AUTO an", None),
@@ -1233,6 +1277,8 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
     ],
     "/chrome": [
         ("", "🐈 Port und Schlüssel anzeigen", None),
+        ("an", "🟢 Empfang an – Port lauscht auf 127.0.0.1", None),
+        ("aus", "⭘ Empfang aus – Port geschlossen", None),
         ("neu", "Neuen Schlüssel erzeugen", None),
     ],
 }
@@ -1363,7 +1409,7 @@ Nur der Nutzer selbst – nenne ihm den Weg:
   /model chatgpt abmelden. Ist das Plan-Kontingent aufgebraucht, sagt NemiCLI das; Bilder malt weiter Krea 2
 - Lösch-Limit /limit · Befehls-Whitelist /whitelist (befehl_whitelist.json) · Projekt für die
   Sandbox freigeben /sandbox · Programm-Ordner auf Zeit öffnen /schluessel · Sperrliste
-  schreibsperre.json im Programm-Ordner (nur von Hand)
+  schreibsperre.json im Programm-Ordner (Quelltext: Einstellungen/, nur von Hand)
 - Daten-Ordner wählen /start: chats, Bilder, Persoenlichkeiten, Skills, Papierkorb (/undo),
   Protokoll learned/aktionen.log
 - Modellordner: KI-Modelle/ im Programm-Ordner (Config modelle_ordner setzt einen anderen Ort), ein Bereich je Art
@@ -1431,7 +1477,7 @@ MENUE_GESPERRT = {"/schluessel", "/schlüssel", "/limit", "/whitelist", "/sandbo
 # /appstore öffnet nur das Store-Fenster – Bauen, Entfernen und debugAI löst dort der Nutzer selbst aus.
 MENUE_EIGENE = {"/theme", "/emoji", "/staerke", "/denken", "/kontext", "/embeddings", "/model",
                 "/bildmodel",
-                "/debug", "/vision", "/appstore", "/gruppe"}
+                "/debug", "/vision", "/appstore", "/gruppe", "/buehne"}
 MENUE_UNTERPUNKTE = {"/bild": {"schritte"}, "/model": {"huggingface", "ersatz"}}   # Zusatz öffnet ein weiteres Menü
 
 

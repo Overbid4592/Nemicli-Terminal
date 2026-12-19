@@ -1,80 +1,126 @@
-/* Farben wie alle NemiCLI-Fenster (ui/design.py, FARBE). */
+/* Farben wie /gui: seitenleiste.js setzt sie aus dem aktiven Farbschema von NemiCLI (/zustand → farben).
+   Die Werte hier gelten nur, bis die Verbindung steht (Schema „funke“). */
 :root {
-  --grund: #0c0c10; --leiste: #111116; --flaeche: #1b1b22; --flaeche-hell: #26262f;
-  --rand: #2c2c36; --text: #ececf1; --dim: #a3a3ae; --blass: #6f6f7b;
-  --cyan: #22d3ee; --lila: #a855f7; --blase-a: #4c1d95; --blase-b: #155e75;
-  --ok: #34d399; --warn: #fbbf24; --fehler: #f87171;
+  --grund: #0e0d12; --leiste: #121016; --flaeche: #1a1722; --flaeche-hell: #231f2c; --flaeche-hoch: #2d2838;
+  --rand: #2a2633; --text: #ece8f3; --dim: #bab3c7; --blass: #958ea3;
+  --cyan: #ff7a45; --lila: #ffb547; --blase-a: #3d2220; --blase-b: #2c2418;
+  --ok: #3ddc97; --warn: #fbbf24; --fehler: #ff5d6c;
   --verlauf: linear-gradient(135deg, var(--cyan), var(--lila));
 }
+/* Glut-Ring: der Winkel dreht nur an Ring und Pille (nicht am ganzen Dokument) */
+@property --winkel { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
   margin: 0; display: flex; flex-direction: column; background: var(--grund); color: var(--text);
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --einzug: 35px;                    /* Avatar + Abstand: Karten und Hinweise stehen bündig mit dem KI-Text */
+  --einzug: 38px;                    /* Bild + Abstand: Karten und Hinweise stehen bündig mit dem KI-Text */
+  --tempo: 9s;                       /* eine Runde des Glut-Rings; beim Nachdenken schneller */
 }
-body.mit-kugel { --einzug: 39px; }
+body.denkt { --tempo: 1.4s; }
+@keyframes kreisen { to { --winkel: 360deg; } }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: .45; }
-.dim { color: var(--dim); font-size: 12px; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
+      stroke-linecap: round; stroke-linejoin: round; }
+.dim { color: var(--dim); font-size: 12.5px; }
+
+/* Porträt: Profilbild im Glut-Ring; ohne Bild der Anfangsbuchstabe auf dem Farbverlauf */
+.portraet {
+  position: relative; flex: none; width: 42px; height: 42px; border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--bild, var(--verlauf)) center / cover no-repeat padding-box, conic-gradient(from var(--winkel), var(--cyan), var(--lila), var(--cyan), var(--lila), var(--cyan)) border-box;
+  display: grid; place-items: center;
+  animation: kreisen var(--tempo) linear infinite;
+}
+.portraet .buchstabe { font-weight: 700; color: #fff; font-size: 17px; text-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+body.mit-bild .portraet .buchstabe { display: none; }
+.portraet::after {                  /* Lichtwelle bei jeder fertigen Antwort */
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--cyan);
+  opacity: 0; pointer-events: none;
+}
+.portraet.welle::after { animation: welle 1.1s ease-out; }
+@keyframes welle { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+.portraet.gross { width: 118px; height: 118px; border-width: 3px; margin: 0 auto;
+                  box-shadow: 0 0 46px color-mix(in srgb, var(--cyan) 35%, transparent); }
+.portraet.gross .buchstabe { font-size: 46px; }
+.portraet.klein { width: 28px; height: 28px; border-width: 1.5px; animation: none; }
+.portraet.klein .buchstabe { font-size: 12px; }
 
 /* Kopf */
 #kopf {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  display: flex; align-items: center; gap: 11px; padding: 11px 14px;
   background: var(--leiste); border-bottom: 1px solid var(--rand);
 }
+#kopf .portraet { box-shadow: 0 0 16px color-mix(in srgb, var(--cyan) 30%, transparent); }
 .wer { flex: 1; min-width: 0; }
 .wer > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#persona { font-weight: 600; font-size: 15px; }
-.verlauf-text { background: var(--verlauf); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.avatar {
-  width: 26px; height: 26px; flex: none; border-radius: 50%; background: var(--verlauf);
-  box-shadow: 0 0 12px rgba(168, 85, 247, .35);
-}
-.avatar.gross { width: 32px; height: 32px; }
-/* Kugel-Bild der Persönlichkeit statt Farbkreis (--kugel setzt seitenleiste.js) */
-body.mit-kugel .avatar, body.mit-kugel .logo {
-  border: 2px solid transparent; border-radius: 50%;
-  background: var(--kugel) center / cover no-repeat padding-box,
-              linear-gradient(var(--flaeche), var(--flaeche)) padding-box,
-              var(--verlauf) border-box;
-}
-body.mit-kugel .avatar { width: 30px; height: 30px; }
-body.mit-kugel .avatar.gross { width: 42px; height: 42px; }
-body.mit-kugel .logo { width: 110px; height: 110px; }
-.knopf-klein {
-  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 9px; padding: 5px 10px;
-  font-size: 12.5px; color: var(--dim);
-}
-.knopf-klein:hover:not(:disabled) { color: var(--text); border-color: var(--lila); }
+#persona { font-weight: 700; font-size: 16px; }
+#lage { font-size: 12.5px; color: var(--dim); display: flex; align-items: center; gap: 7px; }
+#lage-text { overflow: hidden; text-overflow: ellipsis; }
+.punkt { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+body.denkt .punkt { background: var(--lila); animation: pochen 1s ease-in-out infinite; }
+body.getrennt .punkt { background: var(--fehler); }
+@keyframes pochen { 50% { opacity: .3; } }
 
-#hinweis {
-  margin: 10px 14px 0; padding: 9px 12px; border-radius: 10px; font-size: 13px;
-  background: rgba(248, 113, 113, .1); border: 1px solid rgba(248, 113, 113, .4); color: var(--text);
+.knopf-rund {
+  flex: none; width: 34px; height: 34px; border-radius: 50%; padding: 0; display: grid; place-items: center;
+  background: var(--flaeche); border: 1px solid var(--rand); color: var(--dim);
+  transition: color .15s, border-color .15s, background .15s;
 }
-#hinweis button { margin-top: 8px; }
+.knopf-rund.klein { width: 30px; height: 30px; }
+.knopf-rund.klein svg { width: 16px; height: 16px; }
+.knopf-rund:hover:not(:disabled), .knopf-rund.an { color: var(--text); border-color: var(--cyan); }
+.knopf-rund.an { background: color-mix(in srgb, var(--cyan) 16%, var(--flaeche)); color: var(--cyan); }
+
+/* Hinweis und Einrichtung */
+#hinweis {
+  margin: 10px 14px 0; padding: 11px 13px; border-radius: 14px; font-size: 13px;
+  background: color-mix(in srgb, var(--fehler) 9%, var(--flaeche)); border: 1px solid color-mix(in srgb, var(--fehler) 45%, transparent);
+}
+#hinweis.einrichten { background: var(--flaeche); border-color: var(--rand); }
+#hinweis .titel { font-weight: 600; margin-bottom: 4px; }
+#hinweis label { display: block; margin: 9px 0 3px; color: var(--dim); font-size: 12px; }
+#hinweis input {
+  width: 100%; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--rand); outline: none;
+  background: var(--grund); color: var(--text); font: 13px Consolas, "Cascadia Mono", monospace;
+}
+#hinweis input:focus { border-color: var(--cyan); }
+#hinweis .knoepfe { display: flex; gap: 8px; margin-top: 11px; align-items: center; flex-wrap: wrap; }
+#hinweis .status { font-size: 12px; color: var(--dim); }
+.knopf {
+  background: var(--flaeche-hell); border: 1px solid var(--rand); border-radius: 999px; padding: 5px 14px;
+  font-size: 12.5px;
+}
+.knopf.haupt { background: var(--verlauf); border-color: transparent; color: #fff; font-weight: 600; }
+.knopf:hover:not(:disabled) { border-color: var(--cyan); }
 
 /* Chat */
-#chat { flex: 1; overflow-y: auto; padding: 14px 14px 8px; scroll-behavior: smooth; }
+#chat { flex: 1; overflow-y: auto; padding: 14px 14px 8px; }    /* ohne weiches Scrollen: Sprünge ans Ende landen genau */
 #chat::-webkit-scrollbar { width: 6px; }
 #chat::-webkit-scrollbar-thumb { background: var(--rand); border-radius: 3px; }
-.leer { text-align: center; margin-top: 22vh; color: var(--dim); }
-.leer-titel { font-size: 19px; font-weight: 600; color: var(--text); margin: 14px 0 4px; }
-.logo { width: 46px; height: 46px; margin: 0 auto; border-radius: 14px; background: var(--verlauf);
-        box-shadow: 0 0 26px rgba(34, 211, 238, .3); }
+.leer { text-align: center; margin-top: 12vh; color: var(--dim); }
+.leer-titel { font-size: 20px; font-weight: 700; color: var(--text); margin: 18px 0 3px; }
+.schnell { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 20px; }
+.schnell button {
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 999px; padding: 7px 16px;
+  font-size: 13px; color: var(--text); transition: border-color .15s, transform .15s;
+}
+.schnell button:hover:not(:disabled) { border-color: var(--cyan); transform: translateY(-1px); }
 
-.nutzer { display: flex; justify-content: flex-end; margin: 10px 0 14px; }
+.nutzer { display: flex; justify-content: flex-end; margin: 10px 0 14px; animation: rein .25s ease-out; }
 .nutzer .blase {
-  max-width: 88%; padding: 9px 13px; border-radius: 16px 16px 4px 16px;
-  background: linear-gradient(135deg, var(--blase-a), var(--blase-b));
+  max-width: 86%; padding: 9px 14px; border-radius: 18px 18px 5px 18px;
+  background: linear-gradient(135deg, var(--blase-a), var(--blase-b)); border: 1px solid var(--rand);
   white-space: pre-wrap; word-wrap: break-word;
 }
-.nutzer .anhang { display: block; margin-top: 4px; font-size: 12px; color: rgba(236, 236, 241, .75); }
-.nutzer img.foto { display: block; max-width: 100%; margin-top: 8px; border-radius: 9px; }
+.nutzer .anhang { display: block; margin-top: 4px; font-size: 12px; color: var(--dim); }
+.nutzer img.foto { display: block; max-width: 100%; margin-top: 8px; border-radius: 10px; }
+@keyframes rein { from { opacity: 0; transform: translateY(6px); } }
 
-.ki { display: flex; gap: 9px; margin: 6px 0 16px; }
+.ki { display: flex; gap: 10px; margin: 6px 0 16px; animation: rein .25s ease-out; }
 .ki .inhalt { flex: 1; min-width: 0; }
-.ki .name { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.ki .name { font-size: 12px; font-weight: 600; margin-bottom: 2px; color: var(--cyan); }
 .ki .text { word-wrap: break-word; }
 /* Kopieren-Zeile ohne eigene Höhe: erscheint beim Darüberfahren im Abstand darunter */
 .ki .werkzeuge { display: flex; gap: 6px; height: 0; margin-top: 1px; overflow: visible;
@@ -93,27 +139,27 @@ details.gedanken div { white-space: pre-wrap; padding: 4px 0 0 10px; border-left
 .text blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--lila); color: var(--dim); }
 .text code { font: 12.5px Consolas, "Cascadia Mono", monospace; background: var(--flaeche-hell);
              padding: 1px 5px; border-radius: 5px; }
-.text pre { background: var(--flaeche); border: 1px solid var(--rand); border-radius: 9px;
+.text pre { background: var(--flaeche); border: 1px solid var(--rand); border-radius: 10px;
             padding: 9px 11px; overflow-x: auto; margin: 6px 0 8px; }
 .text pre code { background: none; padding: 0; }
 .text a { color: var(--cyan); }
 
-/* Entwurf: fertiger Text zum Übernehmen, mit Verlaufsrand wie die Avatare */
+/* Entwurf: fertiger Text zum Übernehmen, mit Glut-Rand */
 .entwurf {
-  margin: 8px 0 10px; padding: 9px 12px 8px; border: 1.5px solid transparent; border-radius: 12px;
+  margin: 8px 0 10px; padding: 9px 12px 8px; border: 1.5px solid transparent; border-radius: 14px;
   background: linear-gradient(var(--flaeche), var(--flaeche)) padding-box, var(--verlauf) border-box;
 }
 .entwurf-kopf { font-size: 11.5px; font-weight: 600; margin-bottom: 4px; color: var(--cyan); }
 .entwurf-text { white-space: pre-wrap; word-wrap: break-word; }
 .entwurf-knoepfe { display: flex; gap: 6px; margin-top: 8px; }
 .entwurf-knoepfe button, .code button {
-  background: var(--flaeche-hell); border: 1px solid var(--rand); border-radius: 8px;
-  padding: 3px 10px; font-size: 12px; color: var(--dim);
+  background: var(--flaeche-hell); border: 1px solid var(--rand); border-radius: 999px;
+  padding: 3px 11px; font-size: 12px; color: var(--dim);
 }
 .entwurf-knoepfe button:first-child { border-color: var(--cyan); color: var(--text); }
 .entwurf-knoepfe button:hover, .code button:hover { border-color: var(--lila); color: var(--text); }
 .code { position: relative; }
-.code button { position: absolute; top: 5px; right: 5px; padding: 1px 7px; opacity: 0; transition: opacity .15s; }
+.code button { position: absolute; top: 5px; right: 5px; padding: 1px 8px; opacity: 0; transition: opacity .15s; }
 .code:hover button { opacity: 1; }
 .text table { border-collapse: collapse; margin: 6px 0 8px; font-size: 13px; display: block; overflow-x: auto; }
 .text th, .text td { border: 1px solid var(--rand); padding: 4px 8px; text-align: left; }
@@ -121,81 +167,78 @@ details.gedanken div { white-space: pre-wrap; padding: 4px 0 0 10px; border-left
 .text hr { border: none; border-top: 1px solid var(--rand); margin: 10px 0; }
 
 .karte {
-  margin: 6px 0 10px var(--einzug); padding: 8px 11px; border-radius: 11px;
+  margin: 6px 0 10px var(--einzug); padding: 8px 12px; border-radius: 13px;
   background: var(--flaeche); border: 1px solid var(--rand); font-size: 12.5px; color: var(--dim);
 }
 .karte .titel { color: var(--text); white-space: pre-wrap; }
 .karte .ergebnis { margin-top: 5px; white-space: pre-wrap; max-height: 9em; overflow: hidden; }
 .karte .ergebnis.ok { color: var(--ok); }
 .karte .ergebnis.fehler { color: var(--fehler); }
-.karte.frage { border-color: var(--lila); box-shadow: 0 0 14px rgba(168, 85, 247, .25); }
-.karte pre { max-height: 220px; overflow: auto; background: var(--grund); padding: 8px; border-radius: 7px;
+.karte.frage { border-color: var(--cyan); box-shadow: 0 0 16px color-mix(in srgb, var(--cyan) 22%, transparent); }
+.karte pre { max-height: 220px; overflow: auto; background: var(--grund); padding: 8px; border-radius: 8px;
              font: 11.5px Consolas, monospace; white-space: pre-wrap; color: var(--dim); }
 .karte .wahl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.karte .wahl button { background: var(--flaeche-hell); border: 1px solid var(--rand); border-radius: 8px; padding: 4px 10px; }
+.karte .wahl button { background: var(--flaeche-hell); border: 1px solid var(--rand); border-radius: 999px; padding: 4px 12px; }
 .karte .wahl button:first-child { border-color: var(--cyan); }
 .karte .wahl button:hover:not(:disabled) { border-color: var(--lila); }
 .balken { height: 4px; background: var(--grund); border-radius: 2px; margin-top: 6px; overflow: hidden; }
 .balken div { height: 100%; width: 0; background: var(--verlauf); transition: width .3s; }
 .bilder { margin-left: var(--einzug); }
-.bilder img { display: block; max-width: 100%; margin: 6px 0; border-radius: 10px; cursor: zoom-in; }
+.bilder img { display: block; max-width: 100%; margin: 6px 0; border-radius: 12px; cursor: zoom-in; }
 
 .zeile { margin: 4px 0 8px var(--einzug); font-size: 12px; color: var(--blass); white-space: pre-wrap; }
 .zeile.warn { color: var(--warn); }
 .zeile.fehler { color: var(--fehler); }
 
-.tippen { display: inline-flex; gap: 4px; padding: 6px 0; }
-.tippen i { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); animation: hupf 1.2s infinite; }
+.tippen { display: inline-flex; gap: 5px; padding: 9px 0; }
+.tippen i { width: 7px; height: 7px; border-radius: 50%; background: var(--lila); animation: hupf 1.2s infinite; }
 .tippen i:nth-child(2) { animation-delay: .15s; }
 .tippen i:nth-child(3) { animation-delay: .3s; }
 @keyframes hupf { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 
-/* Eingabe */
+/* Eingabe als Pille */
 #unten { padding: 8px 12px 12px; }
-#anhaenge { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+#anhaenge { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
 #anhaenge:empty { display: none; }
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 9px;
-  background: var(--flaeche); border: 1px solid var(--lila); border-radius: 9px; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 11px;
+  background: var(--flaeche); border: 1px solid var(--cyan); border-radius: 999px; font-size: 12px;
 }
 .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chip img { height: 28px; border-radius: 4px; }
-.chip button { background: none; border: none; color: var(--blass); padding: 0 4px; }
+.chip img { height: 24px; border-radius: 6px; }
+.chip button { background: none; border: none; color: var(--blass); padding: 0 5px; }
 .chip button:hover { color: var(--fehler); }
-.eingabe {
-  background: var(--flaeche); border: 2px solid var(--rand); border-radius: 16px; padding: 7px 7px 5px 11px;
-  transition: border-color .3s, box-shadow .3s;
+.pille {
+  background: var(--flaeche); border: 1.5px solid var(--rand); border-radius: 24px; padding: 9px 8px 7px 15px;
+  transition: border-color .25s, box-shadow .25s;
 }
-.eingabe:focus-within { border-color: var(--lila); }
-
-/* Während die KI rechnet oder schreibt: Regenbogen-Rand, der ums Eingabefeld läuft */
-@property --winkel { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-body.denkt .eingabe {
+.pille:focus-within { border-color: var(--cyan); box-shadow: 0 0 18px color-mix(in srgb, var(--cyan) 25%, transparent); }
+/* Während sie nachdenkt oder schreibt: Glut-Rand in den Farben des Schemas, der um die Pille läuft */
+body.denkt .pille {
   border-color: transparent;
-  background: linear-gradient(var(--flaeche), var(--flaeche)) padding-box,
-              conic-gradient(from var(--winkel), #22d3ee, #3b82f6, #a855f7, #ec4899, #f97316, #facc15, #22d3ee) border-box;
-  animation: kreisen 0.9s linear infinite, leuchten 2.6s ease-in-out infinite;   /* kleinere Zahl = schneller */
-}
-@keyframes kreisen { to { --winkel: 360deg; } }
-@keyframes leuchten {
-  0%, 100% { box-shadow: 0 0 14px rgba(34, 211, 238, .30), 0 0 28px rgba(168, 85, 247, .12); }
-  50%      { box-shadow: 0 0 18px rgba(236, 72, 153, .35), 0 0 34px rgba(168, 85, 247, .22); }
+  background: linear-gradient(var(--flaeche), var(--flaeche)) padding-box, conic-gradient(from var(--winkel), var(--cyan), var(--lila), var(--cyan), var(--lila), var(--cyan)) border-box;
+  animation: kreisen var(--tempo) linear infinite;
+  box-shadow: 0 0 20px color-mix(in srgb, var(--cyan) 28%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
-  body.denkt .eingabe { animation-duration: 9s, 9s; }
+  body { --tempo: 30s; }
+  body.denkt { --tempo: 12s; }
 }
 #feld {
   width: 100%; resize: none; border: none; outline: none; background: transparent; color: var(--text);
-  font: inherit; max-height: 180px; padding: 2px 0;
+  font: inherit; font-size: 14.5px; max-height: 180px; padding: 1px 0;
 }
 #feld::placeholder { color: var(--blass); }
-.leiste { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.leiste { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
 .frei { flex: 1; }
-.knopf-anhang {
-  background: none; border: 1px solid var(--rand); border-radius: 8px; padding: 2px 8px; font-size: 12px; color: var(--dim);
-}
-.knopf-anhang:hover:not(:disabled), .knopf-anhang.an { color: var(--text); border-color: var(--cyan); }
-.knopf-anhang.an { background: rgba(34, 211, 238, .1); }
 .senden {
-  width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--verlauf); color: #fff; font-size: 14px;
+  width: 36px; height: 36px; border: none; border-radius: 50%; padding: 0; display: grid; place-items: center;
+  background: var(--verlauf); color: #fff; transition: transform .12s, filter .15s;
 }
+.senden:hover:not(:disabled) { filter: brightness(1.1); }
+.senden:active:not(:disabled) { transform: scale(.92); }
+.senden svg { width: 19px; height: 19px; stroke-width: 2.2; }
+.senden .halt { display: none; fill: currentColor; stroke: none; }
+.senden.stopp .pfeil { display: none; }
+.senden.stopp .halt { display: block; }
+body.getrennt .schnell { display: none; }

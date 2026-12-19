@@ -97,6 +97,11 @@ def finden(arr) -> list[tuple[int, int, int, int]]:
     bild = Image.fromarray(arr)
     W, H = bild.size
     klein = bildbeschreiber.klein_noetig()             # das gewählte Sehmodell, außer es passt nicht neben den Bild-Motor
+    with bildbeschreiber.am_stueck():                  # Frage und Gegenfragen, ohne das Modell dazwischen auszulagern
+        return _suchen(bildbeschreiber, bild, W, H, klein)
+
+
+def _suchen(bildbeschreiber, bild, W: int, H: int, klein: bool) -> list[tuple[int, int, int, int]]:
     kandidaten = [k for k in kaesten_lesen(bildbeschreiber.fragen_roh(bild, FINDEN, 200, klein=klein), W, H)
                   if _plausibel(k, W)]
     kandidaten.sort(key=lambda k: (k[2] - k[0]) * (k[3] - k[1]), reverse=True)

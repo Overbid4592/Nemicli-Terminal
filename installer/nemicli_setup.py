@@ -37,12 +37,12 @@ def pruefen(bericht: Path) -> int:
     zeilen = []
     try:
         paket = nutzlast()
-        zeilen.append(f"Paket: {paket.name}, Build {A.nutzlast_build(paket)}")
+        zeilen.append(f"Paket: {paket.name}, Version {A.nutzlast_build(paket)}")
         with zipfile.ZipFile(paket) as z:
             kaputt = z.testzip()
             zeilen.append(f"Dateien: {len(z.namelist())}, " + ("alle lesbar" if kaputt is None else f"KAPUTT: {kaputt}"))
         i = A.installation()
-        zeilen.append(f"Programmordner: {i.ordner} – " + (f"Build {i.build}" if i.build else "noch kein Programm"))
+        zeilen.append(f"Programmordner: {i.ordner} – " + (f"Version {i.build}" if i.build else "noch kein Programm"))
         ok = kaputt is None
     except Exception as exc:
         zeilen.append(f"FEHLER: {exc}")
@@ -76,14 +76,14 @@ def fenster() -> int:
             self.paket = nutzlast()
             self.build = A.nutzlast_build(self.paket)
             self.ziel: Path | None = None
-            self.setWindowTitle(f"NemiCLI {self.build} – Setup")
+            self.setWindowTitle(f"NemiCLI v{self.build} – Setup")
             if (icon := _buendel() / "nemicli.ico").exists():
                 self.setWindowIcon(QtGui.QIcon(str(icon)))
             self.resize(720, 460)
             lay = QtWidgets.QVBoxLayout(self)
             lay.setContentsMargins(22, 20, 22, 20)
             lay.setSpacing(12)
-            kopf = QtWidgets.QLabel(f"NemiCLI {self.build}")
+            kopf = QtWidgets.QLabel(f"NemiCLI v{self.build}")
             kopf.setObjectName("kopf")
             lay.addWidget(kopf)
             self.inst = A.installation()

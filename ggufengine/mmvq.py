@@ -1,5 +1,5 @@
 """
-Matrizen im Blockformat (Q4_K, Q6_K) auf eigenen Kerneln, nach der MMVQ-Idee von llama.cpp (MIT):
+Matrizen im Blockformat (Q4_K, Q5_K, Q6_K, Q8_0) auf eigenen Kerneln, nach der MMVQ-Idee von llama.cpp (MIT):
 
 * bis MMVQ_BIS Tokens: die Eingabe in zwei int8-Stufen je 32 Werte quantisiert (etwa 15 Bit),
   jedes Gewichtsbyte einmal gelesen, vier Werte je dp4a, ein Warp je Ausgabezeile
@@ -23,15 +23,20 @@ import torch
 from . import cudakern
 from . import debuglog as dbg
 
-FORMATE = {"Q4_K": (256, 144), "Q6_K": (256, 210)}
+FORMATE = {"Q4_K": (256, 144), "Q5_K": (256, 176), "Q6_K": (256, 210), "Q8_0": (32, 34)}
 WARPS = 4                     # Zeilen je Block (je ein Warp)
 SPALTEN = 9                   # Eingabezeilen (Tokens) je Kernel-Aufruf, Gewichte einmal für alle gelesen
 # Gewichtszeilen je Warp nach Eingabezeilen (jeder geladene Eingabewert dient allen; gemessen)
-ZEILEN_JE_WARP = {"Q4_K": lambda nc: 1 if nc == 1 else 2, "Q6_K": lambda nc: 1 if nc == 1 else 2}
+ZEILEN_JE_WARP = {
+    "Q4_K": lambda nc: 1 if nc == 1 else 2,
+    "Q5_K": lambda nc: 1 if nc == 1 else 2,
+    "Q6_K": lambda nc: 1 if nc == 1 else 2,
+    "Q8_0": lambda nc: 1 if nc == 1 else 2,
+}
 # Tokens je Aufruf: bis MMVQ_BIS int8-Kernel in Gruppen zu SPALTEN, bis MMQ_BIS der Tensor-Core-Kernel
 # (in Gruppen zu 8 * MMQ_NT), darüber: nach bf16 entpacken + cuBLAS (gemessen an einem ganzen 8B-Modell, kurze Eingaben)
-MMVQ_BIS = {"Q4_K": 16, "Q6_K": 16}
-MMQ_BIS = {"Q4_K": 112, "Q6_K": 112}
+MMVQ_BIS = {"Q4_K": 16, "Q5_K": 16, "Q6_K": 16, "Q8_0": 16}
+MMQ_BIS = {"Q4_K": 112, "Q5_K": 112, "Q6_K": 112, "Q8_0": 112}
 SCHRITT_KERNE = ("quant_q8", "norm_q8", "akt_q8", "rope_kv", "attn1_teil", "attn1_summe", "mmq_eingang")
 MMQ_NT = 8                    # MMQ: bis 8 Kacheln zu 8 Token = 64 Token je Aufruf
 MMQ_SKALA = 256.0             # Eingang je Token auf |x| <= 256 skaliert: fp16 ohne Überlauf, kaum Unterlauf
@@ -52,8 +57,8 @@ __device__ __forceinline__ float warp_sum(float v) {
 __device__ __forceinline__ u16 f2bf(float f) {
     u32 u = __float_as_uint(f); u += 0x7FFF + ((u >> 16) & 1); return (u16)(u >> 16);
 }
-__device__ __forceinline__ int ld32(const u8* p) { return *(const int*)p; }   // 4-byte aligned (Q4_K: 144 B)
-__device__ __forceinline__ int ld32h(const u8* p) {                              // 2-byte aligned (Q6_K: 210 B)
+__device__ __forceinline__ int ld32(const u8* p) { return *(const int*)p; }   // 4-byte aligned (Q4_K: 144 B, Q5_K: 176 B)
+__device__ __forceinline__ int ld32h(const u8* p) {                              // 2-byte aligned (Q6_K: 210 B, Q8_0: 34 B)
     return (int)((u32)*(const u16*)p | ((u32)*(const u16*)(p + 2) << 16));
 }
 
@@ -331,7 +336,7 @@ extern "C" __global__ void attn1_summe(const float* __restrict__ po, const float
     quant32(v, h * D + d, xq, xq2, xd, xs);
 }
 
-// 6-bit scale and min of sub-block j of a Q4_K block (ggml get_scale_min_k4)
+// 6-bit scale and min of sub-block j of a Q4_K / Q5_K block (ggml get_scale_min_k4)
 __device__ __forceinline__ void skala_k4(const u8* sc, int j, int* d, int* m) {
     if (j < 4) { *d = sc[j] & 63; *m = sc[j + 4] & 63; }
     else { *d = (sc[j + 4] & 15) | ((sc[j - 4] >> 6) << 4); *m = (sc[j + 4] >> 4) | ((sc[j] >> 6) << 4); }
@@ -421,6 +426,91 @@ __device__ __forceinline__ void mvq_q4k(const u8* __restrict__ w, const signed c
 }
 
 template <int NC, int RW>
+__device__ __forceinline__ void mvq_q5k(const u8* __restrict__ w, const signed char* __restrict__ xq,
+        const signed char* __restrict__ xq2,
+        const float* __restrict__ xd, const float* __restrict__ xs, float* __restrict__ y, int n_out, int n_in) {
+    // like Q4_K, plus the 5th bit from qh (32 bytes at offset 16; qs starts at offset 48, block = 176 bytes)
+    const int lane = threadIdx.x & 31;
+    const int row0 = (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * RW;
+    if (row0 >= n_out) return;
+    const int bloecke = n_in >> 8;
+    const int q = lane & 7, p = q >> 1, t = 16 * (q & 1);
+    const int sh0 = 2 * p, sh1 = 2 * p + 1;
+    float sum[RW][NC];
+    #pragma unroll
+    for (int rr = 0; rr < RW; ++rr)
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) sum[rr][c] = 0.f;
+    #pragma unroll 2
+    for (int blk = lane >> 3; blk < bloecke; blk += 4) {
+        int lo[RW][4], hi[RW][4], sc0[RW], m0[RW], sc1[RW], m1[RW];
+        float d[RW], dm[RW];
+        #pragma unroll
+        for (int rr = 0; rr < RW; ++rr) {
+            const int row = min(row0 + rr, n_out - 1);
+            const u8* b = w + ((long long)row * bloecke + blk) * 176;
+            const int4 v = *(const int4*)(b + 48 + 16 * q);
+            const int4 vh = *(const int4*)(b + 16 + t);
+            lo[rr][0] = (v.x & 0x0F0F0F0F) | (((vh.x >> sh0) & 0x01010101) << 4);
+            lo[rr][1] = (v.y & 0x0F0F0F0F) | (((vh.y >> sh0) & 0x01010101) << 4);
+            lo[rr][2] = (v.z & 0x0F0F0F0F) | (((vh.z >> sh0) & 0x01010101) << 4);
+            lo[rr][3] = (v.w & 0x0F0F0F0F) | (((vh.w >> sh0) & 0x01010101) << 4);
+            hi[rr][0] = ((v.x >> 4) & 0x0F0F0F0F) | (((vh.x >> sh1) & 0x01010101) << 4);
+            hi[rr][1] = ((v.y >> 4) & 0x0F0F0F0F) | (((vh.y >> sh1) & 0x01010101) << 4);
+            hi[rr][2] = ((v.z >> 4) & 0x0F0F0F0F) | (((vh.z >> sh1) & 0x01010101) << 4);
+            hi[rr][3] = ((v.w >> 4) & 0x0F0F0F0F) | (((vh.w >> sh1) & 0x01010101) << 4);
+            skala_k4(b + 4, sh0, &sc0[rr], &m0[rr]);
+            skala_k4(b + 4, sh1, &sc1[rr], &m1[rr]);
+            const u32 dd = *(const u32*)b;
+            d[rr] = h2f((u16)dd);
+            dm[rr] = h2f((u16)(dd >> 16));
+        }
+        const int x0 = blk * 256 + 64 * p;
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const signed char* xc = xq + (long long)c * n_in;
+            const int4 xa = *(const int4*)(xc + x0 + t);
+            const int4 xb = *(const int4*)(xc + x0 + 32 + t);
+            const signed char* xc2 = xq2 + (long long)c * n_in;
+            const int4 xa2 = *(const int4*)(xc2 + x0 + t);
+            const int4 xb2 = *(const int4*)(xc2 + x0 + 32 + t);
+            const int j = (c * n_in + x0) >> 5;
+            const float2 xdj = *(const float2*)(xd + j);
+            const float2 xsj = t == 0 ? *(const float2*)(xs + j) : make_float2(0.f, 0.f);
+            #pragma unroll
+            for (int rr = 0; rr < RW; ++rr) {
+                int s0 = __dp4a(lo[rr][0], xa.x, 0);
+                s0 = __dp4a(lo[rr][1], xa.y, s0);
+                s0 = __dp4a(lo[rr][2], xa.z, s0);
+                s0 = __dp4a(lo[rr][3], xa.w, s0);
+                int s1 = __dp4a(hi[rr][0], xb.x, 0);
+                s1 = __dp4a(hi[rr][1], xb.y, s1);
+                s1 = __dp4a(hi[rr][2], xb.z, s1);
+                s1 = __dp4a(hi[rr][3], xb.w, s1);
+                int r0 = __dp4a(lo[rr][0], xa2.x, 0);
+                r0 = __dp4a(lo[rr][1], xa2.y, r0);
+                r0 = __dp4a(lo[rr][2], xa2.z, r0);
+                r0 = __dp4a(lo[rr][3], xa2.w, r0);
+                int r1 = __dp4a(hi[rr][0], xb2.x, 0);
+                r1 = __dp4a(hi[rr][1], xb2.y, r1);
+                r1 = __dp4a(hi[rr][2], xb2.z, r1);
+                r1 = __dp4a(hi[rr][3], xb2.w, r1);
+                const float f0 = s0 + FEIN * r0, f1 = s1 + FEIN * r1;
+                sum[rr][c] += d[rr] * (xdj.x * sc0[rr] * f0 + xdj.y * sc1[rr] * f1)
+                            - dm[rr] * (m0[rr] * xsj.x + m1[rr] * xsj.y);
+            }
+        }
+    }
+    #pragma unroll
+    for (int rr = 0; rr < RW; ++rr)
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float s = warp_sum(sum[rr][c]);
+            if (lane == 0 && row0 + rr < n_out) y[(long long)c * n_out + row0 + rr] = s;
+        }
+}
+
+template <int NC, int RW>
 __device__ __forceinline__ void mvq_q6k(const u8* __restrict__ w, const signed char* __restrict__ xq,
         const signed char* __restrict__ xq2,
         const float* __restrict__ xd, const float* __restrict__ xs, float* __restrict__ y, int n_out, int n_in) {
@@ -483,14 +573,64 @@ __device__ __forceinline__ void mvq_q6k(const u8* __restrict__ w, const signed c
         }
 }
 
+template <int NC, int RW>
+__device__ __forceinline__ void mvq_q8_0(const u8* __restrict__ w, const signed char* __restrict__ xq,
+        const signed char* __restrict__ xq2,
+        const float* __restrict__ xd, const float* __restrict__ xs, float* __restrict__ y, int n_out, int n_in) {
+    // 4 blocks of 32 values per warp at once: 8 lanes per block, 4 signed char weights per lane
+    const int lane = threadIdx.x & 31;
+    const int row0 = (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * RW;
+    if (row0 >= n_out) return;
+    const int bloecke = n_in >> 5;
+    const int t = 4 * (lane & 7);
+    float sum[RW][NC];
+    #pragma unroll
+    for (int rr = 0; rr < RW; ++rr)
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) sum[rr][c] = 0.f;
+    #pragma unroll 2
+    for (int blk = lane >> 3; blk < bloecke; blk += 4) {
+        int vq[RW];
+        float d[RW];
+        #pragma unroll
+        for (int rr = 0; rr < RW; ++rr) {
+            const int row = min(row0 + rr, n_out - 1);
+            const u8* b = w + ((long long)row * bloecke + blk) * 34;
+            d[rr] = h2f(*(const u16*)b);
+            vq[rr] = ld32h(b + 2 + t);
+        }
+        const int x0 = blk * 32 + t;
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const int xa = ld32((const u8*)(xq + (long long)c * n_in + x0));
+            const int xa2 = ld32((const u8*)(xq2 + (long long)c * n_in + x0));
+            const float xdv = xd[((c * n_in) >> 5) + blk];
+            #pragma unroll
+            for (int rr = 0; rr < RW; ++rr) {
+                const float f = __dp4a(vq[rr], xa, 0) + FEIN * __dp4a(vq[rr], xa2, 0);
+                sum[rr][c] += d[rr] * xdv * f;
+            }
+        }
+    }
+    #pragma unroll
+    for (int rr = 0; rr < RW; ++rr)
+        #pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float s = warp_sum(sum[rr][c]);
+            if (lane == 0 && row0 + rr < n_out) y[(long long)c * n_out + row0 + rr] = s;
+        }
+}
+
 #define MVQ_ARGS const u8* __restrict__ w, const signed char* __restrict__ xq, const signed char* __restrict__ xq2, \
                  const float* __restrict__ xd, const float* __restrict__ xs, float* __restrict__ y, int n_out, int n_in
 #define MVQ(NC) \
 extern "C" __global__ void mvq_Q4_K_##NC(MVQ_ARGS) { mvq_q4k<NC, RW_Q4_K(NC)>(w, xq, xq2, xd, xs, y, n_out, n_in); } \
-extern "C" __global__ void mvq_Q6_K_##NC(MVQ_ARGS) { mvq_q6k<NC, RW_Q6_K(NC)>(w, xq, xq2, xd, xs, y, n_out, n_in); }
+extern "C" __global__ void mvq_Q5_K_##NC(MVQ_ARGS) { mvq_q5k<NC, RW_Q5_K(NC)>(w, xq, xq2, xd, xs, y, n_out, n_in); } \
+extern "C" __global__ void mvq_Q6_K_##NC(MVQ_ARGS) { mvq_q6k<NC, RW_Q6_K(NC)>(w, xq, xq2, xd, xs, y, n_out, n_in); } \
+extern "C" __global__ void mvq_Q8_0_##NC(MVQ_ARGS) { mvq_q8_0<NC, RW_Q8_0(NC)>(w, xq, xq2, xd, xs, y, n_out, n_in); }
 MVQ(1) MVQ(2) MVQ(3) MVQ(4) MVQ(5) MVQ(6) MVQ(7) MVQ(8) MVQ(9)
 
-// unpacking to bf16 for many input rows (then cuBLAS): one thread per 4 quant bytes of a block
+// unpacking to bf16 for many input rows (then cuBLAS): one thread per 8 values
 __device__ __forceinline__ void schreib4(u16* o, float a, float b, float c, float d) {
     uint2 v; v.x = f2bf(a) | ((u32)f2bf(b) << 16); v.y = f2bf(c) | ((u32)f2bf(d) << 16); *(uint2*)o = v;
 }
@@ -514,6 +654,34 @@ extern "C" __global__ void aus_Q4_K(const u8* __restrict__ w, u16* __restrict__ 
              a1 * ((v >> 28) & 15) - b1);
 }
 
+extern "C" __global__ void aus_Q5_K(const u8* __restrict__ w, u16* __restrict__ out, long long n_bl) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n_bl * 32) return;
+    const long long blk = i >> 5;
+    const int lane = (int)(i & 31), p = lane >> 3, t = 4 * (lane & 7);
+    const u8* b = w + blk * 176;
+    const u32 v = (u32)ld32(b + 48 + 4 * lane);
+    const u32 vh = (u32)ld32(b + 16 + t);
+    const int sh0 = 2 * p, sh1 = 2 * p + 1;
+    int sc0, m0, sc1, m1;
+    skala_k4(b + 4, sh0, &sc0, &m0);
+    skala_k4(b + 4, sh1, &sc1, &m1);
+    const u32 dd = *(const u32*)b;
+    const float d = h2f((u16)dd), dm = h2f((u16)(dd >> 16));
+    const float a0 = d * sc0, b0 = dm * m0, a1 = d * sc1, b1 = dm * m1;
+    u16* o = out + blk * 256 + 64 * p + t;
+    schreib4(o,
+             a0 * ((v & 15) | (((vh >> sh0) & 1) << 4)) - b0,
+             a0 * (((v >> 8) & 15) | ((((vh >> 8) >> sh0) & 1) << 4)) - b0,
+             a0 * (((v >> 16) & 15) | ((((vh >> 16) >> sh0) & 1) << 4)) - b0,
+             a0 * (((v >> 24) & 15) | ((((vh >> 24) >> sh0) & 1) << 4)) - b0);
+    schreib4(o + 32,
+             a1 * (((v >> 4) & 15) | (((vh >> sh1) & 1) << 4)) - b1,
+             a1 * (((v >> 12) & 15) | ((((vh >> 8) >> sh1) & 1) << 4)) - b1,
+             a1 * (((v >> 20) & 15) | ((((vh >> 16) >> sh1) & 1) << 4)) - b1,
+             a1 * (((v >> 28) & 15) | ((((vh >> 24) >> sh1) & 1) << 4)) - b1);
+}
+
 extern "C" __global__ void aus_Q6_K(const u8* __restrict__ w, u16* __restrict__ out, long long n_bl) {
     const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n_bl * 32) return;
@@ -535,6 +703,22 @@ extern "C" __global__ void aus_Q6_K(const u8* __restrict__ w, u16* __restrict__ 
     }
 }
 
+extern "C" __global__ void aus_Q8_0(const u8* __restrict__ w, u16* __restrict__ out, long long n_bl) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n_bl * 4) return;
+    const long long blk = i >> 2;
+    const int t = 8 * (int)(i & 3);
+    const u8* b = w + blk * 34;
+    const float d = h2f(*(const u16*)b);
+    const int v0 = ld32h(b + 2 + t);
+    const int v1 = ld32h(b + 6 + t);
+    u16* o = out + blk * 32 + t;
+    schreib4(o, d * (float)(signed char)(v0 & 255), d * (float)(signed char)((v0 >> 8) & 255),
+             d * (float)(signed char)((v0 >> 16) & 255), d * (float)(signed char)((v0 >> 24) & 255));
+    schreib4(o + 4, d * (float)(signed char)(v1 & 255), d * (float)(signed char)((v1 >> 8) & 255),
+             d * (float)(signed char)((v1 >> 16) & 255), d * (float)(signed char)((v1 >> 24) & 255));
+}
+
 // ---- MMQ: several tokens at once on the tensor cores ------------------------------------------------
 // A block takes 64 weight rows; per K step of 128 values it unpacks them once to fp16 in shared memory
 // and multiplies them with all tokens (fp16, scaled per token) via mma.sync m16n8k16, fp32 sums.
@@ -553,13 +737,22 @@ __device__ __forceinline__ void mma16816(float* c, const u32* a, u32 b0, u32 b1)
 }
 // Raw bytes of one slot (8 values of a half block) - loaded a K step ahead, unpacked after the next
 // barrier, so the loads of step k+1 run while the tensor cores work on step k.
-struct Roh { u32 a, b, c, d, e; };
+struct Roh { u32 a, b, c, d, e, f; };
 __device__ __forceinline__ Roh laden_q4k(const u8* b, int hb, int s) {
     const int lane = 16 * hb + s;
     Roh r;
     r.a = (u32)ld32(b + 16 + 4 * lane);
     r.b = *(const u32*)b;
+    r.c = *(const u32*)(b + 4); r.d = *(const u32*)(b + 8); r.e = *(const u32*)(b + 12); r.f = 0;
+    return r;
+}
+__device__ __forceinline__ Roh laden_q5k(const u8* b, int hb, int s) {
+    const int lane = 16 * hb + s;
+    Roh r;
+    r.a = (u32)ld32(b + 48 + 4 * lane);
+    r.b = *(const u32*)b;
     r.c = *(const u32*)(b + 4); r.d = *(const u32*)(b + 8); r.e = *(const u32*)(b + 12);
+    r.f = (u32)ld32(b + 16 + 4 * (lane & 7));
     return r;
 }
 __device__ __forceinline__ int sc_byte(const Roh& r, int k) {
@@ -587,6 +780,27 @@ __device__ __forceinline__ void schreib_q4k(const Roh& r, int hb, int s, u16* ds
     halb4(o + 32, a1 * ((v >> 4) & 15) - b1, a1 * ((v >> 12) & 15) - b1, a1 * ((v >> 20) & 15) - b1,
           a1 * ((v >> 28) & 15) - b1);
 }
+__device__ __forceinline__ void schreib_q5k(const Roh& r, int hb, int s, u16* dst) {
+    const int lane = 16 * hb + s, p = lane >> 3, t = 4 * (lane & 7);
+    const u32 v = r.a, vh = r.f;
+    const int sh0 = 2 * p, sh1 = 2 * p + 1;
+    int sc0, m0, sc1, m1;
+    skala_roh(r, sh0, &sc0, &m0);
+    skala_roh(r, sh1, &sc1, &m1);
+    const float d = h2f((u16)r.b), dm = h2f((u16)(r.b >> 16));
+    const float a0 = d * sc0, b0 = dm * m0, a1 = d * sc1, b1 = dm * m1;
+    u16* o = dst + 64 * (p - 2 * hb) + t;
+    halb4(o,
+          a0 * ((v & 15) | (((vh >> sh0) & 1) << 4)) - b0,
+          a0 * (((v >> 8) & 15) | ((((vh >> 8) >> sh0) & 1) << 4)) - b0,
+          a0 * (((v >> 16) & 15) | ((((vh >> 16) >> sh0) & 1) << 4)) - b0,
+          a0 * (((v >> 24) & 15) | ((((vh >> 24) >> sh0) & 1) << 4)) - b0);
+    halb4(o + 32,
+          a1 * (((v >> 4) & 15) | (((vh >> sh1) & 1) << 4)) - b1,
+          a1 * (((v >> 12) & 15) | ((((vh >> 8) >> sh1) & 1) << 4)) - b1,
+          a1 * (((v >> 20) & 15) | ((((vh >> 16) >> sh1) & 1) << 4)) - b1,
+          a1 * (((v >> 28) & 15) | ((((vh >> 24) >> sh1) & 1) << 4)) - b1);
+}
 __device__ __forceinline__ Roh laden_q6k(const u8* b, int hb, int s) {
     const int j = 4 * s, g0 = j < 32 ? 0 : 1, t = j & 31;
     const signed char* sc = (const signed char*)(b + 192) + 8 * hb;
@@ -595,7 +809,7 @@ __device__ __forceinline__ Roh laden_q6k(const u8* b, int hb, int s) {
     r.a = (u32)ld32h(b + 64 * hb + j);
     r.b = (u32)ld32h(b + 128 + 32 * hb + t);
     r.c = ((u32)(u8)sc[i1]) | ((u32)(u8)sc[i1 + 4] << 8) | ((u32)*(const u16*)(b + 208) << 16);
-    r.d = r.e = 0;
+    r.d = r.e = r.f = 0;
     return r;
 }
 __device__ __forceinline__ void schreib_q6k(const Roh& r, int hb, int s, u16* dst) {
@@ -610,6 +824,23 @@ __device__ __forceinline__ void schreib_q6k(const Roh& r, int hb, int s, u16* ds
         halb4(dst + 32 * g + t, f * ((vq & 63) - 32), f * (((vq >> 8) & 63) - 32), f * (((vq >> 16) & 63) - 32),
               f * (((vq >> 24) & 63) - 32));
     }
+}
+__device__ __forceinline__ Roh laden_q8_0(const u8* b, int off) {
+    Roh r;
+    r.a = (u32)ld32h(b + 2 + off);
+    r.b = (u32)ld32h(b + 6 + off);
+    r.c = (u32)*(const u16*)b;
+    r.d = r.e = r.f = 0;
+    return r;
+}
+__device__ __forceinline__ void schreib_q8_0(const Roh& r, int s, u16* dst) {
+    const float d = h2f((u16)r.c);
+    const int v0 = (int)r.a, v1 = (int)r.b;
+    u16* o = dst + 8 * s;
+    halb4(o, d * (float)(signed char)(v0 & 255), d * (float)(signed char)((v0 >> 8) & 255),
+          d * (float)(signed char)((v0 >> 16) & 255), d * (float)(signed char)((v0 >> 24) & 255));
+    halb4(o + 4, d * (float)(signed char)(v1 & 255), d * (float)(signed char)((v1 >> 8) & 255),
+          d * (float)(signed char)((v1 >> 16) & 255), d * (float)(signed char)((v1 >> 24) & 255));
 }
 __device__ __forceinline__ float warp_max(float v) {
     #pragma unroll
@@ -643,9 +874,10 @@ extern "C" __global__ void mmq_eingang(const void* __restrict__ x, int f32, u16*
     }
 }
 #define MMQ_JOBS (MMQ_BM * 16 / 128)        // weight slots per thread and K step
+// FMT: 0 = Q4_K, 1 = Q6_K, 2 = Q5_K, 3 = Q8_0
 // w: (n_out, n_in) block format; x: (N, n_in) fp16 already divided by xs; y: (N, n_out) float32, zeroed:
 // blockIdx.y takes k_teil values of the sum (split-K, enough blocks for small matrices), results add up.
-template <int NT, int Q6>
+template <int NT, int FMT>
 __device__ __forceinline__ void mmq_kern(const u8* __restrict__ w, const u16* __restrict__ x,
                                          const float* __restrict__ xs, float* __restrict__ y,
                                          int n_out, int n_in, int N, int k_teil) {
@@ -653,7 +885,8 @@ __device__ __forceinline__ void mmq_kern(const u8* __restrict__ w, const u16* __
     __shared__ __align__(16) u16 sx[NT * 8 * MMQ_LD];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, tig = lane & 3;
     const int row0 = blockIdx.x * MMQ_BM;
-    const int bs = Q6 ? 210 : 144, nbl = n_in >> 8;
+    const int bs = FMT == 1 ? 210 : (FMT == 2 ? 176 : (FMT == 3 ? 34 : 144));
+    const int nbl = FMT == 3 ? (n_in >> 5) : (n_in >> 8);
     const int k0s = blockIdx.y * k_teil, k_ende = min(n_in, k0s + k_teil);
     float acc[NT][4];
     #pragma unroll
@@ -667,8 +900,13 @@ __device__ __forceinline__ void mmq_kern(const u8* __restrict__ w, const u16* __
         for (int i = 0; i < MMQ_JOBS; ++i) {
             const int job = threadIdx.x + 128 * i, r = job >> 4, s = job & 15, row = row0 + r;
             if (row < n_out) {
-                const u8* b = w + ((long long)row * nbl + blk) * bs;
-                roh[i] = Q6 ? laden_q6k(b, hb, s) : laden_q4k(b, hb, s);
+                if (FMT == 3) {
+                    const u8* b = w + ((long long)row * nbl + (kc >> 5) + (s >> 2)) * 34;
+                    roh[i] = laden_q8_0(b, 8 * (s & 3));
+                } else {
+                    const u8* b = w + ((long long)row * nbl + blk) * bs;
+                    roh[i] = FMT == 1 ? laden_q6k(b, hb, s) : (FMT == 2 ? laden_q5k(b, hb, s) : laden_q4k(b, hb, s));
+                }
             }
         }
         #pragma unroll
@@ -685,7 +923,10 @@ __device__ __forceinline__ void mmq_kern(const u8* __restrict__ w, const u16* __
             const int job = threadIdx.x + 128 * i, r = job >> 4, s = job & 15;
             u16* dst = sw + r * MMQ_LD;
             if (row0 + r < n_out) {
-                if (Q6) schreib_q6k(roh[i], hb, s, dst); else schreib_q4k(roh[i], hb, s, dst);
+                if (FMT == 3) schreib_q8_0(roh[i], s, dst);
+                else if (FMT == 1) schreib_q6k(roh[i], hb, s, dst);
+                else if (FMT == 2) schreib_q5k(roh[i], hb, s, dst);
+                else schreib_q4k(roh[i], hb, s, dst);
             } else {
                 *(uint4*)(dst + 8 * s) = make_uint4(0, 0, 0, 0);
             }
@@ -744,9 +985,9 @@ def _mmq_huellen() -> str:
     """extern-"C"-Einstiege je Format und Kachelzahl (das Template steht in _QUELLE)."""
     return "".join(
         f'extern "C" __global__ void __launch_bounds__(128) mmq_{f}_{nt}(const u8* w, const u16* x, '
-        f'const float* xs, float* y, int n_out, int n_in, int N, int k_teil) {{ mmq_kern<{nt}, {q6}>(w, x, xs, y, '
+        f'const float* xs, float* y, int n_out, int n_in, int N, int k_teil) {{ mmq_kern<{nt}, {fid}>(w, x, xs, y, '
         f'n_out, n_in, N, k_teil); }}\n'
-        for f, q6 in (("Q4_K", 0), ("Q6_K", 1)) for nt in range(1, MMQ_NT + 1))
+        for f, fid in (("Q4_K", 0), ("Q6_K", 1), ("Q5_K", 2), ("Q8_0", 3)) for nt in range(1, MMQ_NT + 1))
 
 
 def _uebersetzen(device: torch.device) -> dict:
@@ -924,7 +1165,7 @@ def entpacken(fmt: str, raw: torch.Tensor, n_out: int, n_in: int) -> torch.Tenso
     bs, _ = FORMATE[fmt]
     n_bl = n_out * n_in // bs
     out = torch.empty(n_out, n_in, dtype=torch.bfloat16, device=raw.device)
-    _starten(_funktionen(raw.device)[f"aus_{fmt}"], -(-n_bl * 32 // 256), 256,
+    _starten(_funktionen(raw.device)[f"aus_{fmt}"], -(-(n_bl * (bs // 8)) // 256), 256,
              [_z(raw), _z(out), ctypes.c_longlong(n_bl)])
     return out
 

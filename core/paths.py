@@ -1,8 +1,8 @@
 """
 paths.py - Wo liegt was?  (Ein Ort, alle Module fragen hier.)
 
-  INSTALL - der Programm-Ordner: Quelltext, nemicli.config.json, .env, .runtime,
-            requirements.txt. Hier wird so wenig geschrieben wie möglich.
+  INSTALL - der Programm-Ordner: Quelltext, Einstellungen/ (nemicli.config.json …), .env,
+            .runtime, requirements.txt. Hier wird so wenig geschrieben wie möglich.
   DATEN   - der Daten-Ordner: Chats, Bilder, Modelle, Gelerntes, Persönlichkeiten.
 
 Getrennt, damit das Programm umziehen, neu gebaut oder als exe gepackt werden kann,
@@ -61,7 +61,20 @@ def exe_mit_fenster() -> Path:
     k = INSTALL / "NemiCLIc.exe"
     return k if k.exists() else Path(sys.executable)
 
-CONFIG_DATEI = INSTALL / "nemicli.config.json"
+EINSTELLUNGEN = "Einstellungen"
+
+
+def einstellung(name: str) -> Path:
+    """Ort einer Einstellungs-Datei. Quelltext: Einstellungen/<name>; liegt sie nur direkt im Programm-Ordner
+    (frühere Aufteilung), gilt diese weiter. exe: neben der exe."""
+    oben = INSTALL / name
+    if FROZEN:
+        return oben
+    neu = INSTALL / EINSTELLUNGEN / name
+    return oben if oben.exists() and not neu.exists() else neu
+
+
+CONFIG_DATEI = einstellung("nemicli.config.json")
 
 
 # ===========================================================================
@@ -201,7 +214,7 @@ _DIRS = ("Bilder", "chats", "learned", "learned/snippets", "learned/skills", "Ne
 DATEN_INHALT = ("chats", "Gespraeche", "learned", "Bilder", "Models",
                 "NemiSandbox", "Persoenlichkeiten", "Agenten", "Skills", "Profile", "Befehle",
                 "Vorschläge", "Zeitplan", "Berichte", "Wissen", "Papierkorb", "Wache", "Apps",
-                "Charaktergalerie", "Doku", "Export", "LoRA", ".cli_history")
+                "Charaktergalerie", "Ideenkasten", "Doku", "Export", "LoRA", ".cli_history")
 
 _BEFEHLE_README = """\
 === Hier landen Hilfs-Skripte (.ps1) ===

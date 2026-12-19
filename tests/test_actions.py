@@ -389,6 +389,25 @@ class SuchGrenzenTests(unittest.TestCase):
         self.assertNotIn("gross.txt:", r)
         self.assertIn("1 Datei(en) über", r)
 
+    def test_inhalt_ueberspringt_zugangsdaten(self):
+        (self.ordner / ".env").write_text("API=kiwi123", encoding="utf-8")
+        (self.ordner / ".ssh").mkdir()
+        (self.ordner / ".ssh" / "config").write_text("Host kiwi", encoding="utf-8")
+        r = A._inhalt_suchen({"pfad": str(self.ordner), "muster": "kiwi"})
+        self.assertIn("notiz.txt:2", r)
+        self.assertNotIn(".env", r.split("(")[0])
+        self.assertNotIn("Host kiwi", r)
+        self.assertIn("2 Datei(en) mit Zugangsdaten übersprungen", r)
+
+    def test_zugangsdaten_lesen_nur_mit_rueckfrage(self):
+        for pfad in (r"C:\Users\user\.ssh\id_ed25519", r"C:\proj\.env", r"D:\safe\tresor.kdbx",
+                     r"C:\Users\user\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+                     r"C:\Users\user\AppData\Roaming\Mozilla\Firefox\Profiles\x.default\logins.json"):
+            self.assertTrue(A.zugangsdaten(pfad), pfad)
+            self.assertTrue(A.needs_confirm({"tool": "datei_lesen", "pfad": pfad}), pfad)
+        for pfad in (r"C:\proj\main.py", r"C:\proj\profiles\a.txt", r"C:\proj\README.md"):
+            self.assertIsNone(A.zugangsdaten(pfad), pfad)
+
     def test_dateien_suchen_hoert_nach_den_ersten_treffern_auf(self):
         from unittest.mock import patch
         for i in range(10):

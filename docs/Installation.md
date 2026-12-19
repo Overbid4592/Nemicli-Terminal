@@ -18,13 +18,13 @@ gehen keine Bilder.
 
 ## Setup-Datei (empfohlen)
 
-1. `NemiCLI-Setup-<Build>.exe` und `NemiCLI-Setup-<Build>.exe.sha256` von der
+1. `NemiCLI-Setup-<Version>.exe` und `NemiCLI-Setup-<Version>.exe.sha256` von der
    [Release-Seite](https://github.com/Overbid4592/Nemicli-Terminal/releases) laden.
 2. Prüfsumme vergleichen – beide Werte müssen gleich sein:
 
    ```powershell
-   Get-FileHash .\NemiCLI-Setup-<Build>.exe -Algorithm SHA256
-   Get-Content .\NemiCLI-Setup-<Build>.exe.sha256
+   Get-FileHash .\NemiCLI-Setup-<Version>.exe -Algorithm SHA256
+   Get-Content .\NemiCLI-Setup-<Version>.exe.sha256
    ```
 
 3. Setup starten. Es installiert ohne Administratorrechte nach `C:\Users\<Benutzer>\.nemicli`. Die Datei ist mit
@@ -65,7 +65,7 @@ $env:PYTHONIOENCODING = "utf-8"
 venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
 ```
 
-**Eigene exe:** `venv\Scripts\python build_exe.py` erzeugt `dist/NemiCLI/` und `dist/NemiCLI-Setup-<Build>.exe`
+**Eigene exe:** `venv\Scripts\python build_exe.py` erzeugt `dist/NemiCLI/` und `dist/NemiCLI-Setup-<Version>.exe`
 mit `.sha256`. Mit einem Zertifikat `CN=NemiCLI` (einmalig `python zertifikat.py`) wird signiert.
 
 ## Optional

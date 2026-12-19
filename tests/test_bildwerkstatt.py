@@ -67,11 +67,14 @@ class Sitzung(unittest.TestCase):
         async def ablauf():
             br = await main.start_bildwerkstatt(NS(backend=None))
             try:
-                return set(br._bereiche), br.handlers, set(br._bereiche["malen"]), set(br._bereiche["lora"])
+                return (set(br._bereiche), br.handlers, set(br._bereiche["malen"]), set(br._bereiche["lora"]),
+                        set(br._bereiche["galerie"]), set(br._bereiche["motive"]))
             finally:
                 br.stop()
-        bereiche, ohne, malen, lora = asyncio.run(ablauf())
-        self.assertEqual({"malen", "lora"}, bereiche)
+        bereiche, ohne, malen, lora, galerie, motive = asyncio.run(ablauf())
+        self.assertEqual({"malen", "galerie", "motive", "lora"}, bereiche)
+        self.assertEqual({"start", "liste", "urteil"}, galerie)
+        self.assertEqual({"start", "liste", "schalten", "malen"}, motive)
         self.assertEqual({}, ohne)                                         # ohne Etikett erreicht nichts
         self.assertIn("malen", malen)
         self.assertIn("starten", lora)
@@ -161,8 +164,12 @@ class Rueckfall(unittest.TestCase):
         self.addCleanup(f.deleteLater)
         self.assertIsInstance(f.seiten["malen"], AF.AtelierFenster)
         self.assertIsInstance(f.seiten["lora"], LF.LoraFenster)
+        import galerie_quick as GQ
+        self.assertIsInstance(f.seiten["galerie"], GQ.GalerieWidget)
+        import motive_quick as MQ
+        self.assertIsInstance(f.seiten["motive"], MQ.MotiveWidget)
         self.assertEqual("malen", f.reiter())
-        self.assertEqual({"malen", "lora"}, {a.get("bereich") for a in lt.gesendet})
+        self.assertEqual({"malen", "galerie", "motive", "lora"}, {a.get("bereich") for a in lt.gesendet})
 
     def test_ohne_sitzung_kein_fenster(self):
         with mock.patch("gui_fenster.app_vorbereiten"), mock.patch("gui_fenster.leitung_oeffnen", return_value=None), \
