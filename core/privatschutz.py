@@ -243,14 +243,21 @@ def _merken(request, art: str, zahl: dict | None = None) -> None:
         _verlauf.append(eintrag)
 
 
+class Gesperrt(Exception):
+    """Eine Anfrage an ein Cloud-Sprachmodell ließ sich nicht schwärzen; sie wird nicht gesendet."""
+
+
 def httpx_anfrage(request, loopback: bool):
-    """Die Anfrage, wie sie hinausgeht: geschwärzt, wenn sie ein Cloud-Sprachmodell erreicht."""
+    """Die Anfrage, wie sie hinausgeht: geschwärzt, wenn sie ein Cloud-Sprachmodell erreicht.
+    Lässt sich eine solche Anfrage nicht schwärzen, wirft sie `Gesperrt` – nie ungeschwärzt weiterreichen."""
     try:
         if request.method != "POST" or "json" not in request.headers.get("content-type", ""):
             _merken(request, "lokal" if loopback else "netz")
             return request
         roh = request.content                           # gestreamte Körper (Uploads) werfen hier
     except Exception:
+        if an() and betrifft(request.method, request.url.host, request.url.path, "", loopback):
+            raise Gesperrt("Inhalt der Anfrage nicht lesbar")
         _merken(request, "lokal" if loopback else "netz")
         return request
     if not betrifft(request.method, request.url.host, request.url.path, _modell_im_koerper(roh), loopback):
@@ -260,7 +267,10 @@ def httpx_anfrage(request, loopback: bool):
         _merken(request, "ki-cloud")
         _vorschau_merken(roh, request.url.host)
         return request
-    neu, zahl = koerper_schwaerzen(roh)
+    try:
+        neu, zahl = koerper_schwaerzen(roh)
+    except Exception as e:
+        raise Gesperrt(f"Schwärzen fehlgeschlagen ({type(e).__name__})") from e
     with _sperre:
         _zaehler["anfragen"] += 1
         for k, v in zahl.items():

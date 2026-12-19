@@ -283,8 +283,14 @@ def _httpx_patchen() -> None:
             raise httpx.ConnectError(m, request=request)
         try:                                     # Cloud-Sprachmodelle bekommen keine Geheimnisse (privatschutz)
             import privatschutz
+        except ImportError:                      # Kindprozesse: das Modul liegt nicht im Netz-Zwang-Ordner
+            return request
+        try:
             return privatschutz.httpx_anfrage(request, loopback(u.host))
-        except Exception:
+        except Exception as e:                   # im Zweifel nicht senden statt ungeschwärzt senden
+            if isinstance(e, privatschutz.Gesperrt) or (request.method == "POST" and not loopback(u.host)):
+                raise httpx.ConnectError(f"Privatschutz: Anfrage nicht gesendet ({e or type(e).__name__})",
+                                         request=request) from e
             return request
 
     alt = httpx.HTTPTransport.handle_request

@@ -142,6 +142,41 @@ class Anfragen(_Umgebung):
         self.assertIn(b"[GEHEIM]", gesehen[0].content)
         self.assertNotIn(b"exampleKey", gesehen[0].content)
 
+    def test_fehler_beim_schwaerzen_sperrt(self):
+        with mock.patch.object(PS, "_walk", side_effect=RuntimeError("kaputt")):
+            with self.assertRaises(PS.Gesperrt):
+                PS.httpx_anfrage(self.anfrage(), loopback=False)
+            lokal = self.anfrage("http://127.0.0.1:11434/v1/chat/completions", modell="gemma3:4b")
+            self.assertIs(lokal, PS.httpx_anfrage(lokal, loopback=True))       # lokal: nichts zu schwärzen
+
+    def test_unlesbarer_koerper_an_die_cloud_sperrt(self):
+        def strom():
+            yield b'{"model": "gpt-5", "messages": "exampleKey1234567890abc"}'
+        wolke = httpx.Request("POST", "https://api.example.com/v1/chat/completions", content=strom(),
+                              headers={"content-type": "application/json"})
+        with self.assertRaises(PS.Gesperrt):
+            PS.httpx_anfrage(wolke, loopback=False)
+        hochladen = httpx.Request("POST", "https://api.example.com/upload", content=strom(),
+                                  headers={"content-type": "application/json"})
+        self.assertIs(hochladen, PS.httpx_anfrage(hochladen, loopback=False))
+
+    def test_netzzwang_sendet_bei_fehler_nichts(self):
+        import netzzwang
+        gesehen = []
+
+        def senden(_self, request):
+            gesehen.append(request)
+            return httpx.Response(200, request=request)
+        for fehler in (PS.Gesperrt("x"), RuntimeError("unerwartet")):
+            with mock.patch.object(httpx.HTTPTransport, "handle_request", senden), \
+                    mock.patch.object(PS, "httpx_anfrage", side_effect=fehler):
+                netzzwang._httpx_patchen()
+                with self.assertRaises(httpx.ConnectError):
+                    httpx.HTTPTransport().handle_request(self.anfrage())
+                if isinstance(fehler, RuntimeError):            # unerwarteter Fehler: Abrufe ohne Inhalt laufen weiter
+                    httpx.HTTPTransport().handle_request(httpx.Request("GET", "https://api.example.com/v1/models"))
+        self.assertEqual(["GET"], [r.method for r in gesehen])
+
 
 class Verlauf(_Umgebung):
     koerper = Anfragen.koerper
