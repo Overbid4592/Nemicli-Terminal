@@ -192,9 +192,11 @@ def letzter_start() -> float | None:
 
 
 def _neue_dateien(ordner: Path, endungen: tuple[str, ...], seit: float) -> int:
+    """os.scandir: Änderungszeit ohne eigene Abfrage je Datei."""
     try:
-        return sum(1 for p in ordner.iterdir()
-                   if p.is_file() and p.suffix.lower() in endungen and p.stat().st_mtime > seit)
+        with os.scandir(ordner) as eintraege:
+            return sum(1 for e in eintraege if os.path.splitext(e.name)[1].lower() in endungen
+                       and e.is_file() and e.stat().st_mtime > seit)
     except OSError:
         return 0
 
@@ -236,6 +238,17 @@ def sammeln(seit: float | None = None) -> None:
         import chatstore
         if chatstore.faellig():
             offen.append("🛟 Chat-Sicherung fällig")
+    except Exception:
+        pass
+    try:
+        import zuhause
+        offen += zuhause.start_zeilen()
+    except Exception:
+        pass
+    try:
+        import ideenkasten
+        if (zeile := ideenkasten.start_zeile()):
+            offen.append(zeile)
     except Exception:
         pass
     STAND["offen"] = offen
@@ -511,8 +524,8 @@ def leiste(breite: int):
         lage.append(f"📋 {len(STAND['offen'])} offen")
     unten = Text("  ·  ".join(lage), style="muted", no_wrap=True, overflow="ellipsis")
     try:
-        from version import VERSION
-        version = Text(f"NemiCLI {VERSION.split()[0]}", style="brand.dim", no_wrap=True)
+        from version import kurz
+        version = Text(f"NemiCLI {kurz()}", style="brand.dim", no_wrap=True)
         version.append_text(_zeichen())
     except Exception:
         version = Text("")

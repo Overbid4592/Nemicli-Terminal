@@ -515,20 +515,13 @@ class WacheAI(OfficeAI):
 
     def app_setzen(self, app: str) -> None:
         self.app = app
-        lay = self.blase.chips_lay
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
+        knoepfe = []
         for zeichen, text, auftrag in AUFTRAEGE:
             k = Knopf(text, zeichen, klein=True)
             k.setToolTip(auftrag)
             k.clicked.connect(lambda _=False, a=auftrag, t=text: self.fragen(a, t))
-            lay.addWidget(k)
-        lay.addStretch(1)
-        self.blase.chips.setVisible(True)
+            knoepfe.append(k)
+        self.blase.chips_setzen(knoepfe)
         self.feld.eingabe.setPlaceholderText("z. B. „Ist dieser Alarm gefährlich?“ oder „Was war heute Nacht los?“")
 
     def _begruessung(self) -> str:

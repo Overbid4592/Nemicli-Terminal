@@ -1247,9 +1247,9 @@ class _ReaderScreen(_NemiModal):
         Binding("ctrl+home", "edge(0)", show=False), Binding("ctrl+end", "edge(1)", show=False),
     ]
 
-    def __init__(self, text: str, *, review: bool):
+    def __init__(self, text: str, *, review: bool, immer: bool = False):
         super().__init__()
-        self.text, self.review = text, review
+        self.text, self.review, self.immer = text, review, immer
 
     def compose(self) -> ComposeResult:
         with Vertical():
@@ -1266,13 +1266,17 @@ class _ReaderScreen(_NemiModal):
 
     def on_mount(self) -> None:
         self.query_one("#hint", Static).update(
-            _hints_text(modal=True, reviewing_action=self.review, reading_thinking=not self.review))
+            _hints_text(modal=True, reviewing_action=self.review, reading_thinking=not self.review,
+                        immer=self.immer))
         self.query_one("#body", VerticalScroll).focus()
 
     def on_key(self, event: events.Key) -> None:
         if self.review and event.key == "f8":
             event.stop()
             self.dismiss(True)
+        elif self.immer and event.key == "f9":
+            event.stop()
+            self.dismiss("immer")
         elif not self.review and event.key == "f2":
             event.stop()
             self.dismiss(False)
@@ -1939,6 +1943,7 @@ class Screen:
         self.thinking_expanded = False
         self._last_thinking = None
         self._thinking_live = False
+        self._review_immer = False            # Prüffenster mit „Immer ja“ (F9)
         self._modal: str | None = None        # "select" | "text" | "review" | "thinking" | None
         self._chrome_stand: dict = {}         # zuletzt gesetzte Kopf-/Leisten-Texte und Rahmenfarbe
         # --- Übungsmodus (Leerlauf) ---
@@ -2396,6 +2401,18 @@ class Screen:
         self._cockpit_takt += 1
         if self._cockpit_takt % 5 == 0:                        # Cockpit einmal je Sekunde
             self._cockpit_zeichnen()
+        if self._cockpit_takt % 10 == 0:
+            self._neu_anstreichen()
+
+    def _neu_anstreichen(self) -> None:
+        """Alle 2 s jede Zeile neu malen. Textual malt sonst nur Geändertes; schreibt ein Hilfsprogramm oder eine
+        native Bibliothek an Textual vorbei in die Konsole, rutscht der Schirm und alte Zeilen (Kopf, Leiste)
+        blieben doppelt stehen."""
+        try:
+            if self.app is not None and self.app.is_running:
+                self.app.screen.refresh()
+        except Exception:
+            pass
 
     # -- Cockpit (F3) und Palette (Strg+K) ---------------------------------------
     def cockpit_umschalten(self) -> None:
@@ -2490,7 +2507,7 @@ class Screen:
                     self._terminal_width(), busy=self.busy, practicing=self._practicing,
                     modal=self._modal is not None, has_thinking=bool(self._last_thinking),
                     reading_thinking=self._modal == "thinking",
-                    reviewing_action=self._modal == "review")),
+                    reviewing_action=self._modal == "review", immer=self._review_immer)),
                 "rahmen": p["accent_dim"] if self.busy else p["brand_dim"],
             }
             alt = self._chrome_stand
@@ -2920,8 +2937,15 @@ class Screen:
         d = self._wecker.pop(0)
         self._follow = True
         self._banner_verkleinern()
-        ui.info(f"⏰ {d.get('wer') or ui.persona_name()} wird erinnert: {d['text']}")
-        self._zug_starten(ER.auftrag(d))
+        try:                                       # Bühne (/buehne) offen und frei: dort arbeitet sie ihn ab
+            import buehne
+            auf_buehne = buehne.an_buehne(d)
+        except Exception:
+            auf_buehne = False
+        ui.info(f"⏰ {d.get('wer') or ui.persona_name()} wird erinnert{' (auf der Bühne)' if auf_buehne else ''}: "
+                f"{d['text']}")
+        if not auf_buehne:
+            self._zug_starten(ER.auftrag(d))
 
     # -- Lebenszeichen & Briefkasten (Rechtsklick-Menü -> offenes Fenster) ------
     _alive_stamp = 0.0
@@ -2950,6 +2974,12 @@ class Screen:
             try:                                    # Klick aufs Wache-Symbol: fester Befehl, kein Text von außen
                 if self.handler is not None and K.wache_fenster_abholen():
                     asyncio.get_running_loop().create_task(self.handler(self.ctx, "/wache fenster"))
+            except Exception:
+                pass
+            try:                                    # Klick auf die Office-Verknüpfung: fester Befehl
+                import officelink as _OL
+                if self.handler is not None and _OL.abholen():
+                    asyncio.get_running_loop().create_task(self.handler(self.ctx, "/office desktop"))
             except Exception:
                 pass
             try:                                    # Werkzeug atelier_oeffnen der KI: fester Befehl
@@ -3217,10 +3247,11 @@ class Screen:
                 pass
             self._refresh_chrome()
 
-    async def review_action(self, title: str, preview: str) -> bool:
-        """Vollständige Aktionsvorschau; nur F8 gibt diese einzelne Aktion frei."""
-        return (await self._modal_run("review", _ReaderScreen(
-            f"{title}\n\n{preview}", review=True))) is True
+    async def review_action(self, title: str, preview: str, immer: bool = False) -> bool | str:
+        """Vollständige Aktionsvorschau: F8 gibt diese Aktion frei, mit immer=True liefert F9 "immer"."""
+        self._review_immer = immer
+        antwort = await self._modal_run("review", _ReaderScreen(f"{title}\n\n{preview}", review=True, immer=immer))
+        return "immer" if immer and antwort == "immer" else antwort is True
 
     async def select(self, question, options):
         """Auswahl-Menü im Eingaberahmen (ersetzt confirm.ask im TUI)."""

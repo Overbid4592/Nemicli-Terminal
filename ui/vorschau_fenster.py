@@ -38,21 +38,23 @@ def _signal_zeit() -> float:
         return 0.0
 
 
-def befehl(pfad: str) -> list[str]:
+def befehl(pfad: str, sekunden: int = 0) -> list[str]:
+    """Startbefehl; mit `sekunden` schließt sich das Fenster danach von selbst."""
+    dauer = [str(int(sekunden))] if sekunden else []
     if getattr(sys, "frozen", False):
         from paths import exe_ohne_fenster
-        return [str(exe_ohne_fenster()), "--vorschau", str(pfad)]
+        return [str(exe_ohne_fenster()), "--vorschau", str(pfad), *dauer]
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
     main = Path(__file__).resolve().parents[1] / "main.py"
-    return [str(pythonw if pythonw.exists() else python), str(main), "--vorschau", str(pfad)]
+    return [str(pythonw if pythonw.exists() else python), str(main), "--vorschau", str(pfad), *dauer]
 
 
-def starten(pfad: str) -> None:
+def starten(pfad: str, sekunden: int = 0) -> None:
     """Fenster in einem eigenen Prozess öffnen (kehrt sofort zurück); ein offenes schließt sich."""
     schliessen_alle()
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    befehl_ = befehl(pfad)
+    befehl_ = befehl(pfad, sekunden)
     if not Path(befehl_[0]).name.lower().startswith("pythonw"):
         flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(befehl_, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
@@ -140,7 +142,7 @@ def fenster_bauen(datei: Path):
     return Fenster()
 
 
-def zeigen(pfad: str) -> int:
+def zeigen(pfad: str, sekunden: int = 0) -> int:
     datei = Path(pfad)
     if datei.suffix.lower() != ".webp" or not datei.is_file():
         return 2
@@ -151,5 +153,9 @@ def zeigen(pfad: str) -> int:
     w.adjustSize()
     flaeche = QGuiApplication.primaryScreen().availableGeometry()
     w.move(flaeche.right() - w.width() - 24, flaeche.bottom() - w.height() - 24)
+    if sekunden:                               # kurzer Auftritt: zeigen, ohne der Eingabe den Fokus zu nehmen
+        from PySide6.QtCore import Qt, QTimer
+        w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        QTimer.singleShot(min(60, sekunden) * 1000, w.close)
     w.show()
     return app.exec()

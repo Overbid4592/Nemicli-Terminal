@@ -20,8 +20,8 @@ _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 def datei() -> Path:
     try:
-        from paths import INSTALL
-        return Path(INSTALL) / "themes_eigen.json"
+        from paths import einstellung
+        return einstellung("themes_eigen.json")
     except Exception:
         return Path(__file__).resolve().parent.parent / "themes_eigen.json"
 

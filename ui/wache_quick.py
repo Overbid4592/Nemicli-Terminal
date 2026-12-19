@@ -14,16 +14,71 @@ from pathlib import Path
 import quickbasis
 import wache_fenster as WF
 from gui_fenster import _dunkler_rahmen, app_vorbereiten
-from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
+import threading
+import time
+
+from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import QDialog, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox, QVBoxLayout, QWidget
 
 from design import FARBE
 
 QML_DATEI = "WacheFenster.qml"
 MAX_ZEILEN = 30                                       # Alarme je aufgeklappter Gruppe
-# Leiste: Alarme · Verlauf (alle Alarme) · Vorprüfer · Zurücksetzen -> Seite im Inhalt
-LEISTE_SEITE = {0: 0, 1: 0, 2: 1, 3: 2}
+# Leiste: Übersicht · Schutz · Alarme · Werkzeuge · Einstellungen -> Seite im Inhalt.
+# Seiten: 0 Alarme, 1 Vorprüfer, 2 Zurücksetzen, 3 Übersicht, 4 Schutz, 5 Werkzeuge, 6 Einstellungen, 7 Ordnerwache
+UEBERSICHT, SCHUTZ_LEISTE, ALARME, WERKZEUGE = 0, 1, 2, 3
+LEISTE_SEITE = {0: 3, 1: 4, 2: 0, 3: 5, 4: 6}
+# Unterseiten, die aus Karten heraus geöffnet werden: Name -> (Leiste, Seite, Reiter der Ordnerwache)
+UNTERSEITE = {"vorpruefer": (WERKZEUGE, 1, 0), "zuruecksetzen": (WERKZEUGE, 2, 0),
+              "ordnerwache": (SCHUTZ_LEISTE, 7, 0), "quarantaene": (WERKZEUGE, 7, 1)}
+OW_TAKT_MS = 2000
+
+# Schutz-Karten: Schlüssel, Symbol, Titel, Text, Schalter (Schlüssel in justierung.SCHALTER, "" = läuft immer),
+# Unterseite für „Öffnen“ ("" = keine)
+SCHUTZ = [
+    ("programme", "🧭", "Programme im Blick", "Merkt, welche Programme starten, was sie tun und was eine KI auf "
+                                             "diesem PC anfasst.", "", ""),
+    ("startorte", "📂", "Startorte und Downloads", "Achtet auf neue Programme in Autostart, Temp und Downloads.", "",
+     ""),
+    ("netz", "🌐", "Netzwächter", "Lernt, wohin Programme Verbindungen aufbauen, und erkennt ungewöhnliche Ziele.",
+     "netz", ""),
+    ("protokolle", "📜", "Windows-Protokolle", "Liest mit, wenn Dienste, geplante Aufgaben oder Firewall-Regeln "
+                                              "dazukommen.", "protokolle", ""),
+    ("dl", "🔗", "Folgen-Netz", "Bewertet ganze Abläufe: welches Programm welches startet und was danach passiert.",
+     "dl", ""),
+    ("gefahrenrunde", "🩹", "Schwachstellen-Runde", "Schlägt einmal am Tag nach, welche Lücken gerade angegriffen "
+                                                   "werden und ob deine Python-Pakete betroffen sind.",
+     "gefahrenrunde", ""),
+    ("vollscan_plan", "🔍", "Vollscan nach Plan", "Durchsucht die Laufwerke zu den Zeiten, die du festgelegt hast.",
+     "vollscan_plan", "scans"),
+    ("ordnerwache", "📁", "Ordnerwache", "Bewacht ausgewählte Ordner, merkt sich jede Datei und isoliert "
+                                       "Veränderungen.", "ordnerwache", "ordnerwache"),
+    ("vorpruefer", "🧠", "Vorprüfer", "Ein kleines Modell auf diesem PC schließt einfache Fehlalarme selbst.", "",
+     "vorpruefer"),
+]
+# Was später kommt: Symbol, Titel, Text – blass und nicht klickbar
+GHOST_SCHUTZ = [
+    ("📷", "Kamera- und Mikro-Wache", "Meldet, welches Programm Kamera oder Mikrofon benutzt."),
+    ("⛏️", "Schürf-Wache", "Erkennt Programme, die heimlich Kryptogeld schürfen."),
+    ("📧", "Post-Prüfer", "Prüft Anhänge und Links in E-Mails."),
+]
+# Werkzeuge: Symbol, Titel, Text, Ziel (Unterseite oder „verlauf“)
+WERKZEUG_KARTEN = [
+    ("🕓", "Alle Alarme", "Jeder Alarm, auch die erledigten und harmlosen – zum Nachschauen.", "verlauf"),
+    ("🧠", "Vorprüfer einrichten", "Grundmodell laden, aus deinen Urteilen lernen, einschalten.", "vorpruefer"),
+    ("🔒", "Quarantäne", "Was die Ordnerwache isoliert hat: ansehen, übernehmen, zurückholen oder drin lassen.",
+     "quarantaene"),
+    ("♻️", "Zurücksetzen", "Liegt die Wache daneben, lernt sie hier neu an – nur mit getippter Bestätigung.",
+     "zuruecksetzen"),
+]
+GHOST_WERKZEUGE: list[tuple[str, str, str]] = []
+# Einstellungen: Schalter (Schlüssel, Titel, Text) und Ghosts
+EINSTELL_SCHALTER = [("kugel", "Schwebekugel auf dem Desktop", "Zeigt die Wache als Kugel, wenn kein Terminal offen ist.")]
+GHOST_EINSTELLUNGEN = [
+    ("🔑", "Einstellungen absperren", "Nur du kannst die Wache umstellen – mit einem eigenen Schlüssel."),
+    ("🎮", "Spielruhe", "Keine Störungen, solange ein Spiel im Vollbild läuft."),
+]
 VP_STAND = {"bereit": "aktiv", "lernt": "lernt gerade", "aus": "aus", "modell": "nicht eingerichtet",
             "sammeln": "sammelt Urteile", "lernen": "kann lernen", "pakete": "Pakete fehlen"}
 
@@ -87,7 +142,208 @@ def lage_ansicht(lage: dict) -> dict:
         "vp_text": "Vorprüfer: " + VP_STAND.get(str(vp.get("schritt")), "–"),
         "vp_hinweis": (f"💡 Genug Urteile gesammelt ({vp.get('urteile', 0)}) – der Vorprüfer kann jetzt lernen und "
                        "dir Fehlalarme abnehmen.") if bereit else "",
+        "warten": warten,
+        **seiten_ansicht(lage),
     }
+
+
+def _ghosts(liste) -> list[dict]:
+    return [{"zeichen": z, "titel": t, "text": x} for z, t, x in liste]
+
+
+def seiten_ansicht(lage: dict) -> dict:
+    """Karten für Übersicht, Schutz, Werkzeuge und Einstellungen aus dem Stand der Schalter."""
+    schalter = lage.get("schalter") or {}
+    vp = VP_STAND.get(str((lage.get("vorpruefer") or {}).get("schritt")), "–")
+    schutz = []
+    for schluessel, zeichen, titel, text, schalt, ziel in SCHUTZ:
+        an = bool(schalter.get(schalt, True)) if schalt else True
+        if schluessel in ("netz", "dl") and an and schalter.get(f"{schluessel}_still", False):
+            stand = "läuft still mit – meldet noch nicht"
+        elif schluessel == "vorpruefer":
+            stand = vp
+        else:
+            stand = ("an" if an else "aus") if schalt else "immer an"
+        schutz.append({"schluessel": schluessel, "zeichen": zeichen, "titel": titel, "text": text, "schalter": schalt,
+                       "an": an, "stand": stand, "ziel": ziel})
+    aktiv = sum(1 for k in schutz if k["an"] and k["schluessel"] != "vorpruefer")
+    gesamt = sum(1 for k in schutz if k["schluessel"] != "vorpruefer")
+    warten = _zahl(lage.get("warten"))
+    kacheln = [
+        {"zeichen": "🔔", "titel": "Alarme", "wert": f"{warten} warten" if warten else "nichts offen",
+         "farbe": "warn" if warten else "ok", "ziel": "alarme"},
+        {"zeichen": "🛡️", "titel": "Schutz", "wert": f"{aktiv} von {gesamt} an", "farbe": "ok" if aktiv == gesamt else
+         "warn", "ziel": "schutz"},
+        {"zeichen": "🧠", "titel": "Vorprüfer", "wert": vp, "farbe": "ok" if vp == "aktiv" else "dim",
+         "ziel": "vorpruefer"},
+        {"zeichen": "🕓", "titel": "Alle Alarme", "wert": "Verlauf ansehen", "farbe": "dim", "ziel": "verlauf"},
+    ]
+    return {
+        "schutz": schutz, "schutz_ghosts": _ghosts(GHOST_SCHUTZ), "kacheln": kacheln,
+        "werkzeuge": [{"zeichen": z, "titel": t, "text": x, "ziel": ziel} for z, t, x, ziel in WERKZEUG_KARTEN],
+        "werkzeug_ghosts": _ghosts(GHOST_WERKZEUGE),
+        "einstellungen": [{"schalter": s, "titel": t, "text": x, "an": bool(schalter.get(s, True))}
+                          for s, t, x in EINSTELL_SCHALTER],
+        "einstell_ghosts": _ghosts(GHOST_EINSTELLUNGEN),
+    }
+
+
+def _uhr(t) -> str:
+    try:
+        t = float(t)
+    except (TypeError, ValueError):
+        return ""
+    if t <= 0:
+        return ""
+    return time.strftime("%H:%M" if time.time() - t < 86400 else "%d.%m. %H:%M", time.localtime(t))
+
+
+OW_STATUS = {"bewacht": ("🟢 bewacht", "ok"), "aus": ("⚪ aus", "dim"), "pause": ("⏸ pausiert", "dim")}
+OW_KNOEPFE = {
+    "geaendert": [("uebernehmen", "✅ Änderung übernehmen", "ok"), ("bleibt", "🔒 Drin lassen", "warn")],
+    "neu": [("uebernehmen", "✅ In den Ordner legen", "ok"), ("bleibt", "🔒 Drin lassen", "warn")],
+    "geloescht": [("zurueck", "↩️ Zurückholen", "cyan"), ("uebernehmen", "✅ Gelöscht lassen", "dim")],
+}
+OW_ART = {"geaendert": ("✏️", "Geändert – die neue Fassung ist isoliert"),
+          "neu": ("🆕", "Neu dazugekommen – isoliert"), "geloescht": ("🗑", "Gelöscht")}
+OW_ZUSTAND = {"bleibt": "🔒 bleibt in der Quarantäne", "uebernommen": "✅ übernommen", "zurueck": "↩️ zurückgeholt"}
+
+
+def ordnerwache_ansicht(liste: list[dict], stand: dict, eintraege: list[dict], laeuft: bool) -> dict:
+    """Seite der Ordnerwache und ihre Kacheln aus den Dateien der Ordnerwache."""
+    je = stand.get("ordner") or {}
+    ordner = []
+    for o in liste:
+        s = je.get(o["id"]) or {}
+        status = str(s.get("status") or "")
+        if not laeuft:
+            text, fb = "🔴 Wache läuft nicht – nicht bewacht", "fehler"
+        elif not o.get("an", True):
+            text, fb = OW_STATUS["aus"]
+        elif status == "liest_ein":
+            pr = _zahl(s.get("fortschritt"), -1)
+            text, fb = "🟡 liest ein" + (f" … {pr} %" if pr >= 0 else " …"), "warn"
+        elif status == "fehler":
+            text, fb = "🔴 " + str(s.get("text") or "Fehler"), "fehler"
+        elif status in OW_STATUS:
+            text, fb = OW_STATUS[status]
+        else:
+            text, fb = "🟡 wartet auf die Wache", "warn"
+        teile = [f"{_zahl(s.get('dateien')):,} Dateien".replace(",", ".")] if s.get("dateien") else []
+        if _uhr(s.get("geprueft")):
+            teile.append(f"zuletzt geprüft {_uhr(s.get('geprueft'))}")
+        ordner.append({"id": o["id"], "name": str(o.get("name") or o["pfad"]), "pfad": str(o["pfad"]),
+                       "an": bool(o.get("an", True)), "status": text, "farbe": fb, "unter": " · ".join(teile)})
+    zeilen, offen = [], 0
+    for e in eintraege[:200]:
+        art, zustand = str(e.get("art") or ""), str(e.get("zustand") or "")
+        offen += zustand == "offen"
+        zeichen, text = OW_ART.get(art, ("•", art))
+        knoepfe = []
+        if zustand in ("offen", "bleibt"):
+            for wert, ktext, fb in OW_KNOEPFE.get(art, []):
+                if wert == "bleibt" and zustand == "bleibt":
+                    continue
+                if wert == "zurueck" and "Keine Kopie" in str(e.get("hinweis") or ""):
+                    continue
+                knoepfe.append({"art": wert, "text": ktext, "farbe": fb})
+        zeilen.append({"id": str(e["id"]), "zeichen": zeichen, "name": Path(str(e.get("rel") or "?")).name,
+                       "unter": f"{e.get('ordner_name', '')} · {_uhr(e.get('zeit'))} · {e.get('pfad', '')}",
+                       "text": " – ".join(x for x in (text, str(e.get("hinweis") or "")) if x) if zustand == "offen"
+                               else OW_ZUSTAND.get(zustand, text),
+                       "farbe": {"offen": "warn", "bleibt": "lila"}.get(zustand, "dim"),
+                       "offen": zustand in ("offen", "bleibt"), "knoepfe": knoepfe})
+    bewacht = sum(1 for o in ordner if o["farbe"] == "ok")
+    if not laeuft:
+        hinweis = "Die Wache läuft gerade nicht – die Ordner werden erst wieder bewacht, wenn sie läuft."
+    elif stand.get("aktiv") is False:
+        hinweis = "Die Ordnerwache ist ausgeschaltet oder die Wache pausiert."
+    else:
+        hinweis = ""
+    return {
+        "ordner": ordner, "eintraege": zeilen, "offen": offen, "hinweis": hinweis,
+        "reiter": [f"📁 Ordner ({len(ordner)})" if ordner else "📁 Ordner",
+                   f"🔒 Quarantäne ({offen})" if offen else "🔒 Quarantäne"],
+        "kacheln": [
+            {"zeichen": "📁", "titel": "Ordnerwache", "ziel": "ordnerwache",
+             "wert": f"{bewacht} von {len(ordner)} Ordnern bewacht" if ordner else "noch kein Ordner",
+             "farbe": "ok" if ordner and bewacht == len(ordner) else "warn" if ordner else "dim"},
+            {"zeichen": "🔒", "titel": "Quarantäne", "ziel": "quarantaene",
+             "wert": f"{offen} warten auf dich" if offen else "nichts isoliert", "farbe": "warn" if offen else "ok"},
+        ],
+    }
+
+
+SCHNELL_SCHRITT = {"prozesse": "laufende Programme", "system": "Autostart, Dienste, Aufgaben, Treiber, Netz",
+                   "dateien": "Code in Temp, Downloads und Autostart-Ordnern"}
+SCAN_TEXT = {
+    "schnell": ("⚡", "Schnellscan", "Laufende Programme, Autostart, Dienste, Aufgaben, Treiber, Netz und Code in Temp "
+                                   "und Downloads – dauert ein paar Minuten."),
+    "voll": ("🔍", "Vollscan", "Jede Datei auf allen Laufwerken, ein Fingerabdruck von allem Code, danach der "
+                              "Systemstand – dauert Stunden, läuft leise im Hintergrund und macht nach dem Anhalten "
+                              "dort weiter."),
+}
+
+
+def _schnell_stand(z: dict, laeuft: bool) -> tuple[str, str, float]:
+    """(Text, Farbe, Anteil 0–1 oder -1) für den Schnellscan."""
+    phase = str(z.get("phase") or "")
+    if laeuft:
+        teil = f" · {z['teil']}" if z.get("teil") else ""
+        return (f"⏳ Schritt {_zahl(z.get('schritt'), 1)} von 3: {SCHNELL_SCHRITT.get(phase, phase)}{teil}", "cyan",
+                (_zahl(z.get("schritt"), 1) - 0.5) / 3)
+    if phase == "fertig":
+        e = z.get("ergebnis") or {}
+        rot, gelb = _zahl(e.get("rot")), _zahl(e.get("gelb"))
+        text = (f"Zuletzt {_uhr(z.get('ende'))}: {_zahl(e.get('prozesse'))} Programme, {_zahl(e.get('system'))} "
+                f"Einträge und {_zahl(e.get('dateien'))} Dateien geprüft – ")
+        text += f"{rot} rot, {gelb} gelb" if rot or gelb else "alles grün ✓"
+        if (n := _zahl(e.get("alarme"))):
+            text += " · 1 neuer Alarm" if n == 1 else f" · {n} neue Alarme"
+        return text, "fehler" if rot else "warn" if gelb else "ok", -1
+    if phase in ("abgebrochen", "fehler"):
+        return ("⏸ Angehalten." if phase == "abgebrochen" else f"⚠ Fehler: {z.get('fehlertext', '')}"[:200],
+                "dim" if phase == "abgebrochen" else "fehler", -1)
+    return "Noch nie gelaufen.", "dim", -1
+
+
+def _voll_stand(z: dict, laeuft: bool, anzeige) -> tuple[str, str, float]:
+    phase = str(z.get("phase") or "")
+    if laeuft:
+        anteil = -1.0
+        if phase == "liste" and z.get("belegt"):
+            anteil = min(0.99, _zahl(z.get("bytes")) / max(1, _zahl(z.get("belegt"))))
+        elif phase == "code" and z.get("code_gesamt"):
+            anteil = _zahl(z.get("code_fertig")) / max(1, _zahl(z.get("code_gesamt")))
+        return "⏳ " + anzeige(z), "cyan", anteil
+    if phase == "fertig":
+        return f"Zuletzt fertig {_uhr(z.get('ende'))} – der Bericht liegt bei den Berichten der Wache.", "ok", -1
+    if phase == "abgebrochen":
+        return "⏸ Angehalten – „Starten“ macht dort weiter.", "dim", -1
+    if phase == "fehler":
+        return f"⚠ Fehler: {z.get('fehlertext', '')}"[:200], "fehler", -1
+    return "Noch nie gelaufen.", "dim", -1
+
+
+def scans_ansicht(schnell: dict, schnell_laeuft: bool, voll: dict, voll_laeuft: bool, anzeige=None,
+                  pausiert: tuple[bool, bool] = (False, False)) -> list[dict]:
+    raus = []
+    for art, (z, laeuft, stand) in (("schnell", (schnell, schnell_laeuft, _schnell_stand(schnell, schnell_laeuft))),
+                                    ("voll", (voll, voll_laeuft,
+                                              _voll_stand(voll, voll_laeuft, anzeige or (lambda z: ""))))):
+        zeichen, titel, text = SCAN_TEXT[art]
+        funde = []
+        if art == "schnell" and not laeuft and z.get("phase") == "fertig":
+            for f in (z.get("ergebnis") or {}).get("funde") or []:
+                funde.append({"text": f"{'🔴' if f.get('ampel') == 'rot' else '🟡'} {f.get('art', '')} „{f.get('name', '')}“",
+                              "unter": f"{f.get('pfad', '')} – {f.get('grund', '')}"})
+        if laeuft and pausiert[art == "voll"]:
+            stand = ("⏸ Pausiert – im Scan-Fenster geht es weiter.", "warn", stand[2])
+        raus.append({"art": art, "zeichen": zeichen, "titel": titel, "text": text, "laeuft": laeuft,
+                     "stand": stand[0], "farbe": stand[1], "anteil": stand[2],
+                     "knopf": "🪟  Fenster öffnen" if laeuft else "▶  Starten", "funde": funde[:8],
+                     "mehr": max(0, len(funde) - 8)})
+    return raus
 
 
 def gruppe_von(a: dict) -> str:
@@ -228,6 +484,8 @@ class Bruecke(QObject):
     steckbriefGeaendert = Signal()
     vpGeaendert = Signal()
     zustandGeaendert = Signal()
+    owGeaendert = Signal()
+    scansGeaendert = Signal()
 
     def __init__(self, fenster):
         super().__init__()
@@ -245,13 +503,18 @@ class Bruecke(QObject):
         self._steckbrief: dict = {}
         self._vp = vorpruefer_ansicht({}, False)
         self._zustand = {
-            "leiste": 0, "seite": 0, "filter": "aktiv", "liste_titel": "NACH PROGRAMM",
+            "leiste": UEBERSICHT, "seite": LEISTE_SEITE[UEBERSICHT], "filter": "aktiv", "liste_titel": "NACH PROGRAMM",
             "leer": "Wähl links einen Alarm.", "meldung": "", "meldung_farbe": "dim",
             "rs_meldung": "", "rs_farbe": "dim", "rs_an": True,
             "vp_meldung": "", "vp_farbe": "dim", "vp_prozent": -1, "vp_laedt": False, "vp_balken": False,
             "modelle": [{"text": "Wie die Wache", "ref": ""}], "modell_index": 0, "liste_leer": "",
             "rs_texte": {art: WF.ruecksetz_text(art) for art in ("teil", "voll")},
+            "ow_reiter": 0, "ow_meldung": "", "ow_farbe": "dim", "scan_meldung": "",
         }
+        self._ow = ordnerwache_ansicht([], {}, [], True)
+        self._ow_takt: QTimer | None = None
+        self._scans = scans_ansicht({}, False, {}, False)
+        self._scan_antwort = ""
         self._gruppen = quickbasis.ListenModell(["name", "schluessel", "offen", "aktiv", "unter", "anzahl", "stufe",
                                                  "avatar", "zeichen", "tipp", "zeilen", "mehr"], self)
 
@@ -271,11 +534,19 @@ class Bruecke(QObject):
     def _hol_gruppen(self):
         return self._gruppen
 
+    def _hol_ow(self):
+        return self._ow
+
+    def _hol_scans(self):
+        return self._scans
+
     lage = Property("QVariant", _hol_lage, notify=lageGeaendert)
     steckbrief = Property("QVariant", _hol_steckbrief, notify=steckbriefGeaendert)
     vorpruefer = Property("QVariant", _hol_vp, notify=vpGeaendert)
     zustand = Property("QVariant", _hol_zustand, notify=zustandGeaendert)
     gruppenModell = Property(QObject, _hol_gruppen, constant=True)
+    ordnerwache = Property("QVariant", _hol_ow, notify=owGeaendert)
+    scans = Property("QVariant", _hol_scans, notify=scansGeaendert)
 
     def _setzen(self, **werte) -> None:
         self._zustand = {**self._zustand, **werte}
@@ -292,11 +563,37 @@ class Bruecke(QObject):
     # -- Leiste, Filter, Liste
     @Slot(int)
     def leisteWahl(self, nr: int) -> None:  # noqa: N802 – Name in QML
-        self._setzen(leiste=nr, seite=LEISTE_SEITE.get(nr, 0))
-        if nr == 2:
+        self._setzen(leiste=nr, seite=LEISTE_SEITE.get(nr, 3))
+        if nr == ALARME:
+            self.neuLaden()
+        elif nr in (UEBERSICHT, SCHUTZ_LEISTE):
             self._senden({"op": "lage"})
-        elif nr in (0, 1):
-            self.filterSetzen("alle" if nr == 1 else "aktiv")
+
+    @Slot(str)
+    def oeffnen(self, ziel: str) -> None:
+        """Karte oder Kachel: Alarme, Schutz, alle Alarme (Verlauf) oder eine Unterseite."""
+        if ziel == "verlauf":
+            self._setzen(leiste=ALARME, seite=0)
+            self.filterSetzen("alle")
+        elif ziel == "alarme":
+            self._setzen(leiste=ALARME, seite=0)
+            self.filterSetzen("aktiv")
+        elif ziel == "schutz":
+            self.leisteWahl(SCHUTZ_LEISTE)
+        elif ziel == "scans":
+            self.leisteWahl(WERKZEUGE)
+        elif ziel in UNTERSEITE:
+            leiste, seite, reiter = UNTERSEITE[ziel]
+            self._setzen(leiste=leiste, seite=seite, ow_reiter=reiter, ow_meldung="")
+            if ziel == "vorpruefer":
+                self._senden({"op": "lage"})
+            elif seite == 7:
+                self.owNeu()
+
+    @Slot(str, bool)
+    def schalten(self, was: str, an: bool) -> None:
+        """Ein/Aus einer Schutz-Karte oder Einstellung; der neue Stand kommt mit der nächsten Lage zurück."""
+        self._senden({"op": "schalter", "was": was, "an": bool(an)})
 
     @Slot(str)
     def filterSetzen(self, schluessel: str) -> None:  # noqa: N802
@@ -356,8 +653,111 @@ class Bruecke(QObject):
         if a is not None:
             self.offene.add(gruppe_von(a))
         if self._zustand["seite"] != 0:
-            self.leisteWahl(0)
+            self._setzen(leiste=ALARME, seite=0)
         self.waehlen(aid)
+
+    # -- Ordnerwache: liest und schreibt ihre Dateien selbst, ohne die Sitzung von NemiCLI
+    def ow_starten(self) -> None:
+        self._ow_takt = QTimer(self)
+        self._ow_takt.timeout.connect(self.owNeu)
+        self._ow_takt.start(OW_TAKT_MS)
+        self.owNeu()
+
+    @Slot()
+    def owNeu(self) -> None:  # noqa: N802
+        try:
+            from wache import ordnerwache as OW
+            st = OW.stand()
+            neu = ordnerwache_ansicht(OW.liste(), st, OW.eintraege(), OW.dienst_laeuft(st))
+        except Exception as exc:
+            neu = {**ordnerwache_ansicht([], {}, [], True), "hinweis": f"Ordnerwache nicht lesbar: {exc}"}
+        if neu != self._ow:
+            self._ow = neu
+            self.owGeaendert.emit()
+        self.scansNeu()
+
+    def scansNeu(self) -> None:  # noqa: N802
+        try:
+            from wache import scanlauf, schnellscan as SS, vollscan as VS
+            neu = scans_ansicht(SS.stand_lesen(), SS.laeuft() is not None, VS.stand_lesen(), VS.laeuft() is not None,
+                                VS.anzeige, (scanlauf.pausiert("schnell"), scanlauf.pausiert("voll")))
+        except Exception:
+            return
+        if neu != self._scans:
+            self._scans = neu
+            self.scansGeaendert.emit()
+        if self._scan_antwort:
+            antwort, self._scan_antwort = self._scan_antwort, ""
+            self._setzen(scan_meldung=antwort)
+
+    @Slot(str)
+    def scanKnopf(self, art: str) -> None:  # noqa: N802
+        """Starten öffnet das Scan-Fenster der Wache; läuft der Scan schon, holt es nur das Fenster."""
+        scan = next((s for s in self._scans if s["art"] == art), None)
+        if scan is None:
+            return
+        import scan_fenster
+        if not scan["laeuft"]:
+            from wache import scanlauf
+            self._setzen(scan_meldung=f"⏳ {scan['titel']} startet …")
+
+            def los():
+                self._scan_antwort = scanlauf.starten(art)
+            threading.Thread(target=los, daemon=True, name=f"wache-{art}scan").start()
+        scan_fenster.oeffnen(art)
+
+    def _ow_melden(self, text: str, ok: bool) -> None:
+        self._setzen(ow_meldung=("✅ " if ok else "⚠ ") + text, ow_farbe="ok" if ok else "fehler")
+        self.owNeu()
+
+    @Slot(int)
+    def owReiter(self, nr: int) -> None:  # noqa: N802
+        self._setzen(ow_reiter=nr, ow_meldung="")
+
+    @Slot()
+    def owHinzufuegen(self) -> None:  # noqa: N802
+        pfad = self.fenster.ordner_waehlen()
+        if not pfad:
+            return
+        from wache import ordnerwache as OW
+        self._ow_melden(*reversed(OW.ordner_hinzufuegen(pfad)))
+
+    @Slot(str, bool)
+    def owSchalten(self, oid: str, an: bool) -> None:  # noqa: N802
+        from wache import ordnerwache as OW
+        OW.ordner_schalten(oid, an)
+        self.owNeu()
+
+    @Slot(str)
+    def owUmbenennen(self, oid: str) -> None:  # noqa: N802
+        o = next((x for x in self._ow["ordner"] if x["id"] == oid), None)
+        if o is None:
+            return
+        name = self.fenster.text_fragen("✏️ Name ändern", "Wie soll der Ordner in der Wache heißen?", o["name"])
+        if name:
+            from wache import ordnerwache as OW
+            OW.ordner_umbenennen(oid, name)
+            self.owNeu()
+
+    @Slot(str)
+    def owEntfernen(self, oid: str) -> None:  # noqa: N802
+        o = next((x for x in self._ow["ordner"] if x["id"] == oid), None)
+        if o is None or not self.fenster.frage(
+                "📁 Nicht mehr bewachen", f"„{o['name']}“ nicht mehr bewachen?\n\n{o['pfad']}\n\nDie Dateien im "
+                "Ordner bleiben, wie sie sind. Die Kopien, die die Wache von diesem Ordner hat, werden gelöscht."):
+            return
+        from wache import ordnerwache as OW
+        OW.ordner_entfernen(oid)
+        self._ow_melden(f"„{o['name']}“ wird nicht mehr bewacht.", True)
+
+    @Slot(str, str)
+    def owAuftrag(self, eintrag: str, art: str) -> None:  # noqa: N802
+        from wache import ordnerwache as OW
+        if not OW.dienst_laeuft():
+            self._ow_melden("Die Wache läuft gerade nicht – das geht erst, wenn sie wieder läuft.", False)
+            return
+        if OW.auftrag(eintrag, art):
+            self._setzen(ow_meldung="⏳ Die Wache kümmert sich darum …", ow_farbe="dim")
 
     # -- Lage und Vorprüfer
     def lage_setzen(self, lage: dict) -> None:
@@ -608,6 +1008,7 @@ class WacheQuickFenster(QWidget):
                                                          {"wache": self.bruecke}, self)
         self.ansicht.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         lay.addWidget(self.ansicht)
+        self.bruecke.ow_starten()
         self.nemi = WF.WacheAI(self, self._kontext)
         self.nemi.frage_senden.connect(self.senden)
         self.nemi.stopp.connect(lambda nr: self.senden({"op": "stopp", "id": nr}))
@@ -630,6 +1031,13 @@ class WacheQuickFenster(QWidget):
 
     def frage(self, titel: str, text: str) -> bool:
         return QMessageBox.question(self, titel, text) == QMessageBox.StandardButton.Yes
+
+    def ordner_waehlen(self) -> str:
+        return QFileDialog.getExistingDirectory(self, "Ordner bewachen")
+
+    def text_fragen(self, titel: str, text: str, vorgabe: str) -> str:
+        wert, ok = QInputDialog.getText(self, titel, text, text=vorgabe)
+        return wert if ok else ""
 
     def bestaetigung(self, art: str) -> str | None:
         dlg = WF.Bestaetigung(self, art)

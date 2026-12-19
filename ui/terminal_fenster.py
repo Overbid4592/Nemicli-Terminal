@@ -2694,16 +2694,20 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             # ausdrücklich: hat jemand setQuitOnLastWindowClosed(False) gesetzt (Wache), liefe exec() sonst weiter
             QTimer.singleShot(0, app.quit)
 
+    klein = os.environ.pop("NEMICLI_KLEIN", "") == "1"         # über die Office-Verknüpfung gestartet
     fenster = Fenster()
     fps_frei = "TEXTUAL_FPS" not in (env if env is not None else os.environ)    # von außen gesetzt: bleibt
     haupt_env = haupt_umgebung(env, e.get("fps", TEXTUAL_FPS[0]))
+    haupt_env.pop("NEMICLI_KLEIN", None)
+    if klein:
+        haupt_env["NEMICLI_KLEIN"] = "1"                       # die Sitzung öffnet dann kein eigenes Fenster
     if ki_leitung is not None:
         haupt_env.update(ki_leitung.umgebung())
     fenster.haupt = Ansicht(fenster, befehl, kind_env=haupt_env, haupt=True)
     fenster.hinzufuegen(fenster.haupt, titel)
     if e.get("geteilt"):
         fenster.teilen(True)
-    fenster.show()
+    fenster.showMinimized() if klein else fenster.show()
     fenster.haupt.programm_starten()
     fenster.haupt.setFocus()
     app.exec()

@@ -101,6 +101,15 @@ THEMES: dict[str, dict] = {
         "text": "#f6f2f7", "leise": "#c5bfd0", "assistant": "#efe7fb",
         "ok": "#67e8aa", "warn": "#ffd166", "err": "#ff7b8e", "zeichen": ("♥", "#ff80b5"),
     },
+    # Glut: Koralle → Bernstein auf tiefer Tinte.
+    "funke": {
+        "label": "🔥 Funke – Glut (Koralle / Bernstein), Terminal und alle Fenster",
+        "brand": "#ff7a45", "brand_dim": "#a8502d",
+        "accent": "#ffb547", "accent_dim": "#a8772e",
+        "gradient": ["#ff5f6d", "#ff6f57", "#ff8a3d", "#ffa043", "#ffb547", "#ffc04a"],
+        "text": "#ece8f3", "leise": "#bab3c7", "assistant": "#f3ece6",
+        "ok": "#3ddc97", "warn": "#fbbf24", "err": "#ff5d6c",
+    },
 }
 
 EINGEBAUT = frozenset(THEMES)
@@ -388,8 +397,8 @@ def _banner_kompakt() -> Panel:
     for i, ch in enumerate(APP_NAME):
         zeile.append(ch, style=f"bold {_gradient[int(i / max(len(APP_NAME) - 1, 1) * (len(_gradient) - 1))]}")
     try:
-        from version import VERSION
-        zeile.append(f" {VERSION.split()[0]}", style=f"bold {_gradient[-1]}")
+        from version import kurz
+        zeile.append(f" {kurz()}", style=f"bold {_gradient[-1]}")
     except Exception:
         pass
     zeile.append("  ✦  ", style="accent")
@@ -832,6 +841,7 @@ _CODE_THEMES = {
     "amber": "gruvbox-dark",
     "cyber": "dracula",
     "tigra": "dracula",
+    "funke": "gruvbox-dark",
 }
 
 # Ab so vielen Zeilen lohnen Zeilennummern. Bei einem Zweizeiler sind sie Krach.
@@ -2223,12 +2233,16 @@ def _footer_line(fragments, width: int):
 
 
 def input_hints(width: int, busy=False, practicing=False, modal=False,
-                has_thinking=False, reading_thinking=False, reviewing_action=False):
+                has_thinking=False, reading_thinking=False, reviewing_action=False, immer=False):
     """Eigene, bei kleinen Fenstern kürzere Tastaturhilfe unter der Eingabe."""
     p = THEMES[_active]
     key = f"fg:{p['accent']} bg:#11131d"
     muted = f"fg:{leise()} bg:#11131d"
-    if reviewing_action:
+    if reviewing_action and immer:
+        choices = [[("F8", "Ja"), ("F9", "Immer ja, nicht mehr fragen"), ("Esc", "Nein"), ("↑/↓", "lesen")],
+                   [("F8", "Ja"), ("F9", "Immer ja, nicht mehr fragen"), ("Esc", "Nein")],
+                   [("F8", "Ja"), ("F9", "Immer"), ("Esc", "Nein")]]
+    elif reviewing_action:
         choices = [[("F8", "ausführen"), ("Esc", "ablehnen"), ("↑/↓ · Bild↑/↓", "lesen")],
                    [("F8", "ausführen"), ("Esc", "ablehnen")],
                    [("F8", "Ja"), ("Esc", "Nein")]]
