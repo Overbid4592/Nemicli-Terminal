@@ -114,6 +114,73 @@ class Felder(unittest.TestCase):
         self.assertEqual(len(AT.urteil_warum(None, "x" * 900)), AT.URTEIL_TEXT_MAX)
 
 
+class ZImage(unittest.TestCase):
+    """Z-Image neben Krea 2: eigene Werte, eigener Bereich, eigene Config-Schlüssel."""
+
+    def setUp(self):
+        import bildmotoren
+        self.cfg = {}
+        for p in (mock.patch("config.load", side_effect=lambda: dict(self.cfg)),
+                  mock.patch("config.update", side_effect=lambda **k: self.cfg.update(k)),
+                  mock.patch.object(bildmotoren, "modelle", lambda: {"Z": {"bauart": "zimage", "dit": Path("z")},
+                                                                     "XL": {"bauart": "sd", "dit": Path("x")}}),
+                  mock.patch.object(bildmotoren, "vorgaben", lambda n=None: {"schritte": 9}),
+                  mock.patch.object(krea, "discover", lambda: {"k2": Path("k2")})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_auswahl_und_wechsel(self):
+        w = AT.auswahl()
+        self.assertEqual((["k2", "Z"], ["Z"]), (w["modelle"], w["zimage"]))            # SDXL gehört nicht hierher
+        self.assertEqual({"schritte": 9, "cfg": 1.0, "shift": 3.0, "sampler": "euler", "zeitplan": "simple",
+                          "negativ": ""}, AT.beim_wechsel(w, "k2", "Z"))
+        self.assertEqual({}, AT.beim_wechsel(w, "Z", "Z"))
+        self.assertEqual(set(AT.MOTOR_FELDER), set(AT.beim_wechsel(w, "Z", "k2")))
+
+    def test_grundmodell_mit_eigenen_werten(self):
+        import bildmotoren
+        alle = {"Z": {"bauart": "zimage", "dit": Path("z_image_turbo.safetensors")},
+                "B": {"bauart": "zimage", "dit": Path("z_image_bf16.safetensors")}}
+        with mock.patch.object(bildmotoren, "modelle", lambda: alle), \
+                mock.patch.object(bildmotoren, "vorgaben", lambda n=None: bildmotoren.zimage.vorgaben(alle[n]["dit"])):
+            w = AT.auswahl()
+            neu = AT.beim_wechsel(w, "Z", "B")
+            self.assertEqual((50, 5.0, 6.0), (neu["schritte"], neu["cfg"], neu["shift"]))
+            self.assertEqual(9, AT.beim_wechsel(w, "B", "Z")["schritte"])
+            AT.als_standard_speichern(AT.einst_pruefen({"modell": "B", "schritte": 30}, w))
+            self.assertEqual((30, 5.0), (self.cfg["bild_zimage_basis_schritte"], self.cfg["bild_zimage_basis_cfg"]))
+            self.assertEqual((30, 9), (bildmotoren.schritte("B"), bildmotoren.schritte("Z")))
+        self.assertNotIn("bild_zimage_schritte", self.cfg)
+
+    def test_verschiebung_je_motor(self):
+        w = AT.auswahl()
+        self.assertEqual(6.0, AT.einst_pruefen({"modell": "Z", "shift": 6}, w)["shift"])
+        self.assertEqual(krea.SHIFT_BEREICH[1], AT.einst_pruefen({"modell": "k2", "shift": 6}, w)["shift"])
+
+    def test_als_standard_nur_fuer_z_image(self):
+        self.cfg["bild_motor_modell"] = "XL"
+        e = AT.einst_pruefen({"modell": "Z", "cfg": 2, "negativ": "text", "zeitplan": "beta", "sampler": "euler",
+                              "schritte": 10, "shift": 4}, AT.auswahl())
+        AT.als_standard_speichern(e)
+        self.assertEqual({"bild_motor_modell": "XL", "bild_zimage_cfg": 2.0, "bild_zimage_negativ": "text",
+                          "bild_zimage_zeitplan": "beta", "bild_zimage_sampler": "euler", "bild_zimage_schritte": 10,
+                          "bild_zimage_shift": 4.0}, self.cfg)
+
+    def test_malt_mit_dem_eigenen_motor(self):
+        import imagegen
+        frei = getattr(imagegen.atelier, "__wrapped__", imagegen.atelier)
+        with mock.patch("bildmotoren.generate", return_value="z.png") as z, \
+                mock.patch.object(krea, "generate", return_value="k.png") as k, \
+                mock.patch.object(krea, "im_ram", lambda: False):
+            args = AT.malen_args(AT.einst_pruefen({"modell": "Z", "prompt": "a red fox", "cfg": 2, "negativ": "text",
+                                                   "seed": 5, "sampler": "euler"}, AT.auswahl()))
+            self.assertEqual("z.png", frei("a red fox", von_ki=False, **args))
+        k.assert_not_called()
+        self.assertEqual(("Z", 2.0, 5), tuple(z.call_args.kwargs[x] for x in ("model", "cfg", "seed")))
+        self.assertEqual({"shift": 3.0, "sampler": "euler", "zeitplan": "simple", "negativ": "text"},
+                         z.call_args.kwargs["ueber"])
+
+
 class KiAnleitung(unittest.TestCase):
     def test_werkzeuge_und_pruefung(self):
         self.assertIsNone(AT.aktion_pruefen({"tool": "einstellen", "feld": "cfg", "wert": 2}, WAHL))
@@ -123,7 +190,7 @@ class KiAnleitung(unittest.TestCase):
         self.assertIn("gibt es hier nicht", AT.aktion_pruefen({"tool": "befehl"}, WAHL))
         system = AT.system_prompt("Test")
         self.assertIn("immer englisch", system)
-        for teil in ("Krea-Atelier", "einstellen", "vergleichen", "anschauen", "Bildsperre"):
+        for teil in ("Atelier", "Z-Image", "einstellen", "vergleichen", "anschauen", "Bildsperre"):
             self.assertIn(teil, system)
         import gesetzbuch
         self.assertTrue(system.startswith(gesetzbuch.vorspann()))                      # Vorspann wie überall
@@ -185,7 +252,7 @@ class Motor(unittest.TestCase):
                     mock.patch.object(krea, "teile", return_value={"text": None, "vae": vae / "a.safetensors"}), \
                     mock.patch.object(krea, "_uhr_neu"), \
                     mock.patch.object(krea, "ueberlang", return_value=0), \
-                    mock.patch.object(krea, "_male", return_value=np.zeros((8, 8, 3), np.uint8)) as male, \
+                    mock.patch.object(krea, "_male", return_value=np.zeros((64, 64, 3), np.uint8)) as male, \
                     mock.patch("profilordner.bild_ziel", return_value=Path(d) / "x.png"), \
                     mock.patch("config.load", return_value={"bild_krea_cfg": 1.0}):
                 pfad = krea.generate("A woman reading.", seed=1, ueber={"cfg": 1.5, "zeitplan": "beta",
@@ -272,6 +339,12 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("simple", "beta"), (a["ueber"]["zeitplan"], b["ueber"]["zeitplan"]))
         self.assertEqual(["A", "B"], [e["seite"] for e in self.bruecke.ereignisse if e["t"] == "bild"][1:])
 
+    async def test_gegen_prompt_ohne_wirkung_wird_gesagt(self):
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox", "negativ": "text"}})
+        self.assertIn("CFG über 1", (await self.warten("fertig"))["text"])
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox", "negativ": "text", "cfg": 2}})
+        self.assertNotIn("CFG über 1", (await self.warten("fertig", 2))["text"])
+
     async def test_ohne_prompt_und_falscher_vergleich(self):
         self.bruecke.handlers["malen"]({"einst": {"prompt": "  "}})
         self.assertIn("Prompt", (await self.warten("fertig"))["text"])
@@ -293,6 +366,23 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
             self.bruecke.handlers["galerie"]({})                       # nach dem Malen: so viele wie zuletzt
             self.assertEqual([mock.call(120), mock.call(120)], gal.call_args_list)
         self.assertFalse([e for e in self.bruecke.ereignisse if e["t"] == "galerie"][-1]["mehr"])
+
+    async def test_seed_fuer_die_figur(self):
+        import charakter
+        import profilordner
+        with mock.patch.object(charakter, "seed_setzen") as setzen, \
+                mock.patch.object(profilordner, "aktiv", return_value="Figur"):
+            self.bruecke.handlers["figur_seed"]({"seed": 4242, "pfad": "a.png"})
+            setzen.assert_called_once_with(4242, grund="atelier_seed")
+            self.bruecke.handlers["figur_seed"]({"seed": "4242"})             # nur ganze Zahlen
+            self.bruecke.handlers["figur_seed"]({"seed": True})
+            self.assertEqual(1, setzen.call_count)
+            setzen.side_effect = ValueError("Es gibt noch keine Charakter-Datei")
+            self.bruecke.handlers["figur_seed"]({"seed": 7})
+        hinweise = [e["text"] for e in self.bruecke.ereignisse if e["t"] == "hinweis"]
+        self.assertIn("Seed 4242 ist jetzt der Seedkern von Figur", hinweise[0])
+        self.assertIn("seedkern", [e["t"] for e in self.bruecke.ereignisse])
+        self.assertIn("Nicht übernommen", hinweise[-1])
 
     async def test_esc_haelt_das_bild_an(self):
         self.beim_malen = lambda _status: self.bruecke.handlers["stopp_malen"]({})
@@ -350,6 +440,19 @@ class Fenster(unittest.TestCase):
         from PySide6.QtTest import QTest
         QTest.qWait(ms)
 
+    def test_wechsel_zu_z_image(self):
+        f = self.f
+        f._ereignis({"t": "stand", "name": "Test", "modell": True, "gesichter": {}, "vorlagen": {}, "fehlt": "",
+                     "auswahl": {**WAHL, "modelle": ["k2", "Z"], "zimage": ["Z"],
+                                 "shift": {"krea": [0.5, 3.0], "zimage": [1.0, 10.0]},
+                                 "motor_werte": {"zimage": {"schritte": 9, "shift": 3.0}, "krea": {"schritte": 12}},
+                                 "bereich": {"schritte": [1, 80], "cfg": [1.0, 5.0], "shift": [0.5, 10.0]}},
+                     "einst": {"modell": "k2", "schritte": 12, "shift": 1.1}})
+        self.assertEqual(3.0, f.w["shift"].maximum())
+        f.wert_setzen("modell", "Z")
+        self.assertEqual((9, 3.0, 10.0), (f.w["schritte"].value(), f.w["shift"].value(), f.w["shift"].maximum()))
+        self.assertIn("Z-Image", f.modell_chip.text())
+
     def test_start_und_malen(self):
         f, lt = self.f, self.lt
         self.assertEqual({"op": "start"}, lt.gesendet[0])
@@ -358,7 +461,7 @@ class Fenster(unittest.TestCase):
         self.assertFalse(f._malen())                                                     # ohne Prompt nicht
         f.w["prompt"].setPlainText("a red fox in the snow")
         self.warten(700)
-        self.assertIn({"op": "pruefen", "prompt": "a red fox in the snow"}, lt.gesendet)
+        self.assertIn({"op": "pruefen", "prompt": "a red fox in the snow", "modell": "k2"}, lt.gesendet)
         f.malen_knopf.click()
         self.assertEqual(("malen", "a red fox in the snow"), (lt.gesendet[-1]["op"],
                                                               lt.gesendet[-1]["einst"]["prompt"]))

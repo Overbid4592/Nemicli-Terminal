@@ -75,7 +75,8 @@ tests/                  Offline-Tests
 | `models.py` · `providers.py` | Modell-Referenzen `anbieter:modell` · Anbieterliste |
 | `gguflokal.py` | Anbindung des eigenen GGUF-Motors an die Sitzung |
 | `direktladen.py` | Krea-2-Gewichte direkt von der Platte in den RAM (Windows, NVIDIA) |
-| `krea.py` · `bildmotoren/` · `bildstempel.py` | Krea 2 · weitere Bild-Modelle · KI-Vermerk und Stempel |
+| `krea.py` · `bildmotoren/` | Krea 2 · weitere Bild-Modelle |
+| `bildstempel.py` · `wasserzeichen.py` | KI-Vermerk und Stempel · unsichtbares Wasserzeichen |
 | `liveportrait/` · `musik/` · `stimme.py` | Porträt · Musik (ACE-Step) · Stimme (Qwen3-TTS) |
 | `bildbeschreiber.py` | lokales Seh-Modell für Modelle ohne Sehen |
 

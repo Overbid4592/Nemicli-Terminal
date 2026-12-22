@@ -54,6 +54,28 @@ class Fenster(unittest.TestCase):
         self.assertFalse(self.b.wert_setzen("unbekannt", 1))
         self.assertFalse(self.b.wert_setzen("cfg", "viel"))
 
+    def test_wechsel_zu_z_image(self):
+        self.b.ereignis({**STAND, "auswahl": {**STAND["auswahl"], "modelle": ["m1", "Z"], "zimage": ["Z"],
+                                              "shift": {"krea": [0.5, 3.0], "zimage": [1.0, 10.0]},
+                                              "motor_werte": {"zimage": {"schritte": 9, "cfg": 1.0, "shift": 3.0},
+                                                              "krea": {"schritte": 8, "cfg": 1.0, "shift": 1.1}}},
+                         "loras": [{"name": "stil", "motor": "krea"}, {"name": "zett", "motor": "zimage"}]})
+        self.assertEqual("krea", self.b.stand["motor"])
+        self.b.wert_setzen("modell", "Z")
+        st = self.b.stand
+        self.assertEqual((9, 3.0), (self.b.einst["schritte"], self.b.einst["shift"]))
+        self.assertEqual(("zimage", [1.0, 10.0], ["zett"]),
+                         (st["motor"], st["bereich"]["shift"], [e["name"] for e in st["loras_menue"]]))
+        self.assertIn("Z-Image", st["modell_chip"])
+        self.b.setzen("negativ", "text")
+        self.assertTrue(self.b.stand["gegen_ruht"])
+        self.b.wert_setzen("cfg", 2)
+        self.assertFalse(self.b.stand["gegen_ruht"])
+        self.b.wert_setzen("modell", "m1")
+        self.assertEqual((8, 1.1), (self.b.einst["schritte"], self.b.einst["shift"]))
+        APP.processEvents()
+        self.assertEqual(self.f.warnungen, [])
+
     def test_lora_chips(self):
         self.assertEqual(self.b.stand["loras_chips"], [{"name": "stil", "staerke": "0,7"}])
         self.assertEqual([e["an"] for e in self.b.stand["loras_menue"]], [False, True])
@@ -160,6 +182,61 @@ class Fenster(unittest.TestCase):
         self.assertFalse(self.b.stand["galerie_mehr"])
         self.b.ereignis({"t": "bewertet", "pfad": "C:/c1.png", "urteil": "schlecht"})
         self.assertEqual(zeichen, [(5, "👎")])
+
+    def _bild_mit_angaben(self, params: str) -> str:
+        import tempfile
+        from PIL import Image, PngImagePlugin
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pfad = Path(tmp.name) / "bild.png"
+        meta = PngImagePlugin.PngInfo()
+        meta.add_text("prompt", "a cat")
+        if params:
+            meta.add_text("params", params)
+        Image.new("RGB", (8, 8)).save(pfad, pnginfo=meta)
+        return str(pfad)
+
+    def test_galerie_bild_zeigt_seed_und_gibt_ihn_der_figur(self):
+        pfad = self._bild_mit_angaben("steps=8, cfg=1, size=832x1216, seed=4242, sampler=euler, zeitplan=beta")
+        self.b.zeigen(pfad)
+        self.assertEqual("Seed 4242 · euler · beta · 8 Schritte", self.b.stand["bild_a"]["titel"])
+        self.assertEqual("B", self.b.stand["figur_name"])
+        self.b.seedFuerFigur()
+        self.assertEqual({"op": "figur_seed", "seed": 4242, "pfad": pfad}, self.gesendet[-1])
+
+    def test_seedkern_fragt_alt_gegen_neu(self):
+        pfad = self._bild_mit_angaben("steps=8, seed=4242, sampler=euler")
+        self.b.ereignis({**STAND, "seedkern": 1111})
+        self.b.zeigen(pfad)
+        fragen = []
+        with mock.patch.object(self.f, "frage", side_effect=lambda t, x: fragen.append(x) or False):
+            self.b.seedKern()                                              # Nein: nichts geschickt
+        self.assertEqual(["Bist du sicher, dass du den Seedkern von B überschreiben willst?\n\nalt:  1111\nneu:  4242"],
+                         fragen)
+        self.assertNotIn("figur_seed", [g.get("op") for g in self.gesendet])
+        with mock.patch.object(self.f, "frage", return_value=True):
+            self.b.seedKern()
+        self.assertEqual({"op": "figur_seed", "seed": 4242, "pfad": pfad}, self.gesendet[-1])
+        self.b.ereignis({"t": "seedkern", "seed": 4242})                  # die Sitzung meldet den neuen
+        anzahl = len(self.gesendet)
+        with mock.patch.object(self.f, "frage") as frage, mock.patch.object(self.f, "hinweis_fenster") as fenster:
+            self.b.seedKern()                                              # schon derselbe: Fenster statt Frage
+        frage.assert_not_called()
+        self.assertIn("4242 ist schon der Seedkern von B", fenster.call_args.args[1])
+        self.assertEqual(anzahl, len(self.gesendet))
+
+    def test_seedkern_ohne_bisherigen(self):
+        self.b.zeigen(self._bild_mit_angaben("seed=77"))
+        with mock.patch.object(self.f, "frage", return_value=True) as frage:
+            self.b.seedKern()
+        self.assertIn("B hat noch keinen Seedkern.\n\n77 als Seedkern eintragen?", frage.call_args.args[1])
+
+    def test_bild_ohne_seed_sendet_nichts(self):
+        self.b.zeigen(self._bild_mit_angaben(""))
+        self.assertEqual("", self.b.stand["bild_a"]["titel"])
+        self.b.seedFuerFigur()
+        self.b.seedKern()
+        self.assertEqual([], [g for g in self.gesendet if g.get("op") == "figur_seed"])
 
     def test_urteil_mit_gruenden(self):
         self.b.ereignis({"t": "galerie", "bilder": [{"pfad": "C:/b0.png", "zeit": "", "urteil": ""}]})

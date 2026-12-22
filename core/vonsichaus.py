@@ -22,12 +22,26 @@ HOECHSTENS = 20                   # so viele Einträge warten höchstens
 ALTER_S = 24 * 3600               # ältere verfallen
 
 _runde = False
+_runden_bilder: list[str] = []
 
 
 def runde(an: bool) -> None:
     """Markiert eine spontane Runde (freier Moment, Ankommen, Musik) – dort gilt die Grafikspeicher-Regel."""
     global _runde
     _runde = bool(an)
+    if _runde:
+        _runden_bilder.clear()
+
+
+def bild_merken(pfad) -> None:
+    """Ein in dieser spontanen Runde gemaltes Bild. Nur diese kosten Guthaben: Gleichzeitig kann der Nutzer im
+    Terminal malen, dessen Bilder liegen im selben Ordner."""
+    if _runde:
+        _runden_bilder.append(str(pfad))
+
+
+def runden_bilder() -> list[str]:
+    return list(_runden_bilder)
 
 
 def in_runde() -> bool:
@@ -50,8 +64,28 @@ def _gb(mb: int) -> str:
     return f"{mb / 1024:.1f}".replace(".", ",")
 
 
-def bild_erlaubt() -> tuple[bool, str]:
-    """(erlaubt, Grund) für ein Bild in einer spontanen Runde. Malt die Cloud, braucht es keinen Grafikspeicher."""
+def _guthaben():
+    """Das Guthaben-Modul, wenn der Nutzer es eingeschaltet hat – sonst None (dann gilt nur die Grafikspeicher-Regel)."""
+    try:
+        import guthaben
+        return guthaben if guthaben.an() else None
+    except Exception:
+        return None
+
+
+def bild_erlaubt(anzahl: int = 1) -> tuple[bool, str]:
+    """(erlaubt, Grund) für `anzahl` Bilder in einer spontanen Runde. Mit Guthaben: nur, solange es reicht und kein fremdes
+    Programm die Grafikkarte belegt. Malt die Cloud, braucht es keinen Grafikspeicher."""
+    if (g := _guthaben()) is not None:
+        ok, grund = g.bild_erlaubt()
+        if not ok:
+            return False, grund
+        rest = g.verfuegbar() - (len(_runden_bilder) if _runde else 0)      # abgebucht wird erst nach der Runde
+        if rest < anzahl:
+            return False, (f"das Guthaben reicht nur noch für {rest} Bild{'er' if rest != 1 else ''}" if rest > 0
+                           else "das Guthaben für Bilder ist aufgebraucht")
+    if _runde and _runden_bilder:          # weiteres Bild: der eigene Bild-Motor liegt noch im Grafikspeicher
+        return True, ""
     try:
         import config
         import videobildcloud
@@ -67,13 +101,34 @@ def bild_erlaubt() -> tuple[bool, str]:
     return False, f"nur {_gb(frei)} GB Grafikspeicher frei – malen erst ab mehr als {BILD_AB_MB // 1024} GB"
 
 
+def je_runde(guthaben: int) -> int:
+    """So viele Bilder sind in einer spontanen Runde höchstens drin."""
+    import plan
+    return min(max(0, guthaben), plan.KUGEL_MEDIEN)
+
+
 def hinweis() -> str:
     """Zeile für den Auftrag des freien Moments: darf sie gerade malen?"""
     ok, grund = bild_erlaubt()
     if ok:
         frei = vram_frei_mb() or 0
-        return f"\nGrafikspeicher: {_gb(frei)} GB frei – ein Bild (bild_malen) geht."
+        rest, bilder = "", "ein Bild (bild_malen) geht"
+        if (g := _guthaben()) is not None:
+            n = g.verfuegbar()
+            rest = f" Dein Guthaben: noch {n} Bild{'er' if n != 1 else ''} von dir aus."
+            if (je := je_runde(n)) > 1:
+                bilder = f"ein Bild (bild_malen) oder bis zu {je} nacheinander (bild_serie) geht"
+        return f"\nGrafikspeicher: {_gb(frei)} GB frei – {bilder}.{rest}"
     return f"\nGrafikspeicher: {grund}. Heute kein Bild – sag lieber etwas oder bleib still."
+
+
+def gemalt(anzahl: int) -> None:
+    """Nach einer spontanen Runde: gemalte Bilder vom Guthaben abziehen (nur, wenn es eingeschaltet ist)."""
+    if anzahl > 0 and (g := _guthaben()) is not None:
+        try:
+            g.abbuchen(anzahl)
+        except Exception:
+            pass
 
 
 def schreiben(name: str, text: str, bilder: list[str] | None = None) -> None:

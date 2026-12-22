@@ -74,7 +74,7 @@ class Sitzung(unittest.TestCase):
         bereiche, ohne, malen, lora, galerie, motive = asyncio.run(ablauf())
         self.assertEqual({"malen", "galerie", "motive", "lora"}, bereiche)
         self.assertEqual({"start", "liste", "urteil"}, galerie)
-        self.assertEqual({"start", "liste", "schalten", "malen"}, motive)
+        self.assertEqual({"start", "liste", "schalten", "malen", "einkleiden", "grundkleidung", "stopp"}, motive)
         self.assertEqual({}, ohne)                                         # ohne Etikett erreicht nichts
         self.assertIn("malen", malen)
         self.assertIn("starten", lora)

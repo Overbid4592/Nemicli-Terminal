@@ -900,6 +900,84 @@ class Weiche(unittest.TestCase):
         self.assertEqual((t["text"].name, t["vae"].name), ("qwen3_test.gguf", "ae_test.safetensors"))
         self.assertIsNone(bildmotoren.missing_reason("ZTest"))
 
+    def _leeren(self):
+        import bildmotoren
+        bildmotoren._CACHE.clear()
+
+    def test_alles_lose_oder_wie_im_original(self):
+        """Zubehör lose neben dem Modell oder in den Ordnern des Originals (split_files/, text_encoder/)."""
+        import bildmotoren
+        z, te, vae = self.o / "ZTest", self.o / "text_encoders" / "qwen3_test.gguf", self.o / "vae" / "ae_test.safetensors"
+        te.rename(z / te.name)
+        vae.rename(z / vae.name)
+        self._leeren()
+        t = bildmotoren.teile("ZTest")
+        self.assertEqual((z / te.name, z / vae.name), (t["text"], t["vae"]))
+        for name, unter in ((te.name, "text_encoder"), (vae.name, "split_files/vae"), ("ztest.safetensors", "split_files/diffusion_models")):
+            (z / unter).mkdir(parents=True)
+            (z / name).rename(z / unter / name)
+        self._leeren()
+        self.assertEqual(["ZTest"], list(bildmotoren.modelle()))
+        self.assertIsNone(bildmotoren.missing_reason("ZTest"))
+
+    def test_nachbar_hilft_aus_und_eigenes_geht_vor(self):
+        import shutil
+        import bildmotoren
+        z, z2 = self.o / "ZTest", self.o / "ZZwei"
+        shutil.move(self.o / "text_encoders", z / "text_encoders")
+        shutil.move(self.o / "vae", z / "vae")
+        z2.mkdir()
+        shutil.copy(z / "ztest.safetensors", z2 / "zwei.safetensors")
+        self._leeren()
+        self.assertIsNone(bildmotoren.missing_reason("ZZwei"))
+        self.assertEqual(z / "vae" / "ae_test.safetensors", bildmotoren.teile("ZZwei")["vae"])
+        shutil.copy(z / "vae" / "ae_test.safetensors", z2 / "eigen.safetensors")
+        self._leeren()
+        self.assertEqual(z2 / "eigen.safetensors", bildmotoren.teile("ZZwei")["vae"])
+
+    def test_zwei_modelle_in_einem_ordner(self):
+        import shutil
+        import bildmotoren
+        shutil.copy(self.o / "ZTest" / "ztest.safetensors", self.o / "ZTest" / "a.safetensors")
+        (self.o / "diffusion_models").mkdir()
+        shutil.copy(self.o / "ZTest" / "ztest.safetensors", self.o / "diffusion_models" / "lose.safetensors")
+        self._leeren()
+        self.assertEqual({"ZTest · a", "ZTest · ztest", "lose"}, set(bildmotoren.modelle()))
+        with mock.patch("config.load", return_value={"bild_motor_modell": "ZTest"}):
+            self.assertEqual("ZTest · a", bildmotoren.gewaehlt())            # die frühere Wahl bleibt gültig
+        self.assertIsNone(bildmotoren.missing_reason("lose"))
+
+    def test_tokenizer_am_inhalt(self):
+        import bildmotoren
+        z = self.o / "ZTest"
+        for n, inhalt in (("tokenizer", '{"<|startoftext|>": 1}'), ("tokenizer_2", None)):
+            (z / n).mkdir()
+            if inhalt:
+                (z / n / "vocab.json").write_text(inhalt, encoding="utf-8")
+                (z / n / "merges.txt").write_text("#", encoding="utf-8")
+        (z / "tokenizer_2" / "tokenizer.json").write_text('{"model": {"type": "Unigram"}}', encoding="utf-8")
+        q = self.o / "Nachbar" / "tokenizer"
+        q.mkdir(parents=True)
+        (q / "tokenizer.json").write_text('["<|im_start|>", "<think>"]', encoding="utf-8")
+        self.assertEqual(["clip", "t5", "qwen3"], [bildmotoren.tokenizer_art(d) for d in (z / "tokenizer", z / "tokenizer_2", q)])
+        m = bildmotoren.modelle()["ZTest"]
+        self.assertEqual(z / "tokenizer", bildmotoren._tokenizer({**m, "bauart": "flux1"}, "tokenizer_clip"))
+        self.assertEqual(z / "tokenizer_2", bildmotoren._tokenizer({**m, "bauart": "flux1"}, "tokenizer_t5"))
+        self.assertEqual(z / "tokenizer_qwen3", bildmotoren._tokenizer(m, "tokenizer"))   # CLIP passt nicht: fehlt
+        with mock.patch("krea.KREA_DIRS", [q.parent]):                       # Z-Image nimmt den von Krea 2
+            self.assertEqual(q, bildmotoren._tokenizer(m, "tokenizer"))
+
+    def test_bericht(self):
+        import bildmotoren
+        import shutil
+        shutil.copy(self.o / "vae" / "ae_test.safetensors", self.o / "vae" / "zweite.safetensors")
+        self._leeren()
+        with mock.patch("krea.KREA_DIRS", [self.o / "Krea2"]):
+            (name, fehlt, zeilen), rest = bildmotoren.bericht()
+        self.assertEqual(("ZTest", None), (name, fehlt))
+        self.assertIn("VAE: vae/ae_test.safetensors", zeilen)
+        self.assertEqual(["vae/zweite.safetensors"], rest[2])
+
     def test_fehlendes_zubehoer_wird_genannt(self):
         import bildmotoren
         (self.o / "vae" / "ae_test.safetensors").unlink()
@@ -1023,6 +1101,83 @@ class Weiche(unittest.TestCase):
             self.assertEqual(im.size, (256, 256))
             self.assertIn("backend=zimage", im.text["params"])
         self.assertEqual(bildmotoren.im_ram(), [])
+
+    def test_z_image_cfg_und_gegen_prompt(self):
+        """CFG 1: ein Durchlauf, der Gegen-Prompt ändert nichts. Darüber zwei, und er wirkt; dazu Sampler und Zeitplan."""
+        import bildmotoren
+        import numpy as np
+        from bildmotoren import zimage
+        from PIL import Image
+        laeufe = []
+        echt = zimage.Netz.__call__
+
+        def zaehlen(netz, lat, sigma):
+            laeufe.append(sigma)
+            return echt(netz, lat, sigma)
+
+        def malen(name, **kw):
+            laeufe.clear()
+            ziel = Path(self.tmp.name) / f"{name}.png"
+            with mock.patch("profilordner.bild_ziel", lambda *a, **k: ziel):
+                bildmotoren.generate("ein roter Ball", model="ZTest", steps=4, size=(256, 256), seed=7, **kw)
+            with Image.open(ziel) as im:
+                return np.asarray(im.convert("RGB")).astype(int), dict(im.text), len(laeufe)
+        with mock.patch("bildmotoren.gemeinsam.geraet", lambda: (torch.device("cpu"), torch.float32)), \
+                mock.patch("config.load", return_value={}), mock.patch.object(zimage.Netz, "__call__", zaehlen):
+            ohne, meta, n = malen("ohne")
+            self.assertEqual((4, True), (n, "cfg=1, sampler=euler, zeitplan=simple, shift=3" in meta["params"]))
+            ruht, meta, n = malen("ruht", neg="blurry text")
+            self.assertEqual((4, "blurry text"), (n, meta["neg"]))
+            self.assertTrue((ohne == ruht).all())
+            mit, meta, n = malen("mit", neg="blurry text", cfg=3)
+            self.assertEqual((8, True), (n, "cfg=3" in meta["params"]))
+            self.assertFalse((ohne == mit).all())
+            anders, _, _ = malen("anders", neg="a", cfg=3)
+            self.assertFalse((anders == mit).all())
+            a, meta, _ = malen("a", ueber={"sampler": "euler_ancestral", "zeitplan": "beta", "shift": 5})
+            self.assertIn("sampler=euler_ancestral, zeitplan=beta, shift=5", meta["params"])
+            self.assertFalse((ohne == a).all())
+            self.assertTrue((a == malen("a2", ueber={"sampler": "euler_ancestral", "zeitplan": "beta",
+                                                     "shift": 5})[0]).all())             # gleicher Seed, gleiches Bild
+
+    def test_z_image_turbo_oder_grundmodell(self):
+        from bildmotoren import zimage
+        for n in ("z_image_bf16", "z_image_int8_convrot", "z-image-Q4_K_M", "Z-Image", "z_image_base_v2", "z-image-UD-Q6_K_L"):
+            self.assertTrue(zimage.ist_basis(Path(n + ".gguf")), n)
+        for n in ("z_image_turbo_bf16", "z-image-turbo-Q8_0", "zimageMix_v3", "z_image_portrait", "database"):
+            self.assertFalse(zimage.ist_basis(Path(n + ".gguf")), n)
+        with mock.patch("config.load", return_value={"bild_zimage_cfg": 2}):
+            self.assertEqual((5.0, 6.0), tuple(zimage.werte(None, Path("z_image.gguf"))[k] for k in ("cfg", "shift")))
+            self.assertEqual((2.0, 3.0), tuple(zimage.werte(None, Path("z_image_turbo.gguf"))[k] for k in ("cfg", "shift")))
+
+    def test_chroma_und_qwen_rechnen_gegen_den_gegen_prompt(self):
+        """Der Gegen-Prompt kommt am Text-Encoder an, sonst der des Herstellers; bei CFG 1 gar keiner."""
+        from bildmotoren import chroma, qwenimage
+
+        class Halt(Exception):
+            pass
+        for modul, datei, ohne in ((chroma, "c", chroma.GEGEN_PROMPT), (qwenimage, "qwen_image_2512", qwenimage.GEGEN_PROMPT_2512),
+                                   (qwenimage, "qwen_image", "")):
+            for kw, soll in (({"neg": "red hat"}, "red hat"), ({}, ohne), ({"neg": "red hat", "cfg": 1.0}, None)):
+                texte = []
+                with mock.patch.object(modul, "text_zustand", lambda p, *a, **k: texte.append(p) or (None, 1)), \
+                        mock.patch.object(modul, "aus_ram", side_effect=Halt), self.assertRaises(Halt):
+                    modul.malen("a ball", {"dit": Path(datei)}, schritte=4, breite=256, hoehe=256, seed=1,
+                                device="cpu", dtype=torch.float32, **kw)
+                self.assertEqual(1 if soll is None else 2, len(texte), (datei, kw))
+                if soll is not None:
+                    self.assertTrue(texte[1].startswith(soll) and len(texte[1]) > len(soll), texte[1])
+        self.assertEqual((40, 3.0, 50), (chroma.STANDARD["schritte"], chroma.STANDARD["cfg"], qwenimage.STANDARD["schritte"]))
+
+    def test_z_image_werte_begrenzt(self):
+        from bildmotoren import zimage
+        with mock.patch("config.load", return_value={"bild_zimage_cfg": 99, "bild_zimage_sampler": "dpm",
+                                                     "bild_zimage_negativ": " a  b "}):
+            w = zimage.werte()
+            self.assertEqual((5.0, 3.0, "euler", "simple", "a b"),
+                             tuple(w[k] for k in ("cfg", "shift", "sampler", "zeitplan", "negativ")))
+            self.assertEqual((1.0, ""), tuple(zimage.werte({"cfg": 1, "negativ": ""})[k] for k in ("cfg", "negativ")))
+            self.assertEqual(5.0, zimage.werte({"cfg": float("nan")})["cfg"])
 
 
 @unittest.skipIf(torch is None, "torch fehlt")

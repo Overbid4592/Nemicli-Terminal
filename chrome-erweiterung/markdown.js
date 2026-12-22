@@ -28,11 +28,18 @@ const NemiMarkdown = (() => {
     const zeilen = text.split("\n");
     let html = "", absatz = [], liste = null;
     const absatzZu = () => { if (absatz.length) { html += "<p>" + absatz.map(inline).join("<br>") + "</p>"; absatz = []; } };
-    const listeZu = () => { if (liste) { html += `<${liste.art}>` + liste.punkte.map((p) => "<li>" + inline(p) + "</li>").join("") + `</${liste.art}>`; liste = null; } };
+    const listeZu = () => { if (liste) { html += `<${liste.art}${liste.start > 1 ? ` start="${liste.start}"` : ""}>` + liste.punkte.map((p) => "<li>" + inline(p) + "</li>").join("") + `</${liste.art}>`; liste = null; } };
     for (let i = 0; i < zeilen.length; i++) {
       const z = zeilen[i];
       let m;
-      if (!z.trim()) { absatzZu(); listeZu(); continue; }
+      if (!z.trim()) {
+        absatzZu();
+        // Leerzeile zwischen zwei Punkten derselben Liste: die Liste geht weiter (sonst zählt sie wieder ab 1)
+        const naechste = zeilen.slice(i + 1).find((x) => x.trim()) || "";
+        const punkt = naechste.match(/^\s*(?:([-*+])|\d+[.)])\s+\S/);
+        if (!punkt || !liste || liste.art !== (punkt[1] ? "ul" : "ol")) listeZu();
+        continue;
+      }
       if ((m = z.match(/^\s*#{1,6}\s+(.*)$/))) { absatzZu(); listeZu(); html += "<h4>" + inline(m[1]) + "</h4>"; continue; }
       if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(z)) { absatzZu(); listeZu(); html += "<hr>"; continue; }
       if (z.trim().startsWith("|")) {
@@ -47,7 +54,7 @@ const NemiMarkdown = (() => {
       if ((m = z.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/))) {
         absatzZu();
         const art = m[1] ? "ul" : "ol";
-        if (!liste || liste.art !== art) { listeZu(); liste = { art, punkte: [] }; }
+        if (!liste || liste.art !== art) { listeZu(); liste = { art, punkte: [], start: Number(m[2]) || 1 }; }
         liste.punkte.push(m[3]);
         continue;
       }
@@ -59,13 +66,32 @@ const NemiMarkdown = (() => {
     return html;
   }
 
+  // Text und Code-Blöcke trennen. Ein Block darf eingerückt sein (in Listen); seine Einrückung fällt dann weg.
+  // Beim Schreiben ist der letzte Block oft noch offen: Er zählt bis zum Ende als Code.
+  function teilen(text) {
+    const teile = [];
+    let normal = [], block = null;
+    for (const z of text.split("\n")) {
+      if (block) {
+        const zu = z.match(/^\s*(`{3,})\s*$/);
+        if (zu && zu[1].length >= block.zaun) { teile.push({ sprache: block.sprache, code: block.code.join("\n") }); block = null; }
+        else block.code.push(z.slice(Math.min(block.einzug, z.search(/\S|$/))));
+        continue;
+      }
+      const auf = z.match(/^(\s*)(`{3,})([^`]*)$/);
+      if (auf) {
+        teile.push({ zeilen: normal });
+        normal = [];
+        block = { einzug: auf[1].length, zaun: auf[2].length, sprache: auf[3].trim().toLowerCase(), code: [] };
+      } else normal.push(z);
+    }
+    teile.push(block ? { sprache: block.sprache, code: block.code.join("\n") } : { zeilen: normal });
+    return teile;
+  }
+
   function render(text) {
-    const teile = String(text || "").split(/^```/m);
-    return teile.map((t, i) => {
-      if (i % 2 === 0) return bloecke(t);
-      const nl = t.indexOf("\n");
-      const sprache = nl >= 0 ? t.slice(0, nl).trim().toLowerCase() : "";
-      const code = (nl >= 0 ? t.slice(nl + 1) : t).replace(/\n$/, "");
+    return teilen(String(text || "")).map(({ sprache, code, zeilen }) => {
+      if (zeilen) return bloecke(zeilen.join("\n"));
       if (sprache === "entwurf") {             // fertiger Text zum Übernehmen
         return '<div class="entwurf"><div class="entwurf-kopf">✍ Entwurf</div>'
           + '<div class="entwurf-text">' + esc(code) + "</div>"

@@ -49,6 +49,7 @@ Einige Funktionen arbeiten ausschließlich mit Cloud-Modellen und übertragen da
 |---|---|
 | Wache-KI im Wache-Fenster (`tools/wachezentrale.py`) und Bewertung von Wache-Alarmen | Angaben zum Alarm: Programmname, Pfad, Kommandozeile, Signatur, Regel |
 | Auswertung des Debugberichts (Werkzeug `debugbericht`, `core/debugbericht.py`) | Auszüge des Berichts: Speicherauslastung, Modellwechsel, Fehler, Prozessliste der größten Speicherverbraucher |
+| Auge der Kugel und Zuschauen beim Spielen (beides ab Werk aus) | Foto des gewählten Bereichs bzw. des Hauptbildschirms; auf dem Rechner wird es danach gelöscht |
 | Bilddienste aus der Cloud (`/bildmodel cloud`) | Prompt und gegebenenfalls Eingabebild |
 
 Werden diese Funktionen nicht genutzt oder ist kein Cloud-Modell eingerichtet, findet keine solche Übertragung statt.

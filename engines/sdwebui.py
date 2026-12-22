@@ -22,10 +22,8 @@ Was hier passiert:
 from __future__ import annotations
 
 import base64
-import struct
 import threading
 import time
-import zlib
 from pathlib import Path
 
 try:
@@ -398,38 +396,7 @@ def generate(prompt: str, *, model: str | None = None, neg: str | None = None,
     return _save(imgs[0], payload, want or current_model() or "webui", data.get("info"), on_status)
 
 
-_PNG_SIG = b"\x89PNG\r\n\x1a\n"
-
-
-def _png_text_chunk(key: str, value: str) -> bytes:
-    """Ein PNG-Text-Chunk (Länge + Typ + Daten + CRC) – reines Python, ohne PIL. tEXt, wenn der Wert in Latin-1
-    passt; sonst iTXt (UTF-8, unkomprimiert), damit Zeichen wie „“ – oder Emojis nicht zu „?“ werden."""
-    schluessel = key.encode("latin-1", "replace")[:79]
-    try:
-        typ, data = b"tEXt", schluessel + b"\x00" + value.encode("latin-1")
-    except UnicodeEncodeError:
-        # Schlüssel, 0, Kompression aus (0, 0), leere Sprache, 0, leerer übersetzter Schlüssel, 0, Text
-        typ, data = b"iTXt", schluessel + b"\x00\x00\x00\x00\x00" + value.encode("utf-8")
-    crc = zlib.crc32(typ + data) & 0xFFFFFFFF
-    return struct.pack(">I", len(data)) + typ + data + struct.pack(">I", crc)
-
-
-def _png_with_text(png: bytes, texte: dict[str, str]) -> bytes:
-    """Fügt Text-Chunks (tEXt/iTXt) direkt nach dem IHDR ein. Kein PIL nötig – die WebUI
-    liefert bereits ein fertiges PNG, wir hängen nur unsere Notizen an."""
-    if png[:8] != _PNG_SIG:
-        return png                               # kein PNG: unverändert lassen
-    # erster Chunk ist IHDR: 8 (Sig) + 4 (Länge) + 4 (Typ) + <länge> + 4 (CRC)
-    ihdr_len = struct.unpack(">I", png[8:12])[0]
-    ende_ihdr = 8 + 4 + 4 + ihdr_len + 4
-    zusatz = b"".join(_png_text_chunk(k, v) for k, v in texte.items() if v)
-    return png[:ende_ihdr] + zusatz + png[ende_ihdr:]
-
-
 def _save(b64: str, payload: dict, model_name: str, info, on_status=None) -> str:
-    # Die WebUI liefert ein FERTIGES PNG (base64). Wir brauchen weder PIL noch
-    # torch – nur die Bytes speichern und unsere Metadaten anhängen. So läuft der
-    # WebUI-Weg auch in der schlanken exe, in der PIL bewusst nicht mitkommt.
     raw = base64.b64decode(b64.split(",", 1)[-1])
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     seed = payload.get("seed")
@@ -450,8 +417,8 @@ def _save(b64: str, payload: dict, model_name: str, info, on_status=None) -> str
     }
     if isinstance(info, str):
         texte["webui_info"] = info[:4000]
-    ext = ".png" if raw[:8] == _PNG_SIG else ".jpg"
+    import bildstempel
     import profilordner as _profil                   # Profile/<Persönlichkeit>/Bilder/<Name>_Datum_Uhrzeit.png
-    out = _profil.bild_ziel(OUT_DIR, ext)
-    out.write_bytes(_png_with_text(raw, texte) if ext == ".png" else raw)
+    out = _profil.bild_ziel(OUT_DIR, ".png")
+    bildstempel.fremdes_speichern(raw, out, texte)
     return str(out)

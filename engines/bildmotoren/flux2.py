@@ -103,6 +103,7 @@ def vae_passt(pfad: Path, dit: Path | None = None) -> bool:
     return kanaele(pfad) == 32
 
 
+TOKENIZER_ART = ("qwen3",)               # Qwen2 kennt <think> nicht
 ZUBEHOER = {
     "text": "Qwen3 als Text-Encoder – klein 4B: qwen_3_4b.safetensors oder Qwen3-4B-Q8_0.gguf, "
             "klein 9B: qwen_3_8b.safetensors oder Qwen3-8B-Q8_0.gguf",

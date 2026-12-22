@@ -175,12 +175,12 @@ class SeriePruefen(unittest.TestCase):
 
 class Status(unittest.TestCase):
     def test_zahlen(self):
-        with mock.patch.object(einlesen, "stand", return_value=61_500), \
+        with mock.patch.object(einlesen, "stand", return_value=307_500), \
                 mock.patch.object(indexdb, "offen", return_value={"brocken": 12_000, "ohne_vektor": 900}), \
                 mock.patch.object(indexdb, "_stand", return_value="2026-11-07 13:00, 21 s (voll): …"), \
                 mock.patch("gedaechtnispflege.zuletzt", return_value="2026-11-07 09:00"):
             t = actions._gedaechtnis_status({}).text
-        self.assertIn("61.500 von 100.000 Token (62 %, orange)", t)
+        self.assertIn("307.500 von 500.000 Token (62 %, orange)", t)
         self.assertIn("ohne Vektor 900", t)
         self.assertIn("2026-11-07 13:00", t)
         self.assertIn("2026-11-07 09:00", t)

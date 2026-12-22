@@ -174,6 +174,50 @@ class SuchTeilzeiten(unittest.TestCase):
         e.assert_not_called()
 
 
+class KleinerIndex(_Basis):
+    """Vektoren als int8 im Speicher, Texte bleiben in der Datenbank."""
+
+    def test_kosinus_bleibt_genau(self):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        m = rng.normal(size=(1200, 256)).astype("float32")
+        m /= np.linalg.norm(m, axis=1, keepdims=True)
+        v = indexdb.Vektoren.aus(m)
+        self.assertEqual(((1200, 256), 1200), (v.shape, len(v)))
+        self.assertEqual("int8", str(v.roh.dtype))
+        self.assertLess(float(np.abs(v.mal(m[5]) - m @ m[5]).max()), 0.004)
+        self.assertLess(float(np.abs(v.mal(m[:3].T) - m @ m[:3].T).max()), 0.004)
+        self.assertAlmostEqual(1.0, float(v[7] @ v[7]), places=5)
+        teil = indexdb.Vektoren.verbinden([v[[0, 1]], v[[9]]])
+        self.assertTrue(np.array_equal(teil[2], v[9]))
+        self.assertTrue(np.isfinite(indexdb.Vektoren.aus(np.zeros((1, 4)))[0]).all())
+
+    def test_texte_nur_fuer_treffer(self):
+        self.fuellen(mit_vektoren=True)
+        ix = indexdb._index()
+        self.assertTrue(all(m[2] is None for m in ix["meta"]))
+        rowid = ix["vec_zeilen"][0]
+        self.assertTrue(indexdb._texte_holen([rowid, 10 ** 9])[rowid])
+        self.assertEqual({}, indexdb._texte_holen([]))
+        self.assertAlmostEqual(1.0, indexdb._genau(ix, ix["mat"][0], [(0.5, ix["idx"][0])])[0][0], places=2)
+
+    def test_geloeschter_treffer_faellt_weg(self):
+        self.fuellen(mit_vektoren=True)
+        ix = indexdb._index()
+        q = [float(x) for x in ix["mat"][0]]
+        with patch.object(indexdb, "_index", lambda warten=False: ix), \
+                patch.object(indexdb, "_fts_anfrage", lambda q: ""), \
+                patch.object(memory, "encoder_loaded", lambda: True), \
+                patch.object(memory, "frage_einbetten", lambda *_a, **_k: [q]):
+            vorher = indexdb.suchen("frage", 5, lernen=False)
+            self.assertTrue(vorher and all(h["text"] for h in vorher))
+            con = indexdb._connect()
+            con.execute("DELETE FROM chunks WHERE rowid=?", (vorher[0]["rowid"],))
+            con.commit()
+            con.close()
+            self.assertNotIn(vorher[0]["rowid"], [h["rowid"] for h in indexdb.suchen("frage", 5, lernen=False)])
+
+
 class VergleichSchnell(unittest.TestCase):
     def test_profil_einmal_je_suche(self):
         import numpy as np
@@ -183,13 +227,14 @@ class VergleichSchnell(unittest.TestCase):
         mat = rng.normal(size=(n, 8)).astype("float32") + 3.0          # alle ähnlich: viele über der Schwelle
         mat /= np.linalg.norm(mat, axis=1, keepdims=True)
         meta = [("chat", f"chat:{'Ada' if i % 2 else 'Bo'}:{i}", "t", "", i) for i in range(n)]
-        ix = {"meta": meta, "mat": mat, "vecs": [], "idx": list(range(n))}
+        ix = {"meta": meta, "mat": indexdb.Vektoren.aus(mat), "vecs": [], "idx": list(range(n))}
         zaehler = []
 
         def aktiv():
             zaehler.append(1)
             return "Ada"
         with patch.object(indexdb, "_index", lambda warten=False: ix), \
+                patch.object(indexdb, "_genau", lambda _ix, _q, b: b), \
                 patch.object(indexdb, "_fts_anfrage", lambda q: ""), \
                 patch.object(memory, "encoder_loaded", lambda: True), \
                 patch.object(memory, "frage_einbetten", lambda q, **_k: [list(mat[1])]), \

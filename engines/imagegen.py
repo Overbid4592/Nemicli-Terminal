@@ -53,9 +53,19 @@ def _gpu_fuer_bild(fn):
 
     @functools.wraps(fn)
     def huelle(*args, **kw):
+        if not ist_paint:
+            return ablauf(*args, **kw)
+        import taetigkeit
+        with taetigkeit.bild():                    # Ziffer an der Kugel
+            return ablauf(*args, **kw)
+
+    def ablauf(*args, **kw):
+        import generatorschutz
+        generatorschutz.pruefen()                  # abgeschaltet: auch kein Nachmalen
         if ist_paint:                              # feste Grenzen, bevor GPU oder Sprachmodell angefasst werden
             import bildsperre
             bildsperre.pruefen(args[0] if args else kw.get("prompt", ""), kw.get("neg"))
+            bildsperre.herkunft_pruefen(kw.get("vorlage"))
         if ist_paint and backend() == CLOUD:
             return fn(*args, **kw)                 # die Cloud braucht die Grafikkarte nicht
         import malkind
@@ -134,7 +144,10 @@ def backend() -> str:
 def missing_reason_aktiv() -> str | None:
     """Fehlt dem Motor, der jetzt malen würde, etwas? None = er kann malen.
     WebUI/ComfyUI brauchen hier nichts (eigenes Programm per HTTP); Krea 2 braucht
-    torch und seine Modelldateien."""
+    torch und seine Modelldateien. Abgeschaltet (generatorschutz) malt keiner."""
+    import generatorschutz
+    if generatorschutz.stand() is not None:
+        return generatorschutz.meldung()
     import krea
     gewaehlt = gewaehltes_backend()
     if gewaehlt == MOTOR:
@@ -224,6 +237,23 @@ def modell_aufloesen(wunsch: str | None) -> tuple[str | None, str]:
     return None, f" (Modell '{wunsch}' kenne ich nicht – Standard-Modell genommen.)"
 
 
+def _ohne_kamera_verneinung(prompt: str) -> str:
+    """Prompts der KI: verneinte Kamerawinkel („no tilt from above“) streichen – ohne Negativ-Prompt malte der Motor
+    genau den Winkel. Prompts des Nutzers bleiben, wie er sie schreibt."""
+    try:
+        import promptschmied
+        neu, gestrichen = promptschmied.kamera_verneinungen_streichen(prompt)
+    except Exception:
+        return prompt
+    if gestrichen:
+        try:
+            import debugbericht
+            debugbericht.ereignis("Bild-Prompt: verneinter Kamerawinkel gestrichen – " + " · ".join(gestrichen)[:200])
+        except Exception:
+            pass
+    return neu
+
+
 @_gpu_fuer_bild
 def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
           steps: int | None = None, cfg: float | None = None,
@@ -231,9 +261,9 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
           sampler: str | None = None, on_status=None, vorlage: str | None = None,
           staerke: float | None = None, figur: bool = False, lora: str | None = None, von_ki: bool = True,
           kern_von: str | None = None) -> str:
-    """Malt EIN Bild mit dem aktiven Motor und gibt den Pfad zurück. `cfg` gilt nur für die externen Stellen (Krea 2
-    und die Bild-Motoren nehmen ihre eigene Einstellung). `neg` nehmen die externen Stellen, Stable Diffusion und
-    Krea 2 – dort vor dem Gegen-Prompt der Schaltzentrale, wirksam erst ab CFG > 1. `vorlage`/`staerke`
+    """Malt EIN Bild mit dem aktiven Motor und gibt den Pfad zurück. `cfg` gilt für die externen Stellen und
+    die Bild-Motoren mit CFG (Krea 2 nimmt seine eigene Einstellung). `neg` nehmen die externen Stellen, Stable
+    Diffusion, Z-Image, Chroma, Qwen-Image und Krea 2 – wirksam erst ab CFG > 1. `vorlage`/`staerke`
     (Bild umzeichnen) nur mit Krea 2 – ist ein Bild-Motor gewählt, zeichnet Krea 2 um, wenn es da ist.
     `figur`: die Persönlichkeit selbst ist im Bild – Krea nimmt dann ihre Charakter-LoRA dazu, falls es eine gibt.
     `lora`: eine bestimmte Bild-LoRA (lorabild) – geht vor; nur Krea 2 kann sie (lora_moeglich).
@@ -251,6 +281,8 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
     if neg:
         neg = loraablage.prompt_lesen(neg)[0]              # Netz-Tags auch nicht im Gegen-Prompt (WebUI lädt sie)
     prompt, neg = bildsperre.pruefen(prompt, neg)          # feste Grenzen, vor jedem Motor
+    if von_ki:
+        prompt = _ohne_kamera_verneinung(prompt)
     art = backend()
     bauart = ablage_bauart(model, vorlage) if wuensche else None
     if wuensche and bauart is None:
@@ -277,7 +309,7 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
             size=size, seed=seed, sampler=sampler, on_status=on_status)
     import malkind
     if malkind.aktiv():                        # Wache: im kurzen Kindprozess, ihr CUDA-Kontext endet mit ihm
-        return malkind.auftrag("paint", {"prompt": roh, "model": model, "neg": neg, "steps": steps,
+        return malkind.auftrag("paint", {"prompt": roh, "model": model, "neg": neg, "steps": steps, "cfg": cfg,
                                          "size": list(size) if size else None, "seed": seed,
                                          "sampler": sampler, "vorlage": vorlage, "staerke": staerke,
                                          "figur": figur, "lora": str(lora) if lora else None,
@@ -288,7 +320,7 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
         if krea.im_ram():
             krea.entladen()                    # zwei Bildnetze zugleich im Arbeitsspeicher wären zu viel
         return bildmotoren.generate(prompt, model=model, steps=steps, size=size, seed=seed, on_status=on_status,
-                                    neg=neg, loras=loras, cfg=tempo.get("cfg"))
+                                    neg=neg, loras=loras, cfg=tempo.get("cfg") or cfg, ueber={"sampler": sampler})
     _motoren_entladen()
     extra = {"vorlage": vorlage, "staerke": staerke} if vorlage and staerke is not None else (
         {"vorlage": vorlage} if vorlage else {})
@@ -309,18 +341,59 @@ def paint(prompt: str, *, model: str | None = None, neg: str | None = None,
 def atelier(prompt: str, *, model: str | None = None, steps: int | None = None, size: tuple[int, int] | None = None,
             seed: int | None = None, sampler: str | None = None, shift: float | None = None, lora: str | None = None,
             ueber: dict | None = None, on_status=None, von_ki: bool = True, figur: bool = False) -> str:
-    """Ein Bild aus dem Krea-Atelier: immer Krea 2, mit den Einstellungen des Ateliers (`ueber`, siehe krea.generate).
+    """Ein Bild aus dem Atelier: Krea 2 – oder Z-Image, wenn `model` eins ist – mit den Einstellungen des Ateliers
+    (`ueber`, siehe krea.generate und bildmotoren.generate).
     Bildsperre, Mal-Sperre und das Teilen der Grafikkarte gelten wie bei paint; `<lora:name:0.8>` wie dort.
     `von_ki=False` nur für den Klick des Nutzers; malt die KI (`figur`: die eigene Figur), gelten ihre Grenzen."""
     import krea
     import loraablage
     prompt, wuensche = loraablage.prompt_lesen(prompt)
+    if von_ki:
+        prompt = _ohne_kamera_verneinung(prompt)
     kern = loraablage.aus_gesperrtem_kern() if (von_ki and figur) else None
-    loras, ausloeser = loraablage.aufloesen(wuensche, "krea2", von_ki=von_ki, vom_nutzer=kern)
+    motor = zimage_modell(model)
+    loras, ausloeser = loraablage.aufloesen(wuensche, "zimage" if motor else "krea2", von_ki=von_ki, vom_nutzer=kern)
+    if motor:
+        import bildmotoren
+        ueber = ueber or {}
+        if krea.im_ram():
+            krea.entladen()
+        return bildmotoren.generate(
+            loraablage.mit_ausloesern(prompt, ausloeser), model=model, steps=steps, size=size, seed=seed,
+            cfg=ueber.get("cfg"), loras=loras, on_status=on_status,
+            ueber={"shift": shift, "sampler": sampler, "zeitplan": ueber.get("zeitplan"),
+                   "negativ": ueber.get("negativ") or ""})
     _motoren_entladen()
     return krea.generate(loraablage.mit_ausloesern(prompt, ausloeser), model=model, steps=steps, size=size,
                          seed=seed, sampler=sampler, shift=shift, lora=lora, ueber=ueber, on_status=on_status,
                          loras=loras)
+
+
+def zimage_modell(name: str | None) -> bool:
+    """Gehört dieser Modellname zu Z-Image (und nicht zu Krea 2)?"""
+    if not name:
+        return False
+    try:
+        import bildmotoren
+        return (bildmotoren.modelle().get(name) or {}).get("bauart") == "zimage"
+    except Exception:
+        return False
+
+
+def gegen_ohne_wirkung(neg: str | None, cfg: float | None = None, model: str | None = None) -> bool:
+    """Malt Z-Image, Chroma oder Qwen-Image mit CFG 1, obwohl ein Gegen-Prompt gesetzt ist? Dann wirkt er nicht."""
+    if not neg or backend() != MOTOR:
+        return False
+    try:
+        import bildmotoren
+        from bildmotoren import zimage
+        name = model or bildmotoren.gewaehlt()
+        m = bildmotoren.modelle().get(name) or {}
+        if m.get("bauart") == "zimage":
+            return zimage.werte({"cfg": cfg}, m["dit"])["cfg"] <= 1.0
+        return m.get("bauart") in ("chroma", "qwenimage") and float(cfg or bildmotoren.vorgaben(name)["cfg"]) <= 1.0
+    except Exception:
+        return False
 
 
 def ablage_bauart(model: str | None = None, vorlage: str | None = None) -> str | None:
@@ -379,7 +452,8 @@ def _params(path: str) -> str:
 
 def parse_opts(text: str) -> dict:
     """Zieht --neg/--steps/--cfg/--size/--seed/--model/--sampler/--ohne-gesicht/--figur aus dem Text.
-    Rest = Prompt. --cfg wirkt nur bei WebUI/ComfyUI, --neg bei Krea 2 erst ab CFG > 1 (Schaltzentrale)."""
+    Rest = Prompt. --cfg wirkt bei WebUI/ComfyUI und den Bild-Motoren mit CFG, --neg bei Krea 2 und Z-Image erst
+    ab CFG > 1 (Krea 2: Schaltzentrale)."""
     opts: dict = {}
 
     def take(pattern, conv):

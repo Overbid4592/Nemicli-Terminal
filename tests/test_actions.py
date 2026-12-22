@@ -306,6 +306,7 @@ class ImageOpeningTests(unittest.TestCase):
         # paint() gibt den Pfad zurück; missing_reason_aktiv() prüft den aktiven Motor.
         return NS(backend=lambda: "krea", missing_reason_aktiv=lambda: None,
                   modell_aufloesen=lambda wunsch: (None, ""),
+                  gegen_ohne_wirkung=lambda *_a, **_k: False,
                   paint=Mock(return_value="synthetic.png"))
 
     def test_open_failure_preserves_saved_image_and_reports_failure(self):
@@ -728,10 +729,10 @@ class WindowsPfadeImJson(unittest.TestCase):
     """Modelle schreiben Windows-Pfade mit EINEM Backslash – der Block darf nicht stumm wegfallen."""
 
     def test_einfacher_backslash_wird_repariert(self):
-        text = '```aktion\n{"tool": "datei_lesen", "pfad": "C:\\Users\\user\\Desktop\\brief.md"}\n```'
+        text = '```aktion\n{"tool": "datei_lesen", "pfad": "C:\\Users\\example\\Desktop\\brief.md"}\n```'
         text = text.replace("\\\\", "\\")            # so, wie das Modell es schreibt: EIN Backslash
         acts, rest = A.parse_actions(text)
-        self.assertEqual([{"tool": "datei_lesen", "pfad": r"C:\Users\user\Desktop\brief.md"}], acts)
+        self.assertEqual([{"tool": "datei_lesen", "pfad": r"C:\Users\example\Desktop\brief.md"}], acts)
         self.assertEqual("", rest)
 
     def test_gueltige_escapes_im_pfad_werden_zurueckgedreht(self):

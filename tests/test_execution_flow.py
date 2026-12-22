@@ -147,15 +147,16 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         # Aktions-Protokoll NICHT in die echte Datei schreiben.
         import tempfile
         self._log_tmp = tempfile.TemporaryDirectory()
-        self._log_alt = protokoll.PFAD
+        log_alt = protokoll.PFAD
         protokoll.PFAD = Path(self._log_tmp.name) / "aktionen.log"
-        self.addCleanup(lambda: setattr(protokoll, "PFAD", self._log_alt))
+        self.addCleanup(lambda: setattr(protokoll, "PFAD", log_alt))
         self.addCleanup(self._log_tmp.cleanup)
         # Whitelist-Datei nicht im echten Programm-Ordner anlegen.
-        self._wl_alt = sicherheit.WHITELIST_DATEI
+        # Lokal gemerkt: ein Test ruft setup_flow mehrmals, jeder Aufräumer stellt seinen eigenen Vorgänger zurück.
+        wl_alt = sicherheit.WHITELIST_DATEI
         sicherheit.WHITELIST_DATEI = Path(self._log_tmp.name) / "befehl_whitelist.json"
         sicherheit.whitelist_neu_laden()
-        self.addCleanup(lambda: (setattr(sicherheit, "WHITELIST_DATEI", self._wl_alt),
+        self.addCleanup(lambda: (setattr(sicherheit, "WHITELIST_DATEI", wl_alt),
                                  sicherheit.whitelist_neu_laden()))
         self.ns = dict(asyncio=asyncio, itertools=itertools, time=time, ui=ui, MAX_STEPS=4, MAX_LESE_STEPS=7,
                        contextlib=__import__("contextlib"), _NICHT_ABGEWARTET=object(), _NUR_WERKZEUGE=None,

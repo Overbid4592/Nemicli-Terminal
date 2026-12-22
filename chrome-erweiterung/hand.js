@@ -6,6 +6,8 @@ if (!window.__nemiHand) {
   window.__nemiHand = true;
 
   const karte = new Map();                     // Nr -> Element der zuletzt gesehenen Liste
+  let karteRunde = "";                         // Chat-Runde, zu der die Liste gehört
+  let stopps = 0;                              // zählt Esc/Stopp; eine Aktion von davor macht nicht weiter
   const MAX_ELEMENTE = 120;
   const MAX_TEXT = 5000;
   const AUSWAHL = [
@@ -41,7 +43,8 @@ if (!window.__nemiHand) {
 
   function beschriftung(el) {
     const art = artVon(el);
-    if (art === "feld" || art === "auswahl") return feldBeschriftung(el);
+    const option = (el.getAttribute("role") || "").toLowerCase() === "option";
+    if (art === "feld" || (art === "auswahl" && !option)) return feldBeschriftung(el);
     const bild = el.querySelector && el.querySelector("img[alt]");
     return kurz(el.innerText || el.getAttribute("aria-label") || el.title || el.value || (bild && bild.alt) || "");
   }
@@ -52,8 +55,9 @@ if (!window.__nemiHand) {
     const typ = (el.type || "").toLowerCase();
     if (tag === "a" || rolle === "link") return "link";
     if (["checkbox", "radio"].includes(typ) || ["checkbox", "radio", "switch"].includes(rolle)) return "haken";
+    if (tag === "textarea" || (tag === "input" && TEXTARTEN.includes(typ))) return "feld";   // auch Suchfelder mit Vorschlägen
     if (tag === "select" || rolle === "combobox" || rolle === "option") return "auswahl";
-    if (tag === "textarea" || el.isContentEditable || ["textbox", "searchbox"].includes(rolle)) return "feld";
+    if (el.isContentEditable || ["textbox", "searchbox"].includes(rolle)) return "feld";
     if (tag === "input") return TEXTARTEN.includes(typ) || typ === "password" ? "feld"
       : ["submit", "button", "reset", "image"].includes(typ) ? "knopf" : "anderes";
     if (rolle === "tab") return "reiter";
@@ -80,15 +84,21 @@ if (!window.__nemiHand) {
   const imBild = (r) => r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
 
   function seitenText() {
-    const t = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    const t = window.__nemiText(document.body, { max: 200000 });      // seitentext.js
     if (t.length <= MAX_TEXT) return t;
     const hoehe = Math.max(document.documentElement.scrollHeight, 1);
     const start = Math.max(0, Math.floor(t.length * (scrollY / hoehe)) - 500);   // ungefähr dort, wo man ist
     return (start > 0 ? "… " : "") + t.slice(start, start + MAX_TEXT) + (start + MAX_TEXT < t.length ? " …" : "");
   }
 
-  function ansehen() {
+  // Schickt dieser Knopf ein Formular ab? Dann wird immer einzeln gefragt, egal was draufsteht.
+  const schickt = (el) => !!el.form && ["submit", "image"].includes((el.type || "").toLowerCase());
+
+  const moeglich = (el) => [...el.options].filter((o) => !o.disabled && kurz(o.label));
+
+  function ansehen(runde) {
     karte.clear();
+    karteRunde = runde;
     const alle = [...document.querySelectorAll(AUSWAHL)].filter(sichtbar);
     const drin = new Set();
     const elemente = [];
@@ -108,6 +118,8 @@ if (!window.__nemiHand) {
       if (e.art === "link" && el.href) {
         try { const u = new URL(el.href); e.ziel = kurz(u.host + u.pathname, 60); } catch (_) {}
       }
+      if (schickt(el)) e.sendet = true;
+      if (el.tagName.toLowerCase() === "select" && !sperre) e.optionen = moeglich(el).slice(0, 40).map((o) => kurz(o.label, 40));
       if (e.art === "haken") e.an = el.checked === true || el.getAttribute("aria-checked") === "true";
       elemente.push(e);
     }
@@ -174,21 +186,28 @@ if (!window.__nemiHand) {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && document.getElementById(EIGEN + "-banner")) {
+      stopps++;
       chrome.runtime.sendMessage({ typ: "hand-stopp" }).catch(() => {});
     }
   }, true);
 
   // --- Aktionen ---
-  function ziel(nr) {
-    const el = karte.get(Number(nr));
+  function ziel(nr, runde) {
+    const el = runde === karteRunde ? karte.get(Number(nr)) : null;
     if (!el || !document.contains(el)) throw new Error(`Nr. ${nr} gibt es auf dieser Seite nicht mehr – erst ansehen.`);
     if (gesperrt(el)) throw new Error("Passwort- und Zahlungsfelder fasst die Browser-Hand nicht an.");
     return el;
   }
 
-  async function klicken(nr) {
-    const el = ziel(nr);
+  function nichtGestoppt(vorher) {
+    if (vorher !== stopps) { frei(); throw new Error("Angehalten – nichts mehr ausgeführt."); }
+  }
+
+  async function klicken(nr, runde) {
+    const vorher = stopps;
+    const el = ziel(nr, runde);
     await zeigeAuf(el);
+    nichtGestoppt(vorher);
     const text = beschriftung(el);
     if (el.tagName.toLowerCase() === "a" && el.target === "_blank" && /^https:/i.test(el.href)) {
       location.assign(el.href);                // im selben Tab bleiben, damit die Hand weiter sieht
@@ -205,10 +224,26 @@ if (!window.__nemiHand) {
     return `geklickt: „${text}“`;
   }
 
-  async function tippen(nr, text, enter) {
-    const el = ziel(nr);
-    if (artVon(el) !== "feld") throw new Error(`Nr. ${nr} ist kein Eingabefeld.`);
+  function auswaehlen(el, text) {
+    const gesucht = kurz(text).toLowerCase();
+    const alle = moeglich(el);
+    const teil = alle.filter((o) => kurz(o.label).toLowerCase().includes(gesucht));
+    const o = alle.find((x) => kurz(x.label).toLowerCase() === gesucht) || (teil.length === 1 ? teil[0] : null);
+    if (!o) throw new Error(`„${kurz(text)}“ ` + (teil.length ? "passt auf mehrere Einträge." : "steht nicht in der Auswahlliste."));
+    el.selectedIndex = o.index;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return `in „${feldBeschriftung(el)}“ gewählt: „${kurz(o.label)}“`;
+  }
+
+  async function tippen(nr, text, enter, runde) {
+    const vorher = stopps;
+    const el = ziel(nr, runde);
+    const liste = el.tagName.toLowerCase() === "select";
+    if (artVon(el) !== "feld" && !liste) throw new Error(`Nr. ${nr} ist kein Eingabefeld.`);
     await zeigeAuf(el);
+    nichtGestoppt(vorher);
+    if (liste) return auswaehlen(el, text);
     el.focus({ preventScroll: true });
     if (el.isContentEditable) {
       document.execCommand("selectAll", false, null);
@@ -221,6 +256,7 @@ if (!window.__nemiHand) {
     el.dispatchEvent(new Event("change", { bubbles: true }));
     if (enter) {
       await warte(150);
+      nichtGestoppt(vorher);
       const opt = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
       const weiter = el.dispatchEvent(new KeyboardEvent("keydown", opt));
       el.dispatchEvent(new KeyboardEvent("keypress", opt));
@@ -244,14 +280,15 @@ if (!window.__nemiHand) {
     if (msg.farben && /^#[0-9a-f]{3,8}$/i.test(msg.farben.a || "") && /^#[0-9a-f]{3,8}$/i.test(msg.farben.b || "")) {
       farben = msg.farben;
     }
+    if (msg.art === "stopp") { stopps++; frei(); return { ok: true }; }
     if (msg.art === "aufraeumen") { aufraeumen(); return { ok: true }; }
     if (msg.art === "frei") { frei(); return { ok: true }; }
     banner();
-    if (msg.art === "ansehen") return ansehen();
-    if (msg.art === "zeigen") { await zeigeAuf(ziel(msg.nr)); return { ok: true }; }
+    if (msg.art === "ansehen") return ansehen(msg.runde);
+    if (msg.art === "zeigen") { await zeigeAuf(ziel(msg.nr, msg.runde)); return { ok: true }; }
     let getan;
-    if (msg.art === "klicken") getan = await klicken(msg.nr);
-    else if (msg.art === "tippen") getan = await tippen(msg.nr, String(msg.text || ""), !!msg.enter);
+    if (msg.art === "klicken") getan = await klicken(msg.nr, msg.runde);
+    else if (msg.art === "tippen") getan = await tippen(msg.nr, String(msg.text || ""), !!msg.enter, msg.runde);
     else if (msg.art === "scrollen") getan = scrollen(msg.richtung || "runter");
     else throw new Error("Unbekannte Aktion.");
     frei();

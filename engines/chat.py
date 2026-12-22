@@ -28,6 +28,7 @@ from anthropic import AsyncAnthropic
 
 import gespraechsstand as GS
 import persona
+import wiederholung
 import models as M
 import pricing
 
@@ -236,7 +237,7 @@ class Chat:
         schlank = persona.anleitung_schlank()
         verlauf = self._gesendet(user_text)
         await self._vorsatz_merken(verlauf[-1] if self._kette else self.messages[-1], user_text, schlank)
-        api_verlauf = _mit_hinweis(self._mit_vorsaetzen(verlauf),
+        api_verlauf = _mit_hinweis(self._mit_vorsaetzen(wiederholung.verlauf_entschaerfen(verlauf)),
                                    "\n\n".join(t for t in (self.denk_hinweis, self.rollen_anker) if t))
         self.denk_hinweis = self.rollen_anker = ""
         if self._tools is None:
@@ -255,6 +256,7 @@ class Chat:
                            "text": await persona.build_system_prompt_async("", kompakt_fuer_lokal=schlank,
                                                                            mit_gedaechtnis=False)}]
         full = ""
+        waechter, schleife = wiederholung.Waechter(), False
         try:
             async with self.client.messages.stream(
                 model=self.model,
@@ -286,7 +288,11 @@ class Chat:
                     elif getattr(d, "type", None) == "text_delta":
                         full += d.text
                         yield {"type": "text", "text": d.text}
-                final = await stream.get_final_message()
+                        if (schnitt := waechter.pruefen(full)) is not None:
+                            full = full[:schnitt].rstrip() + wiederholung.MARKE
+                            schleife = True
+                            break
+                final = None if schleife else await stream.get_final_message()
         except Exception:
             # Bei einem Fehler den angehängten User-Eintrag entfernen,
             # damit der Verlauf konsistent bleibt, dann weiterreichen.
@@ -297,6 +303,13 @@ class Chat:
         # Anthropic lehnt einen leeren Assistant-Turn beim nächsten Aufruf ab
         # (z.B. wenn das Modell nur "thinking" lieferte). Platzhalter sichert die
         # gültige user/assistant-Abwechslung im Verlauf.
+        if schleife:
+            yield {"type": "note", "text": "🔁 Die Antwort lief in eine Wiederholung – abgebrochen. Im Verlauf "
+                                           "bleibt nur der Anfang, das Modell kopiert den Müll nicht weiter."}
+            self._kette_leeren()
+            self.abgeschnitten = False
+            self.messages.append({"role": "assistant", "content": full})
+            return
         aufrufe = [b for b in final.content if getattr(b, "type", "") == "tool_use"]
         self.abgeschnitten = getattr(final, "stop_reason", "") == "max_tokens"
         if aufrufe and getattr(final, "stop_reason", "") == "max_tokens":

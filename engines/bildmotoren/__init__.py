@@ -3,13 +3,14 @@ bildmotoren - Bild-Modelle neben Krea 2, je Bauart ein eigener Motor.
 
 Ordner `KI-Modelle/KI-Bild/BildgenKI/` (früher `Models/Bildmodelle/` im Daten- und Programmordner):
 
-    <Name>/                Modell: eine .safetensors (auch in Teilen) oder .gguf mit dem DiT,
-                           optional eigene text_encoders/, vae/, tokenizer/
+    <Name>/                Modell: eine .safetensors (auch in Teilen) oder .gguf mit dem DiT und das Zubehör,
+                           lose daneben oder in Unterordnern (auch split_files/, text_encoder/, tokenizer_2/ …)
     <datei>.gguf|.safetensors   ein DiT direkt im Ordner zählt ebenso als Modell
-    text_encoders/ vae/ tokenizer/   geteilt von allen Modellen
+    text_encoders/ vae/ tokenizer/   geteilt von allen Modellen (freiwillig)
 
+Gesucht wird im Modellordner, dann in den geteilten Ordnern, dann bei den Nachbarn (auch Krea 2).
 Die Bauart wird an den Tensornamen erkannt, nicht am Dateinamen; Text-Encoder und VAE an ihrer
-Form. Bekannte Dateien (Liste je Bauart) werden einmal je Dateistand per SHA-256 geprüft;
+Form, Tokenizer am Inhalt. Bekannte Dateien (Liste je Bauart) werden einmal je Dateistand per SHA-256 geprüft;
 eine Abweichung sperrt die Datei. Unbekannte Dateien laufen, gelten aber als ungeprüft.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -38,6 +40,11 @@ except Exception:                                      # Selbsttest ohne Bootstr
 # Unterordner, die kein eigenes Modell dieser Motoren sind (Krea 2 hat einen eigenen Motor)
 GETEILT = ("text_encoders", "vae", "tokenizer", "tokenizer_t5", "tokenizer_clip")
 FREMD = (_KREA,)
+# Ordner, die Modelle nur sammeln (ComfyUI-Aufteilung): ihr Name ist kein Modellname
+SAMMEL = ("diffusion_models", "unet", "checkpoints", "split_files")
+GETEILT_AUCH = ("text_encoder", "text_encoder_2", "tokenizer_2", "clip", "split_files")   # so heißen sie im Original
+TIEFE = 3                                              # so viele Ebenen unter dem Modellordner
+TRENNER = " · "                                        # „Ordner · Datei“, wenn ein Ordner mehrere Modelle enthält
 GEPRUEFT = ".geprueft.json"
 BACKEND = "motor"
 MAX_KANTE = 2048
@@ -74,6 +81,24 @@ def _kandidaten(d: Path) -> list[Path]:
             if p.is_file() and p.suffix.lower() in (".gguf", ".safetensors") and not ist_folgeteil(p)]
 
 
+def _baum(d: Path, tiefe: int = TIEFE) -> list[Path]:
+    """`d` und seine Unterordner, die oberen zuerst; versteckte bleiben außen vor."""
+    try:
+        if not d.is_dir():
+            return []
+        aus, ebene = [d], [d]
+        for _ in range(tiefe):
+            ebene = [x for e in ebene for x in sorted(e.iterdir()) if x.is_dir() and not x.name.startswith(".")]
+            aus += ebene
+        return aus
+    except OSError:
+        return []
+
+
+def _stamm(p: Path) -> str:
+    return re.sub(r"-00001-of-\d{5}$", "", p.stem)
+
+
 _CACHE: dict = {}
 
 
@@ -95,10 +120,15 @@ def modelle() -> dict[str, dict]:
             if (b := bauart_von(p)) and p.stem not in aus:
                 aus[p.stem] = {"name": p.stem, "bauart": b, "dit": p, "ordner": o}
         for unter in sorted(x for x in o.iterdir() if x.is_dir() and x.name not in GETEILT + FREMD):
-            for p in _kandidaten(unter):
-                if (b := bauart_von(p)) and unter.name not in aus:
-                    aus[unter.name] = {"name": unter.name, "bauart": b, "dit": p, "ordner": unter}
-                    break
+            funde = [(p, b) for d in _baum(unter) for p in _kandidaten(d) if (b := bauart_von(p))]
+            sammel = unter.name in SAMMEL
+            for p, b in funde:
+                name = (_stamm(p) if sammel else unter.name if len(funde) == 1
+                        else f"{unter.name}{TRENNER}{_stamm(p)}")
+                if name in aus:
+                    name += p.suffix
+                if name not in aus:
+                    aus[name] = {"name": name, "bauart": b, "dit": p, "ordner": o if sammel else unter}
     _CACHE.update(schluessel=schluessel, modelle=aus)
     return aus
 
@@ -116,15 +146,72 @@ def _passt(p: Path, passt, dit: Path) -> bool:
         return False
 
 
+def _krea_ordner() -> list[Path]:
+    try:
+        import krea
+        return list(krea.KREA_DIRS)
+    except Exception:
+        return []
+
+
+def _orte(m: dict, art: str) -> list[Path]:
+    """Wo Zubehör liegen darf, der Reihe nach: Modellordner, geteilte Ordner, Nachbarn. `art` zuerst."""
+    eigen = [m["ordner"] / art, *_baum(m["ordner"])] if m["ordner"] not in ORDNER else []
+    geteilt = [o / art for o in ORDNER] + [d for o in ORDNER for n in GETEILT + GETEILT_AUCH for d in _baum(o / n)]
+    nachbarn = [d for x in [*(n["ordner"] for n in modelle().values() if n["ordner"] not in ORDNER), *_krea_ordner()]
+                for d in _baum(x)]
+    return list(dict.fromkeys([*eigen, *geteilt, *ORDNER, *nachbarn]))
+
+
 def _suche(m: dict, art: str, passt, extra: list | None = None) -> Path | None:
-    """Zubehör (text_encoders/vae) im Modellordner, sonst im geteilten Ordner (und `extra`) – passend zum DiT."""
-    orte = [m["ordner"] / art] if m["ordner"] not in ORDNER else []
-    orte += [o / art for o in ORDNER] + list(extra or [])
-    for o in orte:
+    """Zubehör (text_encoders/vae), das zum DiT passt – erkannt an der Form, nicht am Namen."""
+    for o in [*_orte(m, art), *(extra or [])]:
         for p in _kandidaten(o):
-            if _passt(p, passt, m["dit"]):
+            if p != m["dit"] and _passt(p, passt, m["dit"]):
                 return p
     return None
+
+
+_TOK_ART: dict = {}
+
+
+def tokenizer_art(d: Path) -> str | None:
+    """„qwen3“, „qwen2“, „t5“, „clip“ oder None – am Inhalt, denn im Original heißen sie alle „tokenizer“."""
+    da = {n: d / n for n in ("tokenizer.json", "vocab.json", "merges.txt", "tokenizer_config.json") if (d / n).is_file()}
+    try:
+        k = (str(d), tuple((n, p.stat().st_mtime_ns) for n, p in da.items()))
+        if k in _TOK_ART:
+            return _TOK_ART[k]
+        ganz = da["tokenizer.json"].read_bytes() if "tokenizer.json" in da else b""
+        paar = "vocab.json" in da and "merges.txt" in da
+        cfg = da["tokenizer_config.json"].read_bytes() if "tokenizer_config.json" in da else b""
+        if b'"Unigram"' in ganz:
+            art = "t5"
+        elif paar and b"<|startoftext|>" in da["vocab.json"].read_bytes():
+            art = "clip"
+        elif b"<|im_start|>" in (ganz or (cfg if paar else b"")):
+            art = "qwen3" if b"<think>" in (ganz or cfg) else "qwen2"
+        else:
+            art = None
+    except OSError:
+        return None
+    _TOK_ART[k] = art
+    return art
+
+
+def _tokenizer(m: dict, art: str) -> Path:
+    """Ordner des Tokenizers: am Inhalt erkannt, sonst der mit dem passenden Namen; fehlt er, der Ort dafür."""
+    modul = BAUARTEN[m["bauart"]]
+    soll = {"tokenizer_t5": ("t5",), "tokenizer_clip": ("clip",)}.get(art, getattr(modul, "TOKENIZER_ART", ("qwen3", "qwen2")))
+    orte = _orte(m, art)
+    unklar = [o for o in orte if o.name == art and tokenizer_art(o) is None
+              and any((o / n).is_file() for n in ("tokenizer.json", "vocab.json"))]
+    erkannt = [o for o in orte if tokenizer_art(o) in soll]
+    eigen = [o for o in unklar if m["ordner"] in o.parents and m["ordner"] not in ORDNER]
+    fehlt = m["ordner"] / art
+    if tokenizer_art(fehlt) is not None:               # dort liegt schon der eines anderen Text-Encoders
+        fehlt = m["ordner"] / f"{art}_{soll[0]}"
+    return next(iter([*eigen, *erkannt, *unklar]), fehlt)
 
 
 def teile(name: str | None = None) -> dict:
@@ -134,14 +221,44 @@ def teile(name: str | None = None) -> dict:
         return {}
     modul = BAUARTEN[m["bauart"]]
     aus = {"name": m["name"], "bauart": m["bauart"], "dit": m["dit"],
-           "text": _suche(m, "text_encoders", modul.text_passt),
-           "vae": _suche(m, "vae", modul.vae_passt, getattr(modul, "vae_orte", list)())}
+           "ordner": m["ordner"], "text": None, "vae": None}
+    if not hasattr(modul, "eigene_teile"):
+        aus.update(text=_suche(m, "text_encoders", modul.text_passt),
+                   vae=_suche(m, "vae", modul.vae_passt, getattr(modul, "vae_orte", list)()))
     if hasattr(modul, "clip_passt"):
         aus["clip"] = _suche(m, "text_encoders", modul.clip_passt)
     if hasattr(modul, "eigene_teile"):                 # ganzer Checkpoint: Text-Encoder und VAE stecken darin
         aus.update(modul.eigene_teile(m["dit"]))
     for art in ("tokenizer",) + tuple(getattr(modul, "TOKENIZER", {})):
-        aus[art] = next((o / art for o in ([m["ordner"]] + ORDNER) if (o / art).is_dir()), ORDNER[0] / art)
+        aus[art] = _tokenizer(m, art)
+    return aus
+
+
+def _kurz(p: Path) -> str:
+    for o in ORDNER:
+        if p.is_relative_to(o):
+            return p.relative_to(o).as_posix()
+    return str(p)
+
+
+def bericht() -> list[tuple[str, str | None, list[str]]]:
+    """Je Modell (Name, was fehlt oder None, Zeilen „Teil: Fundort“); zuletzt Dateien, die kein Modell nutzt."""
+    aus, benutzt = [], set()
+    for name in modelle():
+        t = teile(name)
+        zeilen = []
+        for art, nett in (("dit", "Modell"), ("text", "Text-Encoder"), ("clip", "CLIP"), ("vae", "VAE")):
+            if t.get(art) is not None:
+                benutzt.add(t[art])
+                zeilen.append(f"{nett}: {_kurz(t[art])}")
+        aus.append((name, missing_reason(name), list(dict.fromkeys(zeilen))))
+    fremd = [d for o in ORDNER for n in FREMD for d in _baum(o / n)]
+    import krea
+    krea_dits = set(krea.discover().values())
+    rest = [p for o in ORDNER for d in _baum(o, TIEFE + 1) if d not in fremd for p in _kandidaten(d)
+            if p not in benutzt and p not in krea_dits]
+    if rest:
+        aus.append(("Von keinem Modell genutzt", None, [_kurz(p) for p in dict.fromkeys(rest)]))
     return aus
 
 
@@ -156,6 +273,8 @@ def gewaehlt() -> str | None:
     except Exception:
         g = None
     alle = modelle()
+    if g and g not in alle:                             # der Ordner enthält inzwischen mehrere Modelle
+        g = next((n for n in alle if n.startswith(g + TRENNER)), None)
     return g if g in alle else next(iter(alle), None)
 
 
@@ -180,12 +299,19 @@ def vorgaben(name: str | None = None) -> dict:
     return BAUARTEN[m["bauart"]].vorgaben(m["dit"])
 
 
+def nimmt_gegenprompt(name: str | None = None) -> bool:
+    m = modelle().get(name or gewaehlt() or "")
+    return bool(m) and bool(getattr(BAUARTEN[m["bauart"]], "NEGATIV", False))
+
+
 def schritte(name: str | None = None) -> int:
     """Gespeicherte Schrittzahl der Bauart (`bild_<bauart>_schritte`), sonst die Vorgabe des Modells."""
     m = modelle().get(name or gewaehlt() or "")
     bauart = m["bauart"] if m else "zimage"
     modul = BAUARTEN[bauart]
     standard = vorgaben(name)["schritte"]
+    if m and hasattr(modul, "config_name"):
+        bauart = modul.config_name(m["dit"])
     try:
         import config
         n = int(config.load().get(f"bild_{bauart}_schritte") or standard)
@@ -290,11 +416,11 @@ def missing_reason(name: str | None = None) -> str | None:
     if hasattr(modul, "eigene_teile") and (t["text"] is None or t["vae"] is None):
         return f"{t['dit'].name}: {modul.ZUBEHOER['text' if t['text'] is None else 'vae']}"
     if t["text"] is None:
-        return f"Text-Encoder fehlt: {modul.ZUBEHOER['text']} nach {ordner() / 'text_encoders'}"
+        return f"Text-Encoder fehlt: {modul.ZUBEHOER['text']} nach {t['ordner']}"
     if t["vae"] is None:
-        return f"VAE fehlt: {modul.ZUBEHOER['vae']} nach {ordner() / 'vae'}"
+        return f"VAE fehlt: {modul.ZUBEHOER['vae']} nach {t['ordner']}"
     if "clip" in t and t["clip"] is None:
-        return f"CLIP fehlt: {modul.ZUBEHOER['clip']} nach {ordner() / 'text_encoders'}"
+        return f"CLIP fehlt: {modul.ZUBEHOER['clip']} nach {t['ordner']}"
     for art, inhalt in getattr(modul, "TOKENIZER", {}).items():
         if not any((t[art] / d).exists() for d in ("tokenizer.json", "vocab.json")):
             return f"Tokenizer fehlt: {t[art]} ({inhalt})"
@@ -395,11 +521,14 @@ def loras_lesen(dit: Path, loras: list[tuple[Path, float]], faltung: bool = Fals
 
 def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
              size: tuple[int, int] | None = None, seed: int | None = None, on_status=None,
-             neg: str | None = None, loras: list | None = None, cfg: float | None = None) -> str:
+             neg: str | None = None, loras: list | None = None, cfg: float | None = None,
+             ueber: dict | None = None) -> str:
     """Malt EIN Bild mit dem gewählten Bild-Modell und gibt den Pfad zurück. Blockiert.
     `neg`: Gegen-Prompt – nur Bauarten mit NEGATIV nehmen ihn (dort kommt er zum festgenagelten dazu).
     `loras`: freigegebene LoRAs aus der Ablage [(Pfad, Stärke)] (loraablage.aufloesen) – sie rechnen neben den
-    Gewichten mit, die Gewichte selbst bleiben unverändert. `cfg`: nur Bauarten mit CFG (z. B. eine Tempo-LoRA)."""
+    Gewichten mit, die Gewichte selbst bleiben unverändert. `cfg`: nur Bauarten mit CFG (z. B. eine Tempo-LoRA).
+    `ueber`: shift, sampler, zeitplan, negativ für dieses Bild statt der gespeicherten (nur Bauarten mit `werte`);
+    `negativ` ersetzt den gespeicherten Gegen-Prompt, `neg` kommt dazu."""
     import bildsperre
     prompt, neg = bildsperre.pruefen(prompt, neg)          # feste Grenzen, vor jedem Motor
     from . import gemeinsam
@@ -437,7 +566,10 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
                     pruefen(p, on_status)
             device, dtype = gemeinsam.geraet()
             extra = {"neg": neg} if neg and getattr(modul, "NEGATIV", False) else {}
-            if cfg is not None and "cfg" in inspect.signature(modul.malen).parameters:
+            if hasattr(modul, "werte"):                 # alles einstellbar: je Bild, sonst aus der Config
+                extra = modul.werte({**(ueber or {}), "cfg": cfg}, t["dit"])
+                neg = extra["negativ"] = ", ".join(dict.fromkeys(x for x in (neg, extra["negativ"]) if x))
+            elif cfg is not None and "cfg" in inspect.signature(modul.malen).parameters:
                 extra["cfg"] = float(cfg)
             with L.aktiv(schichten):
                 arr = modul.malen(prompt, t, schritte=n, breite=W, hoehe=H, seed=seed,
@@ -469,8 +601,11 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     meta.add_text("model", t["name"])
     if neg and getattr(modul, "NEGATIV", False):
         meta.add_text("neg", " ".join(str(neg).split())[:2000])
+    rechnung = "".join(f", {k}={extra[k]}" for k in ("sampler", "zeitplan") if k in extra)
+    if "shift" in extra:
+        rechnung += f", shift={extra['shift']:g}"
     meta.add_text("params", f"steps={n}, size={W}x{H}, seed={seed}, backend={t['bauart']}"
-                  + (f", cfg={float(cfg):g}" if "cfg" in extra else ""))
+                  + (f", cfg={float(extra['cfg']):g}" if "cfg" in extra else "") + rechnung)
     import bildstempel
     bildstempel.speichern(arr, out, meta)
     return str(out)
@@ -491,50 +626,59 @@ def _aufloesen(model: str | None) -> str | None:
 # ===========================================================================
 
 LIES_MICH = """\
-=== Bild-Modelle neben Krea 2 ===
+=== Welches Modell braucht welche Dateien? ===
 
-Ein Unterordner je Modell, darin die Modelldatei (.safetensors oder .gguf).
-Text-Encoder und VAE einmal geteilt hier in text_encoders/ und vae/ – oder im
-Modellordner. NemiCLI erkennt die Bauart an der Datei, nicht am Namen.
+Regel: ein Ordner je Modell, darin alle Teile. Die Namen der Unterordner sind frei,
+auch die aus dem Original gehen (split_files/, text_encoder/, tokenizer_2/ ...).
+NemiCLI erkennt jede Datei am Inhalt. Was im Ordner fehlt, sucht es in den geteilten
+Ordnern (text_encoders/, vae/, tokenizer/ ...) und bei den Nachbarn: Was ein Modell
+schon hat, muss das naechste nicht noch einmal haben.
+Pruefen: /bildmodel -> Ordner pruefen.
 
-Z-Image (z. B. Z-Image-Turbo):
-  ZImageTurbo/z_image_turbo_bf16.safetensors   (oder NVFP4, oder eine GGUF Q4…Q8)
-  text_encoders/qwen_3_4b.safetensors          (oder Qwen3-4B-Q8_0.gguf)
-  vae/ae.safetensors
-  tokenizer/tokenizer.json                     (nur bei Text-Encoder als .safetensors)
+Z-Image-Turbo (9 Schritte, CFG 1):
+  Z-Image/z_image_turbo_bf16.safetensors       (oder NVFP4, oder eine GGUF Q4…Q8)
+  Z-Image/text_encoders/qwen_3_4b.safetensors  (oder Qwen3-4B-Q8_0.gguf)
+  Z-Image/vae/ae.safetensors
+  Z-Image/tokenizer/tokenizer.json             (geht auch der von Krea 2; bei GGUF unnoetig)
+  von: huggingface.co/Comfy-Org/z_image_turbo, Tokenizer: huggingface.co/Tongyi-MAI/Z-Image-Turbo
 
-FLUX.2 klein (4B oder 9B):
+FLUX.2 klein 4B oder 9B (4 Schritte; „base“ im Namen: 50 Schritte mit CFG 4):
   Klein4B/flux-2-klein-4b.safetensors          (oder FP8, oder eine GGUF Q2…Q8)
-  text_encoders/qwen_3_4b.safetensors          (9B: qwen_3_8b.safetensors oder Qwen3-8B-Q8_0.gguf)
-  vae/flux2-vae.safetensors
-  Fassungen mit „base“ im Namen rechnen mit 50 Schritten und CFG.
+  Klein4B/text_encoders/qwen_3_4b.safetensors  (9B: qwen_3_8b.safetensors oder Qwen3-8B-Q8_0.gguf)
+  Klein4B/vae/flux2-vae.safetensors            (eigene VAE, nicht ae.safetensors)
+  Klein4B/tokenizer/tokenizer.json             (wie bei Z-Image)
+  von: huggingface.co/Comfy-Org/Flux-2-Klein-4B · 9B nur nach Anmeldung und Zustimmung zur Lizenz
 
-FLUX.1 (dev, schnell und Abwandlungen wie FLUX.1 Krea dev):
+FLUX.1 dev, schnell und Abwandlungen (dev 28, schnell 4 Schritte):
   FluxDev/flux1-dev.safetensors                (oder eine GGUF Q4…Q8)
-  text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors   (oder t5-v1_1-xxl-encoder-Q8_0.gguf)
-  text_encoders/clip_l.safetensors
-  vae/ae.safetensors                           (dieselbe wie bei Z-Image)
-  tokenizer_t5/tokenizer.json                  (aus FLUX.1-schnell, Ordner tokenizer_2)
-  tokenizer_clip/vocab.json + merges.txt       (aus FLUX.1-schnell, Ordner tokenizer)
+  FluxDev/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors   (oder t5-v1_1-xxl-encoder-Q8_0.gguf)
+  FluxDev/text_encoders/clip_l.safetensors
+  FluxDev/vae/ae.safetensors                   (dieselbe wie bei Z-Image)
+  FluxDev/tokenizer_2/tokenizer.json           (T5)
+  FluxDev/tokenizer/vocab.json + merges.txt    (CLIP)
+  von: huggingface.co/black-forest-labs (nur nach Anmeldung), huggingface.co/comfyanonymous/flux_text_encoders
 
-Chroma (z. B. Chroma1-HD): wie FLUX.1, aber ohne CLIP:
+Chroma (z. B. Chroma1-HD) - wie FLUX.1, aber ohne CLIP:
   Chroma/Chroma1-HD.safetensors                (oder eine GGUF)
-  text_encoders/ T5-XXL, vae/ae.safetensors, tokenizer_t5/tokenizer.json
+  Chroma/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors
+  Chroma/vae/ae.safetensors
+  Chroma/tokenizer_t5/tokenizer.json           (aus FLUX.1, Ordner tokenizer_2 - bei Chroma selbst fehlt sie)
+  von: huggingface.co/lodestones/Chroma1-HD
 
-Stable Diffusion (SDXL und SD 1.5, z. B. CyberRealistic XL) – ein ganzer Checkpoint mit CLIP und VAE:
-  CyberRealisticXL/CyberRealisticXLPlay_V10.0_FP16.safetensors
-  tokenizer_clip/vocab.json + merges.txt       (aus stable-diffusion-xl-base-1.0, Ordner tokenizer)
+Qwen-Image und Qwen-Image-2512 (20B, CFG 4 - bei wenig Grafikspeicher eine GGUF Q4_K_M):
+  QwenImage/qwen_image_2512_fp8_e4m3fn.safetensors   (oder NVFP4, oder eine GGUF)
+  QwenImage/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors   (oder Qwen2.5-VL-7B-Instruct-Q8_0.gguf)
+  QwenImage/vae/qwen_image_vae.safetensors     (dieselbe wie bei Krea 2)
+  QwenImage/tokenizer/vocab.json + merges.txt + tokenizer_config.json
+  von: huggingface.co/Comfy-Org/Qwen-Image_ComfyUI, Tokenizer: huggingface.co/Qwen/Qwen-Image
+
+Stable Diffusion (SDXL und SD 1.5) - ein ganzer Checkpoint, CLIP und VAE stecken darin:
+  MeinSDXL/<checkpoint>.safetensors
+  MeinSDXL/tokenizer/vocab.json + merges.txt   (CLIP, derselbe wie bei FLUX.1)
+  von: Tokenizer aus huggingface.co/stabilityai/stable-diffusion-xl-base-1.0
   Gegen-Prompt und CFG: Einstellungen bild_sd_negativ, bild_sd_sdxl_cfg (5) und bild_sd_sd15_cfg (7).
 
-Qwen-Image (auch Qwen-Image-2512, 20B – mit wenig Grafikspeicher eine GGUF Q4_K_M):
-  QwenImage/qwen_image_fp8_e4m3fn.safetensors  (oder NVFP4, oder eine GGUF)
-  text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors   (oder Qwen2.5-VL-7B-Instruct-Q8_0.gguf)
-  vae/qwen_image_vae.safetensors               (liegt sie schon bei Krea 2, wird sie dort gefunden)
-
-Quellen: huggingface.co/Comfy-Org/z_image_turbo, huggingface.co/Comfy-Org/Flux-2-Klein-4B,
-huggingface.co/Comfy-Org/Qwen-Image_ComfyUI, huggingface.co/QuantStack/Qwen-Image-GGUF,
-huggingface.co/unsloth/FLUX.2-klein-4B-GGUF, huggingface.co/unsloth/Z-Image-Turbo-GGUF,
-huggingface.co/unsloth/Qwen3-4B-GGUF, Tokenizer aus huggingface.co/Tongyi-MAI/Z-Image-Turbo.
+Liegen zwei Modelle in einem Ordner, heissen sie „Ordner · Datei“.
 Bekannte Dateien prüft NemiCLI vor dem ersten Laden per SHA-256.
 
 Wenig Grafikspeicher? Eine GGUF (Q4_K_M) nehmen. Was nicht auf die Karte passt,
@@ -546,12 +690,7 @@ Danach: /bildmodel -> Modell wählen.
 
 def ordner_anlegen() -> Path:
     o = ordner()
-    for unter in GETEILT:
-        (o / unter).mkdir(parents=True, exist_ok=True)
-    zettel = o / "Anleitung.txt"
-    if not zettel.exists():
-        try:
-            zettel.write_text(LIES_MICH, encoding="utf-8")
-        except OSError:
-            pass
+    o.mkdir(parents=True, exist_ok=True)
+    import modellorte
+    modellorte.anleitung_schreiben(o / modellorte.ANLEITUNG, modellorte.anleitung("bild"))
     return o

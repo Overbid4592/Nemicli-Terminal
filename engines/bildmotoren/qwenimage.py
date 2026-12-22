@@ -4,7 +4,7 @@ qwenimage.py - Qwen-Image (Alibaba Qwen), auch Qwen-Image-2512: MMDiT mit 60 Dop
     Prompt -> Qwen2.5-VL-7B (Sprachteil, Zustand nach der Schluss-Norm, ohne die 34 Token der Systemvorlage)
            -> DiT -> Qwen-Image-VAE (dieselbe wie Krea 2) -> PNG
 
-50 Schritte mit „echtem“ CFG 4 gegen einen leeren Prompt, Norm der Vorhersage zurück auf die des Prompts.
+50 Schritte mit „echtem“ CFG 4 gegen den Gegen-Prompt, Norm der Vorhersage zurück auf die des Prompts.
 Zeitverschiebung nach Bildgröße, letzter Schritt auf 0.02 gestreckt. Namen wie diffusers (auch ComfyUI, GGUF).
 """
 
@@ -18,14 +18,18 @@ from .gewichte import Quelle, namen, ohne_praefix, zu
 
 TITEL = "Qwen-Image"
 SYMBOL = "🟧"
-STANDARD = {"schritte": 30, "groesse": (1328, 1328), "cfg": 4.0}
+STANDARD = {"schritte": 50, "groesse": (1328, 1328), "cfg": 4.0}
 SCHRITTE = (4, 60)
+NEGATIV = True                          # nimmt einen Gegen-Prompt (bildmotoren.generate)
 VORLAGE = ("<|im_start|>system\nDescribe the image by detailing the color, shape, size, texture, quantity, text, "
            "spatial relationships of the objects and background:<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n"
            "<|im_start|>assistant\n")
 VORLAGE_WEG = 34                        # Token der Systemvorlage, die nicht ans DiT gehen
 TEXT_MAX = 1024
-GEGEN_PROMPT = " "
+# Ohne eigenen Gegen-Prompt: Qwen-Image keiner, Qwen-Image-2512 der Vorschlag des Herstellers (übersetzt)
+GEGEN_PROMPT = ""
+GEGEN_PROMPT_2512 = ("low resolution, low quality, deformed limbs, deformed fingers, oversaturated image, waxy look, face "
+                     "without details, overly smooth, AI-generated look, chaotic composition, blurry or distorted text")
 ROPE_ACHSEN = (16, 56, 56)
 ROPE_THETA = 10000.0
 EPS = 1e-6
@@ -280,11 +284,17 @@ def cfg_mischen(v_pos, v_neg, cfg: float):
 
 
 def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, seed: int,
-          device, dtype, on_status=None, cfg: float | None = None):
+          device, dtype, on_status=None, cfg: float | None = None, neg: str | None = None):
+    """`neg`: Gegen-Prompt zu diesem Bild, wirkt mit CFG über 1."""
     import torch
     cfg = STANDARD["cfg"] if cfg is None else cfg
     ctx = text_zustand(prompt, teile, device, dtype, on_status)
-    neg = text_zustand(GEGEN_PROMPT, teile, device, dtype) if cfg > 1.0 else None
+    if cfg > 1.0:
+        import bildsperre
+        ohne = GEGEN_PROMPT_2512 if "2512" in Path(teile["dit"]).name else GEGEN_PROMPT
+        neg = text_zustand(bildsperre.gegenprompt(neg or ohne), teile, device, dtype)
+    else:
+        neg = None
 
     if on_status:
         on_status(f"{TITEL}: Modell in den Grafikspeicher …")

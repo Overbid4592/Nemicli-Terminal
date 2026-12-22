@@ -45,7 +45,7 @@ Die Persönlichkeit spricht die Kleidung mit dem Nutzer ab und setzt sie beim Ma
 | `"keins"` | keine Kleidung, kein Standard-Outfit |
 | fehlt | Outfit `standard` – außer die Szene kleidet die Figur selbst ganz ein oder sagt, dass sie (teilweise) unbekleidet ist (z. B. „topless“, „nackt“) |
 
-Die feste Bildsperre gilt immer: alle im Bild sind erwachsen, kein Gore, kein Krieg.
+Die feste Bildsperre gilt immer: alle im Bild sind erwachsen, kein Blut, kein Gore, kein Krieg, keine Deepfakes.
 
 ---
 

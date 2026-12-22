@@ -382,6 +382,62 @@ class BridgeTests(unittest.TestCase):
 
         asyncio.run(go())
 
+    def test_browser_hand_abbruch_kommt_in_der_leiste_an(self):
+        """Wartet NemiCLI nicht mehr auf eine Aktion, erfährt es die Leiste."""
+        async def chatten(auftrag, senden, fragen):
+            await auftrag["hand"]({"art": "klicken", "nr": 1}, 0.05)
+            warten = asyncio.ensure_future(auftrag["hand"]({"art": "klicken", "nr": 2}, 30))
+            await asyncio.sleep(0.05)
+            warten.cancel()
+            await asyncio.gather(warten, return_exceptions=True)
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            port = _freier_port()
+            br = C.Bridge(loop, None, key="k6", port=port, chatten=chatten)
+            self.assertTrue(br.start())
+            try:
+                def anfragen():
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/chat", method="POST", data=json.dumps({"text": "Hi"}).encode(),
+                        headers={"Content-Type": "application/json", "X-Nemi-Key": "k6"})
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return [json.loads(z)["t"] for z in r]
+                return await loop.run_in_executor(None, anfragen)
+            finally:
+                br.stop()
+        self.assertEqual(["hand", "hand_stopp", "hand", "hand_stopp"], asyncio.run(go()))
+
+    def test_rechtsklick_lebenszeichen(self):
+        """Lange Antworten: Köpfe und Leerzeichen vorab, danach gültiges JSON – auch bei Fehler und Zeitablauf."""
+        async def beantworten(auftrag, fremd):
+            await asyncio.sleep(30 if "ewig" in fremd else 0.3)
+            if "kaputt" in fremd:
+                raise RuntimeError("kein Modell")
+            return "fertig"
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            port = _freier_port()
+            br = C.Bridge(loop, beantworten, key="k7", port=port)
+            self.assertTrue(br.start())
+            try:
+                def anfragen(text):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/antwort", method="POST", data=json.dumps({"text": text}).encode(),
+                        headers={"Content-Type": "application/json", "X-Nemi-Key": "k7"})
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.read().decode("utf-8")
+                return [await loop.run_in_executor(None, anfragen, x) for x in ("gut", "kaputt", "ewig")]
+            finally:
+                br.stop()
+        with mock.patch.object(C, "MENUE_PULS_S", 0.05), mock.patch.object(C, "TIMEOUT_S", 0.8):
+            gut, kaputt, ewig = asyncio.run(go())
+        self.assertTrue(gut.startswith("  "))
+        self.assertEqual({"antwort": "fertig"}, json.loads(gut))
+        self.assertEqual({"fehler": "kein Modell"}, json.loads(kaputt))
+        self.assertIn("zu lange", json.loads(ewig)["fehler"])
+
     def test_empfang_abschaltbar(self):
         """Aus heißt: der Port lauscht gar nicht – beim Start nicht und sofort nach /chrome aus."""
         import types

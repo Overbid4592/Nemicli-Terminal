@@ -59,7 +59,10 @@ async function anNemi(pfad, daten) {
   await echtesNemi(port, key);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 240000);
-  let r;
+  // Chrome beendet dieses Skript nach 30 Sekunden Ruhe; ein Chrome-Aufruf zwischendurch hält es wach. NemiCLI schickt
+  // bei langen Antworten vorab Leerzeichen, damit auch die Anfrage selbst nicht als hängend gilt.
+  const wach = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20000);
+  let r, j;
   try {
     r = await fetch(`http://127.0.0.1:${port}${pfad}`, {
       method: "POST",
@@ -67,13 +70,16 @@ async function anNemi(pfad, daten) {
       body: JSON.stringify(daten),
       signal: ctrl.signal,
     });
+    j = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
   } catch (e) {
-    throw new Error("NemiCLI läuft nicht (oder anderer Port). NemiCLI starten und nochmal versuchen.");
+    throw new Error(ctrl.signal.aborted ? "Die Antwort hat zu lange gedauert."
+      : r ? "Die Verbindung zu NemiCLI ist abgebrochen."
+      : "NemiCLI läuft nicht (oder anderer Port). NemiCLI starten und nochmal versuchen.");
   } finally {
     clearTimeout(timer);
+    clearInterval(wach);
   }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.fehler || `Fehler ${r.status}`);
+  if (!r.ok || j.fehler) throw new Error(j.fehler || `Fehler ${r.status}`);
   return j.antwort || "";
 }
 
@@ -84,7 +90,7 @@ async function sende(tabId, msg) {
     return await chrome.tabs.sendMessage(tabId, msg);
   } catch (e) {
     try {
-      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["seitentext.js", "content.js"] });
     } catch (e2) {
       throw new Error("Auf dieser Seite geht das nicht (" + (e2.message || e2) + ")");
     }

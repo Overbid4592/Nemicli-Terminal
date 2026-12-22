@@ -4,8 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEILE = ("main.py", "Hauptprogramm/main_dienste.py", "Hauptprogramm/main_befehle.py", "Hauptprogramm/main_start.py")
-if str(ROOT / "Hauptprogramm") not in sys.path:
-    sys.path.append(str(ROOT / "Hauptprogramm"))
+if str(ROOT / "Hauptprogramm") not in sys.path:                   # vorn wie in main.py: vor alten main_*.py im Hauptordner
+    sys.path.insert(0, str(ROOT / "Hauptprogramm"))
 
 
 def text() -> str:

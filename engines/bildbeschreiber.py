@@ -254,10 +254,11 @@ def beschreiben(pfad, frage: str | None = None) -> str:
         _merken(f"aus dem Protokoll: {Path(pfad).name}")
         return schleife_kuerzen(str(alt["text"]))          # ältere Einträge können noch eine Schleife tragen
     from PIL import Image
+    import taetigkeit
     import vision
     text = FRAGE.format(frage=frage.strip()) if frage else BESCHREIBEN
     t0 = time.monotonic()
-    with Image.open(pfad) as bild:
+    with Image.open(pfad) as bild, taetigkeit.waehrend("bild_ansehen"):
         antwort = fragen_roh(vision.aufrecht(bild), text, MAX_ANTWORT if frage else MAX_BESCHREIBUNG)
     if not antwort:
         return "(keine Beschreibung)"

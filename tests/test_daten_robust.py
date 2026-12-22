@@ -126,6 +126,87 @@ class MemorySpeichern(_Tmp):
         self.assertEqual(["von Hand"], [e["text"] for e in memory.all_entries()])
 
 
+class GesperrtIstNichtKaputt(MemorySpeichern):
+    """Ein kurz gesperrtes memory.json (Virenscanner) ist nicht kaputt: kein alter oder leerer Stand wird
+    zurückgeschrieben. Nur eine wirklich kaputte Datei wird beiseitegelegt, dann gilt die .bak."""
+
+    def _gesperrt(self, ziel: Path):
+        echt = Path.read_bytes
+
+        def lesen(pfad):
+            if Path(pfad) == ziel:
+                raise PermissionError("vom Virenscanner geöffnet")
+            return echt(pfad)
+        return mock.patch.object(Path, "read_bytes", lesen)
+
+    def test_gesperrt_schreibt_keinen_alten_stand(self):
+        memory.remember("Erste Notiz zum Test", "fakt")
+        memory.remember("Zweite Notiz zum Test", "fakt")          # .bak = nur die erste
+        datei = self.d / "memory.json"
+        # Ein anderer Prozess hat die Datei geändert (der Zwischenstand gilt nicht mehr) und sie ist gerade gesperrt.
+        with self._gesperrt(datei), mock.patch.object(memory, "_stand", return_value=(99, 99)):
+            self.assertIsNone(memory.remember("Dritte Notiz zum Test", "fakt"))
+            self.assertIn("nicht lesbar", memory.letzter_grund)
+            self.assertEqual(0, memory.clear())
+        self.assertEqual(["Erste Notiz zum Test", "Zweite Notiz zum Test"], [e["text"] for e in memory.all_entries()])
+
+    def test_lesen_waehrend_gesperrt_zeigt_den_letzten_stand(self):
+        memory.remember("Eine Notiz zum Test", "fakt")
+        memory.all_entries()
+        memory._gelesen.clear()
+        memory.all_entries()                                      # wieder im Zwischenspeicher
+        with self._gesperrt(self.d / "memory.json"), mock.patch.object(memory, "_stand", return_value=(1, 1)):
+            self.assertEqual(["Eine Notiz zum Test"], [e["text"] for e in memory.all_entries()])
+
+    def test_kaputt_wird_beiseitegelegt(self):
+        memory.remember("Erste Notiz zum Test", "fakt")
+        memory.remember("Zweite Notiz zum Test", "fakt")
+        datei = self.d / "memory.json"
+        datei.write_text("{ kaputt", encoding="utf-8")
+        memory._gelesen.clear()
+        self.assertIsNotNone(memory.remember("Dritte Notiz zum Test", "fakt"))
+        self.assertTrue((self.d / "memory.json.kaputt").exists())
+        self.assertEqual("{ kaputt", (self.d / "memory.json.kaputt").read_text(encoding="utf-8"))
+        self.assertIn("Dritte Notiz zum Test", [e["text"] for e in memory.all_entries()])
+
+
+class ConfigGesperrt(_Tmp):
+    def setUp(self):
+        super().setUp()
+        import config
+        self.config = config
+        self.datei = self.d / "nemicli.config.json"
+        for p in (mock.patch.object(config, "_FILE", self.datei), mock.patch.object(config, "_GELESEN", None),
+                  mock.patch.object(config.time, "sleep"), mock.patch.object(config, "_melden")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_gesperrt_speichert_keine_mini_config(self):
+        self.assertTrue(self.config.update(a=1, b=2))
+        self.assertTrue(self.config.update(c=3))                  # .bak = {a, b}
+        echt = Path.read_bytes
+
+        def lesen(pfad):
+            if Path(pfad).name.startswith("nemicli.config.json"):
+                raise PermissionError("gesperrt")
+            return echt(pfad)
+        with mock.patch.object(Path, "read_bytes", lesen):
+            self.assertFalse(self.config.update(d=4))
+            self.assertFalse(self.config.aendern(lambda d: d.update(e=5)))
+        self.config._GELESEN = None
+        self.assertEqual({"a": 1, "b": 2, "c": 3}, self.config.load())
+
+    def test_kaputt_wird_beiseitegelegt_und_bak_gilt(self):
+        self.assertTrue(self.config.update(a=1))
+        self.assertTrue(self.config.update(b=2))                  # .bak = {a}
+        self.datei.write_text("{ kaputt", encoding="utf-8")
+        self.config._GELESEN = None
+        self.assertTrue(self.config.update(c=3))
+        self.assertTrue((self.d / "nemicli.config.json.kaputt").exists())
+        self.config._GELESEN = None
+        self.assertEqual({"a": 1, "c": 3}, self.config.load())
+
+
 class Verdichten(_Tmp):
     def setUp(self):
         super().setUp()
@@ -268,7 +349,7 @@ class Kugelbilder(_Tmp):
             datei = KB.motiv_ordner("PersonA") / KB.OUTFIT_DATEI
             datei.parent.mkdir(parents=True)
             datei.write_text('{"liste": {"winter"', encoding="utf-8")
-            self.assertEqual({"aktiv": "", "liste": {}}, KB.outfits("PersonA"))
+            self.assertEqual({"aktiv": "", "liste": {}, "wunsch": {"oberteil": "", "unten": "", "schuhe": ""}}, KB.outfits("PersonA"))
             self.assertTrue(datei.with_name(datei.name + ".kaputt").exists())
 
 

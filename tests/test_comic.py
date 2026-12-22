@@ -41,7 +41,8 @@ class Seite(unittest.TestCase):
             self.assertEqual(im.width, comic.SEITE_BREITE)
             self.assertGreater(im.height, 1500)
             # Erzählkasten oben links im ersten Feld ist hellgelb
-            self.assertEqual(im.getpixel((comic.RAND + 30, comic.RAND + 110 + 30))[:3], (255, 244, 194))
+            farbe = im.getpixel((comic.RAND + 30, comic.RAND + 110 + 30))[:3]
+            self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(farbe, (255, 244, 194))), farbe)   # ± Wasserzeichen
 
     def test_lange_texte_passen_hinein(self):
         lang = "Ein sehr langer Satz, der niemals in eine einzige Zeile passt, " * 6

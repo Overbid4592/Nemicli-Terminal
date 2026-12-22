@@ -271,12 +271,24 @@ def kind_umgebung(env: dict) -> dict:
 
 # --- Abfangen im Prozess --------------------------------------------------------------------
 
-def _httpx_patchen() -> None:
-    try:
-        import httpx
-    except ImportError:
-        return
+def _httpx_module() -> list:
+    """httpx und sein Nachfolger httpx2: Die Clients der Cloud-Anbieter senden über httpx2, NemiCLI über httpx."""
+    import importlib
+    module = []
+    for name in ("httpx", "httpx2"):
+        try:
+            module.append(importlib.import_module(name))
+        except ImportError:
+            pass
+    return module
 
+
+def _httpx_patchen() -> None:
+    for modul in _httpx_module():
+        _httpx_modul_patchen(modul)
+
+
+def _httpx_modul_patchen(httpx) -> None:
     def pruefen(request):
         u = request.url
         if (m := ziel_pruefen(u.scheme, u.host, u.port)):
@@ -382,11 +394,8 @@ def _merken() -> None:
     ziele = [(socket.socket, "bind"), (socket.socket, "connect"), (socket.socket, "connect_ex")]
     import http.client
     ziele.append((http.client.HTTPConnection, "connect"))
-    try:
-        import httpx
+    for httpx in _httpx_module():
         ziele += [(httpx.HTTPTransport, "handle_request"), (httpx.AsyncHTTPTransport, "handle_async_request")]
-    except ImportError:
-        pass
     try:
         import urllib3.connection as U
         ziele.append((U.HTTPConnection, "connect"))

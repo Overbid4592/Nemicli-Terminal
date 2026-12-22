@@ -171,11 +171,23 @@ def krea_dir() -> Path:
     return KREA_DIRS[0]
 
 
+def _nachbar_modelle() -> list[Path]:
+    """Krea-2-Modelle in anderen Modellordnern unter KI-Bild/BildgenKI (ein Ordner je Modell)."""
+    try:
+        import bildmotoren as B
+        eigen = {d.resolve() for d in KREA_DIRS}
+        return [f for o in B.ORDNER if o.is_dir() for u in sorted(o.iterdir())
+                if u.is_dir() and u.name not in B.GETEILT and u.resolve() not in eigen
+                for d in B._baum(u) for f in _kandidaten(d) if ist_krea2(f)]
+    except Exception:
+        return []
+
+
 def discover() -> dict[str, Path]:
-    """ref -> Pfad aller Krea-2-Diffusionsmodelle (ref = Dateiname ohne Endung; bei gleichem Namen
+    """ref -> Pfad aller Krea-2-Diffusionsmodelle, die im Krea2-Ordner zuerst (ref = Dateiname ohne Endung; bei gleichem Namen
     in zwei Formaten bekommt die zweite Datei ihren vollen Namen)."""
     aus: dict[str, Path] = {}
-    for f in _kandidaten(krea_dir()):
+    for f in [*_kandidaten(krea_dir()), *_nachbar_modelle()]:
         if ist_krea2(f):
             ref = re.sub(r"-00001-of-\d{5}$", "", f.stem)
             aus[f.name if ref in aus else ref] = f
@@ -208,10 +220,17 @@ def _teil(d: Path, art: str) -> Path | None:
 
 
 def teile() -> dict[str, Path | None]:
+    """Text-Encoder, VAE und Tokenizer aus dem Krea2-Ordner; fehlt dort eins, aus dem Ordner des gewählten Modells."""
     d = krea_dir()
-    return {"text": _teil(d / "text_encoders", "text"),
-            "vae": _teil(d / "vae", "vae"),
-            "tokenizer": d / "tokenizer"}
+    aus = {"text": _teil(d / "text_encoders", "text"), "vae": _teil(d / "vae", "vae"), "tokenizer": d / "tokenizer"}
+    if (aus["text"] is None or aus["vae"] is None or not _tokenizer_da(aus["tokenizer"])) and (m := chosen_model()):
+        e = discover()[m].parent
+        if e != d:
+            aus["text"] = aus["text"] or _teil(e / "text_encoders", "text")
+            aus["vae"] = aus["vae"] or _teil(e / "vae", "vae")
+            if not _tokenizer_da(aus["tokenizer"]) and _tokenizer_da(e / "tokenizer"):
+                aus["tokenizer"] = e / "tokenizer"
+    return aus
 
 
 # --- Eigener Bild-Motor: gewähltes Modell ------------------------------------
@@ -1553,6 +1572,12 @@ def _beschaeftigt() -> bool:
     try:
         import notstopp
         if notstopp.runde_laeuft():
+            return True
+    except Exception:
+        pass
+    try:                                     # Mal-Prozess der Wache: die Runde läuft im Elternprozess
+        import malkind
+        if malkind.gehalten():
             return True
     except Exception:
         pass

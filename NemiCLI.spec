@@ -122,6 +122,8 @@ for _qml in sorted((ROOT / "ui" / "qml").rglob("*")):                   # QML-Ba
         DATAS.append((str(_qml), str(_qml.parent.relative_to(ROOT)).replace("\\", "/")))
 for _db in sorted((ROOT / "ggufengine" / "daten").glob("*.json")):      # Modell-Datenbank
     DATAS.append((str(_db), "ggufengine/daten"))
+for _liste in sorted((ROOT / "tools" / "wache" / "daten").glob("*.txt")):   # Prüfsummen für treiberliste.py + Lizenz
+    DATAS.append((str(_liste), "wache/daten"))
 # LoRA des Gemma-Helfers + LIZENZ.txt: feste Liste statt Glob – eine dort abgelegte fremde oder aus Nutzerdaten
 # trainierte LoRA kommt so nie ins Paket.
 for _zusatz in ("LIZENZ.txt", "gemma-4-E2B-it-Q4_K_M.safetensors", "gemma-4-E4B-it-Q4_K_M.safetensors"):
@@ -149,7 +151,16 @@ EXCLUDES = [
     "rembg", "onnxruntime", "pymatting", "numba", "llvmlite", "skimage",
 ] + EXCLUDES_HELFER
 
-a = Analysis(
+class AnalysisTeile(Analysis):
+    """Sucht zuerst in Hauptprogramm/: PyInstaller stellt sonst den Ordner von main.py voran, und gleichnamige
+    Platzhalter dort verdecken die echten Teile."""
+
+    def _extend_pathex(self, spec_pathex, scripts):
+        teile = str(ROOT / "Hauptprogramm")
+        return [teile] + [p for p in super()._extend_pathex(spec_pathex, scripts) if p != teile]
+
+
+a = AnalysisTeile(
     ["main.py"],
     pathex=PATHEX,
     binaries=[],
@@ -162,6 +173,10 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+for _name, _quelle, _ in a.pure:
+    if _name in ("main_dienste", "main_befehle", "main_start") and Path(_quelle).parent.name != "Hauptprogramm":
+        raise SystemExit(f"ABBRUCH: {_name} kommt aus {_quelle} statt aus Hauptprogramm/.")
 
 pyz = PYZ(a.pure)
 

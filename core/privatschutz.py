@@ -4,8 +4,9 @@ Vor jeder Anfrage an ein Cloud-Sprachmodell (JSON an einen Chat-Endpunkt; über 
 „…:cloud“-Modelle) ersetzt `httpx_anfrage` in allen Texten der Anfrage:
 - Schlüssel und Tokens (bekannte Formen, die Werte der eigenen API-Keys, PEM-Blöcke, `passwort=…`) durch
   [GEHEIM]. Endgültig: die KI kennt den Wert nie und kann ihn daher auch nicht über ein Werkzeug weitergeben.
-- den eigenen Benutzerordner durch %USERPROFILE%; `zurueck` setzt ihn in Aktionen der KI wieder ein.
-- Benutzer- und Rechnernamen durch user bzw. PC.
+- den eigenen Benutzerordner (auch als 8.3-Kurzname) durch %USERPROFILE%; `zurueck` setzt ihn in Aktionen der KI wieder ein.
+- Benutzer- und Rechnernamen durch user bzw. PC. Setzt die KI daraus einen Pfad zusammen (…/Users/user), führt
+  `zurueck` ihn in Pfadfeldern auf den Benutzerordner zurück.
 
 Einstellungen: `privatschutz` (alles, Vorgabe an) und `privatschutz_namen` (Ordner und Namen, Vorgabe an).
 Lokale Motoren (eigener GGUF-Motor, lokales Ollama, LM Studio) sehen alles wie bisher.
@@ -66,7 +67,7 @@ VORSCHAU_ZEICHEN = 600
 _verlauf: deque = deque(maxlen=VERLAUF_MAX)
 _vorschau = {"zeit": 0.0, "ziel": "", "text": ""}
 # Rahmen dieser Module gehören zum Weg, nicht zum Auslöser
-_DURCHGANG = ("httpx", "httpcore", "openai", "anthropic", "asyncio", "concurrent", "threading", "netzzwang",
+_DURCHGANG = ("httpx", "httpx2", "httpcore", "httpcore2", "openai", "anthropic", "asyncio", "concurrent", "threading", "netzzwang",
               "privatschutz", "contextlib", "functools", "selectors", "site-packages", "runpy")
 
 
@@ -98,6 +99,25 @@ def _profil_muster() -> re.Pattern | None:
     return re.compile(r"[\\/]+".join(re.escape(t) for t in teile) + r"(?![A-Za-z0-9_])", re.I)
 
 
+def _kurzform(name: str) -> str | None:
+    """Muster für den 8.3-Namen, den Windows zu langen Ordnernamen anlegt (langername → LANGER~1): steht z. B. in
+    %TEMP%. Kurze Namen ohne Sonderzeichen haben keinen."""
+    kern = re.sub(r"[ .]", "", name)
+    if not kern or (len(name) <= 8 and kern == name):
+        return None
+    return re.escape(re.sub(r"[+,;=\[\]]", "_", kern)[:6]) + r"~\d{1,3}"
+
+
+def _kurz_muster(mit_ordner: bool) -> re.Pattern | None:
+    """Der Benutzerordner in Kurzform, ganz oder nur sein Name."""
+    teile = [t for t in re.split(r"[\\/]+", os.path.expanduser("~")) if t]
+    if _profil_muster() is None or (kurz := _kurzform(teile[-1])) is None:
+        return None
+    if mit_ordner:
+        return re.compile(r"[\\/]+".join([*map(re.escape, teile[:-1]), kurz]) + r"(?![A-Za-z0-9_])", re.I)
+    return re.compile(r"(?<![A-Za-z0-9_])" + kurz + r"(?![A-Za-z0-9_])", re.I)
+
+
 def _wort_muster(wort: str) -> re.Pattern | None:
     wort = (wort or "").strip()
     if len(wort) < 3 or wort.lower() in _NAMEN_UEBERGEHEN:
@@ -111,6 +131,9 @@ def _ersetzer(namen: bool) -> list[tuple[re.Pattern, str, str]]:
     if namen:
         if (m := _profil_muster()) is not None:
             raus.append((m, PROFIL, "ordner"))
+        if (m := _kurz_muster(True)) is not None:
+            raus.append((m, PROFIL, "ordner"))
+            raus.append((_kurz_muster(False), NAME_ERSATZ, "namen"))
         for wort, ersatz in ((os.environ.get("USERNAME") or os.environ.get("USER"), NAME_ERSATZ),
                              (os.environ.get("COMPUTERNAME"), RECHNER_ERSATZ)):
             if (m := _wort_muster(wort)) is not None:
@@ -145,15 +168,40 @@ def _sieht_geheim_aus(wert: str) -> bool:
     return any(c.isdigit() for c in wert) and any(c.isalpha() for c in wert)
 
 
+# Nur hier wird auch …/Users/user ersetzt: In Inhalten und Befehlen kann es ein gewollter Platzhalter sein.
+_PFADFELDER = {"pfad", "pfade", "path", "von", "nach", "ziel", "quelle", "quellen", "ordner", "datei", "dateien",
+               "projekt"}
+
+
+def _ersatzpfad_zurueck(wert):
+    """…/Users/user am Pfadanfang -> Benutzerordner; nicht, wenn es ein Konto dieses Namens gibt."""
+    if isinstance(wert, list):
+        return [_ersatzpfad_zurueck(w) for w in wert]
+    if not isinstance(wert, str) or _profil_muster() is None:
+        return wert
+    heim = os.path.expanduser("~")
+    eltern = os.path.dirname(heim)
+    muster = (r"\s*[\"']?" + r"[\\/]+".join(re.escape(t) for t in re.split(r"[\\/]+", eltern) if t)
+              + r"[\\/]+" + NAME_ERSATZ + r"(?=[\\/\"']|\s*$)")
+    if not (m := re.match(muster, wert, re.I)) or os.path.isdir(os.path.join(eltern, NAME_ERSATZ)):
+        return wert
+    return heim + wert[m.end():].rstrip("\"'")
+
+
+# Modelle setzen den Platzhalter gern hinter …/Users/, obwohl er den ganzen Ordner meint.
+_DOPPELT = r"(?:[A-Za-z]:[\\/]+Users[\\/]+)?"
+
+
 def zurueck(wert):
-    """%USERPROFILE% in Texten (auch in Listen und Dicts) wieder durch den Benutzerordner ersetzen."""
+    """%USERPROFILE% in Texten (auch in Listen und Dicts) wieder durch den Benutzerordner ersetzen, in
+    Pfadfeldern auch den Ersatznamen."""
     if isinstance(wert, str):
-        return re.sub(re.escape(PROFIL), lambda _m: os.path.expanduser("~"), wert, flags=re.I) \
+        return re.sub(_DOPPELT + re.escape(PROFIL), lambda _m: os.path.expanduser("~"), wert, flags=re.I) \
             if "%" in wert else wert
     if isinstance(wert, list):
         return [zurueck(w) for w in wert]
     if isinstance(wert, dict):
-        return {k: zurueck(v) for k, v in wert.items()}
+        return {k: _ersatzpfad_zurueck(zurueck(v)) if k in _PFADFELDER else zurueck(v) for k, v in wert.items()}
     return wert
 
 
@@ -170,12 +218,11 @@ def _walk(obj, ersetzer, zahl: dict):
 
 
 def koerper_schwaerzen(roh: bytes, namen: bool | None = None) -> tuple[bytes, dict]:
-    """JSON-Körper einer Anfrage -> (neuer Körper, {art: Anzahl}). Unlesbares bleibt, wie es ist."""
+    """JSON-Körper einer Anfrage -> (neuer Körper, {art: Anzahl}). Unlesbares wirft ValueError."""
     zahl = {"geheim": 0, "ordner": 0, "namen": 0}
-    try:
-        daten = json.loads(roh)
-    except (ValueError, UnicodeDecodeError):
+    if not roh.strip():
         return roh, zahl
+    daten = json.loads(roh)
     if namen is None:
         namen = _einstellung("privatschutz_namen")
     neu = _walk(daten, _ersetzer(namen), zahl)
@@ -192,8 +239,12 @@ def betrifft(methode: str, host: str, pfad: str, koerper_modell: str = "", loopb
 
 
 def _modell_im_koerper(roh: bytes) -> str:
-    m = re.search(rb'"model"\s*:\s*"([^"]{1,200})"', roh[:4096])
-    return m.group(1).decode("utf-8", "replace") if m else ""
+    """Das Modell der Anfrage. Es kann hinter dem ganzen Verlauf stehen; Unlesbares wird als Text durchsucht."""
+    try:
+        daten = json.loads(roh)
+        return str(daten.get("model") or "") if isinstance(daten, dict) else ""
+    except ValueError:
+        return " ".join(m.decode("utf-8", "replace") for m in re.findall(rb'"model"\s*:\s*"([^"]{1,200})"', roh))
 
 
 def _ausloeser() -> str:
@@ -251,7 +302,8 @@ def httpx_anfrage(request, loopback: bool):
     """Die Anfrage, wie sie hinausgeht: geschwärzt, wenn sie ein Cloud-Sprachmodell erreicht.
     Lässt sich eine solche Anfrage nicht schwärzen, wirft sie `Gesperrt` – nie ungeschwärzt weiterreichen."""
     try:
-        if request.method != "POST" or "json" not in request.headers.get("content-type", ""):
+        if request.method != "POST" or not ("json" in request.headers.get("content-type", "")
+                                            or _ENDPUNKT.search(request.url.path)):
             _merken(request, "lokal" if loopback else "netz")
             return request
         roh = request.content                           # gestreamte Körper (Uploads) werfen hier
@@ -260,7 +312,8 @@ def httpx_anfrage(request, loopback: bool):
             raise Gesperrt("Inhalt der Anfrage nicht lesbar")
         _merken(request, "lokal" if loopback else "netz")
         return request
-    if not betrifft(request.method, request.url.host, request.url.path, _modell_im_koerper(roh), loopback):
+    if not betrifft(request.method, request.url.host, request.url.path,
+                    _modell_im_koerper(roh) if loopback else "", loopback):
         _merken(request, "lokal" if loopback else "netz")
         return request
     if not an():
@@ -279,10 +332,9 @@ def httpx_anfrage(request, loopback: bool):
     _vorschau_merken(neu, request.url.host)
     if neu is roh:
         return request
-    import httpx
     kopf = request.headers.copy()
     kopf["content-length"] = str(len(neu))
-    return httpx.Request(request.method, request.url, headers=kopf, content=neu, extensions=request.extensions)
+    return type(request)(request.method, request.url, headers=kopf, content=neu, extensions=request.extensions)
 
 
 def stand() -> dict:

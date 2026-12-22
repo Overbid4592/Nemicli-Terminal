@@ -25,7 +25,7 @@ import sicherheit                                 # noqa: E402
 SEITE = {"ok": True, "url": "https://example.org/start", "titel": "Beispiel", "text": "Willkommen auf der Seite.",
          "elemente": [{"nr": 1, "art": "link", "text": "Startseite", "ziel": "example.org/"},
                       {"nr": 2, "art": "feld", "text": "Suche"},
-                      {"nr": 3, "art": "knopf", "text": "Weiter"},
+                      {"nr": 3, "art": "knopf", "text": "Mehr anzeigen"},
                       {"nr": 4, "art": "knopf", "text": "Jetzt kaufen"},
                       {"nr": 5, "art": "feld", "text": "Passwort", "gesperrt": True},
                       {"nr": 6, "art": "haken", "text": "Newsletter", "an": False}],
@@ -85,7 +85,7 @@ class ImChromeZug(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIsNone(bilder)
         self.assertIn(fremddaten.NETZ_MARKE, text)                 # Seite = Fremdinhalt aus dem Netz
-        self.assertIn("3 · Knopf · Weiter", text)
+        self.assertIn("3 · Knopf · Mehr anzeigen", text)
         self.assertIn("5 · 🔒 gesperrt", text)
         self.assertIn("6 · Haken · Newsletter [aus]", text)
         self.assertIn("weiter unten gibt es mehr", text)
@@ -120,7 +120,7 @@ class ImChromeZug(unittest.TestCase):
         self.ansehen()
         klick = {"tool": "browser_klicken", "nr": 3}
         kauf = {"tool": "browser_klicken", "nr": 4}
-        self.assertIn("„Weiter“", sicherheit.frage(klick))
+        self.assertIn("„Mehr anzeigen“", sicherheit.frage(klick))
         self.assertIn("example.org", sicherheit.frage(klick))
         self.assertEqual(["yes", "seite", "no"], [w for w, _ in sicherheit.optionen(klick)])
         self.assertTrue(H.kritisch(kauf))
@@ -129,7 +129,7 @@ class ImChromeZug(unittest.TestCase):
         abschicken = {"tool": "browser_tippen", "nr": 2, "text": "x", "enter": "ja"}
         self.assertTrue(H.kritisch(abschicken))
         self.assertEqual(["yes", "no"], [w for w, _ in sicherheit.optionen({"tool": "browser_suchen", "suche": "x"})])
-        self.assertIn("„Weiter“", actions.describe(klick))
+        self.assertIn("„Mehr anzeigen“", actions.describe(klick))
 
     def test_seite_freigabe_nur_hier_und_jetzt(self):
         self.ansehen()
@@ -143,6 +143,27 @@ class ImChromeZug(unittest.TestCase):
         self.ext.seite = dict(SEITE, url="https://anders.example.net/")
         H.ausfuehren({"tool": "browser_klicken", "nr": 1})                                  # anderer Host
         self.assertFalse(H.ohne_frage(klick))
+
+    def test_unklare_knoepfe_fragen_trotz_freigabe(self):
+        knoepfe = ["", "→", "Weiter", "OK", "Ja, gerne", "Speichern", "Mehr anzeigen"]
+        self.ext.seite = dict(SEITE, elemente=[{"nr": i, "art": "knopf", "text": x} for i, x in enumerate(knoepfe, 1)]
+                              + [{"nr": 8, "art": "knopf", "text": "Suche", "sendet": True},
+                                 {"nr": 9, "art": "link", "text": "Weiter zum Artikel"}])
+        self.ansehen()
+        H.seite_freigeben({"tool": "browser_klicken", "nr": 7})
+        frei = [n for n in range(1, 10) if H.ohne_frage({"tool": "browser_klicken", "nr": n})]
+        self.assertEqual([7, 9], frei)
+
+    def test_auswahlliste(self):
+        self.ext.seite = dict(SEITE, elemente=[
+            {"nr": 1, "art": "auswahl", "text": "Land", "optionen": ["Deutschland", "Österreich"]},
+            {"nr": 2, "art": "auswahl", "text": "Menü"}])
+        text, _ok, _ = self.ansehen()
+        self.assertIn("1 · Auswahl · Land · möglich: Deutschland | Österreich", text)
+        wahl = {"tool": "browser_tippen", "nr": 1, "text": "Österreich"}
+        self.assertIsNone(H.sperr_grund(wahl))
+        self.assertIn("auswählen", H.frage(wahl))
+        self.assertIn("kein Eingabefeld", H.sperr_grund(dict(wahl, nr=2)))
 
     def test_freigabe_endet_mit_dem_zug(self):
         klick = {"tool": "browser_klicken", "nr": 3}

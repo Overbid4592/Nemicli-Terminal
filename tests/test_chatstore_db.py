@@ -179,6 +179,19 @@ class Sicherung(unittest.TestCase):
         self.assertIn("zurückgeholt", chatstore.beim_start())
         self.assertEqual(chatstore.load(1)["messages"], _verlauf(2))
 
+    def test_gesperrt_ist_nicht_beschaedigt(self):
+        """Hält ein anderes Programm die Datenbank fest, bleibt sie liegen – die Sicherung ist älter."""
+        chatstore.save(1, _verlauf(2), ["a"], "m")
+        chatstore.sichern()
+        chatstore.save(1, _verlauf(6), ["a", "b"], "m")
+        for code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR):
+            fehler = sqlite3.OperationalError("synthetisch")
+            fehler.sqlite_errorcode = code
+            with self.subTest(code), mock.patch.object(chatstore.sqlite3, "connect", side_effect=fehler):
+                self.assertIn("nichts geändert", chatstore.beim_start())
+        self.assertEqual(chatstore.load(1)["messages"], _verlauf(6))
+        self.assertFalse([p for p in self.ort.iterdir() if ".kaputt-" in p.name])
+
     def test_kugel_sichert_im_vollbild(self):
         from types import SimpleNamespace as NS
         from wache import kugel as K

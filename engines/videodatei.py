@@ -86,6 +86,16 @@ def bereit() -> bool:
         return False
 
 
+XMP_BOX = uuid.UUID("be7acfcb-97a9-42e8-9c71-999491e3afac").bytes       # fester Platz für XMP in MP4
+
+
+def xmp_anhaengen(pfad, xmp: str) -> None:
+    """XMP-Angaben (z. B. KI-Vermerk) als eigenen Kasten ans Ende der fertigen MP4 hängen – Player überspringen ihn."""
+    daten = xmp.encode("utf-8")
+    with open(pfad, "ab") as f:
+        f.write((8 + 16 + len(daten)).to_bytes(4, "big") + b"uuid" + XMP_BOX + daten)
+
+
 def _pruefen(hr: int, was: str) -> None:
     if hr < 0:
         raise OSError(f"Media Foundation: {was} fehlgeschlagen (0x{hr & 0xFFFFFFFF:08X})")

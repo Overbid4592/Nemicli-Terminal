@@ -116,12 +116,22 @@ def _beschreibbar(p: Path) -> bool:
         return False
 
 
+TESTLAUF_MARKE = "NEMICLI_TESTLAUF"
+
+
 def _testlauf() -> bool:
-    """Läuft die Test-Suite (python -m unittest)?"""
-    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
-    if str(getattr(spec, "name", "") or "").split(".")[0] == "unittest":
+    """Läuft ein Test? Erkannt an `python -m unittest`, an einer direkt gestarteten Testdatei (test_*.py), an pytest
+    und an der Marke, die ein Testlauf an seine Kindprozesse vererbt. Dann gilt TESTDATEN statt der echten Daten."""
+    if os.environ.get(TESTLAUF_MARKE) == "1":
         return True
-    return "unittest" in str(sys.argv[0] if sys.argv else "")
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    start = str(sys.argv[0] if sys.argv else "")
+    name = Path(start).name.lower()
+    if (str(getattr(spec, "name", "") or "").split(".")[0] in ("unittest", "pytest") or "unittest" in start
+            or "pytest" in name or (name.startswith("test_") and name.endswith(".py")) or "pytest" in sys.modules):
+        os.environ[TESTLAUF_MARKE] = "1"            # Kindprozesse der Tests arbeiten ebenfalls auf TESTDATEN
+        return True
+    return False
 
 
 TESTDATEN = Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / "nemicli_testdaten"

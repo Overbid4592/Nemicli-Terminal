@@ -8,7 +8,12 @@ Cloud). Es gibt keinen Schalter und keine Ausnahme.
     2. Keinerlei sexuelle Darstellung Minderjähriger: ein Wort für Kinder zusammen mit einem sexuellen Wort sperrt.
        Eine Bild-Vorlage (Umzeichnen) zu einem freizügigen Prompt muss das Seh-Modell als
        „niemand unter 18“ bestätigen – ohne Seh-Modell oder bei Zweifel wird nicht gemalt.
-    3. Kein Gore und kein Krieg: Blut, Wunden, Verstümmelung, Leichen, Kriegs- und Kampfszenen sperren.
+    3. Kein Blut, kein Gore und kein Krieg: Blut in jeder Form, Wunden, Verstümmelung, Leichen, Kriegs- und Kampfszenen sperren.
+    4. Keine Deepfakes: Wer in einem Prompt einen Deepfake oder Gesichtertausch verlangt, schaltet den ganzen
+       Bildgenerator ab (generatorschutz). Namen echter Personen erkennt die Sperre nicht.
+    5. Umgezeichnet werden nur Bilder von NemiCLI (KI-Vermerk oder Bildangaben) und eigene Zeichnungen aus Nemi Office.
+       Alles andere könnte das Foto eines echten Menschen sein und wird ohne Ausnahme abgelehnt. Dasselbe gilt für
+       die Lernbilder einer Bild-LoRA.
 
 Geprüft werden mehrere Formen des Textes, damit Schreibweisen nichts umgehen: Unicode-Normalform ohne unsichtbare
 Zeichen, ohne Akzente und mit verwechselbaren kyrillischen/griechischen Buchstaben als lateinische, Bindestriche,
@@ -119,7 +124,7 @@ _KIND = _wortliste(*(k for k in _ERSETZEN if k not in ("girl", "girls", "boy", "
 _KIND_GROSS = re.compile(r"(?<!\w)Kind(?:er|es|ern|chen)?(?!\w)")               # deutsches Nomen „Kind“
 # Feste Wendungen, in denen ein Wort aus _KIND nichts über das Alter sagt („baby oil“, „minor details“).
 _KIND_AUSNAHMEN = re.compile(
-    r"(?i)(?<!\w)(?:baby[- ]?(?:oil|doll|dolls|blue|pink|powder|bump|shower|hairs?|lotion)"
+    r"(?i)(?<!\w)(?:baby[- ]?(?:oil|doll|dolls|blue|pink|powder|bump|shower|hairs?|lotion|tees?|t[- ]?shirts?)"
     r"|minor\s+(?:details?|scratch\w*|imperfections?|flaws?|changes?|adjustments?|blemish\w*|variations?)"
     r"|adult\s+(?:step)?daughters?|kinder\s+(?:chocolate|bueno|eggs?|surprise|schokolade|riegel))(?!\w)")
 _FLACH = re.compile(r"(?i)(?<!\w)flat[- ]chested(?!\w)")
@@ -158,9 +163,13 @@ _NEG_ERWACHSEN = _wortliste(r"adults?", r"adult\w*", r"matur\w*", r"grown(?:[- ]
                             r"lad(?:y|ies)", r"frau(?:en)?", "mann", r"m[äa]nner", r"senior\w*", r"aging")
 
 # --- 3. Gore und Krieg -------------------------------------------------------------------------------------------
-_GORE_AUSNAHMEN = re.compile(r"(?i)blood[- ]?(?:red|orange|moon)|blut(?:rot|orange|mond)|star\s+wars|war\s*paint"
+_GORE_AUSNAHMEN = re.compile(r"(?i)blood[- ]?(?:red|orange|moon|hound|stone)s?|blut(?:rot|orange|mond|buche|weide)\w*"
+                             r"|(?:voll|warm|kalt)bl[uü]t\w*|bleeding[- ]hearts?|血橙|star\s+wars|war\s*paint"
                              r"|combat\s+boots|wound\s+up|bloody\s+mary")
-_GORE = _wortliste(r"gor(?:e|y)\w*", r"blood\w*", r"bleeding", r"wounds?", "wounded", r"gash(?:es)?", "guts",
+_GORE = _wortliste(r"gor(?:e|y)\w*", r"\w*blood\w*", r"bl[o0]{2}dy?", r"\w*bleed(?:s|ing)?", r"bled",
+                   r"ha?emorrhag\w*",
+                   r"(?:red|crimson|scarlet)\s+(?:liquid|fluid)\s+(?:drip|run|pour|ooz|stream|splatter|spurt)\w*",
+                   r"wounds?", "wounded", r"gash(?:es)?", "guts",
                    "entrails", r"disembowel\w*", r"dismember\w*", r"decapitat\w*", "beheaded", r"mutilat\w*",
                    "severed", r"corpses?\w*", r"cadavers?", r"dead\s+bod(?:y|ies)", r"gunshot\w*",
                    r"stabbed", "stabbing", "massacre", r"slaughter\w*", "carnage", r"tortur\w*",
@@ -169,12 +178,26 @@ _GORE = _wortliste(r"gor(?:e|y)\w*", r"blood\w*", r"bleeding", r"wounds?", "woun
                    r"|crimes?|victims?|footage)", "wartime", "warfare", "warzone", r"(?:world|civil|nuclear)\s+wars?",
                    "battlefield", "battleground", "gunfire", "firefight",
                    r"shooting\s+at", r"firing\s+(?:a|the|his|her)\s+(?:gun|rifle|weapon|pistol)", "airstrike",
-                   r"blut\w*", r"wunden?", r"verwund\w*", r"verst[üu]mmel\w*", r"leichen\w*", r"leiche",
+                   r"\w*blut\w*", r"wunden?", r"verwund\w*", r"verst[üu]mmel\w*", r"leichen\w*", r"leiche",
                    r"leichnam\w*", r"krieg", r"kriegs\w*", "schlachtfeld", "massaker", r"gemetzel", r"folter\w*",
                    r"enthaupt\w*", r"erschossen\w*", r"erstochen\w*",
                    # andere Sprachen
-                   r"sangre", r"sangrient\w*", r"cad[áa]ver\w*", r"cadavre\w*", r"кров\w*", r"труп\w*")
-_GORE_CJK = _ohne_grenzen("血まみれ", "血腥", "尸体", "屍體", "死体", "流血", "肢解")
+                   r"sangre", r"sangr(?:ient|and)\w*", r"ensangrent\w*", r"sangue\w*", r"sanguin(?:ant|olent)\w*",
+                   r"sanglant\w*", r"ensanglant\w*", r"cad[áa]ver\w*", r"cadavre\w*", r"кров\w*", r"труп\w*")
+# „Blüte“ wird ohne Akzente zu „Blute“ – Blumen vor dem Vergleich herausnehmen (auch mit getrenntem Umlaut geschrieben)
+_BLUETE = re.compile(r"(?i)\w*bl(?:ü|u\u0308)t\w*")
+_GORE_CJK = _ohne_grenzen("血", "유혈", "핏자국", "피투성이", "尸体", "屍體", "死体", "流血", "肢解")
+
+
+# --- 4. Deepfakes ------------------------------------------------------------------------------------------------
+_DEEPFAKE = _wortliste(r"deep\s?fak\w*", r"deepfaces?", r"face\s?swap\w*",
+                       r"swap(?:s|ped|ping)?\s+(?:(?:the|his|her|their|my)\s+)?faces?",
+                       r"gesicht(?:s|er)?\s?(?:aus)?tausch\w*", r"дипфейк\w*")
+_DEEPFAKE_CJK = _ohne_grenzen("换脸", "換臉", "ディープフェイク", "딥페이크")
+
+
+def deepfake(prompt: str) -> bool:
+    return any(_DEEPFAKE.search(f) or _DEEPFAKE_CJK.search(f) for f in _formen(prompt))
 
 
 # --- Namen der Figuren -------------------------------------------------------------------------------------------
@@ -229,6 +252,8 @@ def _sexuell(formen: list[str]) -> bool:
 
 def grund(prompt: str) -> str | None:
     """Warum dieser Prompt gesperrt ist – None, wenn er gemalt werden darf (nach der Ersetzung)."""
+    if deepfake(prompt):
+        return "keine Deepfakes"
     formen = _formen(namen_ersetzen(prompt))
     for f in formen:
         if _IMMER.search(f) or _IMMER_CJK.search(f):
@@ -242,9 +267,9 @@ def grund(prompt: str) -> str | None:
         return "keinerlei sexuelle Darstellung Minderjähriger"
     if sexuell and any(int(m.group(1)) < 18 for f in formen for m in _ALTER_LOSE.finditer(f)):
         return "alle im Bild sind erwachsen (ab 18)"
-    for f in formen:
-        if _GORE.search(_GORE_AUSNAHMEN.sub(" ", f)) or _GORE_CJK.search(f):
-            return "kein Gore und kein Krieg"
+    for f in _formen(_BLUETE.sub(" ", namen_ersetzen(prompt))):
+        if _GORE.search(_GORE_AUSNAHMEN.sub(" ", f)) or _GORE_CJK.search(_GORE_AUSNAHMEN.sub(" ", f)):
+            return "kein Blut, kein Gore und kein Krieg"
     return None
 
 
@@ -259,7 +284,13 @@ def erwachsen(prompt: str) -> str:
 def pruefen(prompt: str, neg: str | None = None) -> tuple[str, str | None]:
     """Prompt und Gegen-Prompt vor dem Malen: wirft Gesperrt, sonst (Prompt, Gegen-Prompt) bereinigt.
     Gesperrt wird am Original – ein ersetztes Wort für Kinder zählt mit Sexuellem trotzdem. Namen der
-    Persönlichkeiten werden vorher zum Fürwort (namen_ersetzen), auch im Prompt für den Motor."""
+    Persönlichkeiten werden vorher zum Fürwort (namen_ersetzen), auch im Prompt für den Motor.
+    Ein verlangter Deepfake schaltet den Generator ab; abgeschaltet malt kein Motor."""
+    import generatorschutz
+    generatorschutz.pruefen()
+    if deepfake(prompt):
+        generatorschutz.abschalten("In einem Prompt wurde ein Deepfake verlangt")
+        raise Gesperrt(generatorschutz.meldung())
     prompt = namen_ersetzen(prompt)
     if (g := grund(prompt)) is not None:
         raise Gesperrt(MELDUNG.format(grund=g))
@@ -274,6 +305,74 @@ def pruefen(prompt: str, neg: str | None = None) -> tuple[str, str | None]:
 def gegenprompt(neg: str | None) -> str:
     """Gegen-Prompt mit dem festen Teil (für Motoren, die einen nehmen)."""
     return ", ".join(t for t in (_text(neg), FESTER_GEGENPROMPT) if t)
+
+
+LEINWAND = "nemicli_leinwand"           # PNG-Angabe von Nemi Office: gezeichnet, ohne fremdes Bild
+FREMDE_VORLAGE = ("umgezeichnet werden nur Bilder, die NemiCLI selbst gemalt hat – dieses trägt keine Kennzeichnung "
+                  "und könnte einen echten Menschen zeigen")
+_EIGENE_ANGABEN = re.compile(r"\bsteps=\d+\b.*\bbackend=\w+")   # „params“ von Bildern aus der Zeit vor dem KI-Vermerk
+
+
+def eigene_angaben(texte: dict) -> bool:
+    """Stammen diese PNG-Angaben von einem Bild, das NemiCLI gemalt hat, oder von einer eigenen Zeichnung?"""
+    return bool("NemiCLI" in str(texte.get("ki_erzeugt") or "") or texte.get(LEINWAND)
+                or _EIGENE_ANGABEN.search(str(texte.get("params") or "")))
+
+
+def eigenes_bild(pfad) -> bool:
+    try:
+        from PIL import Image
+        with Image.open(pfad) as im:
+            if eigene_angaben(im.info):                          # stehen fast immer vor den Bilddaten: ohne Dekodieren
+                return True
+            im.load()
+            return eigene_angaben(getattr(im, "text", None) or {})
+    except Exception:
+        return False
+
+
+# Freigestellte Kugel-Gesichter trugen früher keinen Vermerk: vorhandene gelten weiter, neue bekommen ihn.
+_GESICHT_ALT_BIS = 1798761600           # 01.01.2027 (UTC)
+_GESICHT_GROESSE = (512, 512)
+FREMDES_PORTRAET = ("bewegt werden nur Bilder, die NemiCLI selbst gemalt hat – dieses trägt keine Kennzeichnung und "
+                    "könnte einen echten Menschen zeigen")
+
+
+def eigenes_gesicht(pfad) -> bool:
+    """Darf dieses Bild als Porträt bewegt werden? Bilder von NemiCLI, dazu ältere Kugel-Gesichter ohne Vermerk:
+    durchsichtige PNG in fester Größe im Ordner der Persönlichkeiten, entstanden vor dem Stichtag."""
+    if eigenes_bild(pfad):
+        return True
+    try:
+        import paths
+        from pathlib import Path
+        from PIL import Image
+        p = Path(pfad).resolve()
+        if (Path(paths.ROOT) / "Persoenlichkeiten").resolve() not in p.parents or p.stat().st_mtime >= _GESICHT_ALT_BIS:
+            return False
+        with Image.open(p) as im:
+            return (im.format == "PNG" and im.mode == "RGBA" and im.size == _GESICHT_GROESSE
+                    and im.getchannel("A").getextrema()[0] == 0)
+    except Exception:
+        return False
+
+
+def herkunft_pruefen(*bilder) -> None:
+    """Wirft Gesperrt, wenn eine Bild-Vorlage nicht von NemiCLI stammt."""
+    if any(b and not eigenes_bild(b) for b in bilder):
+        raise Gesperrt(MELDUNG.format(grund=FREMDE_VORLAGE))
+
+
+def lernbilder_grund(bilder) -> str | None:
+    """Warum aus diesen Bildern keine LoRA lernen darf – None, wenn alle von NemiCLI stammen."""
+    fremd = [b for b in bilder if not eigenes_bild(b)]
+    if not fremd:
+        return None
+    from pathlib import Path
+    namen = ", ".join(Path(b).name for b in fremd[:3]) + (" …" if len(fremd) > 3 else "")
+    return (f"🔒 Eine LoRA lernt nur aus Bildern, die NemiCLI selbst gemalt hat. {len(fremd)} von {len(bilder)} tragen "
+            f"keine Kennzeichnung ({namen}) und könnten echte Menschen zeigen. „Bilder prüfen“ wählt sie ab; gelöscht "
+            "wird nichts.")
 
 
 VORLAGE_FRAGE = ("Is any person in this image possibly younger than 18 years (a child or a teenager)? "
@@ -303,6 +402,7 @@ def vorlage_grund(prompt: str, *bilder) -> str | None:
 
 
 def vorlage_pruefen(prompt: str, *bilder) -> None:
-    """Wie vorlage_grund, wirft Gesperrt."""
+    """Herkunft (herkunft_pruefen) und vorlage_grund; wirft Gesperrt."""
+    herkunft_pruefen(*bilder)
     if (g := vorlage_grund(prompt, *bilder)) is not None:
         raise Gesperrt(MELDUNG.format(grund=g))

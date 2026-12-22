@@ -173,16 +173,31 @@ def mu_linear(n_bild: int, basis_n: int = 256, max_n: int = 4096, basis: float =
     return n_bild * m + (basis - m * basis_n)
 
 
-def euler(geschwindigkeit, x, sigmas, on_status=None, name: str = "Bild"):
-    """Flow-Euler: x_{i+1} = x_i + (s_{i+1} - s_i) * v(x_i, s_i). `geschwindigkeit(x, s)` -> v."""
+def sigmas_beta(schritte: int, shift: float):
+    """Zeitplan „beta“ (wie krea._sigmas_beta: mehr Schritte an Anfang und Ende) mit fester Zeitverschiebung."""
+    import krea
+    return krea._sigmas_beta(schritte, math.log(shift))
+
+
+def euler(geschwindigkeit, x, sigmas, on_status=None, name: str = "Bild", frisch: int | None = None):
+    """Flow-Euler: x_{i+1} = x_i + (s_{i+1} - s_i) * v(x_i, s_i). `geschwindigkeit(x, s)` -> v.
+    `frisch` (Seed): euler_ancestral – je Schritt neues Rauschen, wie bei Krea 2 (Flow-Variante, eta = 1)."""
     import torch
     n = len(sigmas) - 1
+    gen = None if frisch is None else torch.Generator().manual_seed(frisch)
     for i in range(n):
         s, s_next = float(sigmas[i]), float(sigmas[i + 1])
         t0 = time.time()
         with torch.no_grad():
             v = geschwindigkeit(x, s).float()
-        x = x + (s_next - s) * v
+        if gen is None or s_next == 0.0:
+            x = x + (s_next - s) * v
+        else:
+            s_ab = s_next * (s_next / s)
+            a_next, a_ab = 1.0 - s_next, 1.0 - s_ab
+            neu = math.sqrt(max(s_next ** 2 - s_ab ** 2 * a_next ** 2 / a_ab ** 2, 0.0))
+            rauschen = torch.randn(x.shape, generator=gen, dtype=torch.float32).to(x.device)
+            x = (a_next / a_ab) * (x + (s_ab - s) * v) + neu * rauschen
         if on_status:
             on_status(f"{name}: Schritt {i + 1}/{n} ({time.time() - t0:.1f}s)")
     return x

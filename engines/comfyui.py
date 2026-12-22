@@ -40,7 +40,7 @@ import uuid
 import httpx
 
 import config
-import sdwebui as _SD          # PNG-Metadaten und Bilderordner teilen wir uns
+import sdwebui as _SD          # den Bilderordner teilen wir uns
 
 DEFAULT_HOST = "http://127.0.0.1:8188"
 
@@ -609,8 +609,8 @@ def _hole_und_speichere(bild: dict, plan: dict, ckpt: str, seed: int,
                    f"scheduler={k['scheduler']}, backend=comfyui"),
         "workflow": json.dumps(plan, ensure_ascii=False)[:6000],
     }
-    ist_png = roh[:8] == _SD._PNG_SIG
+    import bildstempel
     import profilordner as _profil                   # Profile/<Persönlichkeit>/Bilder/<Name>_Datum_Uhrzeit.png
-    out = _profil.bild_ziel(_SD.OUT_DIR, ".png" if ist_png else ".jpg")
-    out.write_bytes(_SD._png_with_text(roh, texte) if ist_png else roh)
+    out = _profil.bild_ziel(_SD.OUT_DIR, ".png")
+    bildstempel.fremdes_speichern(roh, out, texte)
     return str(out)

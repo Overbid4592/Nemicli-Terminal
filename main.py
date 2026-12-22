@@ -834,7 +834,8 @@ async def _helfer_lauf(act: dict, backend, records: list, execute, zeige_start, 
     helfer = subagents.normalize(act)
     if not helfer:
         return "Keine Helfer angegeben (Feld `helfer`: Liste aus {rolle, aufgabe})."
-    if not hasattr(backend, "ask_messages"):
+    if not subagents.passt_zu(backend):
+        records.append({"tool": "subagenten", "status": "not_run"})
         return _HELFER_NUR_CLOUD
     stufe = subagents.stufe()
     if stufe == "off":
@@ -1433,7 +1434,20 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 nur_gelesen = False
             titel = _HINTERGRUND_TITEL.get(tool, "🎨 male dein Bild")
             eintrag = getattr(actions, "ACTIONS", {}).get(tool, {})
-            if (eintrag.get("hintergrund") and not act.get("warten")
+            if tool == "befehl" and act.get("hintergrund") in (True, 1, "1", "true", "ja", "yes"):
+                # Lange Befehle (Tests, Builds, Installationen) laufen auf Wunsch der KI nebenher – nach
+                # derselben Freigabe wie im Vordergrund; die Ausgabe steht in der Liste unter der Eingabe.
+                import hintergrund as HG
+                if sum(1 for e in HG.laufend() if HG.art_von(e) == "shell") >= HG.SHELL_MAX:
+                    res = actions.ActionResult(f"⛔ Nicht gestartet: Schon {HG.SHELL_MAX} Shell-Befehle laufen "
+                                               "nebenher. Warte, bis einer fertig ist (Stand: aufgaben).", ok=False)
+                else:
+                    zeile = " ".join(actions._befehl_text(act).split())
+                    nr = HG.starten(tool, "⚙ " + (zeile if len(zeile) <= 60 else zeile[:59] + "…"),
+                                    lambda a=act: actions.run(a), PS.active().key)
+                    res = actions.ActionResult(HG.start_text(nr), ok=True)
+            elif (eintrag.get("hintergrund") and not act.get("warten")
+                    and not getattr(modes, "_kugel_runde", False)      # die Kugel zeigt Ziffer und Bilder ihrer Runde
                     and str(SESSION.get("model") or "").split(":")[0] not in ("", "gguf", "ollama")):
                 # Lange Werkzeuge laufen bei Cloud-Modellen nebenbei: der Nutzer redet weiter, die
                 # Fertigmeldung kommt als Hinweis (hintergrund.py). Ein lokales Modell braucht die

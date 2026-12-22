@@ -437,9 +437,10 @@ def _frei_bilder(ganz: torch.Tensor, alpha: torch.Tensor, kasten, kante: int) ->
 def webp_schreiben(bilder, pfad: Path, fps: float, kante: int) -> Path:
     """Animiertes WebP (Endlosschleife), längste Kante höchstens `kante` – Qt spielt es mit QMovie ab.
     bilder: Array (T, H, W, 3) oder schon verkleinerte PIL-Bilder."""
+    import bildstempel
     folge = [b if not isinstance(b, np.ndarray) else _klein(b, kante) for b in bilder]
     folge[0].save(pfad, save_all=True, append_images=folge[1:], duration=round(1000 / fps), loop=0,
-                  quality=82, method=WEBP_METHODE)
+                  quality=82, method=WEBP_METHODE, xmp=bildstempel.XMP.encode("utf-8"))
     return pfad
 
 
@@ -456,6 +457,10 @@ def animieren(bild, ablauf_oder_schluessel="lebendig", sekunden: float = 4.0, fp
     wandert mit der Bewegung mit.
     abbruch: Funktion -> True, wenn aufgehört werden soll (je Durchgang abgefragt; das halbe MP4 entfällt)."""
     from PIL import Image
+    import bildsperre
+    import bildstempel
+    if isinstance(bild, (str, Path)) and not bildsperre.eigenes_gesicht(bild):
+        raise bildsperre.Gesperrt(bildsperre.MELDUNG.format(grund=bildsperre.FREMDES_PORTRAET))
 
     def pruefen_abbruch():
         if abbruch is not None and abbruch():
@@ -546,6 +551,7 @@ def animieren(bild, ablauf_oder_schluessel="lebendig", sekunden: float = 4.0, fp
     import videodatei
     ziel = Path(ziel)
     videodatei.schreiben(folge(), ziel, fps, ton=ton)
+    videodatei.xmp_anhaengen(ziel, bildstempel.XMP)
     rechnen = time.perf_counter() - start
     vram = torch.cuda.max_memory_allocated() / 2 ** 20 if m.geraet == "cuda" else 0.0
     vorschau = webp_schreiben(vorschau_bilder, ziel.with_suffix(".webp"), fps / jedes, VORSCHAU_KANTE)

@@ -456,8 +456,19 @@ def letzter() -> dict | None:
 # Gesundheit und Sicherung
 # ---------------------------------------------------------------------------
 
+NICHT_PRUEFBAR = "gerade nicht prüfbar"          # gesperrt, belegt, Lesefehler – kein Beleg für einen Schaden
+
+
+def _befund(e: sqlite3.Error) -> str:
+    """Beschädigt ist die Datenbank nur, wenn SQLite genau das meldet."""
+    if (getattr(e, "sqlite_errorcode", 0) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        return f"nicht lesbar: {e}"
+    return f"{NICHT_PRUEFBAR}: {e}"
+
+
 def pruefen(ort: Path | None = None) -> str:
-    """'ok' – sonst, was SQLite an der Datenbank beanstandet ('fehlt', wenn es keine gibt)."""
+    """'ok' – sonst, was SQLite an der Datenbank beanstandet ('fehlt', wenn es keine gibt; NICHT_PRUEFBAR …,
+    wenn sie sich gerade nicht prüfen lässt)."""
     pfad = db_pfad(ort)
     if not pfad.exists():
         return "fehlt"
@@ -468,7 +479,7 @@ def pruefen(ort: Path | None = None) -> str:
         finally:
             c.close()
     except sqlite3.Error as e:
-        return f"nicht lesbar: {e}"
+        return _befund(e)
     return "ok" if ergebnis == "ok" else str(ergebnis)
 
 
@@ -556,6 +567,8 @@ def reparieren(ort: Path | None = None) -> str | None:
     stand = pruefen(ort)
     if stand in ("ok", "fehlt"):
         return None
+    if stand.startswith(NICHT_PRUEFBAR):             # die Sicherung ist älter: nie auf Verdacht tauschen
+        return f"Chat-Datenbank {stand} – nichts geändert, beim nächsten Start wird erneut geprüft."
     sicherung = backup_pfad(ort)
     if not sicherung.exists() or pruefen_datei(sicherung) != "ok":
         return f"Chat-Datenbank beschädigt ({stand}) – keine gesunde Sicherung zum Zurückholen."

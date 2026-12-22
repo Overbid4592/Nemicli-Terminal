@@ -21,10 +21,12 @@ Weiter“). Sie sieht den offenen Tab als nummerierte Liste aus Links, Knöpfen 
 tippen, scrollen, zurückgehen, mit deiner Suchmaschine suchen oder eine https-Adresse öffnen. Ein leuchtender
 Zeiger gleitet zum Ziel, deine echte Maus bleibt frei; oben auf der Seite steht „NemiCLI bedient diese Seite“.
 - Klicken, Tippen, Suchen und Öffnen fragen vorher – in jedem Modus. **„Ja – auf dieser Seite“** gilt für
-  Klicken und Tippen bis zum Ende ihrer Antwort und nur auf derselben Seite; Kaufen, Absenden, Löschen und
-  Anmelden fragen trotzdem einzeln.
+  Klicken und Tippen bis zum Ende ihrer Antwort und nur auf derselben Seite. Einzeln fragen trotzdem: Kaufen,
+  Absenden, Löschen, Anmelden, Knöpfe ohne Beschriftung und Knöpfe wie „Weiter“ oder „OK“.
+- Sie bleibt bis zum Ende ihrer Antwort in dem Tab, in dem sie angefangen hat – du kannst nebenher einen anderen ansehen.
+- In Auswahllisten (Land, Größe …) wählt sie einen Eintrag aus.
 - Passwort- und Zahlungsfelder fasst sie nie an, Werte aus Feldern liest sie nicht.
-- **⏹** oder **Esc** (in der Leiste oder auf der Seite) hält sofort an.
+- **⏹** oder **Esc** (in der Leiste oder auf der Seite) hält sofort an, auch wenn der Zeiger schon unterwegs ist.
 
 Sonst kann die Leiste wie der Modus „Chat“ in `/gui` reden, Bilder malen und ansehen, das Gedächtnis
 und Skills nutzen. Am PC ändert sie nichts. Seiteninhalt gilt als Fremdinhalt: Will die KI danach
@@ -35,8 +37,11 @@ schreibt in deinem Namen eine Antwort und setzt sie in das Textfeld mit dem Curs
 **„Nemi, erklär mir das“** zeigt eine Erklärung als Kästchen auf der Seite.
 
 Die Erweiterung redet **nur** mit deinem laufenden NemiCLI auf `127.0.0.1` (Port 9000) und
-braucht dafür einen Geheimschlüssel. Nichts geht ins Internet – Seiten lädt nur dein Tab selbst, wenn
-die Browser-Hand mit deinem Ja etwas öffnet oder sucht.
+braucht dafür einen Geheimschlüssel. Selbst schickt sie nichts ins Internet; Seiten lädt nur dein Tab, wenn die
+Browser-Hand mit deinem Ja etwas öffnet oder sucht.
+
+**Wohin geht der Seitentext?** An das Modell, das in NemiCLI gerade aktiv ist. Bei einem lokalen Modell bleibt er
+auf deinem PC. Bei einem Cloud-Modell gehen Seitentext und Bildschirmfoto an dessen Anbieter.
 
 ## Einrichten (einmalig, 1 Minute)
 
@@ -63,6 +68,7 @@ Läuft NemiCLI nicht, sagt die Leiste: „NemiCLI läuft nicht“ – mit Port u
 - `background.js` – Rechtsklick-Menü, Symbol öffnet die Seitenleiste
 - `seitenleiste.html` / `.css` / `.js` – der Chat
 - `markdown.js` – formatiert die Antworten (ohne fremde Bibliotheken)
+- `seitentext.js` – sammelt den sichtbaren Text der Seite (für `content.js` und `hand.js`)
 - `content.js` – liest die Seite, setzt die Antwort ins Feld, zeigt Hinweise; wird nur bei Bedarf eingespielt (Rechtsklick, offene Seitenleiste)
 - `hand.js` – Browser-Hand: nummeriert Bedienbares, klickt, tippt, scrollt, zeigt Zeiger und Banner; wird nur eingespielt, wenn sie den Tab bedient
 - `options.html` / `options.js` – Port und Schlüssel

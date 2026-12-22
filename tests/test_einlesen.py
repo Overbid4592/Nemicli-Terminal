@@ -21,30 +21,30 @@ import pricing      # noqa: E402
 
 class Balken(unittest.TestCase):
     def test_farben(self):
-        for token, farbe in ((0, einlesen.GRUEN), (49_999, einlesen.GRUEN), (50_000, einlesen.ORANGE),
-                             (79_999, einlesen.ORANGE), (80_000, einlesen.DUNKELROT), (250_000, einlesen.DUNKELROT)):
+        for token, farbe in ((0, einlesen.GRUEN), (249_999, einlesen.GRUEN), (250_000, einlesen.ORANGE),
+                             (399_999, einlesen.ORANGE), (400_000, einlesen.DUNKELROT), (900_000, einlesen.DUNKELROT)):
             self.assertEqual(einlesen.farbe(token), farbe, token)
 
     def test_fuellung_in_halben_zellen(self):
         z = einlesen.ZELLEN
         self.assertEqual(einlesen.halbe(0), 0)
         self.assertEqual(einlesen.halbe(10), 1)                    # schon wenig ist sichtbar
-        self.assertEqual(einlesen.halbe(50_000), z)
-        self.assertEqual(einlesen.halbe(100_000), 2 * z)
-        self.assertEqual(einlesen.halbe(400_000), 2 * z)
-        self.assertLess(einlesen.VOLL / (2 * z), 4_000)            # spätestens alle 4k ein sichtbarer Schritt
-        self.assertNotEqual(einlesen.halbe(4_000), einlesen.halbe(8_000))
+        self.assertEqual(einlesen.halbe(250_000), z)
+        self.assertEqual(einlesen.halbe(500_000), 2 * z)
+        self.assertEqual(einlesen.halbe(900_000), 2 * z)
+        self.assertLess(einlesen.VOLL / (2 * z), 18_000)           # spätestens alle 18k ein sichtbarer Schritt
+        self.assertNotEqual(einlesen.halbe(20_000), einlesen.halbe(40_000))
 
     def test_aufschrift_zeigt_den_stand(self):
-        for token, text in ((300, "300 │ 100k"), (4_000, "4k │ 100k"), (74_239, "74k │ 100k"),
-                            (121_291, "121k │ 100k")):
+        for token, text in ((300, "300 │ 500k"), (4_000, "4k │ 500k"), (74_239, "74k │ 500k"),
+                            (521_291, "521k │ 500k")):
             z = einlesen.zeichen(token)
             self.assertEqual(len(z), einlesen.ZELLEN, token)
             self.assertEqual(z.strip(), text)
-        self.assertEqual(einlesen.zeichen().strip(), "100k")
+        self.assertEqual(einlesen.zeichen().strip(), "500k")
 
     def test_halbe_zelle_und_aufleuchten_sind_eigene_farben(self):
-        for t in (20_000, 60_000, 90_000):
+        for t in (20_000, 300_000, 450_000):
             self.assertNotIn(einlesen.halb(t), (einlesen.farbe(t), einlesen.LEER))
             self.assertNotEqual(einlesen.hell(einlesen.farbe(t)), einlesen.farbe(t))
 
@@ -52,7 +52,7 @@ class Balken(unittest.TestCase):
         self.assertEqual(einlesen.BILD_TOKEN, pricing.IMG_TOKENS)
 
     def test_kurz(self):
-        self.assertEqual(einlesen.kurz(42_300), "42k von 100k")
+        self.assertEqual(einlesen.kurz(42_300), "42k von 500k")
 
 
 class Statuszeile(unittest.TestCase):
@@ -71,17 +71,27 @@ class Statuszeile(unittest.TestCase):
                 if i <= sp.start and sp.end <= i + einlesen.ZELLEN and sp.style.bgcolor]
 
     def test_farbe_und_fuellung(self):
-        for token, farbe in ((20_000, einlesen.GRUEN), (60_000, einlesen.ORANGE), (85_000, einlesen.DUNKELROT)):
+        for token, farbe in ((100_000, einlesen.GRUEN), (300_000, einlesen.ORANGE), (425_000, einlesen.DUNKELROT)):
             zeile = self._zeile(token)
-            self.assertIn(f"{round(token / 1000)}k │ 100k", zeile.plain)
+            self.assertIn(f"{round(token / 1000)}k │ 500k", zeile.plain)
             farben = self._farben(zeile, token)
             self.assertEqual(len(farben), einlesen.ZELLEN)
             halbe = einlesen.halbe(token)
             self.assertEqual(farben.count(farbe), halbe // 2, token)
             self.assertEqual(farben.count(einlesen.halb(token)), halbe % 2, token)
 
-    def test_schritt_von_4k_ist_zu_sehen(self):
-        self.assertNotEqual(self._farben(self._zeile(4_000), 4_000), self._farben(self._zeile(8_000), 8_000))
+    def test_schritt_von_20k_ist_zu_sehen(self):
+        self.assertNotEqual(self._farben(self._zeile(20_000), 20_000), self._farben(self._zeile(40_000), 40_000))
+
+    def test_farbe_kommt_auf_dem_bildschirm_an(self):
+        """Der Hintergrund der ganzen Zeile darf den Balken nicht übermalen: geprüft wird das Gerenderte."""
+        from rich.console import Console
+        token = 100_000
+        zeile = self._zeile(token)
+        farben = [seg.style.bgcolor.name for seg in zeile.render(Console(width=200, color_system="truecolor"))
+                  for _ in seg.text if seg.style and seg.style.bgcolor]
+        self.assertEqual(farben.count(einlesen.GRUEN), einlesen.halbe(token) // 2)
+        self.assertIn(einlesen.LEER, farben)
 
     def test_aenderung_leuchtet_kurz_auf(self):
         import screen_tx
@@ -96,13 +106,13 @@ class Statuszeile(unittest.TestCase):
         s._zeitgeber.assert_not_called()
 
     def test_ohne_modell_und_zu_schmal_kein_balken(self):
-        self.assertNotIn("100k", self._zeile(None).plain)
-        self.assertNotIn("100k", self._zeile(50_000, breite=50).plain)
+        self.assertNotIn("500k", self._zeile(None).plain)
+        self.assertNotIn("500k", self._zeile(50_000, breite=50).plain)
 
 
 class Hinweis(unittest.TestCase):
     def test_nennt_den_grund_und_passt_in_die_notiz(self):
-        text = einlesen.hinweis(99_000, "nur 0.8 GB Grafikspeicher frei, nötig sind 1.5 GB")
+        text = einlesen.hinweis(495_000, "nur 0.8 GB Grafikspeicher frei, nötig sind 1.5 GB")
         self.assertIn("0.8 GB", text)
         self.assertLessEqual(len(text), 300)                       # lernschleife.melden kürzt danach
 

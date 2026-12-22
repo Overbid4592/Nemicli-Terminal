@@ -1583,7 +1583,8 @@ def _embedding_art(ordner) -> str:
 TERMINAL_SCHALTER = {"leuchten": ("terminal_leuchten", True, "✨ Leuchten im Hintergrund"),
                      "weich": ("terminal_weich", True, "🌊 Weiches Rollen"),
                      "geteilt": ("terminal_geteilt", False, "🪟 Reiter „KI“ neben dem Chat"),
-                     "figur": ("terminal_figur", True, "🐾 Figur der Persönlichkeit rechts")}
+                     "figur": ("terminal_figur", True, "🐾 Figur der Persönlichkeit rechts"),
+                     "schweif": ("terminal_schweif", True, "☄ Leuchtschweif am Cursor")}
 TERMINAL_THEMEN = ("auto", "breeze", "mint")
 TERMINAL_TEMPO = ("30", "60")          # Bildrate der Oberfläche (terminal_fps), die erste ist die Vorgabe
 
@@ -1617,7 +1618,7 @@ def terminal_befehl(arg: str) -> None:
         tempo = str(c.get("terminal_fps") or "")
         tempo = tempo if tempo in TERMINAL_TEMPO else TERMINAL_TEMPO[0]
         ui.info(f"🖥 {stand}  ·  🎨 {c.get('terminal_thema') or 'auto'}  ·  🎞 {tempo}")
-        ui.info("   /terminal leuchten|weich|geteilt|figur an|aus  ·  /terminal thema auto|breeze|mint"
+        ui.info("   /terminal leuchten|weich|geteilt|figur|schweif an|aus  ·  /terminal thema auto|breeze|mint"
                 "  ·  /terminal tempo 30|60")
 
 
@@ -1703,6 +1704,7 @@ _SCHALTER_NAME = {("/kugel", "auto"): "✨ AUTO", ("/kugel", "vorne"): "📌 Imm
                   ("/terminal", "leuchten"): "✨ Leuchten im Hintergrund",
                   ("/terminal", "weich"): "🌊 Weiches Rollen", ("/terminal", "geteilt"): "🪟 Reiter „KI“ neben dem Chat",
                   ("/terminal", "figur"): "🐾 Figur der Persönlichkeit rechts",
+                  ("/terminal", "schweif"): "☄ Leuchtschweif am Cursor",
                   ("/kugel", "impuls"): "🌈 Freier Moment – sie entscheidet selbst: sagen, malen oder nichts",
                   ("/kugel", "ankommen"): "👋 Begrüßung nach längerer Pause",
                   ("/kugel", "leben"): "🐾 Desktop-Leben – schläft, gähnt, geht ein paar Schritte",
@@ -2446,14 +2448,29 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         if sub in ("indexieren", "index", "vektorisieren"):      # früherer Name von /einlesen
             await _einlesen_starten(ctx)
         elif sub in ("leeren", "loeschen", "clear"):
-            if not memory.count():
+            if not memory.count() and not memory.leeren_offen():
                 ui.info("Das Langzeitgedächtnis ist schon leer.")
             else:
                 ja = await ask_confirm(
-                    f"Wirklich ALLE {memory.count()} Erinnerungen löschen?",
-                    [("nein", "Nein, behalten"), ("ja", "Ja, alles löschen")])
+                    f"Wirklich {memory.count()} Erinnerungen endgültig löschen – die gemeinsamen und die der aktiven "
+                    "Persönlichkeit, nicht die anderer Persönlichkeiten – samt Archiv, Details und "
+                    "ihren Einträgen in der Suche? Das lässt sich nicht zurückholen.",
+                    [("nein", "Nein, behalten"), ("ja", "Ja, endgültig löschen")])
                 if ja == "ja":
-                    ui.success(f"{memory.clear()} Erinnerung(en) gelöscht.")
+                    ui.info("🧹 Lösche und räume die Suche auf …")
+                    n, offen = await asyncio.to_thread(memory.leeren)
+                    if offen:
+                        ui.warn((f"{n} Erinnerung(en) gelöscht, aber nicht alles" if n
+                                 else "Nichts gelöscht" if memory.count() else "Reste sind noch da")
+                                + f" – offen: {', '.join(offen[:5])}" + (" …" if len(offen) > 5 else "")
+                                + ". Gleich noch einmal versuchen: /gedaechtnis leeren")
+                    elif not n:
+                        ui.success("Auch die Reste vom letzten Leeren sind jetzt gelöscht.")
+                    else:
+                        ui.success(f"{n} Erinnerung(en) endgültig gelöscht – samt Archiv, Details und Such-Einträgen.")
+                    if n:
+                        ui.info("Was in alten Chats steht, bleibt dort. Die zwei automatischen Sicherungen enthalten "
+                                "die Erinnerungen noch, bis sie in den nächsten Tagen von selbst überschrieben sind.")
                 else:
                     ui.info("Abgebrochen – nichts gelöscht.")
         elif sub in ("archiv", "papierkorb"):
@@ -2493,9 +2510,12 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 ui.info("Noch nichts gemerkt. Sag z.B. 'merk dir, ich mag knappe Antworten' "
                         "oder NemiCLI merkt sich Wichtiges von selbst.")
             else:
+                from rich.markup import escape
                 for e in entries:
+                    von = escape(memory.herkunft_text(e))
                     ui.console.print(f"  [muted]#{e['id']} · {e['ts']} · {e['kind']}[/muted]  {e['text']}"
-                                     + (f"  [muted]📎 {e['detail']}[/muted]" if e.get("detail") else ""))
+                                     + (f"  [muted]📎 {e['detail']}[/muted]" if e.get("detail") else "")
+                                     + (f"  [muted]✍ {von}[/muted]" if von else ""))
                 ui.info("Löschen: /gedaechtnis vergiss <nummer>  ·  alles: /gedaechtnis leeren  ·  "
                         "Archiv: /gedaechtnis archiv")
             try:

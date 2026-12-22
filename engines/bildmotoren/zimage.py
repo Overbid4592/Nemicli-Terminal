@@ -3,22 +3,33 @@ zimage.py - Z-Image (Tongyi-MAI), z. B. Z-Image-Turbo: Single-Stream-DiT mit 6 B
 
     Prompt -> Qwen3-4B (Zustand nach der vorletzten Schicht) -> DiT -> Flux-VAE -> PNG
 
-Turbo: 9 Schritte, ohne CFG, feste Zeitverschiebung 3.0. Liest ComfyUI-Namen (fusioniertes qkv,
+Turbo: 9 Schritte, ohne CFG, feste Zeitverschiebung 3.0. Grundmodell: 50 Schritte, CFG 5, Verschiebung 6.0. CFG über 1 rechnet jeden Schritt ein zweites Mal gegen
+den Gegen-Prompt; bei 1 wirkt er nicht. Einstellungen: bild_zimage_* und
+bild_zimage_basis_* (werte). Liest ComfyUI-Namen (fusioniertes qkv,
 auch als GGUF) und diffusers-Namen (to_q/to_k/to_v).
 """
 
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
-from .gemeinsam import Bloecke, aufraeumen, aus_ram, euler, sigmas_linear
+from .gemeinsam import Bloecke, aufraeumen, aus_ram, euler, sigmas_beta, sigmas_linear
 from .gewichte import Quelle, namen, ohne_praefix, zu
 
 TITEL = "Z-Image"
 SYMBOL = "🟩"
 STANDARD = {"schritte": 9, "groesse": (1024, 1024), "shift": 3.0}
-SCHRITTE = (4, 30)
+# Grundmodell (nicht destilliert): 50 Schritte, Guidance 4 – der Hersteller zählt v + g·(v − u), hier also CFG 5
+STANDARD_BASIS = {"schritte": 50, "groesse": (1024, 1024), "shift": 6.0, "cfg": 5.0}
+SCHRITTE = (4, 60)
+NEGATIV = True                      # nimmt einen Gegen-Prompt (bildmotoren.generate)
+NEGATIV_MAX = 1500
+CFG_BEREICH = (1.0, 5.0)
+SHIFT_BEREICH = (1.0, 10.0)
+SAMPLER = ("euler", "euler_ancestral")
+ZEITPLAENE = ("simple", "beta")
 TEXT_BIS = -2                       # hidden_states[-2]: Zustand nach der vorletzten Schicht
 TEXT_MAX = 512
 NORM_EPS = 1e-5
@@ -82,10 +93,31 @@ def vae_passt(pfad: Path, dit: Path | None = None) -> bool:
     return ist_flux_vae(pfad)
 
 
+_FORMAT = re.compile(r"(?i)[-_ .]?(bf16|fp16|fp8|fp4|nvfp4|mxfp8|int8|convrot|e4m3fn|scaled|mixed|i?q\d\w*|ud|k|[msl])(?=$|[-_ .])")
+
+
+def ist_basis(dit: Path | None) -> bool:
+    """Das Grundmodell Z-Image ohne Turbo. Die Gewichte haben dieselbe Form, nur der Name verrät es: „base“ oder
+    genau „z_image“ (plus Format). Alles andere, auch Abwandlungen, gilt als Turbo."""
+    if dit is None:
+        return False
+    stamm = re.sub(r"-\d{5}-of-\d{5}$", "", Path(dit).stem)
+    if "turbo" in stamm.lower():
+        return False
+    return bool(re.search(r"(?i)(?:^|[^a-z])base(?:[^a-z]|$)", stamm)
+                or re.fullmatch(r"(?i)z[-_ ]?image", _FORMAT.sub("", stamm)))
+
+
+def config_name(dit: Path | None) -> str:
+    """Namensteil der Einstellungen: bild_<…>_schritte usw. – Turbo und Grundmodell getrennt."""
+    return "zimage_basis" if ist_basis(dit) else "zimage"
+
+
 def vorgaben(dit: Path) -> dict:
-    return dict(STANDARD)
+    return dict(STANDARD_BASIS if ist_basis(dit) else STANDARD)
 
 
+TOKENIZER_ART = ("qwen3",)               # Qwen2 kennt <think> nicht
 ZUBEHOER = {
     "text": "Qwen3-4B als Text-Encoder (z. B. qwen_3_4b.safetensors oder Qwen3-4B-Q8_0.gguf)",
     "vae": "Flux-VAE (ae.safetensors)",
@@ -215,10 +247,19 @@ class Netz:
     """Das DiT für ein Bild: kleine Teile auf der Karte, Hauptschichten über `Bloecke`."""
 
     def __init__(self, ram: dict, cap_feats, device, dtype, platz: int | None = None):
-        import torch
         self.device, self.dtype = device, dtype
         self.k = zu(ram["klein"], device)
         self.schichten = Bloecke(ram["schichten"], device, platz)
+        self._texte: dict[int, tuple] = {}
+        self.text_setzen(cap_feats)
+
+    def text_setzen(self, cap_feats) -> None:
+        """Mit diesem Text weiterrechnen (CFG wechselt je Schritt zwischen Prompt und Gegen-Prompt)."""
+        import torch
+        device, dtype = self.device, self.dtype
+        if (fertig := self._texte.get(id(cap_feats))) is not None:
+            _, self.n_cap, self.cap, self.cap_cs, self._kontext_fertig = fertig
+            return
         with torch.no_grad():
             n = cap_feats.shape[0]
             self.n_cap = n + (-n) % FOLGE_VIELFACHES
@@ -230,6 +271,8 @@ class Netz:
             pos[:, 0] = torch.arange(1, self.n_cap + 1)
             self.cap_cs = rope(pos, device)
             self._kontext_fertig = None
+            self._kontext()
+        self._texte[id(cap_feats)] = (cap_feats, self.n_cap, self.cap, self.cap_cs, self._kontext_fertig)
 
     def _kontext(self):
         if self._kontext_fertig is None:
@@ -296,12 +339,46 @@ def text_zustand(prompt: str, teile: dict, device, dtype, on_status=None):
     return h
 
 
+def werte(ueber: dict | None = None, dit: Path | None = None) -> dict:
+    """cfg, shift, sampler, zeitplan und negativ: aus `ueber` (je Bild), sonst aus der Config, immer begrenzt."""
+    try:
+        import config
+        c = config.load()
+    except Exception:
+        c = {}
+    ueber = {k: v for k, v in (ueber or {}).items() if v is not None}
+    v, vorsatz = vorgaben(dit) if dit is not None else STANDARD, f"bild_{config_name(dit)}_"
+
+    def zahl(name, standard, bereich):
+        for wert in (ueber.get(name), c.get(vorsatz + name)):
+            try:
+                if wert not in (None, "") and math.isfinite(float(wert)):
+                    return min(max(float(wert), bereich[0]), bereich[1])
+            except (TypeError, ValueError):
+                pass
+        return standard
+
+    def wahl(name, erlaubt):
+        return next((w for w in (str(ueber.get(name) or "").lower(), str(c.get(vorsatz + name) or "").lower())
+                     if w in erlaubt), erlaubt[0])
+
+    negativ = ueber.get("negativ", c.get(vorsatz + "negativ"))
+    return {"cfg": zahl("cfg", v.get("cfg", 1.0), CFG_BEREICH), "shift": zahl("shift", v["shift"], SHIFT_BEREICH),
+            "sampler": wahl("sampler", SAMPLER), "zeitplan": wahl("zeitplan", ZEITPLAENE),
+            "negativ": " ".join(str(negativ or "").split())[:NEGATIV_MAX]}
+
+
 def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, seed: int,
-          device, dtype, on_status=None, shift: float | None = None):
+          device, dtype, on_status=None, cfg: float = 1.0, shift: float | None = None, sampler: str = "euler",
+          zeitplan: str = "simple", negativ: str = ""):
     """Rechnet ein Bild und gibt es als uint8-Array (H, W, 3) zurück."""
     import torch
     from . import vae_flux
     cap = text_zustand(prompt, teile, device, dtype, on_status)
+    gegen = None
+    if cfg > 1.0:
+        import bildsperre
+        gegen = text_zustand(bildsperre.gegenprompt(bildsperre.pruefen(prompt, negativ)[1]), teile, device, dtype)
 
     if on_status:
         on_status(f"{TITEL}: Modell in den Grafikspeicher …")
@@ -309,9 +386,21 @@ def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, s
     netz = Netz(ram, cap, device, dtype)
     lat = torch.randn((1, 16, hoehe // 8, breite // 8), generator=torch.Generator().manual_seed(seed),
                       dtype=torch.float32).to(device)
-    sig = sigmas_linear(schritte, STANDARD["shift"] if shift is None else shift)
-    lat = euler(netz.geschwindigkeit, lat, sig, on_status, TITEL)
-    netz = cap = None
+    shift = STANDARD["shift"] if shift is None else shift
+    sig = sigmas_beta(schritte, shift) if zeitplan == "beta" else sigmas_linear(schritte, shift)
+
+    def geschwindigkeit(x, s):
+        if gegen is None:
+            return netz.geschwindigkeit(x, s)
+        netz.text_setzen(cap)
+        v = netz.geschwindigkeit(x, s)
+        netz.text_setzen(gegen)
+        u = netz.geschwindigkeit(x, s)
+        return u + cfg * (v - u)
+
+    lat = euler(geschwindigkeit, lat, sig, on_status, TITEL,
+                frisch=seed + 1 if sampler == "euler_ancestral" else None)
+    netz = cap = gegen = None
     aufraeumen()
 
     if on_status:

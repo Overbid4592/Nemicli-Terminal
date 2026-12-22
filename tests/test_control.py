@@ -77,14 +77,25 @@ class Baum(_Config):
     def test_alle_befehle_und_seiten(self):
         aeste = KZ.baum()
         ids = [a["id"] for a in aeste]
-        self.assertEqual(ids[:3], ["gruppe:Übersicht", "favoriten", "gruppe:Einstellungen"])
+        self.assertEqual(ids[:3], ["gruppe:Überblick", "favoriten", "gesundheit"])
         self.assertEqual([a["titel"] for a in aeste if a.get("gruppe")], list(KZ.GRUPPEN))
-        self.assertEqual(ids[-1], "thema:Version & Updates")                         # Version & Updates zuletzt
-        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]][0], "/update")
+        self.assertEqual(ids[-1], "thema:Start & Beenden")
+        self.assertEqual([k["befehl"] for k in aeste[-1]["kinder"]], ["/start", "/restart", "/exit"])
         self.assertNotIn("thema:Weitere", ids)                                        # jeder Befehl hat ein Zuhause
-        bilder = ids[ids.index("gruppe:Bilder") + 1:ids.index("gruppe:Daten")]
-        self.assertEqual(["thema:Malen & Modell", "bild", "kennzeichnung", "nachbearbeitung", "krea", "sd",
+        bilder = ids[ids.index("gruppe:Bilder") + 1:ids.index("gruppe:Sicherheit")]
+        self.assertEqual(["thema:Malen & Modell", "bild", "kennzeichnung", "krea", "nachbearbeitung", "krea_raw", "sd",
                           "motoren", "loras"], bilder)
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(set(KZ._SEITEN) <= set(ids))                                  # jede Seite erreichbar
+        unter = {a["id"]: a["unter"] for a in aeste if a.get("unter")}
+        self.assertEqual({"kennzeichnung": "bild", "nachbearbeitung": "krea", "krea_raw": "krea",
+                          "thema:Schutzregeln": "freigaben", "office": "thema:Apps & Werkzeuge",
+                          "thema:Version & Updates": "system"}, unter)
+        gruppe, zahl = "", {}
+        for a in aeste:
+            gruppe = a["titel"] if a.get("gruppe") else gruppe
+            zahl[gruppe] = zahl.get(gruppe, 0) + (not a.get("gruppe") and not a.get("unter"))
+        self.assertLessEqual(max(zahl.values()), 6, zahl)                             # keine Gruppe wird unübersichtlich
         for seite in ("gesundheit", "system", "modelle", "terminal", "krea", "sd", "tresor", "gesetzbuch"):
             self.assertIn(seite, ids)
         befehle = [k["befehl"] for a in aeste if a["id"].startswith("thema:") for k in a["kinder"]]
@@ -345,12 +356,11 @@ class Fenster(_Config):
         CF, baum = self.CF, self.f.baum
         oben = [baum.topLevelItem(i) for i in range(baum.topLevelItemCount())]
         gruppen = [it for it in oben if it.data(0, CF.ROLLE_ART) == "gruppe"]
-        self.assertEqual([it.text(0) for it in gruppen], ["Übersicht", "Einstellungen", "Bilder", "Daten",
-                                                          "Info & Prüfen"])
+        self.assertEqual([it.text(0) for it in gruppen], list(KZ.GRUPPEN))
         self.assertFalse(gruppen[0].flags() & CF.Qt.ItemFlag.ItemIsSelectable)      # Überschrift: nicht wählbar
         self.assertEqual([oben[1].data(0, CF.ROLLE_ID), oben[2].data(0, CF.ROLLE_ID)], ["start", "favoriten"])
-        self.assertEqual(oben[-1].data(0, CF.ROLLE_ID), "thema:Version & Updates")
-        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), len(self.f.bereich_daten["thema:Version & Updates"]["befehle"]))
+        self.assertEqual(oben[-1].data(0, CF.ROLLE_ID), "thema:Start & Beenden")
+        self.assertEqual(oben[-1].data(0, CF.ROLLE_ZAHL), len(self.f.bereich_daten["thema:Start & Beenden"]["befehle"]))
         self.assertTrue(all(it.childCount() == 0 for it in oben))                   # Befehle stehen als Karten rechts
         theme = self.f._item("befehl:/theme")                                        # sein Bereich in der Leiste
         self.assertEqual(theme.data(0, CF.ROLLE_ID), "thema:Aussehen")
@@ -411,13 +421,13 @@ class Fenster(_Config):
                     "auswahl": [{"zusatz": "aus", "text": "🖥 Eigenes Terminal-Fenster  ✔️"}]}
         aussehen = {"name": "/aussehen", "kurz": "Aussehen ✨: Farben", "lang": "", "aufruf": "/aussehen [x]",
                     "auswahl": [{"zusatz": "farben", "text": "🎨 Farben (Theme)", "ziel": "/theme"}]}
-        compact = {"name": "/ablauf", "kurz": "Abläufe", "lang": "", "aufruf": "/ablauf",
+        compact = {"name": "/gui", "kurz": "Fenster", "lang": "", "aufruf": "/gui",
                    "auswahl": []}
         self.f._ereignis({"t": "bereich", "id": kennung, "eintraege": [aussehen, theme, emoji, terminal, compact]})
         karten = self.f.bereich.karten
         self.assertEqual(("optionen", "optionen", "schalter", "knopf"),
                          (karten["/theme"].bedienung_kopf, karten["/emoji"].bedienung_kopf,
-                          karten["/terminal"].bedienung_kopf, karten["/ablauf"].bedienung_kopf))
+                          karten["/terminal"].bedienung_kopf, karten["/gui"].bedienung_kopf))
         self.assertNotIn("/aussehen", karten)                                       # nur Verweise: Abschnitt
         self.assertEqual("Farben (Theme)", CF.karten_kopf({**theme, "_titel": "🎨 Farben (Theme)"})[1])
         box = karten["/theme"].findChildren(CF.QComboBox)[0]

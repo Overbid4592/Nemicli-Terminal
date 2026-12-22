@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 
 OFFEN, ERLEDIGT, GESTRICHEN = "offen", "erledigt", "gestrichen"
 ZEICHEN = {OFFEN: "🔴", ERLEDIGT: "🟢", GESTRICHEN: "⚪"}
@@ -48,6 +49,7 @@ EINZELN = 1                   # so viele Arbeitsschritte je Nachricht laufen ohn
 # Bilder und Videos: nie eine Liste, aber je Nachricht zusammen höchstens MAX_MEDIEN Stück (Grafikkarte).
 MEDIEN = {"bild_malen", "bild_serie", "comic_malen", "portraet_bewegen"}
 MAX_MEDIEN = 10
+KUGEL_MEDIEN = 5              # in der Kugel: so viele Bilder je Nachricht, nacheinander
 NEU_MALEN = 1                 # so oft malt die KI je Nachricht von sich aus neu (ohne Liste): Strom und Rechenzeit
 
 SPERR_TEXT = (
@@ -424,8 +426,18 @@ def medien_zahl(act: dict) -> int:
     return len(teile) if isinstance(teile, list) and teile else 1
 
 
+def medien_max() -> int:
+    """Höchstzahl je Nachricht – in einer Runde der Kugel weniger als im Terminal."""
+    return KUGEL_MEDIEN if getattr(sys.modules.get("modes"), "_kugel_runde", False) else MAX_MEDIEN
+
+
+def medien_gesamt() -> int:
+    """Bilder und Videos, die in dieser Nachricht bisher verlangt wurden."""
+    return _medien
+
+
 def medien_begrenzen(acts: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Einmal je Zug: teilt die Aktionen in (laufen, zurück). Bilder und Videos zusammen höchstens MAX_MEDIEN je
+    """Einmal je Zug: teilt die Aktionen in (laufen, zurück). Bilder und Videos zusammen höchstens medien_max() je
     Nachricht (auch mit Liste oder Coding-Assistent). Ohne Liste malt die KI nach einem geklappten Mal-Zug höchstens
     NEU_MALEN weitere Züge lang von sich aus neu."""
     global _medien, _malzuege, _gemalt, _grund
@@ -438,7 +450,7 @@ def medien_begrenzen(acts: list[dict]) -> tuple[list[dict], list[dict]]:
     for act in acts:
         if act.get("tool") in MEDIEN:
             n = medien_zahl(act)
-            if neu_zu or _medien + n > MAX_MEDIEN:
+            if neu_zu or _medien + n > medien_max():
                 zurueck.append(act)
                 _grund = _grund or ("neu" if neu_zu else "zahl")
                 continue
@@ -451,11 +463,11 @@ def medien_hinweis() -> str:
     """Kurzzeile für den Nutzer zur letzten Zurückhaltung."""
     if _grund == "neu":
         return f"🟨 Schon {NEU_MALEN}× neu gemalt – die KI fragt dich, bevor sie weitermalt."
-    return f"🟨 Höchstens {MAX_MEDIEN} Bilder oder Videos je Nachricht."
+    return f"🟨 Höchstens {medien_max()} Bilder oder Videos je Nachricht."
 
 
 def medien_text(zurueck: list[dict]) -> str:
     tools = ", ".join(dict.fromkeys(str(a.get("tool", "?")) for a in zurueck))
     if _grund == "neu":
         return NEU_TEXT.format(tools=tools, neu=NEU_MALEN)
-    return MEDIEN_TEXT.format(tools=tools, max=MAX_MEDIEN, schon=_medien)
+    return MEDIEN_TEXT.format(tools=tools, max=medien_max(), schon=_medien)

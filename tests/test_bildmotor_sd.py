@@ -285,12 +285,50 @@ class KiHinweis(unittest.TestCase):
         import imagegen
         import persona
         with mock.patch.object(imagegen, "backend", lambda: "motor"), \
+                mock.patch.object(bildmotoren, "modelle", lambda: {"F": {"bauart": "flux2", "dit": Path("x")}}), \
+                mock.patch.object(bildmotoren, "gewaehlt", lambda: "F"), \
+                mock.patch.object(bildmotoren, "titel", lambda n=None: "🟦 FLUX.2"):
+            text = persona._bild_hinweis_motor()
+        self.assertIn("Keinen Negativ-Prompt", text)
+        self.assertNotIn("`neg`", text)
+
+    def test_neg_ohne_cfg_bei_chroma_qwen_und_z_image_basis(self):
+        import actions
+        import bildmotoren
+        import imagegen
+        import persona
+        for bauart, datei in (("chroma", "c"), ("qwenimage", "q"), ("zimage", "z_image_bf16.safetensors")):
+            with mock.patch.object(imagegen, "backend", lambda: "motor"), mock.patch("config.load", return_value={}), \
+                    mock.patch.object(bildmotoren, "modelle", lambda: {"M": {"bauart": bauart, "dit": Path(datei)}}), \
+                    mock.patch.object(bildmotoren, "gewaehlt", lambda: "M"), \
+                    mock.patch.object(bildmotoren, "titel", lambda n=None: "x"), self.subTest(bauart):
+                text = persona._bild_hinweis_motor()
+                self.assertTrue(bildmotoren.nimmt_gegenprompt())
+                self.assertFalse(imagegen.gegen_ohne_wirkung("text"))
+                self.assertTrue(imagegen.gegen_ohne_wirkung("text", 1.0))
+                self.assertIsNone(actions._ki_cfg({"cfg": 2}))
+                self.assertIn("wirkt hier immer", text)
+                self.assertIn("optional `neg`, `seed`", text)
+                self.assertNotIn("Keinen Negativ-Prompt", text)
+
+    def test_z_image_kurz_und_neg_nur_mit_cfg(self):
+        import actions
+        import bildmotoren
+        import imagegen
+        import persona
+        with mock.patch.object(imagegen, "backend", lambda: "motor"), mock.patch("config.load", return_value={}), \
                 mock.patch.object(bildmotoren, "modelle", lambda: {"Z": {"bauart": "zimage", "dit": Path("x")}}), \
                 mock.patch.object(bildmotoren, "gewaehlt", lambda: "Z"), \
                 mock.patch.object(bildmotoren, "titel", lambda n=None: "🟩 Z-Image"):
             text = persona._bild_hinweis_motor()
-        self.assertIn("Keinen Negativ-Prompt", text)
-        self.assertNotIn("`neg`", text)
+            self.assertTrue(imagegen.gegen_ohne_wirkung("text"))
+            self.assertFalse(imagegen.gegen_ohne_wirkung("text", 2.0))
+            self.assertFalse(imagegen.gegen_ohne_wirkung(""))
+            self.assertEqual([2.0, actions.KI_CFG_MAX, None, None],
+                             [actions._ki_cfg({"cfg": c}) for c in ("2", 99, None, "viel")])
+        self.assertIn("ein bis drei Sätze", text)
+        self.assertIn("optional `neg` mit `cfg`, `seed`", text)
+        self.assertNotIn("Keinen Negativ-Prompt", text)
 
 
 class _Daten(unittest.TestCase):

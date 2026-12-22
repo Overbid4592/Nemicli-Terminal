@@ -5,7 +5,8 @@ Ein Prozess, der einmal auf der GPU gerechnet hat, behält seinen CUDA-Kontext (
 seinem Ende. Die Wache läuft den ganzen Tag; malt sie selbst, fehlt dieser Speicher dauerhaft. Deshalb
 malt sie über einen Kindprozess (`--malkind`). Er bleibt für eine Serie offen (Krea hält die Gewichte
 solange im RAM) und beendet sich nach RUHE_S ohne Auftrag selbst – mit ihm geht sein Grafikspeicher.
-Will ein anderer Prozess malen (malsperre), endet es sofort.
+Will ein anderer Prozess malen (malsperre), endet es sofort. Läuft im Elternprozess noch die Runde, die
+gemalt hat (`runde`), bleibt es bereit: Ein zweites Bild muss die Gewichte dann nicht neu laden.
 
 Aufträge laufen über Dateien in einem Ordner je Elternprozess, denn die Fenster-exe hat keine
 Standardausgabe: <nr>.auftrag (JSON) – das Kind benennt ihn in <nr>.laeuft um, schreibt je Meldung
@@ -13,6 +14,7 @@ eine Zeile nach <nr>.status und zuletzt <nr>.ergebnis (JSON).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -26,6 +28,7 @@ TAKT_S = 0.25
 RUHE_S = 120.0                     # höchstens so lange ohne Auftrag, dann endet das Kind
 RUHE_MIN_S = 30.0
 MAX_WARTEN_S = 300.0               # so lange wartet ein Auftrag höchstens auf die Mal-Sperre (LoRA-Training …)
+HALTEN_MAX_S = 300.0               # so lange nach dem letzten Bild hält eine laufende Runde das Kind höchstens
 STILL_MAX_S = 900.0                # so lange ohne neue Statuszeile: das Kind hängt und wird beendet
 ENV = "NEMICLI_MALKIND"
 FUNKTIONEN = ("paint", "gesicht_nachbessern")
@@ -83,6 +86,41 @@ def _starten(o: Path) -> None:
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     _melden(f"Mal-Prozess gestartet (PID {_kind.pid})")
+
+
+_auftraege: Path | None = None     # im Kind: Ordner der Aufträge
+_letztes = 0.0                     # im Kind: Ende des letzten Bildes (monotonic)
+
+
+def _runde_datei(o: Path) -> Path:
+    return o / "runde"
+
+
+@contextlib.contextmanager
+def runde():
+    """Eine Antwort der Persönlichkeit läuft: Das Kind wartet danach nicht bloß seine Ruhezeit ab."""
+    if not aktiv():
+        yield
+        return
+    p = _runde_datei(ordner())
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def gehalten() -> bool:
+    """Im Kind: Läuft im Elternprozess noch die Runde? Höchstens HALTEN_MAX_S nach dem letzten Bild."""
+    return (_auftraege is not None and time.monotonic() - _letztes < HALTEN_MAX_S
+            and _runde_datei(_auftraege).exists())
 
 
 def beenden() -> None:
@@ -228,7 +266,9 @@ def hauptprogramm(argv: list[str]) -> int:
     """`--malkind <ordner> <eltern-pid>`: Aufträge rechnen, bis RUHE_S lang keiner kommt oder die Wache endet."""
     if len(argv) < 2 or not argv[1].isdigit():
         return 2
+    global _auftraege, _letztes
     o, eltern = Path(argv[0]), int(argv[1])
+    _auftraege, _letztes = o, time.monotonic()
     os.environ[ENV] = "1"
     import malsperre
     ruhe, zuletzt = _ruhe_s(), time.monotonic()
@@ -238,8 +278,10 @@ def hauptprogramm(argv: list[str]) -> int:
         if jobs:
             if not _ausfuehren(jobs[0]):
                 return 1
-            zuletzt = time.monotonic()
+            zuletzt = _letztes = time.monotonic()
             continue
+        if gehalten():                           # Ruhezeit zählt erst nach der Runde
+            zuletzt = time.monotonic()
         if time.monotonic() - zuletzt > ruhe or not _lebt(eltern, eltern_start):
             return 0
         if malsperre.fremd_will_malen():         # ruhende Gewichte sofort freigeben statt doppelt im Speicher

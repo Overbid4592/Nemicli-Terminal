@@ -281,6 +281,19 @@ def ctx_global():
     return _LETZTER_CTX[0]
 
 
+def _gedaechtnis_herkunft() -> dict:
+    """Herkunft neuer Notizen (memory.herkunft_geber): Modell, Chat und Persönlichkeit der laufenden Sitzung."""
+    ctx = _LETZTER_CTX[0]
+    try:
+        wer = PS.active().name
+    except Exception:
+        wer = ""
+    return {"von": getattr(ctx, "model", "") or "", "chat": getattr(ctx, "current_chat", None), "wer": wer}
+
+
+memory.herkunft_geber = _gedaechtnis_herkunft
+
+
 async def tresor_waechter(ctx: "Ctx") -> None:
     """Der Wächter des Tresors: alle TRESOR_PRUEF_S das Siegel prüfen. Passt der Tresor nicht mehr (von außen
     verändert, ersetzt, alter Stand), vernichtet tresor.pruefen() ihn sofort – hier nur Bescheid geben."""
@@ -2987,15 +3000,14 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
             senden("hinweis", text=f"Galerie: {type(e).__name__}: {e}")
 
     def stand(_a: dict | None = None) -> None:
-        import krea
         p = PS.active()
         try:
-            wahl, einst, fehlt = AT.auswahl(), AT.standard(), krea.missing_reason() or ""
+            wahl, einst, fehlt = AT.auswahl(), AT.standard(), AT.fehlt()
         except Exception as e:
             wahl, einst, fehlt = {}, {}, f"{type(e).__name__}: {e}"
         senden("stand", name=p.name, gesichter=gesichter(), auswahl=wahl, einst=einst, vorlagen=AT.vorlagen(),
                fehlt=fehlt, modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")),
-               loras=AT.loras())
+               loras=AT.loras(), seedkern=seedkern())
         galerie_senden()
 
     async def raster_async(pfade: list) -> None:
@@ -3017,14 +3029,14 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         """🔲 Als Raster: die in der Galerie gewählten Bilder (nur Bilder dieser Persönlichkeit) zu einem Bild."""
         im_loop(raster_async(a.get("pfade") if isinstance(a.get("pfade"), list) else []))
 
-    async def pruefen_async(text: str) -> None:
+    async def pruefen_async(text: str, modell: str) -> None:
         try:
-            senden("geprueft", **await asyncio.to_thread(AT.pruefen_text, text))
+            senden("geprueft", **await asyncio.to_thread(AT.pruefen_text, text, modell))
         except Exception:
             pass
 
     def pruefen(a: dict) -> None:
-        im_loop(pruefen_async(str(a.get("prompt") or "")[:AT.PROMPT_MAX]))
+        im_loop(pruefen_async(str(a.get("prompt") or "")[:AT.PROMPT_MAX], str(a.get("modell") or "")))
 
     # -- Malen ------------------------------------------------------------------------------
     def _status(text: str) -> None:
@@ -3039,7 +3051,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         args = AT.malen_args(einst)
         prompt, lora = einst["prompt"], None
         if einst["figur"]:
-            prompt, lora = AT.figur_prompt(prompt)
+            prompt, lora = AT.figur_prompt(prompt, AT.motor_von(einst["modell"]))
         pfad = str(imagegen.atelier(prompt, lora=lora, on_status=_status, von_ki=von_ki, figur=bool(einst["figur"]),
                                     **args))
         if einst["gesicht"]:
@@ -3066,13 +3078,16 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
                 return {"ok": False, "text": fehler or f"Vergleichen geht mit: {', '.join(AT.VERGLEICHBAR)}.",
                         "pfade": []}
             b = {**einst, feld: wert}
+            if feld == "modell" and AT.art_von(wert) != AT.art_von(einst["modell"]):
+                b.update(AT.motor_werte(wert))                    # jeder Motor mit seinen eigenen Werten
         mal["laeuft"] = True
         mal["stopp"].clear()
         senden("malt", an=True, seed=einst["seed"], vergleich=bool(b))
         pfade, fehler, abgebrochen = [], "", False
         try:
             for seite, e in ((("A", einst), ("B", b)) if b else ((None, einst),)):
-                senden("fortschritt", text=f"{f'Bild {seite}: ' if seite else ''}Krea 2 startet …", schritt=0, von=0)
+                senden("fortschritt", text=f"{f'Bild {seite}: ' if seite else ''}"
+                       f"{AT.MOTOR_NAMEN[AT.motor_von(e['modell'])]} startet …", schritt=0, von=0)
                 pfad = await asyncio.to_thread(_ein_bild, e, von_ki)
                 pfade.append(pfad)
                 senden("bild", pfad=pfad, seite=seite, einst=e)
@@ -3091,6 +3106,8 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         else:
             text = (f"Vergleich fertig (Seed {einst['seed']}): A = {einst[a['ab']['feld']]}, B = "
                     f"{b[a['ab']['feld']]}." if b else f"Bild fertig (Seed {einst['seed']}).")
+            if einst["negativ"] and max(e["cfg"] for e in (einst, b) if e) <= 1:
+                text += " Der Gegen-Prompt hat nicht gewirkt: dafür CFG über 1 stellen."
             _DBG.ereignis(f"Atelier: {len(pfade)} Bild(er) gemalt", speicher=False)
         return {"ok": bool(pfade) and not fehler and not abgebrochen, "text": text, "pfade": pfade,
                 "seed": einst["seed"]}
@@ -3132,6 +3149,31 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         if ok:
             senden("bewertet", pfad=pfad, urteil=wertung)          # Zeichen auf dem Vorschaubild der Galerie
 
+    def seedkern() -> int | None:
+        """Referenz-Seed der aktiven Figur (None ohne Charakter-Datei oder Seed)."""
+        try:
+            import charakter
+            wert = charakter.roh().get("seed_referenz")
+        except Exception:
+            return None
+        return wert if isinstance(wert, int) and not isinstance(wert, bool) else None
+
+    def figur_seed(a: dict) -> None:
+        """Seed eines Bildes als Referenz-Seed der aktiven Figur (Knopf im Atelier, also vom Nutzer)."""
+        import charakter
+        import profilordner
+        seed = a.get("seed")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            return
+        name = profilordner.aktiv()
+        try:
+            charakter.seed_setzen(seed, grund="atelier_seed")
+        except (OSError, ValueError) as e:
+            senden("hinweis", text=f"🧬 Nicht übernommen: {e}")
+            return
+        senden("seedkern", seed=seedkern())
+        senden("hinweis", text=f"🧬 Seed {seed} ist jetzt der Seedkern von {name} – „--figur“ malt damit.")
+
     def vorlage(a: dict) -> None:
         try:
             if a.get("loeschen"):
@@ -3144,9 +3186,11 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
 
     def als_standard(a: dict) -> None:
         try:
-            AT.als_standard_speichern(AT.einst_pruefen(a.get("einst")))
-            ui.info("🎨 Atelier: Einstellungen gespeichert – gelten auch für 🎛 Krea 2 und die KI im Chat.")
-            senden("hinweis", text="💾 Gespeichert – gilt ab jetzt für alle Krea-Bilder.")
+            einst = AT.einst_pruefen(a.get("einst"))
+            AT.als_standard_speichern(einst)
+            motor = AT.MOTOR_NAMEN[AT.motor_von(einst["modell"])]
+            ui.info(f"🎨 Atelier: Einstellungen gespeichert – gelten für alle Bilder mit {motor}, auch für die KI im Chat.")
+            senden("hinweis", text=f"💾 Gespeichert – gilt ab jetzt für alle Bilder mit {motor}.")
         except Exception as e:
             senden("hinweis", text=f"Nicht gespeichert: {type(e).__name__}: {e}")
 
@@ -3213,7 +3257,8 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
                     zaehler += 1
                     tool = aktion.get("tool")
                     if tool == "pruefen":
-                        r = await asyncio.to_thread(AT.pruefen_text, str(auftrag["einst"].get("prompt") or ""))
+                        r = await asyncio.to_thread(AT.pruefen_text, str(auftrag["einst"].get("prompt") or ""),
+                                                    str(auftrag["einst"].get("modell") or ""))
                         ok, text = True, (f"{r['token']} von {r['max']} Token"
                                           + (f", {r['zuviel']} fallen weg" if r["zuviel"] else "") + ". "
                                           + (" · ".join(r["funde"]) or "Der Prompt-Schmied hat nichts zu "
@@ -3264,6 +3309,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
 
     handlers = {"start": stand, "galerie": galerie_senden, "pruefen": pruefen, "malen": malen,
                 "stopp_malen": stopp_malen, "urteil": urteil, "vorlage": vorlage, "als_standard": als_standard,
+                "figur_seed": figur_seed,
                 "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp, "raster": raster}
     bruecke = (gemeinsam.bereich("malen", handlers) if gemeinsam is not None
                else gui_bruecke.GuiBruecke(loop, handlers))
@@ -3746,6 +3792,16 @@ async def start_control(ctx: "Ctx"):
                                                    else "gilt sofort."))
         einstellungen_senden({"id": kennung})
 
+    def stempel_vorschau(a: dict) -> None:
+        async def lauf():
+            try:
+                bild = await asyncio.to_thread(KZ.stempel_vorschau, a.get("werte") if isinstance(a.get("werte"), dict)
+                                               else {}, str(a.get("form") or ""))
+            except Exception as e:
+                bild = {"fehler": str(e) or type(e).__name__}
+            senden("stempel_vorschau", nr=a.get("nr"), **bild)
+        im_loop(lauf())
+
     def einstell_knopf(a: dict) -> None:
         kennung, knopf = str(a.get("id") or ""), str(a.get("knopf") or "")
 
@@ -4081,6 +4137,7 @@ async def start_control(ctx: "Ctx"):
                 "chatgpt_konto": chatgpt_konto, "sd": sd_senden, "sd_setzen": sd_setzen, "sd_vorlage": sd_vorlage,
                 "krea": krea_senden, "krea_setzen": krea_setzen, "einstellungen": einstellungen_senden,
                 "einstellung_setzen": einstellung_setzen, "einstell_knopf": einstell_knopf,
+                "stempel_vorschau": stempel_vorschau,
                 "loras": loras_senden, "lora_setzen": lora_setzen, "lora_ordner": lora_ordner,
                 "lora_civitai": lora_civitai,
                 "sd_vorlagen_einlesen": sd_vorlagen_einlesen, "hub": hub_stand, "hub_oeffnen": hub_oeffnen,
@@ -4220,12 +4277,13 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
                 + (f", gebunden an {gebunden}" if gebunden else "") + f". Im Prompt: [{name}] …")
 
     def starten(a: dict) -> None:
+        import bildsperre
         import lora_training as LT
         name = lorabild.name_sauber(a.get("name") or "")
         bilder = lorabild.bilder_sammeln(a.get("pfade") or [])
         grund = ("Gib der LoRA einen Namen (Buchstaben oder Ziffern)." if not name
                  else f"Zu wenige Bilder ({len(bilder)}, mindestens {lorabild.MIN_BILDER})."
-                 if len(bilder) < lorabild.MIN_BILDER else krea_grund()
+                 if len(bilder) < lorabild.MIN_BILDER else bildsperre.lernbilder_grund(bilder) or krea_grund()
                  or hintergrund.sperre("lora_trainieren") or ("Es läuft schon ein LoRA-Training." if LT.laeuft() else ""))
         if grund:
             senden("fehler", text=grund)
@@ -4360,14 +4418,30 @@ def motive_liste(name: str) -> dict:
     return {"name": name, "figur": bool(KB.figur(name)), "bereiche": bereiche}
 
 
-def start_motive(gemeinsam) -> object:
+def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
     """Bereich 🔮 Motive der Bild-Werkstatt: die Kugel-Motive der aktiven Persönlichkeit nach Bereichen, per Klick an
-    und aus, fehlende malen wie /kugel motive <bereich>. Gelöscht wird hier nichts – ausgeschaltete Bilder bleiben."""
+    und aus, fehlende malen wie /kugel motive <bereich>. Gelöscht wird hier nichts – ausgeschaltete Bilder bleiben.
+    Dazu der Outfit-Wunsch: Oberteil, Hose/Rock, Schuhe – den Rest wählt die Persönlichkeit, gemalt als eigenes Outfit."""
     global MOTIVE_SENDER  # noqa: PLW0603
+    import threading
     import kugelmotive as KM
     loop = asyncio.get_running_loop()
     sender = None
-    malt = {"an": False}
+    malt = {"an": False, "stopp": threading.Event(), "frage": None}
+
+    def beginnt() -> None:
+        malt["stopp"].clear()
+        malt["an"] = True
+
+    def stopp(_a: dict | None = None) -> None:
+        """ESC im Fenster: beim nächsten Rechenschritt anhalten, eine laufende Frage an die KI sofort."""
+        if not malt["an"]:
+            return
+        malt["stopp"].set()
+        frage = malt["frage"]
+        if frage is not None:
+            loop.call_soon_threadsafe(frage.cancel)
+        senden("hinweis", text="⏹ wird angehalten …")
 
     def senden(art: str, **felder) -> None:
         if sender is not None:
@@ -4379,6 +4453,12 @@ def start_motive(gemeinsam) -> object:
         except Exception as e:
             senden("hinweis", text=f"Motive: {type(e).__name__}: {e}")
             return
+        try:
+            import kugelbilder as KB
+            o = KB.outfits(PS.active().name)
+            daten = {**daten, "wunsch": o["wunsch"], "wunsch_an": o["aktiv"] == KB.WUNSCH_KEY}
+        except Exception:
+            pass
         senden("liste", **daten, malt=malt["an"])
 
     def liste(_a: dict | None = None) -> None:
@@ -4395,9 +4475,10 @@ def start_motive(gemeinsam) -> object:
         liste()
 
     async def malen_async(auswahl: str) -> None:
-        malt["an"] = True
         try:
-            await _kugel_motive_malen(PS.active().name, auswahl)
+            await _kugel_motive_malen(PS.active().name, auswahl, stopp=malt["stopp"])
+            if malt["stopp"].is_set():
+                senden("hinweis", text="⏹ Angehalten – fertige Bilder bleiben.")
         finally:
             malt["an"] = False
             liste()
@@ -4407,10 +4488,101 @@ def start_motive(gemeinsam) -> object:
         if malt["an"] or not (auswahl == "alle" or KM.bereich_finden(auswahl)):
             liste()
             return
-        senden("hinweis", text="🎨 Malt im Terminal – Esc dort hält nach dem laufenden Bild an.")
+        beginnt()
+        senden("hinweis", text="🎨 Malt – Fortschritt im Terminal, Esc hier hält sofort an.")
         asyncio.run_coroutine_threadsafe(malen_async(auswahl), loop)
 
-    sender = gemeinsam.bereich("motive", {"start": liste, "liste": liste, "schalten": schalten, "malen": malen})
+    def _kugel_zeigt_outfit() -> None:
+        try:
+            from wache import steuerung
+            z = steuerung.lesen()
+            z["outfit_zeit"] = time.time()
+            steuerung.schreiben(z)
+        except Exception:
+            pass
+
+    async def einkleiden_async(teile: dict) -> None:
+        import imagegen
+        import kugelbilder as KB
+        import notstopp
+        name = PS.active().name
+        try:
+            teile = await asyncio.to_thread(KB.wunsch_speichern, name, teile)
+            f = KB.figur(name)
+            if not f:
+                senden("hinweis", text="Noch keine Figur – zuerst /kugel malen (Grundbilder).")
+                return
+            if (grund := imagegen.missing_reason_aktiv()):
+                senden("hinweis", text="Der Bild-Motor kann gerade nicht malen. " + grund)
+                return
+            kleidung = ""
+            backend = getattr(ctx, "backend", None) if ctx is not None else None
+            if backend is not None and hasattr(backend, "ask_once"):
+                senden("hinweis", text=f"👗 {name} sucht sich den Rest aus …")
+                try:
+                    malt["frage"] = asyncio.ensure_future(backend.ask_once(
+                        KB.WUNSCH_PROMPT, KB.wunsch_system(name, str(f.get("beschreibung") or ""), teile,
+                                                           PS.render_text(PS.active()))))
+                    if malt["stopp"].is_set():
+                        malt["frage"].cancel()
+                    kleidung = KB.kleidung_aus(await malt["frage"])
+                except asyncio.CancelledError:
+                    if not malt["stopp"].is_set():           # NemiCLI beendet sich, kein ESC
+                        raise
+                    raise notstopp.Abgebrochen() from None
+                except Exception as e:
+                    senden("hinweis", text=f"Keine Antwort von {name} ({type(e).__name__}) – gemalt wird nur dein Wunsch.")
+                finally:
+                    malt["frage"] = None
+            kleidung = kleidung or KB.wunsch_ohne_ki(teile)
+            if not kleidung:
+                senden("hinweis", text="👗 Trag mindestens ein Teil ein – oder lass sie mit /kugel malen selbst wählen.")
+                return
+            senden("hinweis", text=f"👗 {name} trägt: {kleidung} – male 4 Bilder …")
+
+            def status(text: str) -> None:
+                if malt["stopp"].is_set():
+                    raise notstopp.Abgebrochen()
+                loop.call_soon_threadsafe(lambda: senden("hinweis", text=f"👗 {text}"))
+            try:
+                neu = await asyncio.to_thread(KB.outfit_malen, name, KB.WUNSCH_KEY, kleidung, list(KB.OUTFIT_GRUND),
+                                              on_status=status)
+            except RuntimeError as e:
+                senden("hinweis", text=f"👗 {e}")
+                return
+            KB.outfit_anziehen(name, KB.WUNSCH_KEY)
+            _kugel_zeigt_outfit()
+            senden("hinweis", text=f"👗 Fertig: {name} trägt deinen Wunsch ({len(neu)} Bild(er) neu). Motive ohne "
+                                   "eigenes Bild zeigt die Kugel in Grundkleidung.")
+        except notstopp.Abgebrochen:
+            senden("hinweis", text="⏹ Angehalten – fertige Bilder und dein Wunsch bleiben, angezogen wird nichts Neues.")
+        except Exception as e:
+            senden("hinweis", text=f"👗 Nicht geklappt: {type(e).__name__}: {e}")
+        finally:
+            malt["an"] = False
+            liste()
+
+    def einkleiden(a: dict) -> None:
+        if malt["an"]:
+            senden("hinweis", text="Es malt gerade – danach.")
+            return
+        roh = a.get("wunsch") if isinstance(a.get("wunsch"), dict) else {}
+        beginnt()
+        asyncio.run_coroutine_threadsafe(einkleiden_async(roh), loop)
+
+    def grundkleidung(_a: dict) -> None:
+        import kugelbilder as KB
+        try:
+            KB.outfit_anziehen(PS.active().name, "")
+        except OSError as e:
+            senden("hinweis", text=f"Nicht geklappt: {e}")
+            return
+        _kugel_zeigt_outfit()
+        senden("hinweis", text="↩ Wieder in Grundkleidung – dein Wunsch bleibt gespeichert.")
+        liste()
+
+    sender = gemeinsam.bereich("motive", {"start": liste, "liste": liste, "schalten": schalten, "malen": malen,
+                                          "einkleiden": einkleiden, "grundkleidung": grundkleidung, "stopp": stopp})
     MOTIVE_SENDER = liste
     import actions
     actions.MOTIVE_GEAENDERT = liste                 # Änderungen der KI im Chat zeigt der Reiter sofort
@@ -4425,7 +4597,7 @@ async def start_bildwerkstatt(ctx: "Ctx"):
     bruecke = gui_bruecke.GuiBruecke(asyncio.get_running_loop(), {})
     await start_atelier(ctx, bruecke)
     start_galerie(bruecke)
-    start_motive(bruecke)
+    start_motive(bruecke, ctx)
     await start_lora(ctx, bruecke)
     return bruecke
 
@@ -5799,7 +5971,7 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
         ui.warn("Der Bild-Motor kann gerade nicht malen.")
         ui.info(grund)
         return
-    beschreibung, seed = rest, None
+    beschreibung, seed = rest, KB.figur_seed(name)
     import charakter as _charakter
     if beschreibung and _charakter.kern_gesperrt(name):
         ui.info("🔒 Der Kern ist gesperrt – gemalt wird mit dem Kern aus der Charakter-Datei, nicht mit dieser "
@@ -5844,6 +6016,8 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
             except Exception as e:
                 ui.warn(f"Keine Antwort zur Kleidung ({e}) – gemalt wird nur das Aussehen.")
         ui.info(f"🔮 {name} trägt: „{kleidung}“" if kleidung else f"🔮 {name} lässt das Aussehen, wie es ist.")
+    ui.info(f"🌱 Seed {seed} – der feste aus der Charakter-Datei." if seed is not None else
+            "🌱 Kein fester Seed in der Charakter-Datei – es wird einer gewürfelt.")
     try:
         bilder = await _run_with_status(
             f"🔮 {name} malt sich selbst",
@@ -5855,14 +6029,18 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
     for p in bilder[:2]:
         _bild_vorschau(str(p))
     ui.info("Die Kugel zeigt es beim nächsten Takt. Stimmung wechselt die Persönlichkeit selbst "
-            f"(Aktion kugel) – oder du sagst {name} „sei mal ernst“. Nicht gut? /kugel malen nochmal (neuer Seed).")
+            f"(Aktion kugel) – oder du sagst {name} „sei mal ernst“. Nicht gut? "
+            + ("Einen anderen Seed wählst du unter /charakter › „Aussehen, Stil & Seed“, danach /kugel malen." if seed is not None else
+               f"/kugel malen nochmal würfelt neu (diesmal Seed {(KB.figur(name) or {}).get('seed', '?')})."))
 
 
-async def _kugel_motive_malen(name: str, auswahl: str) -> None:
-    """/kugel malen <bereich|alle>: fehlende Motive mit der Figur der Grundbilder malen."""
+async def _kugel_motive_malen(name: str, auswahl: str, stopp: "threading.Event | None" = None) -> None:
+    """/kugel malen <bereich|alle>: fehlende Motive mit der Figur der Grundbilder malen. `stopp` (ESC im Fenster)
+    hält mitten im Bild an."""
     import imagegen
     import kugelbilder as KB
     import kugelmotive as KM
+    import notstopp
     if not KB.figur(name):
         ui.warn(f"{name} hat noch keine Figur – zuerst /kugel malen (Grundbilder), "
                 "dann zeigen alle Motive dieselbe Figur.")
@@ -5902,10 +6080,20 @@ async def _kugel_motive_malen(name: str, auswahl: str) -> None:
             pass
         return halt["an"]
 
+    def _mit_stopp(on_status):
+        def melden(text: str) -> None:
+            if stopp is not None and stopp.is_set():
+                raise notstopp.Abgebrochen()
+            on_status(text)
+        return melden
+
     try:
         bilder = await _run_with_status(
             f"🎨 {name} malt Motive ({was}) · Esc stoppt nach dem laufenden Bild",
-            lambda on_status: KB.motive_malen(name, offen, on_status=on_status, abbruch=_halt))
+            lambda on_status: KB.motive_malen(name, offen, on_status=_mit_stopp(on_status), abbruch=_halt))
+    except notstopp.Abgebrochen:
+        ui.info(f"⏹ Angehalten – fertige Bilder bleiben. Weiter mit: /kugel motive {auswahl}")
+        return
     except asyncio.CancelledError:
         halt["an"] = True                    # das laufende Bild wird fertig, dann ist Schluss
         raise

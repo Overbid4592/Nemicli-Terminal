@@ -106,6 +106,52 @@ class Diff(_Basis):
         self.assertIn(f"+{100 - ui._DIFF_ZEILEN} Zeilen", text)
 
 
+class DiffFarben(_Basis):
+    def _stile(self, d, stueck):
+        """Stile, die im Diff-Text auf `stueck` liegen."""
+        text = d.renderable.renderables[1] if hasattr(d, "renderable") else self._text_in(d)
+        ab = text.plain.index(stueck)
+        return [str(s.style) for s in text.spans if s.start <= ab and s.end >= ab + len(stueck)]
+
+    def _text_in(self, d):
+        from rich.console import Group
+        from rich.text import Text
+        offen = [d]
+        while offen:
+            x = offen.pop()
+            if isinstance(x, Text) and " + " in x.plain:
+                return x
+            if isinstance(x, Group):
+                offen += list(x.renderables)
+            elif hasattr(x, "columns"):
+                offen += [z for sp in x.columns for z in sp._cells]
+        self.fail("kein Diff-Text")
+
+    def test_geaendertes_stueck_und_code_in_farbe(self):
+        d = ui.diff_anzeige("x.py", "def f(a):\n\treturn a", "def f(a, neu):\n\treturn a")
+        self.assertIn("diff.add.wort", self._stile(d, "neu"))
+        self.assertNotIn("diff.add.wort", self._stile(d, "f(a"))
+        self.assertTrue(any(s.startswith("#") for s in self._stile(d, "def")))
+
+    def test_farbe_ist_auf_dem_grund_lesbar(self):
+        import kontrast
+        for thema in ui.THEMES:
+            with mock.patch.object(ui, "_active", thema):
+                for grund in ui._DIFF_GRUND.values():
+                    for stuecke in ui._code_farben("x.py", ["# Satz", "x = 'a' + str(1)"], 2, grund).values():
+                        for _von, _bis, farbe in stuecke:
+                            self.assertGreaterEqual(kontrast.kontrast(farbe, grund), 4.5, (thema, farbe))
+
+    def test_wort_vergleich_nur_bei_aehnlichen_zeilen(self):
+        self.assertEqual(([(4, 5)], [(4, 5)]), ui._wort_unterschied("x = 1", "x = 2"))
+        self.assertEqual(([], []), ui._wort_unterschied("import os", "class Warenkorb(dict):"))
+        self.assertEqual(([], []), ui._wort_unterschied("a" * 500, "a" * 499))
+
+    def test_ohne_sprache_oder_zu_gross_ohne_farbe(self):
+        self.assertEqual({}, ui._code_farben("notiz.unbekannt", ["def f():"], 1, "#17351f"))
+        self.assertEqual({}, ui._code_farben("x.py", ["x" * (ui._DIFF_FARBE_MAX + 1)], 1, "#17351f"))
+
+
 class Ablauf(_Basis):
     def test_diff_nach_dateiaenderung(self):
         import tempfile

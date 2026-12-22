@@ -208,8 +208,28 @@ def _siegel_datei() -> Path | None:
     return test / "tresor_siegel" if test is not None else None
 
 
+class Unlesbar(RuntimeError):
+    """Siegel oder Tresor sind da, aber gerade nicht lesbar (Datei gesperrt, Registry, Windows-Schloss). Dann wird
+    nichts vernichtet und nichts überschrieben – der Wächter prüft beim nächsten Takt wieder."""
+
+
+_UNLESBAR_GEMELDET: list[str] = [""]
+
+
+def _unlesbar_melden(grund: str) -> None:
+    if grund == _UNLESBAR_GEMELDET[0]:              # derselbe Grund steht nur einmal im Bericht, nicht je Takt
+        return
+    _UNLESBAR_GEMELDET[0] = grund
+    try:
+        import debugbericht
+        debugbericht.ereignis(f"Tresor gerade nicht lesbar – nichts vernichtet: {grund}")
+    except Exception:
+        pass
+
+
 def _siegel_lesen() -> list[str]:
-    """Erlaubte SHA-256 der Tresor-Datei (leer = kein Siegel)."""
+    """Erlaubte SHA-256 der Tresor-Datei; [] = es gibt kein Siegel. Unlesbar: es ist da, lässt sich aber gerade nicht
+    lesen – das ist kein fehlendes Siegel."""
     try:
         if (datei := _siegel_datei()) is not None:
             roh = datei.read_bytes()
@@ -217,10 +237,15 @@ def _siegel_lesen() -> list[str]:
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _reg_pfad()) as k:
                 roh = bytes(winreg.QueryValueEx(k, "s")[0])
-        werte = json.loads(_dpapi(roh, False).decode())
-        return [str(w) for w in werte] if isinstance(werte, list) else []
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
         return []
+    except OSError as e:
+        raise Unlesbar(f"Siegel: {type(e).__name__}") from e
+    try:
+        werte = json.loads(_dpapi(roh, False).decode())
+    except (OSError, ValueError, TypeError) as e:
+        raise Unlesbar(f"Siegel: {e}") from e
+    return [str(w) for w in werte] if isinstance(werte, list) else []
 
 
 def _siegel_schreiben(werte: list[str]) -> None:
@@ -335,14 +360,18 @@ def vernichten(grund: str = "von Hand") -> None:
 # ---------------------------------------------------------------------------
 
 def _pruefen_ohne_sperre() -> str:
-    """"ok", "leer" oder "vernichtet" (Datei passt nicht zum Siegel)."""
+    """"ok", "leer", "vernichtet" (Datei passt nicht zum Siegel) oder "unklar" (gerade nicht lesbar)."""
     datei = _datei()
-    siegel = _siegel_lesen()
-    if not datei.is_file():
-        if siegel:
-            _siegel_schreiben([])                       # Datei weg (z. B. von Hand gelöscht): nichts zu schützen
-        return "leer"
-    roh = datei.read_bytes()
+    try:
+        siegel = _siegel_lesen()
+        if not datei.is_file():
+            if siegel:
+                _siegel_schreiben([])                   # Datei weg (z. B. von Hand gelöscht): nichts zu schützen
+            return "leer"
+        roh = datei.read_bytes()
+    except (Unlesbar, OSError) as e:
+        _unlesbar_melden(str(e) or type(e).__name__)
+        return "unklar"
     if not siegel:
         _vernichten_ohne_sperre("Tresor ohne Siegel gefunden")
         return "vernichtet"
@@ -353,7 +382,7 @@ def _pruefen_ohne_sperre() -> str:
 
 
 def pruefen() -> str:
-    """Der Wächter: passt der Tresor zum Siegel? Sonst sofort vernichten. "ok" · "leer" · "vernichtet"."""
+    """Der Wächter: passt der Tresor zum Siegel? Sonst sofort vernichten. "ok" · "leer" · "vernichtet" · "unklar"."""
     if not verfuegbar():
         return "ok" if _speicher else "leer"
     with _sperre():
@@ -381,17 +410,26 @@ def _verschluesseln(daten: dict) -> bytes:
     return MAGIE + len(huelle).to_bytes(4, "big") + huelle + nonce + tag + chiffre
 
 
-def _lesen_ohne_sperre() -> dict:
-    if _pruefen_ohne_sperre() != "ok":
+def _lesen_ohne_sperre(streng: bool = False) -> dict:
+    """Inhalt, wenn das Siegel passt. `streng` (vor dem Schreiben): ist der Tresor gerade nicht lesbar, Unlesbar statt {}
+    – sonst überschriebe das Speichern alle anderen Werte mit nichts."""
+    zustand = _pruefen_ohne_sperre()
+    if zustand == "unklar" and streng:
+        raise Unlesbar("Tresor gerade nicht lesbar – nichts geändert. Gleich noch einmal versuchen.")
+    if zustand != "ok":
         return {}
-    roh = _datei().read_bytes()
-    sha = _sha(roh)
-    if _merk["sha"] == sha and _merk["daten"] is not None:
-        return json.loads(json.dumps(_merk["daten"]))
     try:
+        roh = _datei().read_bytes()
+        sha = _sha(roh)
+        if _merk["sha"] == sha and _merk["daten"] is not None:
+            return json.loads(json.dumps(_merk["daten"]))
         daten = _entschluesseln(roh)
-    except (OSError, ValueError):
-        _vernichten_ohne_sperre("Tresor ließ sich nicht öffnen (beschädigt oder fremd)")
+    except (OSError, ValueError) as e:
+        # Das Siegel passt – die Datei ist genau die geschriebene. Scheitert das Öffnen trotzdem, hakt das
+        # Windows-Schloss: nicht vernichten.
+        _unlesbar_melden(f"Öffnen: {e}")
+        if streng:
+            raise Unlesbar("Tresor gerade nicht lesbar – nichts geändert. Gleich noch einmal versuchen.") from e
         return {}
     _merk.update(sha=sha, daten=daten)
     return json.loads(json.dumps(daten))
@@ -441,7 +479,7 @@ def bereich_setzen(name: str, werte: dict | None) -> None:
 
 
 def _bereich_setzen_ohne_sperre(name: str, werte: dict | None) -> None:
-    daten = _lesen_ohne_sperre()
+    daten = _lesen_ohne_sperre(streng=True)
     if werte:
         daten[name] = dict(werte)
     else:
@@ -470,7 +508,7 @@ def bereich_aendern(name: str, neu: dict) -> None:
         bereich_setzen(name, _anwenden(dict(_speicher.get(name) or {}), neu))
         return
     with _sperre():
-        alt = _lesen_ohne_sperre().get(name)
+        alt = _lesen_ohne_sperre(streng=True).get(name)
         _bereich_setzen_ohne_sperre(name, _anwenden(dict(alt) if isinstance(alt, dict) else {}, neu))
 
 
@@ -481,7 +519,7 @@ def wert_oder_neu(bereich_name: str, schluessel: str, neu) -> str:
         b = _speicher.setdefault(bereich_name, {})
         return b.setdefault(schluessel, neu())
     with _sperre():
-        alt = _lesen_ohne_sperre().get(bereich_name)
+        alt = _lesen_ohne_sperre(streng=True).get(bereich_name)
         b = dict(alt) if isinstance(alt, dict) else {}
         if not isinstance(b.get(schluessel), str) or not b[schluessel]:
             b[schluessel] = neu()

@@ -30,8 +30,9 @@ def laeuft() -> bool:
 
 
 def bilder_auswaehlen(name: str | None = None, hoechstens: int = VORGABEN["bilder"]) -> list[Path]:
-    """Die neuesten Bilder einer Persönlichkeit; gibt es ein nachgemaltes Gesicht, dann das – aus
+    """Die neuesten von NemiCLI gemalten Bilder einer Persönlichkeit (bildsperre.eigenes_bild); gibt es ein nachgemaltes Gesicht, dann das – aus
     Gesichtszuege/<name>.png oder (ältere Bilder) `…_gesicht.png` daneben."""
+    import bildsperre
     import profilordner
     ordner = profilordner.ordner("Bilder", name, anlegen=False)
     if not ordner.is_dir():
@@ -47,7 +48,13 @@ def bilder_auswaehlen(name: str | None = None, hoechstens: int = VORGABEN["bilde
             wahl.append(zuege / p.name)
         elif p.name not in gesichter:
             wahl.append(p)
-    return wahl[:hoechstens]
+    raus = []
+    for p in wahl:
+        if len(raus) >= hoechstens:
+            break
+        if bildsperre.eigenes_bild(p):
+            raus.append(p)
+    return raus
 
 
 def beschreibung(name: str | None = None) -> str:
@@ -232,7 +239,6 @@ def _vorschau_malen(dit, txt, t, device, dtype, mean, std, W: int, H: int, seed:
     Die VAE kommt nur kurz auf die Karte; passt sie nicht mehr daneben, dekodiert die CPU."""
     import torch
     import krea as K
-    from PIL import Image
     with torch.no_grad():
         rauschen = torch.randn((1, 16, H // 8, W // 8), generator=torch.Generator().manual_seed(seed)).to(device)
         sig = K._sigmas(VORSCHAU_SCHRITTE, K.DEFAULTS["shift"]).to(device)
@@ -252,7 +258,8 @@ def _vorschau_malen(dit, txt, t, device, dtype, mean, std, W: int, H: int, seed:
     del bild
     K._frei()
     ziel.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(arr).save(ziel)
+    import bildstempel
+    bildstempel.speichern(arr, ziel)
     return ziel
 
 
@@ -271,6 +278,9 @@ def _trainieren_krea(name, bilder, schritte, rang, lr, modell, ziel, text, on_st
     bilder = list(bilder) if bilder is not None else bilder_auswaehlen(name)
     if len(bilder) < 4:
         raise RuntimeError(f"Zu wenige Bilder für eine LoRA ({len(bilder)}, mindestens 4)")
+    import bildsperre
+    if (grund := bildsperre.lernbilder_grund(bilder)):
+        raise RuntimeError(grund)
     texte = [str(t or "") for t in texte] if texte else None
     if texte is not None and len(texte) != len(bilder):
         raise RuntimeError(f"{len(texte)} Bildtexte für {len(bilder)} Bilder")

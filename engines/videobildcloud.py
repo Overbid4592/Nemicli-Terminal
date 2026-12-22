@@ -442,24 +442,14 @@ def _laden(url: str, kopf: dict | None = None, *, domains: tuple = ()) -> bytes:
     raise CloudFehler("Herunterladen fehlgeschlagen: zu viele Weiterleitungen.")
 
 
-def _ablegen(daten: bytes, endung: str) -> str:
+def _ablegen(daten: bytes, texte: dict) -> str:
+    """Bild des Anbieters mit KI-Kennzeichnung als PNG ablegen (JPEG und WebP werden umgewandelt)."""
+    import bildstempel
     import profilordner
-    ziel = profilordner.bild_pfad(endung)
+    ziel = profilordner.bild_pfad(".png")
     Path(ziel).parent.mkdir(parents=True, exist_ok=True)
-    Path(ziel).write_bytes(daten)
+    bildstempel.fremdes_speichern(daten, ziel, texte)
     return str(ziel)
-
-
-def _bild_endung(daten: bytes) -> str:
-    if daten[:8] == b"\x89PNG\r\n\x1a\n":
-        return ".png"
-    if daten[:3] == b"\xff\xd8\xff":
-        return ".jpg"
-    if daten[:4] == b"RIFF" and daten[8:12] == b"WEBP":
-        return ".webp"
-    if daten[:4] == b"GIF8":
-        return ".gif"
-    return ".png"
 
 
 def _bild_b64(pfad: str) -> tuple[str, str]:
@@ -580,4 +570,4 @@ def generate(prompt: str, *, model: str | None = None, neg: str | None = None, s
                      else _laden(stueck["url"]) if stueck.get("url") else None)
     if not daten:
         raise CloudFehler(f"{BILD[anbieter]['titel']} hat kein Bild geliefert (vielleicht von den Inhaltsregeln abgelehnt).")
-    return _ablegen(daten, _bild_endung(daten))
+    return _ablegen(daten, {"prompt": prompt, "model": m, "params": f"backend=cloud, anbieter={anbieter}"})

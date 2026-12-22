@@ -103,6 +103,8 @@ EINTRAEGE: list[tuple] = [
      lambda: "geteilt " + _schalter("terminal_geteilt", False), None),
     (PROFI, "/terminal", "🌊 Terminal: weiches Rollen", "Weiches Rollen und gleitender Cursor.",
      (("weich an", "An"), ("weich aus", "Aus")), lambda: "weich " + _schalter("terminal_weich", True), None),
+    (EINFACH, "/terminal", "☄ Terminal: Leuchtschweif", "Ein kurzes Leuchten in der Farbe des Themes folgt dem Cursor.",
+     (("schweif an", "An"), ("schweif aus", "Aus")), lambda: "schweif " + _schalter("terminal_schweif", True), None),
     (PROFI, "/terminal", "🎞 Terminal: Bildrate", "Bilder je Sekunde der Oberfläche – ab dem nächsten Start.",
      (("tempo 30", "30 (sparsam)"), ("tempo 60", "60 (flüssig)")), _tempo, None),
     (PROFI, "/terminal", "🎨 Terminal: Farben", "Farben des Terminal-Fensters – ab dem nächsten Start.",
@@ -164,13 +166,15 @@ GRUPPEN: tuple[tuple, ...] = (
     ("modell", "Modell & Gedächtnis", "database", "Kontext, Gedächtnis-Modell und Konten.",
      ("/kontext", "/embeddings", "/model")),
     ("system", "Netz & System", "plug", "Fremde Seiten, Windows und Berichte.", ("/web", "/kontextmenue", "/debug")),
-    ("bilder", "Bilder", "image", "Gilt ab dem nächsten Bild.", ("bild", "kennzeichnung", "nachbearbeitung", "motoren")),
+    ("bilder", "Bilder", "image", "Gilt ab dem nächsten Bild.", ("bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren")),
     ("freigaben", "Freigaben", "check", "Was die KI allein darf und wo sie dich fragt.", ("freigaben",)),
     ("privatschutz", "Privatschutz", "lock", "Was Cloud-Sprachmodelle von deinem Rechner nicht zu sehen bekommen.",
      ("privatschutz",)),
     ("ressourcen", "Speicher & Ressourcen", "gauge", "Was geladen ist, wer wie viel Speicher belegt – und Freigeben.",
      ("ressourcen",)),
     ("office", "Nemi Office", "file", "Schreiben, Tabelle, Malen, Datenbank und Planer.", ("office",)),
+    ("guthaben", "Guthaben", "spark", "Wie viele Bilder die Persönlichkeit dir von sich aus malen darf.",
+     ("guthaben",)),
 )
 _GRUPPE_VON = {befehl: g[0] for g in GRUPPEN for befehl in g[4] if befehl.startswith("/")}
 

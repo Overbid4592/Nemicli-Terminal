@@ -38,29 +38,7 @@ function seitentext(auswahl) {
   if (auswahl && auswahl.trim()) return auswahl.trim();
   const sel = window.getSelection ? String(window.getSelection()) : "";
   if (sel && sel.trim()) return sel.trim();
-  // Sichtbarer Text der Seite, ohne Skripte; das aktive Feld selbst weglassen
-  const clone = document.body.cloneNode(true);
-  // Unsichtbares (display:none, visibility:hidden, Deckkraft 0) fällt weg – sonst könnte eine
-  // Seite versteckten Text an die KI schmuggeln. Klon und Seite haben dieselbe Reihenfolge.
-  const live = [...document.body.querySelectorAll("*")];
-  const kopie = [...clone.querySelectorAll("*")];
-  // Dazu Text, den niemand sieht: Schriftgröße fast 0, Schrift in Hintergrundfarbe, weit außerhalb der Seite,
-  // auf null zugeschnitten.
-  const breit = Math.max(document.documentElement.scrollWidth, innerWidth);
-  const hoch = Math.max(document.documentElement.scrollHeight, innerHeight);
-  const versteckt = (el) => {
-    const s = getComputedStyle(el);
-    if (parseFloat(s.fontSize) < 2) return true;
-    if (s.color && s.color === s.backgroundColor && s.backgroundColor !== "rgba(0, 0, 0, 0)") return true;
-    if (s.clipPath && /inset\(\s*(50%|100%)/.test(s.clipPath)) return true;
-    const r = el.getBoundingClientRect();
-    return r.right + scrollX < -50 || r.bottom + scrollY < -50 || r.left + scrollX > breit + 50 || r.top + scrollY > hoch + 50;
-  };
-  live.forEach((el, i) => {
-    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || versteckt(el)) kopie[i]?.remove();
-  });
-  clone.querySelectorAll("script, style, noscript, nav, footer, header").forEach((n) => n.remove());
-  return (clone.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 40000);
+  return window.__nemiText(document.body, { ohneRahmen: true });   // seitentext.js
 }
 
 // Senden-Knopf zum Feld finden: erst das Formular, dann Knöpfe mit „Senden“-Bedeutung,
@@ -104,7 +82,7 @@ function einsetzen(text, senden) {
   const el = feldFinden();
   if (!el) {
     zeigen("⚠ Kein Textfeld gefunden. Antwort:\n\n" + text, true);
-    return;
+    return false;
   }
   el.focus();
   if (el.isContentEditable) {
@@ -114,7 +92,9 @@ function einsetzen(text, senden) {
   } else {
     const start = el.selectionStart ?? el.value.length;
     const ende = el.selectionEnd ?? el.value.length;
-    el.value = el.value.slice(0, start) + text + el.value.slice(ende);
+    // Über den Setter des Browsers: React & Co. überschreiben value am Feld und übersehen sonst die Änderung.
+    const proto = el.tagName.toLowerCase() === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, el.value.slice(0, start) + text + el.value.slice(ende));
     try { el.selectionStart = el.selectionEnd = start + text.length; }
     catch (_) { /* email u. a.: ohne Auswahl-API, das Setzen wirft */ }
   }
@@ -132,9 +112,10 @@ function einsetzen(text, senden) {
       const wie = absenden(el);
       status("🐈 Antwort gesendet (" + wie + ")", 2500);
     }, 350);
-    return;
+    return true;
   }
   status("🐈 Antwort eingesetzt – bitte gegenlesen", 2500);
+  return true;
 }
 
 // --- kleine Hinweise/Kästchen auf der Seite ---
@@ -189,7 +170,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const markiert = (msg.auswahl || "").trim() || String(window.getSelection ? window.getSelection() : "").trim();
     sendResponse({ text: seitentext(msg.auswahl), auswahl: !!markiert });
   }
-  else if (msg.typ === "einfuegen") { einsetzen(msg.text || "", !!msg.senden); sendResponse({ ok: true }); }
+  else if (msg.typ === "einfuegen") sendResponse({ ok: einsetzen(msg.text || "", !!msg.senden) });
   else if (msg.typ === "zeigen") { zeigen(msg.text || "", true); sendResponse({ ok: true }); }
   return true;
 });

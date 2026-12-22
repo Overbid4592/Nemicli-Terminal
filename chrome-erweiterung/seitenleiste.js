@@ -169,7 +169,7 @@ function nutzerBlase(text, fotoUrl) {
   if (teile) blase.append(el("span", "anhang", teile[2]));
   if (fotoUrl) { const img = el("img", "foto"); img.src = fotoUrl; blase.append(img); }
   zeile.append(blase);
-  hinzu(zeile, true);
+  return hinzu(zeile, true);
 }
 
 function kiBlock() {
@@ -418,7 +418,7 @@ async function anSeite(tab, msg) {
     return await chrome.tabs.sendMessage(tab.id, msg);
   } catch (_) {
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["seitentext.js", "content.js"] });
     } catch (e) {
       throw new Error(gesperrt(tab.url, e.message) || "Auf dieser Seite geht das nicht (" + (e.message || e) + ").");
     }
@@ -437,7 +437,8 @@ async function blockAktion(knopf) {
   try {
     if (knopf.dataset.aktion === "einfuegen") {
       await seitenzugriff();
-      await anSeite(await aktiverTab(), { typ: "einfuegen", text, senden: false });
+      const r = await anSeite(await aktiverTab(), { typ: "einfuegen", text, senden: false });
+      if (!r || !r.ok) throw new Error("Auf der Seite ist kein Textfeld. Klick einmal hinein und versuch es nochmal.");
       knopf.textContent = "✓ Eingefügt";
     } else {
       await navigator.clipboard.writeText(text);
@@ -450,9 +451,9 @@ async function blockAktion(knopf) {
   setTimeout(() => (knopf.textContent = vorher), 1600);
 }
 
-async function fotoMachen() {
+async function fotoMachen(tab = null) {
   await seitenzugriff();
-  const tab = await aktiverTab();
+  tab = tab || await aktiverTab();
   let roh;
   try {
     roh = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 85 });
@@ -513,13 +514,17 @@ function knoepfe() {
 
 async function stoppen() {
   if (!zustand.beschaeftigt) return;
+  handStopp();                              // zuerst: eine angefangene Aktion auf der Seite nicht mehr ausführen
   try { await anfrage("/stopp"); } catch (e) { zeile("⚠ " + fehlerText(e), "warn"); }
 }
 
 // --- Browser-Hand ------------------------------------------------------------
 // Aufträge kommen im Chat-Strom ({"t": "hand"}); die Sitzung hat Klicken, Tippen, Suchen und Öffnen vorher
-// erfragt. Gearbeitet wird nur im aktiven Tab dieses Fensters; nach jeder Aktion geht die Seite neu zurück.
-let handTab = null;                         // Tab, in dem die Hand in dieser Runde gearbeitet hat
+// erfragt. Gearbeitet wird in dem Tab, der bei der ersten Aktion einer Runde offen war – auch wenn der Nutzer
+// inzwischen einen anderen ansieht. Nach jeder Aktion geht die Seite neu zurück.
+let handTab = null;                         // Tab der Hand in dieser Runde
+let handRunde = "";                         // Kennung der Runde: Nummern aus einer früheren Liste gelten nicht
+let handLauf = 0;                           // zählt Stopps; eine Aktion von davor macht nicht weiter
 const NAVIGIERT = new Set(["klicken", "oeffnen", "suchen", "zurueck"]);
 
 function handFarben() {
@@ -527,10 +532,29 @@ function handFarben() {
   return { a: s.getPropertyValue("--cyan").trim(), b: s.getPropertyValue("--lila").trim() };
 }
 
-async function anHand(tabId, msg) {
+async function handTabHolen() {
+  if (handTab === null) {
+    const tab = await aktiverTab();
+    if (handTab === null) handTab = tab.id;
+  }
+  try {
+    return await chrome.tabs.get(handTab);
+  } catch (_) {
+    handTab = null;
+    throw new Error("Der Tab, in dem gearbeitet wurde, ist zu – erst wieder ansehen.");
+  }
+}
+
+function handStopp() {
+  handLauf++;
+  if (handTab !== null) anHand(handTab, { art: "stopp" }).catch(() => {});
+}
+
+async function anHand(tabId, msg, pruefen = null) {
   const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!window.__nemiHand });
-  if (!r || !r.result) await chrome.scripting.executeScript({ target: { tabId }, files: ["hand.js"] });
-  return await chrome.tabs.sendMessage(tabId, { typ: "hand", farben: handFarben(), ...msg });
+  if (!r || !r.result) await chrome.scripting.executeScript({ target: { tabId }, files: ["seitentext.js", "hand.js"] });
+  if (pruefen) pruefen();
+  return await chrome.tabs.sendMessage(tabId, { ...msg, typ: "hand", farben: handFarben(), runde: handRunde });
 }
 
 async function warteGeladen(tabId) {
@@ -550,16 +574,25 @@ async function handSicht(tabId, mitBild) {
   if (sperre) return { url: tab.url || "", titel: tab.title || "", text: "", elemente: [], hinweis: sperre };
   const sicht = await anHand(tabId, { art: "ansehen" });
   if (mitBild) {
-    try { sicht.bild = (await fotoMachen()).uri; } catch (_) {}
+    // Fotografiert wird immer der sichtbare Tab: Der muss davor und danach der Tab der Hand sein.
+    const vorn = async () => (await chrome.tabs.get(tabId)).active;
+    try {
+      const bild = (await vorn()) ? (await fotoMachen(tab)).uri : "";
+      if (bild && (await vorn())) sicht.bild = bild;
+      else sicht.hinweis = "Kein Bildschirmfoto: Der Nutzer sieht gerade einen anderen Tab an.";
+    } catch (_) {}
   }
   return sicht;
 }
 
 async function handAusfuehren(a) {
-  const tab = await aktiverTab();
-  handTab = tab.id;
+  const lauf = handLauf;
+  const pruefen = () => { if (lauf !== handLauf) throw new Error("Angehalten – nichts mehr ausgeführt."); };
+  const tab = await handTabHolen();
   await seitenzugriff();
+  pruefen();
   let r = { ok: true };
+  let laedt = NAVIGIERT.has(a.art) || (a.art === "tippen" && a.enter);
   if (a.art === "oeffnen") {
     if (!String(a.url || "").startsWith("https://")) return { ok: false, fehler: "Nur https-Adressen." };
     await chrome.tabs.update(tab.id, { url: a.url });
@@ -574,14 +607,16 @@ async function handAusfuehren(a) {
     const sperre = gesperrt(tab.url);
     if (sperre) return { ok: false, fehler: sperre };
     try {
-      r = await anHand(tab.id, a);
+      r = await anHand(tab.id, a, pruefen);
     } catch (e) {
       // Klick oder Abschicken hat die Seite verlassen, bevor sie antworten konnte: das ist Erfolg.
-      if (!(NAVIGIERT.has(a.art) || a.enter) || !/port closed|Receiving end|context invalidated|frame was removed/i.test(String(e.message || e))) throw e;
+      if (!(NAVIGIERT.has(a.art) || a.art === "tippen")
+          || !/(port|channel)( is)? closed|Receiving end|context invalidated|frame was removed/i.test(String(e.message || e))) throw e;
       r = { ok: true, getan: "ausgeführt – die Seite lädt neu" };
+      laedt = true;
     }
   }
-  if (NAVIGIERT.has(a.art) || (a.art === "tippen" && a.enter)) await warteGeladen(tab.id);
+  if (laedt && r.ok !== false) await warteGeladen(tab.id);
   const sicht = await handSicht(tab.id, a.art === "ansehen" && a.bild);
   return { ...sicht, ok: r.ok !== false && sicht.ok !== false, getan: r.getan, fehler: r.fehler || sicht.hinweis };
 }
@@ -597,7 +632,7 @@ async function handEreignis(ev) {
 }
 
 function handZeigen(nr) {
-  aktiverTab().then((tab) => { handTab = tab.id; return anHand(tab.id, { art: "zeigen", nr }); }).catch(() => {});
+  handTabHolen().then((tab) => anHand(tab.id, { art: "zeigen", nr })).catch(() => {});
 }
 
 function handFrei(art = "frei") {
@@ -647,6 +682,9 @@ function ereignis(ev) {
     }
     case "hand":
       handEreignis(ev);
+      break;
+    case "hand_stopp":                       // NemiCLI wartet nicht mehr auf die Aktion
+      handStopp();
       break;
     case "action": {
       tippenAus();
@@ -729,6 +767,7 @@ async function senden() {
   const daten = { text };
   const anzeige = [];
   let fotoUrl = null;
+  const anhang = { seite: zustand.seite, foto: zustand.foto };
   try {
     if (zustand.seite || zustand.foto) {
       const tab = await aktiverTab();
@@ -756,14 +795,18 @@ async function senden() {
   zustand.seite = false;
   zustand.foto = null;
   anhaengeZeigen();
-  nutzerBlase(text + (anzeige.length ? "\n" + anzeige.join(" ") : ""), fotoUrl);
+  const blase = nutzerBlase(text + (anzeige.length ? "\n" + anzeige.join(" ") : ""), fotoUrl);
   zustand.beschaeftigt = true;
+  handTab = null;
+  handRunde = crypto.randomUUID();
   knoepfe();
   tippenAn();
   kugelZeigen();
+  let angekommen = false;
 
   try {
     const r = await anfrage("/chat", daten);
+    angekommen = true;
     hinweis(null);
     const leser = r.body.getReader();
     const dekoder = new TextDecoder();
@@ -781,6 +824,13 @@ async function senden() {
       }
     }
   } catch (e) {
+    if (!angekommen) {                       // nichts gesendet: Text und Anhänge zurück ins Feld
+      blase.remove();
+      if (!$("feld").value.trim()) { $("feld").value = text; feldHoehe(); }
+      zustand.seite = zustand.seite || anhang.seite;
+      zustand.foto = zustand.foto || anhang.foto;
+      anhaengeZeigen();
+    }
     if (Object.hasOwn(FEHLER_TEXTE, String(e.message))) hinweis(e.message);
     else zeile("✗  " + fehlerText(e), "fehler");
   } finally {
@@ -789,6 +839,7 @@ async function senden() {
     zustand.ki = zustand.karte = zustand.fortschritt = null;
     handFrei("aufraeumen");
     tippenAus();
+    if ($("chat").children.length === 1) $("leer").hidden = false;
     knoepfe();
     kugelZeigen();
     // Verlauf-Kennung nachziehen, ohne neu zu zeichnen (die Runde steht schon da)
@@ -861,7 +912,7 @@ chrome.storage.onChanged.addListener((neu) => { if (neu.port || neu.key) laden()
 async function seitenSkript(tabId) {
   try {
     const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!window.__nemiGeladen });
-    if (!r || !r.result) await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    if (!r || !r.result) await chrome.scripting.executeScript({ target: { tabId }, files: ["seitentext.js", "content.js"] });
   } catch (_) {}                                   // chrome://, Web Store …: dort geht es nicht
 }
 chrome.tabs.onActivated.addListener(({ tabId }) => seitenSkript(tabId));

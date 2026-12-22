@@ -50,6 +50,7 @@ except Exception:                                    # Selbsttest ohne core/ im 
 from typing import AsyncIterator, NamedTuple
 
 import gespraechsstand as GS
+import wiederholung
 
 try:
     import gpuzustand
@@ -1151,6 +1152,21 @@ def geliehen(engine):
             _leih.notify_all()
 
 
+def _noch_geladen(engine) -> bool:
+    """Unter `_lock`: Ist `engine` noch das geladene Modell? entladen() wartet auf Leihen nur LEIHE_WARTEN_S –
+    wer mit seiner Leihe länger auf die Sperre wartete, bekommt sie womöglich erst nach dem Leeren."""
+    return _motor is not None and _motor[2] is engine
+
+
+@contextlib.contextmanager
+def _geliehen_gesperrt(engine):
+    """Geliehen und unter `_lock`; MotorWeg, wenn das Modell beim Warten auf die Sperre entladen wurde."""
+    with geliehen(engine), _lock:
+        if not _noch_geladen(engine):
+            raise MotorWeg("Modell inzwischen entladen")
+        yield engine
+
+
 @contextlib.contextmanager
 def versucht_geliehen(engine):
     """Wie geliehen(), ohne Ausnahme: liefert False, wenn das Modell nicht mehr das geladene ist."""
@@ -1333,7 +1349,7 @@ def _bild_beginnt() -> None:
     if engine is None:
         return
     with versucht_geliehen(engine) as da, _lock:
-        if da:
+        if da := da and _noch_geladen(engine):
             _ausgelagert = engine
             if ist_fremd(engine) and _motor is not None:     # der Server endet fürs Bild: sein Cache auch
                 _ablegen(_motor[0], engine, "Bild")
@@ -1350,7 +1366,7 @@ def _bild_endet() -> None:
     if engine is None:
         return
     with versucht_geliehen(engine) as da, _lock:
-        if da:
+        if da := da and _noch_geladen(engine):
             engine.restore()
     if da:
         _DBG.ereignis("Sprachmodell zurück auf die GPU")
@@ -1397,7 +1413,7 @@ def _rechnen(engine, abbruch=None, hintergrund: bool = False):
             if hintergrund:
                 raise RuntimeError("Ein Bild entsteht gerade")
             time.sleep(0.2)
-        with geliehen(engine), _lock:
+        with _geliehen_gesperrt(engine):
             if _bild_tiefe and not ab():
                 continue                             # Bild kam zwischen Prüfung und Sperre: Sperre lösen, warten
             if not _bild_tiefe and getattr(engine, "offloaded", False):
@@ -1693,6 +1709,7 @@ class GgufChat:
         des Modells): Antworten als Text und Werkzeug-Ergebnisse in seinem Werkzeug-Format. Mit `getrennt`
         (ChatFormatter.hintergrund_getrennt) steht der Hintergrund einer Nachricht (Stand, Gedächtnis-Treffer,
         nachgereichte Anleitungen) als eigener System-Zug davor – die Nutzer-Nachricht enthält nur das Gesagte."""
+        verlauf = wiederholung.verlauf_entschaerfen(verlauf)   # Schleifen-Müll geht nie wieder hinaus
         from ggufengine import Message
         if dialekt is not None:
             import werkzeugsprache
@@ -1790,7 +1807,8 @@ class GgufChat:
 
         def lesen():
             with versucht_geliehen(engine) as da, _lock:
-                if (not da or _stopp.is_set() or gpuzustand.kaputt()               # entladen / Wechsel / GPU-Fehler
+                if (not da or not _noch_geladen(engine) or _stopp.is_set()         # entladen / Wechsel
+                        or gpuzustand.kaputt()                                     # GPU-Fehler
                         or _bild_tiefe or engine.offloaded):                       # ein Bild entsteht gerade
                     return 0
                 engine.chat_format.thinking = self._denken_vorgabe(engine)
@@ -2005,15 +2023,31 @@ class GgufChat:
         als {"type": "note"}, zuletzt die Engine."""
         laden = asyncio.get_running_loop().create_task(self._laden())
         gezeigt = ""
+        nr = None
+        if self._geladen() is None:                  # wirklich laden: in der Hintergrund-Liste zeigen
+            try:
+                import hintergrund
+                nr = hintergrund.anmelden("modell", f"🧠 {self.name}")
+            except Exception:
+                nr = None
         try:
             while not laden.done():
                 await asyncio.wait({laden}, timeout=0.3)
                 if not laden.done() and (text := lade_hinweis()) and text != gezeigt:
                     gezeigt = text
+                    if nr is not None:
+                        hintergrund.fortschritt(nr, zeile=text)
                     yield {"type": "note", "text": text}
         finally:
             if not laden.done():
                 laden.cancel()
+            if nr is not None:
+                if not laden.done() or laden.cancelled():
+                    hintergrund.abmelden(nr, None, "abgebrochen – lädt im Hintergrund fertig")
+                elif (fehler := laden.exception()) is not None:
+                    hintergrund.abmelden(nr, False, f"{type(fehler).__name__}: {fehler}")
+                else:
+                    hintergrund.abmelden(nr, True, "geladen")
         yield laden.result()
 
     async def _erzeugen(self, engine, nachrichten, max_tokens, abbruch: threading.Event, denken_aus: bool = False,
@@ -2295,7 +2329,8 @@ class GgufChat:
                 yield {"type": "note", "text": "🎨 Ein Bild entsteht gerade – die Antwort beginnt, sobald es "
                                                "fertig ist (ESC bricht ab)."}
             trenner, voll = _trenner(engine, self._denkt_jetzt), ""
-            gedacht = False
+            gedacht = schleife = False
+            waechter = wiederholung.Waechter()
             t = time.time()
             async for stueck in self._erzeugen(engine, nachrichten, MAX_ANTWORT, abbruch, sprache=sprache(engine),
                                                denkt=self._denkt_jetzt):
@@ -2305,11 +2340,19 @@ class GgufChat:
                         voll += text
                     gedacht = gedacht or (art == "thinking" and bool(text.strip()))
                     yield {"type": art, "text": text}
-            for art, text in trenner.ende():
-                if art == "text":
-                    voll += text
-                gedacht = gedacht or (art == "thinking" and bool(text.strip()))
-                yield {"type": art, "text": text}
+                if (schnitt := waechter.pruefen(voll)) is not None:
+                    abbruch.set()                        # der Motor hört auf zu rechnen
+                    voll, schleife = voll[:schnitt].rstrip() + wiederholung.MARKE, True
+                    break
+            if schleife:
+                yield {"type": "note", "text": "🔁 Die Antwort lief in eine Wiederholung – abgebrochen. Im Verlauf "
+                                               "bleibt nur der Anfang, das Modell kopiert den Müll nicht weiter."}
+            else:
+                for art, text in trenner.ende():
+                    if art == "text":
+                        voll += text
+                    gedacht = gedacht or (art == "thinking" and bool(text.strip()))
+                    yield {"type": art, "text": text}
         except BaseException as exc:
             abbruch.set()
             if isinstance(exc, Exception) and self.messages and self.messages[-1]["role"] == "user":
@@ -2323,8 +2366,10 @@ class GgufChat:
             yield {"type": "note", "text": ladezeiten_text(engine, zeiten)}
         antwort = voll.strip() or "(keine Antwort)"
         erwiderung = {"role": "assistant", "content": antwort}
-        # die erzeugten Token samt Denktext; ob er beim nächsten Mal mitgeht, entscheidet _nachrichten
-        self._zusatz.von(erwiderung)["ids"] = list(engine.last_ids)
+        # die erzeugten Token samt Denktext; ob er beim nächsten Mal mitgeht, entscheidet _nachrichten.
+        # Nach einer Schleife nicht: die Token enthielten den Müll, der Text ist schon gekürzt.
+        if not schleife:
+            self._zusatz.von(erwiderung)["ids"] = list(engine.last_ids)
         self._zusatz.von(erwiderung)["gedacht"] = gedacht
         self.messages.append(erwiderung)
         if engine.checkpoint_new:
@@ -2454,7 +2499,7 @@ def prefix_speichern(name: str, engine) -> bool:
         return False
     try:
         pfad.parent.mkdir(parents=True, exist_ok=True)
-        with geliehen(engine), _lock:
+        with _geliehen_gesperrt(engine):
             return engine.save_prefix(str(pfad), _prefix_kennung(name, engine))
     except Exception:
         return False
@@ -2790,7 +2835,7 @@ def motorvergleich(name: str, frage: str = "", n: int = VERGLEICH_TOKEN) -> dict
     gierig = SamplerConfig(temperature=0.0, top_k=1, top_p=1.0, repeat_penalty=1.0, dry_multiplier=0.0,
                            quelle="Motorvergleich")
     nachrichten = [Message("user", frage)]
-    with geliehen(eng), _lock:
+    with _geliehen_gesperrt(eng):
         denken_vorher = eng.chat_format.thinking
         eng.chat_format.thinking = False
         try:

@@ -18,13 +18,13 @@ gehen keine Bilder.
 
 ## Setup-Datei (empfohlen)
 
-1. `NemiCLI-Setup-<Version>.exe` und `NemiCLI-Setup-<Version>.exe.sha256` von der
+1. `PublicNemiCLI-Setup-<Version>.exe` und `PublicNemiCLI-Setup-<Version>.exe.sha256` von der
    [Release-Seite](https://github.com/Overbid4592/Nemicli-Terminal/releases) laden.
 2. Prüfsumme vergleichen – beide Werte müssen gleich sein:
 
    ```powershell
-   Get-FileHash .\NemiCLI-Setup-<Version>.exe -Algorithm SHA256
-   Get-Content .\NemiCLI-Setup-<Version>.exe.sha256
+   Get-FileHash .\PublicNemiCLI-Setup-<Version>.exe -Algorithm SHA256
+   Get-Content .\PublicNemiCLI-Setup-<Version>.exe.sha256
    ```
 
 3. Setup starten. Es installiert ohne Administratorrechte nach `C:\Users\<Benutzer>\.nemicli`. Die Datei ist mit

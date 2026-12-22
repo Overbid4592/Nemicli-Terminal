@@ -93,10 +93,10 @@ READ_TOOLS = {
 }
 # Im Hintergrund-Prozess der Wache (Modus lesen, niemand drückt F8) sind ein
 # paar schreibende Werkzeuge trotzdem frei: Urteilen und Justieren schreiben
-# nur in die Wache-Datenbank; Merken schreibt nach learned/; bild_malen malt
+# nur in die Wache-Datenbank; Merken schreibt nach learned/; bild_malen und bild_serie malen
 # nach Bilder/ – das Kugel-Fenster soll Bilder liefern können. Dateien, Befehle,
 # Löschen bleiben gesperrt: dafür gibt es das große NemiCLI.
-WACHE_URTEIL_TOOLS = {"wache_bewerten", "wache_justieren", "wache_programm", "merken", "skill_merken", "bild_malen",
+WACHE_URTEIL_TOOLS = {"wache_bewerten", "wache_justieren", "wache_programm", "merken", "skill_merken", "bild_malen", "bild_serie",
                       "bildschirm_ansehen", "kugel", "tagebuch", "zuhause", "ideenkasten", "lieblingsbild", "profilbild", "portraet_bewegen",
                       "vorschau_schliessen", "gefuehl", "erinnern", "kugel_anziehen"}
 # Nach Inhalt aus dem Netz zusätzlich gesperrt: die Erkennung verstellen oder dem Nutzer
@@ -318,7 +318,7 @@ def decide(action: dict, needs_confirm: bool) -> str:
         return "block"
     if tool == "plan":                 # die Todo-Liste liegt nur im Speicher – in jedem Modus frei
         return "run"
-    if _spontan_gesperrt(tool):        # freier Moment: Grafikkarte nur für ein Bild, und nur mit genug Speicher
+    if _spontan_gesperrt(action):      # freier Moment: Grafikkarte nur für Bilder, und nur mit genug Speicher
         return "block"
     if tool == "menue_oeffnen":        # das Menü IST die Rückfrage: der Nutzer wählt selbst
         return "run"
@@ -466,7 +466,11 @@ def _wache_netz_sperre(action: dict) -> bool:
     return (actions.fremd_grund(action) is not None or tool in WACHE_NACH_NETZ_GESPERRT or sagt_etwas)
 
 
-def _spontan_gesperrt(tool: str) -> bool:
+SPONTAN_MALEN = ("bild_malen", "bild_serie")
+
+
+def _spontan_gesperrt(action: dict) -> bool:
+    tool = action.get("tool", "")
     try:
         import vonsichaus
         if not vonsichaus.in_runde():
@@ -476,17 +480,22 @@ def _spontan_gesperrt(tool: str) -> bool:
         return False
     if tool not in hintergrund.GPU_WERKZEUGE:
         return False
-    return tool != "bild_malen" or not vonsichaus.bild_erlaubt()[0]
+    return tool not in SPONTAN_MALEN or not vonsichaus.bild_erlaubt(_bildzahl(action))[0]
+
+
+def _bildzahl(action: dict) -> int:
+    import plan
+    return plan.medien_zahl(action)
 
 
 def block_message(action: dict) -> str:
     if (grund := _sperr_grund(action)):
         return grund
     # Freier Moment und Kugel vor dem Wache-Zweig: dieselben Werkzeuge stehen auch in WACHE_URTEIL_TOOLS.
-    if _spontan_gesperrt(action.get("tool", "")):
+    if _spontan_gesperrt(action):
         import vonsichaus
-        grund = (vonsichaus.bild_erlaubt()[1] if action.get("tool") == "bild_malen"
-                 else "im freien Moment gibt es nur ein einzelnes Bild, keine andere Grafikkarten-Arbeit")
+        grund = (vonsichaus.bild_erlaubt(_bildzahl(action))[1] if action.get("tool") in SPONTAN_MALEN
+                 else "im freien Moment gibt es nur Bilder, keine andere Grafikkarten-Arbeit")
         return f"Gerade nicht: {grund}. Nicht erneut versuchen – sag dem Nutzer lieber etwas oder bleib still."
     if _kugel_runde and action.get("tool") in KUGEL_NUR_TERMINAL:
         return (f"Abgelehnt: '{action.get('tool')}' läuft in der Kugel nicht, nur im Terminal. "

@@ -167,6 +167,31 @@ class Hintergrund(unittest.TestCase):
             return erste, zweite
         return asyncio.run(lauf())
 
+    def test_schleife_bricht_ab_ohne_token_im_verlauf(self):
+        """Schleifen-Wächter im lokalen Motor: Abbruch, gekürzte Antwort, keine erzeugten Token fürs nächste Mal."""
+        import wiederholung
+        gestoppt = []
+
+        async def muell(engine_, nachrichten, max_tokens, abbruch, denken_aus=False, **_):
+            yield "Ich schau mal. "
+            for _ in range(3000):
+                if abbruch.is_set():
+                    gestoppt.append(True)
+                    return
+                yield "Dessous "
+
+        async def lauf():
+            with mock.patch.object(self.c, "_erzeugen", side_effect=muell):
+                return [e async for e in self.c.stream("Such mal")]
+        teile = asyncio.run(lauf())
+        self.assertTrue(any(e["type"] == "note" and "Wiederholung" in e["text"] for e in teile))
+        antwort = self.c.messages[-1]
+        self.assertTrue(antwort["content"].endswith(wiederholung.MARKE))
+        self.assertLess(antwort["content"].count("Dessous"), 3)
+        self.assertIsNone(self.c._zusatz.get(antwort, "ids"))
+        texte = "".join(e["text"] for e in teile if e["type"] == "text")
+        self.assertLess(texte.count("Dessous"), 120)                    # nur wenige erreichen den Bildschirm
+
     def test_aufraeumen_und_vorlesen_ab_der_haelfte(self):
         _, zweite = self.zwei_runden()
         notizen = " ".join(e["text"] for e in zweite if e["type"] == "note")

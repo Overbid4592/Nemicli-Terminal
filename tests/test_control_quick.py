@@ -76,16 +76,17 @@ class Aufbau(Grundlage):
         self.assertEqual([], self.f.warnungen)
         self.assertEqual({"op": "start"}, self.gesendet[0])
         gruppen = [z["text"] for z in self.b.zeilen if z["art"] == "gruppe"]
-        self.assertEqual(["Übersicht", "Einstellungen", "Bilder", "Daten", "Info & Prüfen"], gruppen)
+        self.assertEqual(list(KZ.GRUPPEN), gruppen)
         self.assertEqual(["start", "favoriten"], [z["id"] for z in self.b.zeilen[1:3]])
         self.assertEqual("thema:Aussehen", self.f._item("befehl:/theme")["id"])
-        self.assertEqual("thema:Version & Updates", self.b.zeilen[-1]["id"])
-        self.assertIn("kennzeichnung", [z["id"] for z in self.b.zeilen])
+        self.assertEqual("thema:Start & Beenden", self.b.zeilen[-1]["id"])
+        self.assertIn("bild", [z["id"] for z in self.b.zeilen])
+        self.assertEqual("bild", self.f._item("kennzeichnung")["id"])                # Reiter: sein Eintrag leuchtet
         self.assertIn("Test", self.b.start["gruss"])
         self.assertEqual({k for k, *_ in CF.KACHELN}, {k["id"] for k in self.b.start["kacheln"]})
 
     def test_leiste_klick_und_auswahl(self):
-        self.b.waehlen("gruppe:Einstellungen")                                     # Überschrift: nichts
+        self.b.waehlen("gruppe:Bilder")                                     # Überschrift: nichts
         self.assertEqual("", self.f.gewaehlt)
         self.b.waehlen("system")
         self.assertEqual(("system", {"op": "system"}), (self.f.gewaehlt, self.gesendet[-1]))

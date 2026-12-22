@@ -52,10 +52,27 @@ letzter_fehler = ""          # warum das letzte Speichern scheiterte ("" = es gi
 _gemeldet: set[str] = set()
 
 
-def _lesen(pfad: Path) -> dict | None:
+LESEN_VERSUCHE = 5          # gesperrte Datei (Virenscanner, Wache): so oft nachlesen
+
+
+def _lesen(pfad: Path, streng: bool = False) -> dict | None:
+    """Inhalt; None = fehlt oder kaputt. Gesperrt ist nicht kaputt: kurz nachlesen, danach mit `streng` OSError
+    (der Inhalt ist unbekannt, nicht leer), sonst None."""
+    for versuch in range(LESEN_VERSUCHE):
+        try:
+            roh = pfad.read_bytes()
+            break
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if versuch == LESEN_VERSUCHE - 1:
+                if streng:
+                    raise
+                return None
+            time.sleep(0.05 * (versuch + 1))
     try:
-        d = json.loads(pfad.read_text(encoding="utf-8"))
-    except Exception:
+        d = json.loads(roh.decode("utf-8"))
+    except ValueError:                                     # auch UnicodeDecodeError
         return None
     return d if isinstance(d, dict) else None
 
@@ -77,7 +94,12 @@ def load() -> dict:
         kennung = None
     if kennung is not None and _GELESEN is not None and _GELESEN[:3] == kennung:
         return copy.deepcopy(_GELESEN[3])
-    d = _lesen(_FILE)
+    try:
+        d = _lesen(_FILE, streng=True)
+    except OSError:                      # gerade gesperrt: der zuletzt gelesene Stand gilt weiter
+        if _GELESEN is not None:
+            return copy.deepcopy(_GELESEN[3])
+        d = None
     if d is not None:
         if kennung is not None:
             _GELESEN = (*kennung, copy.deepcopy(d))
@@ -203,10 +225,32 @@ class _Dateisperre:
             self.pfad.unlink(missing_ok=True)
 
 
+def _laden_zum_aendern() -> dict | None:
+    """Wie load(), aber für Lesen–Ändern–Schreiben: Ist die Datei gerade gesperrt, None – gespeichert wird dann nicht,
+    sonst schriebe update() einen alten oder leeren Stand zurück und alle anderen Einstellungen wären weg. Ist sie
+    wirklich kaputt, wird sie beiseitegelegt und die .bak gilt."""
+    global letzter_fehler
+    import atomar
+    try:
+        d = _lesen(_FILE, streng=True)
+        if d is not None:
+            return d
+        if not _FILE.exists():
+            return {}
+        bak = _lesen(_FILE.with_name(_FILE.name + ".bak"), streng=True)
+        atomar.beiseitelegen(_FILE)                        # kaputte Fassung aufheben, nicht überschreiben
+    except OSError as e:
+        letzter_fehler = f"gerade nicht lesbar ({type(e).__name__}) – nichts geändert"
+        _melden(letzter_fehler, "gesperrt")
+        return None
+    return bak or {}
+
+
 def update(**kwargs) -> bool:
     """Einzelne Werte ändern und speichern, der Rest bleibt erhalten. False = nicht gespeichert."""
     with _UPDATE_LOCK, _Dateisperre():
-        data = load()
+        if (data := _laden_zum_aendern()) is None:
+            return False
         data.update(kwargs)
         return save(data)
 
@@ -215,7 +259,8 @@ def aendern(fn) -> bool:
     """Wie update, für verschachtelte Werte: fn(daten) ändert die geladene Config, gespeichert wird unter
     denselben Sperren. False = nicht gespeichert."""
     with _UPDATE_LOCK, _Dateisperre():
-        data = load()
+        if (data := _laden_zum_aendern()) is None:
+            return False
         fn(data)
         return save(data)
 
@@ -294,7 +339,11 @@ def geheimnisse_laden() -> int:
         except OSError:
             umzug = {}
     if umzug:
-        t.bereich_aendern(TRESOR_BEREICH, umzug)          # Lesen und Schreiben unter einer Sperre
+        try:
+            t.bereich_aendern(TRESOR_BEREICH, umzug)      # Lesen und Schreiben unter einer Sperre
+        except RuntimeError:                              # Tresor gerade nicht lesbar: die .env bleibt, Umzug beim
+            decrypt_env()                                 # nächsten Start – der Start selbst bricht nicht ab
+            return 0
         _env_zeilen_ohne(set(umzug))
     for name in list(os.environ):                     # was load_dotenv aus der alten .env geladen hatte
         if _is_secret(name) and keyvault.is_encrypted(os.environ[name]):

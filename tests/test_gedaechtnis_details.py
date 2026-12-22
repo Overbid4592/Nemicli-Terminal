@@ -62,6 +62,20 @@ class Bausteine(_Basis):
                 memory.detail_schreiben(name, inhalt)
 
 
+class NichtSchreibbar(_Basis):
+    """Gedächtnis gesperrt oder Platte voll: eine klare Meldung, keine Ausnahme."""
+
+    def test_merken_nennt_den_grund(self):
+        faelle = (mock.patch.object(memory, "_datei_sperre", side_effect=memory.NichtGespeichert("gesperrt")),
+                  mock.patch("atomar.text_schreiben", side_effect=PermissionError("kein Zugriff")))
+        for fall, grund in zip(faelle, ("gesperrt", "kein Zugriff")):
+            with self.subTest(grund=grund), fall:
+                erg = self.merken(text="Der Nutzer liest gern.", name="buch", details=DETAILS)
+                self.assertFalse(erg.ok)
+                self.assertIn("Nicht gemerkt", erg.text)
+                self.assertIn(grund, erg.text)
+
+
 class Werkzeug(_Basis):
     def test_merken_mit_details(self):
         erg = self.merken(text="Der Nutzer liest gern Science-Fiction.", art="vorliebe", name="lieblingsbuch",

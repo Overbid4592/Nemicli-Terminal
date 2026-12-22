@@ -2,9 +2,10 @@
 modellorte.py - Wo liegen die KI-Modelle?  (Ein Ort, alle Motoren fragen hier.)
 
 Ein Bereich je Art, darin ein Ordner je Modell (Ordnername = Modellname). Zubehör wie VAE,
-Text-Encoder, LoRA oder mmproj liegt im selben Modellordner:
+Text-Encoder oder mmproj liegt im selben Modellordner, LoRAs für Bilder je Bauart:
 
     <BASIS>/KI-Modelle/KI-Chat/Chatmodell/<Modell>/<modell>.gguf
+    <BASIS>/KI-Modelle/KI-Bild/LoRA/<bauart>/<name>.safetensors
 
 BASIS ist der Programmordner (als exe: der Ordner der exe) oder Config `modelle_ordner`.
 Die früheren Orte (ModelGGUF/, Vision/, Models/...) werden weiter gelesen (`alte`), damit
@@ -13,6 +14,7 @@ bestehende Installationen ihre Modelle behalten. Neues landet nur im neuen Ort (
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,9 @@ BEREICHE: dict[str, tuple[str, str]] = {
     "helfer":    ("KI-Helfer", "Helfermodell"),
     "wache":     ("KI-Wache", "Vorpruefer"),
 }
+
+#: Ablage für LoRAs von außen (tools/loraablage.py), darin ein Ordner je Bauart
+LORA = ("KI-Bild", "LoRA")
 
 # Modellordner mit festem Namen
 KREA = "Krea2"                          # unter KI-Bild/BildgenKI
@@ -74,6 +79,10 @@ def anzeige(art: str) -> str:
     """Kurzform für Meldungen, z. B. „KI-Modelle/KI-Vision/Sehmodell/“."""
     bereich, unter = BEREICHE[art]
     return f"{WURZEL_NAME}/{bereich}/{unter}/"
+
+
+def lora_ordner() -> Path:
+    return WURZEL.joinpath(*LORA)
 
 
 def _alte_orte(schluessel: str) -> list[Path]:
@@ -142,15 +151,21 @@ Mehrere Sehmodelle: /vision zeigt sie, /vision <ordner> waehlt eins.
 """,
     "bild": """=== Bildmodelle (/bild) ===
 
-Ein Ordner je Modell, Ordnername = Modellname. Darin die Modelldatei (.safetensors oder .gguf)
-und ihr Zubehoer: text_encoders/, vae/, tokenizer/ (oder tokenizer_t5/, tokenizer_clip/).
+Ein Ordner je Modell, Ordnername = Modellname. Darin alle Teile: die Modelldatei (.safetensors
+oder .gguf), Text-Encoder, VAE und Tokenizer. NemiCLI erkennt die Bauart an der Datei, nicht am Namen.
 
-Krea 2 liegt im Ordner "Krea2":
-  BildgenKI/Krea2/<krea2>.safetensors
-  BildgenKI/Krea2/text_encoders/   BildgenKI/Krea2/vae/   BildgenKI/Krea2/tokenizer/
+Krea 2 (Turbo, oder Raw mit "raw" im Namen) liegt im Ordner "Krea2", auch mehrere Fassungen:
+  BildgenKI/Krea2/krea2_turbo_nvfp4.safetensors        (oder bf16, FP8, MXFP8, INT8, GGUF)
+  BildgenKI/Krea2/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+  BildgenKI/Krea2/vae/qwen_image_vae.safetensors
+  BildgenKI/Krea2/tokenizer/tokenizer.json
+  von: huggingface.co/Comfy-Org/Krea-2, Tokenizer: huggingface.co/krea/Krea-2-Turbo (nur nach Anmeldung)
+Ein Krea-2-Modell in einem eigenen Ordner wird auch gefunden; das Zubehoer nimmt es aus "Krea2".
 
-Zubehoer, das mehrere Modelle teilen, darf auch direkt hier in text_encoders/ und vae/ liegen.
-NemiCLI erkennt die Bauart an der Datei, nicht am Namen. Waehlen: /bildmodel.
+Waehlen und pruefen: /bildmodel.
+
+LoRAs gehoeren nicht in den Modellordner, sondern nach KI-Bild/LoRA/<bauart>/ (z. B. LoRA/krea2/).
+Die Ordner legt das Controllcenter an (LoRAs), dort gibst du jede LoRA auch frei.
 """,
     "stimme": """=== Stimmmodelle (/voice) ===
 
@@ -226,7 +241,8 @@ _ZWECK = {"chat": "Chatten (eigener GGUF-Motor)", "sehen": "Bilder ansehen", "bi
 _UEBERSICHT = """=== KI-Modelle ===
 
 Ein Bereich je Art, darin ein Ordner je Modell (Ordnername = Modellname).
-Zubehoer (VAE, Text-Encoder, LoRA, mmproj ...) gehoert in denselben Modellordner.
+Zubehoer (VAE, Text-Encoder, mmproj ...) gehoert in denselben Modellordner,
+LoRAs fuer Bilder in den Ordner ihrer Bauart (krea2, sdxl ...).
 
 {bereiche}
 
@@ -234,10 +250,46 @@ In jedem Bereich steht eine Anleitung.txt.
 """
 
 
-def _write_once(path: Path, text: str) -> None:
+def karte() -> list[tuple[str, str]]:
+    """Alle Bereiche als (Ort unter KI-Modelle/, Zweck), dazu die LoRA-Ablage nach den Bildmodellen."""
+    raus: list[tuple[str, str]] = []
+    for art, teile in BEREICHE.items():
+        raus.append(("/".join(teile) + "/", _ZWECK[art]))
+        if art == "bild":
+            raus.append(("/".join(LORA) + "/<bauart>/", "LoRAs fuer Bilder"))
+    return raus
+
+
+# Prüfsummen (pruefsumme) aller je ausgelieferten Anleitungen. Nur eine Datei mit so einem Inhalt wird erneuert,
+# eine vom Nutzer geänderte bleibt. Wer einen Text ändert, trägt die neue Summe hier nach (tests/test_modellorte.py
+# nennt sie); die alten bleiben stehen.
+AUSGELIEFERT: frozenset[str] = frozenset("""
+24b9909dccf9e3de 65356783f3de1189 bf59026566a30f0f 771db6569ac55311 126e8da7681cf956 aa771d0cfcaef9f8
+1f500d8b144657d5 4af646a0f22d50ce a9d936a5882c2a90 60ba5c84eb304770 b6ebce1a467ad7f7 2b39bb8fb0db93eb
+c6d630999ecc51c9 83a7b5bad8414afc 8a5e4cdb27c9e0d9 7caa4ca669159fd9 0fd4ba2b1881814d 5480545e19a528f2
+d916c774ebf6dbf3 855fc1ab1894ccd5 e4413567171a2962 86587d21438ca5bd 5b94c34e9de4eff7 35ed5fb7646e8b74
+d6c932a2ebbd6097 ba6cbc5b9f997710 aaed98ed60d6a3fa 2006842281b6e3d1
+""".split())
+
+
+def pruefsumme(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def anleitung_schreiben(path: Path, text: str) -> None:
+    """Schreibt eine fehlende Anleitung und erneuert eine veraltete, die der Nutzer nicht geändert hat."""
     try:
-        if not path.exists():
-            path.write_text(text, encoding="utf-8")
+        if path.exists():
+            alt = path.read_text(encoding="utf-8")
+            # Auch der neue Text muss bekannt sein: nie durch einen unvollständigen ersetzen (_ZUSATZ nicht ladbar)
+            if alt == text or not {pruefsumme(alt), pruefsumme(text)} <= AUSGELIEFERT:
+                return
+        neu = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            neu.write_text(text, encoding="utf-8")
+            os.replace(neu, path)
+        finally:
+            neu.unlink(missing_ok=True)
     except Exception:
         pass
 
@@ -258,15 +310,17 @@ def anleitung(art: str) -> str:
     return text
 
 
+def uebersicht() -> str:
+    return _UEBERSICHT.format(bereiche="\n".join(f"  {ort:<34}{zweck}" for ort, zweck in karte()))
+
+
 def anlegen() -> None:
-    """Legt die Bereiche an und schreibt je Bereich die Anleitung (vorhandene Dateien bleiben)."""
+    """Legt die Bereiche an und hält je Bereich die Anleitung aktuell (vom Nutzer geänderte bleiben)."""
     for art in BEREICHE:
         o = ordner(art)
         try:
             o.mkdir(parents=True, exist_ok=True)
         except Exception:
             continue
-        if not (o / ANLEITUNG).exists():
-            _write_once(o / ANLEITUNG, anleitung(art))
-    zeilen = "\n".join(f"  {anzeige(a)[len(WURZEL_NAME) + 1:]:<34}{_ZWECK[a]}" for a in BEREICHE)
-    _write_once(WURZEL / ANLEITUNG, _UEBERSICHT.format(bereiche=zeilen))
+        anleitung_schreiben(o / ANLEITUNG, anleitung(art))
+    anleitung_schreiben(WURZEL / ANLEITUNG, uebersicht())

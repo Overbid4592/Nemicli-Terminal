@@ -24,9 +24,15 @@ import comfyui as C      # noqa: E402
 import sdwebui as SD     # noqa: E402
 
 
-PNG = (b"\x89PNG\r\n\x1a\n"
-       + b"\x00\x00\x00\rIHDR" + b"\x00" * 13 + b"\x00" * 4
-       + b"\x00\x00\x00\x00IEND\xaeB`\x82")
+def _png() -> bytes:
+    import io
+    from PIL import Image
+    puffer = io.BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(puffer, format="PNG")
+    return puffer.getvalue()
+
+
+PNG = _png()
 
 
 class FakeAntwort:

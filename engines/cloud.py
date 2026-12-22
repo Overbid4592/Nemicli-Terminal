@@ -25,6 +25,7 @@ import persona
 import pricing
 import providers as P
 import reasoning
+import wiederholung
 from textproc import think_splitter
 from vision import user_content as _user_content
 
@@ -250,7 +251,7 @@ class CloudChat:
                          [{"type": "text", "text": g[1]}] + [b for b in inhalt or []
                                                              if not (isinstance(b, dict) and b.get("type") == "text")])
             raus.append(m)
-        return self._mit_stand(GS.alte_ergebnisse_kuerzen(raus))
+        return self._mit_stand(GS.alte_ergebnisse_kuerzen(wiederholung.verlauf_entschaerfen(raus)))
 
     async def _hintergrund_anhaengen(self, frage: dict, text: str) -> None:
         """Lokales Ollama: Gedächtnis-Treffer und passende Anleitungen vor die neue Nachricht – die kompakte
@@ -449,6 +450,11 @@ class CloudChat:
                                         self.strength, helper=True),
         )
         text = (r.choices[0].message.content or "") if r.choices else ""
+        rufe = getattr(r.choices[0].message, "tool_calls", None) if r.choices else None
+        if rufe:                                     # im eingebauten Format des Modells: sonst ginge der Aufruf verloren
+            text += _als_aktionen({i: [getattr(getattr(c, "function", None), "name", None) or "",
+                                       getattr(getattr(c, "function", None), "arguments", None) or ""]
+                                   for i, c in enumerate(rufe)})
         if r.choices and getattr(r.choices[0], "finish_reason", None) == "length":
             text = (text.rstrip() + "\n\n[System] Antwort abgeschnitten – Tokenbudget erreicht. "
                     "Fasse dich kürzer.")
@@ -633,8 +639,9 @@ class CloudChat:
         # (DeepSeek & Co: reasoning_content) oder als <think>…</think> mitten im
         # Text (viele offene Modelle, auch über Ollama). Beides trennen wir ab,
         # damit im Verlauf nur die echte Antwort landet.
-        truncated = gefiltert = False
+        truncated = gefiltert = schleife = False
         self.abgeschnitten = False                   # für /staerke auto: die Hauptschleife schaltet dann höher
+        waechter = wiederholung.Waechter()
         try:
             for versuch in range(2):
                 feed, flush = think_splitter()
@@ -668,6 +675,10 @@ class CloudChat:
                                 elif not gebeten and txt.strip():
                                     self._hat_gedacht = True
                                 yield {"type": kind, "text": txt}
+                            if (schnitt := waechter.pruefen(full)) is not None:
+                                full = full[:schnitt].rstrip() + wiederholung.MARKE
+                                schleife = True
+                                break
                     break
                 except Exception as exc:
                     # Server konnte einen nativen Tool-Call nicht lesen: einmal neu, mit Hinweis aufs Textformat.
@@ -677,10 +688,19 @@ class CloudChat:
                     yield {"type": "note", "text": "🔧 Unlesbarer Werkzeugaufruf vom Modell – neuer Versuch …"}
                     nochmal = dict(sys_msg, content=sys_msg["content"] + WERKZEUG_NUR_TEXT)
                     stream = await self._open([nochmal] + self._senden_als(self.messages), model_id=use_model)
-            for kind, txt in flush():
-                if kind == "text":
-                    full += txt
-                yield {"type": kind, "text": txt}
+            if schleife:                              # Stream zu, Rest und halbe Werkzeugaufrufe verwerfen
+                aufrufe = {}
+                try:
+                    await stream.close()
+                except Exception:
+                    pass
+                yield {"type": "note", "text": "🔁 Die Antwort lief in eine Wiederholung – abgebrochen. Im Verlauf "
+                                               "bleibt nur der Anfang, das Modell kopiert den Müll nicht weiter."}
+            else:
+                for kind, txt in flush():
+                    if kind == "text":
+                        full += txt
+                    yield {"type": kind, "text": txt}
             if (aktionen := _als_aktionen(aufrufe)):
                 full += aktionen
                 yield {"type": "text", "text": aktionen}

@@ -3,8 +3,8 @@ chroma.py - Chroma (lodestones, z. B. Chroma1-HD): FLUX.1-Blöcke ohne eigene Mo
 
     Prompt -> T5-XXL (mit Maske) -> Approximator (alle Modulationen aus Zeit und Index) -> DiT -> Flux-VAE
 
-Die Text-Token hinter dem ersten Auffüll-Token sind im DiT als Schlüssel ausgeblendet. 35 Schritte mit CFG 5
-gegen einen leeren Prompt, feste Zeitverschiebung 3.0. Original- (auch GGUF) und diffusers-Namen.
+Die Text-Token hinter dem ersten Auffüll-Token sind im DiT als Schlüssel ausgeblendet. 40 Schritte mit CFG 3
+gegen den Gegen-Prompt (ohne eigenen: der des Herstellers), feste Zeitverschiebung 3.0. Original- (auch GGUF) und diffusers-Namen.
 """
 
 from __future__ import annotations
@@ -19,7 +19,10 @@ from .gewichte import Quelle, namen, ohne_praefix, zu
 
 TITEL = "Chroma"
 SYMBOL = "🟥"
-STANDARD = {"schritte": 35, "groesse": (1024, 1024), "cfg": 5.0, "shift": 3.0}
+STANDARD = {"schritte": 40, "groesse": (1024, 1024), "cfg": 3.0, "shift": 3.0}
+NEGATIV = True                          # nimmt einen Gegen-Prompt (bildmotoren.generate)
+GEGEN_PROMPT = ("low quality, ugly, unfinished, out of focus, deformed, disfigure, blurry, smudged, restricted palette, "
+                "flat colors")          # aus dem Beispiel des Herstellers
 SCHRITTE = (4, 60)
 T5_LAENGE = 512
 ZEIT_KANAELE = 16                       # Zeit und Guidance je 16, der Index 32: zusammen 64 Eingänge
@@ -164,12 +167,17 @@ def text_zustand(prompt: str, teile: dict, device, dtype, on_status=None):
 
 
 def malen(prompt: str, teile: dict, *, schritte: int, breite: int, hoehe: int, seed: int,
-          device, dtype, on_status=None, cfg: float | None = None):
+          device, dtype, on_status=None, cfg: float | None = None, neg: str | None = None):
+    """`neg`: Gegen-Prompt zu diesem Bild, wirkt mit CFG über 1; ohne ihn gilt GEGEN_PROMPT."""
     import torch
     from . import vae_flux
     cfg = STANDARD["cfg"] if cfg is None else cfg
     t5, gueltig = text_zustand(prompt, teile, device, dtype, on_status)
-    neg = text_zustand("", teile, device, dtype) if cfg > 1.0 else None
+    if cfg > 1.0:
+        import bildsperre
+        neg = text_zustand(bildsperre.gegenprompt(neg or GEGEN_PROMPT), teile, device, dtype)
+    else:
+        neg = None
     if on_status:
         on_status(f"{TITEL}: Modell in den Grafikspeicher …")
     ram = aus_ram("dit", teile["dit"], lambda: laden(teile["dit"], dtype))

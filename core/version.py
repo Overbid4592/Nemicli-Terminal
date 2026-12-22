@@ -17,8 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "11.20 Alpha"
-STAND = "2026.12.19"
+VERSION = "11.42 Alpha"
+STAND = "2026.12.22"
 GEBURTSTAG = _dt.date(2026, 6, 19)
 AUTHOR = "D. Hoffmann (Vibecoder)"
 BUILT_WITH = "Claude Opus 5.5 · Anthropic"
