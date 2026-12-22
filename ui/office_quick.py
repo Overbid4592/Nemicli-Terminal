@@ -286,11 +286,8 @@ class Bruecke(QObject):
 
     @Slot()
     def verwerfen(self) -> None:
-        f = self.fenster
-        offen = {getattr(s, "_sicherung_id", None) for s in f._seiten()} if hasattr(f, "stapel") else set()
-        for e in SI.vorhanden(self.fenster.ordner):
-            if Path(e["datei"]).stem not in offen:        # Sicherungen offener Dokumente bleiben
-                SI.verwerfen(e)
+        from office_fenster import sicherungen_verwerfen
+        sicherungen_verwerfen(self.fenster)
         self.sicherungen_zeigen()
 
     @Slot("QVariantList")

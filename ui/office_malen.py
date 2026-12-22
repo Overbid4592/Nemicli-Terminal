@@ -423,6 +423,13 @@ def bild_lesen(pfad: str) -> QImage:
     return bild.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
 
+def datei_fremd(pfad: str) -> bool:
+    """Stammt diese Bilddatei nicht von NemiCLI? Dann darf die Leinwand nicht umgezeichnet werden (bildsperre)."""
+    import bildsperre
+    bild = QImageReader(str(pfad)).read()                     # die Angaben trägt das gelesene Bild, nicht der Leser
+    return not bildsperre.eigene_angaben({k: bild.text(k) for k in bild.textKeys()})
+
+
 # ---------------------------------------------------------------------------
 # Die Leinwand
 # ---------------------------------------------------------------------------
@@ -437,6 +444,8 @@ class Leinwand(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.hintergrund = QColor("#ffffff")
+        self.fremd = False                                    # ein Bild unbekannter Herkunft war auf der Leinwand
+        self._kopiert: QImage | None = None
         self.bild = QImage(*M.STANDARD_GROESSE, QImage.Format.Format_ARGB32_Premultiplied)
         self.bild.fill(self.hintergrund)
         self.zoom = 1.0
@@ -513,6 +522,7 @@ class Leinwand(QWidget):
     # -- Ändern (auch für die KI) ----------------------------------------------------------
     def neu(self, b: int, h: int, farbe: QColor | None = None) -> None:
         self.hintergrund = QColor(farbe or "#ffffff")
+        self.fremd = False
         self.bild = QImage(b, h, QImage.Format.Format_ARGB32_Premultiplied)
         self.bild.fill(self.hintergrund)
         self.elemente, self.rueck, self.vor, self.auswahl = [], [], [], None
@@ -567,6 +577,20 @@ class Leinwand(QWidget):
         self.update()
         return r
 
+    def mit_herkunft(self, bild: QImage) -> QImage:
+        """Kopie zum Speichern als PNG; ohne fremdes Bild mit der Angabe, die das Umzeichnen erlaubt."""
+        import bildsperre
+        if not self.fremd:
+            bild = bild.copy()
+            bild.setText(bildsperre.LEINWAND, "gezeichnet")
+            return bild
+        neu = QImage(bild.size(), bild.format())              # ohne die Angaben eines früher geöffneten NemiCLI-Bildes
+        neu.fill(Qt.GlobalColor.transparent)
+        p = QPainter(neu)
+        p.drawImage(0, 0, bild)
+        p.end()
+        return neu
+
     # -- Auswahl ---------------------------------------------------------------------------
     def schwebend_ablegen(self) -> None:
         if self._schwebend is None:
@@ -582,8 +606,8 @@ class Leinwand(QWidget):
     def kopieren(self) -> bool:
         if self.auswahl is None:
             return False
-        QGuiApplication.clipboard().setImage(self._schwebend if self._schwebend is not None
-                                             else self.bild.copy(self.auswahl))
+        self._kopiert = (self._schwebend if self._schwebend is not None else self.bild.copy(self.auswahl)).copy()
+        QGuiApplication.clipboard().setImage(self._kopiert)
         return True
 
     def auswahl_leeren(self, ausschneiden: bool = False) -> bool:
@@ -612,6 +636,8 @@ class Leinwand(QWidget):
             return False
         self.merken()
         self._schwebend = bild.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        if self._kopiert is None or self._schwebend != self._kopiert.convertToFormat(self._schwebend.format()):
+            self.fremd = True                                 # nicht der eigene Ausschnitt
         self._schwebend_pos = QPoint(0, 0)
         self.auswahl = QRect(self._schwebend_pos, bild.size())
         self.eintrag(f"Bild aus der Zwischenablage eingefügt ({bild.width()}×{bild.height()})")
@@ -1131,6 +1157,7 @@ class MalSeite(QWidget):
         bild = bild_lesen(pfad)
         self.leinwand.neu(bild.width(), bild.height())
         self.leinwand.bild = bild
+        self.leinwand.fremd = datei_fremd(pfad)
         self.leinwand.eintrag(f"Bild {Path(pfad).name} geöffnet ({bild.width()}×{bild.height()})")
         self.leinwand.update()
         self.pfad = pfad if Path(pfad).suffix.lower() in M.BILD_SPEICHERN else None
@@ -1169,6 +1196,8 @@ class MalSeite(QWidget):
         bild = self.leinwand.bild
         if end in (".jpg", ".bmp"):
             bild = bild.convertToFormat(QImage.Format.Format_RGB32)
+        elif end == ".png":
+            bild = self.leinwand.mit_herkunft(bild)
         datei = QSaveFile(pfad)
         if not datei.open(QIODevice.OpenModeFlag.WriteOnly):
             raise OSError(datei.errorString())
@@ -1337,7 +1366,8 @@ class MalSeite(QWidget):
         ordner = Path(tempfile.gettempdir()) / "nemicli_office"
         ordner.mkdir(parents=True, exist_ok=True)
         ziel = ordner / f"leinwand_{os.getpid()}_{id(self) & 0xFFFF:x}.png"
-        if not self.leinwand.bild.convertToFormat(QImage.Format.Format_RGB32).save(str(ziel), "PNG"):
+        if not self.leinwand.mit_herkunft(self.leinwand.bild.convertToFormat(QImage.Format.Format_RGB32)).save(
+                str(ziel), "PNG"):
             raise OSError("Leinwand ließ sich nicht exportieren")
         return str(ziel)
 
@@ -1353,6 +1383,7 @@ class MalSeite(QWidget):
             ziel = QRectF(float(aktion["x"]), float(aktion["y"]), max(1.0, float(aktion["b"])),
                           max(1.0, float(aktion["h"])))
         lw.merken()
+        lw.fremd = lw.fremd or datei_fremd(str(aktion.get("pfad") or ""))
         r = lw.bild_setzen(bild, ziel, ersetzen=bool(aktion.get("ersetzen")))
         art = "umgezeichnet" if aktion.get("ersetzen") else "eingesetzt"
         lw.eintrag(f"Bild {art} bei ({int(r.x())},{int(r.y())}) {int(r.width())}×{int(r.height())}"

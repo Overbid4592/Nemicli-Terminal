@@ -65,6 +65,8 @@ class Bruecke(QObject):
         self.letztes = ""
         self.malt = False
         self.seed_zuletzt = -1
+        self.figur_name = ""                                  # aktive Persönlichkeit (für den Seedkern)
+        self.seedkern: int | None = None                      # ihr Referenz-Seed, wie die Sitzung ihn meldet
         self.klapp = {"format": True, "rechnen": True, "modelle": False, "ab": False, "gegen": False}
         self.ab_feld = AT.VERGLEICHBAR[0]
         self.ab_wert = ""
@@ -80,18 +82,18 @@ class Bruecke(QObject):
         return dict(self.einst)
 
     def _stand(self) -> dict:
-        bereich = self.wahl.get("bereich") or {}
+        motor = self.motor()
         art = AT.FELDER.get(self.ab_feld, ("text",))
         return {
             "wahl": {k: [str(x) for x in self.wahl.get(k) or []] for k in ("modelle", "text", "vae", "sampler", "zeitplan")},
-            "bereich": {f: list((bereich.get(f) or [AT.FELDER[f][1], AT.FELDER[f][2]])[:2]) for f in ("schritte", "cfg", "shift")},
+            "bereich": {f: list(self._grenzen(f)) for f in ("schritte", "cfg", "shift")},
             "formate": [{"name": n, "breite": b, "hoehe": h} for n, b, h in AT.FORMATE],
             "vorlagen_chips": sorted(self.vorlagen)[:AF.VORLAGEN_CHIPS], "vorlagen_alle": sorted(self.vorlagen),
             "vorlagen_liste": len(self.vorlagen) > AF.VORLAGEN_CHIPS, "vorlage": self._vorlage,
             "loras_chips": self.lora_chips(),
             "loras_menue": [{"name": e["name"], "text": f"{e['name']}  ({float(e.get('staerke') or 0.8):g})",
                              "an": e["name"].lower() not in {c["name"].lower() for c in self.lora_chips()}}
-                            for e in self.loras],
+                            for e in self.loras if e.get("motor", "krea") == motor],
             "galerie_mehr": self.galerie_mehr, "urteil_gruende": list(AT.URTEIL_GRUENDE),
             "auswahl_pfade": [self.galerie[i]["pfad"] for i in self.auswahl if i < len(self.galerie)],
             "auswahl_text": (f"{len(self.auswahl)} ausgewählt" if len(self.auswahl) > 1
@@ -100,10 +102,12 @@ class Bruecke(QObject):
             "streifen": [{"pfad": p, "url": _url(p)} for p in self.verlauf],
             "bild_a": {**self.bild_a, "url": _url(self.bild_a["pfad"])},
             "bild_b": {**self.bild_b, "url": _url(self.bild_b["pfad"])},
-            "titel_ab": self.titel_ab, "vergleich": self.vergleich_an,
+            "titel_ab": self.titel_ab, "vergleich": self.vergleich_an, "figur_name": self.figur_name,
             "malt": self.malt, "balken": dict(self.balken), "status": self._status,
             "token": self._token, "funde": list(self._funde), "fehlt": self._fehlt,
-            "modell_chip": f"Krea 2 · {self.einst.get('modell')}" if self.einst.get("modell") else "Krea 2",
+            "motor": motor, "modell_chip": ("🟩 " if motor == "zimage" else "🟣 ") + AT.MOTOR_NAMEN[motor]
+            + (f" · {self.einst['modell']}" if self.einst.get("modell") else ""),
+            "gegen_ruht": bool(str(self.einst.get("negativ") or "").strip()) and float(self.einst.get("cfg") or 1) <= 1,
             "klapp": dict(self.klapp),
             "ab_felder": [{"feld": f, "name": AF.NAMEN.get(f, f)} for f in AT.VERGLEICHBAR],
             "ab_feld": self.ab_feld, "ab_wert": self.ab_wert,
@@ -150,20 +154,29 @@ class Bruecke(QObject):
                 neu = max(float(lo), min(float(hi), float(wert)))
         except (TypeError, ValueError):
             return False
-        self.einst[feld] = neu
+        alt, self.einst[feld] = self.einst.get(feld), neu
+        if feld == "modell":                                  # Krea 2 ↔ Z-Image: die Werte des anderen Motors
+            for f, w in AT.beim_wechsel(self.wahl, str(alt or ""), neu).items():
+                self.wert_setzen(f, w)
+            self.fenster.pruefen_spaeter()
         if feld in TEXTFELDER:
             self.feldNeu.emit(feld, neu)
         self.einstGeaendert.emit()
-        if feld == "modell" or feld == "prompt":
+        if feld in ("modell", "prompt", "cfg", "negativ"):
             self._neu()
         return True
 
+    def motor(self) -> str:
+        return "zimage" if self.einst.get("modell") in (self.wahl.get("zimage") or []) else "krea"
+
     def _grenzen(self, feld: str) -> tuple:
+        if feld == "shift" and (b := (self.wahl.get("shift") or {}).get(self.motor())):
+            return tuple(b)
         b = (self.wahl.get("bereich") or {}).get(feld)
         return tuple(b[:2]) if b else AT.FELDER[feld][1:3]
 
     def einst_setzen(self, einst: dict) -> None:
-        for feld, wert in (einst or {}).items():
+        for feld, wert in sorted((einst or {}).items(), key=lambda x: x[0] != "modell"):   # bringt eigene Werte mit
             self.wert_setzen(feld, wert)
 
     @Slot(str, "QVariant")
@@ -173,6 +186,7 @@ class Bruecke(QObject):
             self.einst[feld] = str(wert)
             if feld == "prompt":
                 self.fenster.pruefen_spaeter()
+            if feld in ("prompt", "negativ"):
                 self._neu()
             return
         self.wert_setzen(feld, wert)
@@ -313,28 +327,79 @@ class Bruecke(QObject):
         if (pfad := self.gezeigt()):
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(pfad)))
 
+    @staticmethod
+    def _angaben(pfad: str) -> tuple[dict, dict]:
+        """(Rohangaben, Felder des Ateliers) aus den Textfeldern der Bilddatei – leer, wenn keine drin sind."""
+        if not pfad:
+            return {}, {}
+        leser = QImageReader(pfad)
+        meta = {k: leser.text(k) for k in AF.BILD_ANGABEN if leser.text(k)}
+        return meta, AT.angaben_lesen(meta)
+
+    @staticmethod
+    def _titel(felder: dict) -> str:
+        """„Seed … · Sampler · Zeitplan · Schritte“ für die Zeile über dem Bild – nur, was das Bild trägt."""
+        teile = []
+        if felder.get("seed") not in (None, ""):
+            teile.append(f"Seed {felder['seed']}")
+        teile += [str(felder[k]) for k in ("sampler", "zeitplan") if felder.get(k)]
+        if felder.get("schritte"):
+            teile.append(f"{felder['schritte']} Schritte")
+        return " · ".join(teile)
+
+    def _bild_seed(self) -> tuple[str, int | None]:
+        """(Pfad, Seed) des gezeigten Bildes – Seed None, wenn das Bild keinen trägt (dann ein Hinweis)."""
+        pfad = self.gezeigt()
+        seed = self._angaben(pfad)[1].get("seed")
+        if not isinstance(seed, int) or seed < 1:
+            self.melden("Dieses Bild trägt keinen Seed.")
+            return pfad, None
+        return pfad, seed
+
+    @Slot()
+    def seedFuerFigur(self) -> None:  # noqa: N802 – Name in QML
+        """Den Seed des gezeigten Bildes sofort als Referenz-Seed der aktiven Figur übernehmen (--figur malt damit)."""
+        pfad, seed = self._bild_seed()
+        if seed is not None:
+            self.fenster.senden({"op": "figur_seed", "seed": seed, "pfad": pfad})
+
+    @Slot()
+    def seedKern(self) -> None:  # noqa: N802 – Name in QML
+        """SeedKern: wie seedFuerFigur, aber erst nach einer Rückfrage mit altem und neuem Seed."""
+        pfad, seed = self._bild_seed()
+        if seed is None:
+            return
+        name = self.figur_name or "die Figur"
+        if seed == self.seedkern:                       # auch dann ein Fenster: der Klick soll sichtbar antworten
+            self.fenster.hinweis_fenster("🔐 SeedKern", f"{seed} ist schon der Seedkern von {name}.\n\n"
+                                         "Nichts zu überschreiben.")
+            return
+        frage = (f"Bist du sicher, dass du den Seedkern von {name} überschreiben willst?\n\n"
+                 f"alt:  {self.seedkern}\nneu:  {seed}" if self.seedkern is not None
+                 else f"{name} hat noch keinen Seedkern.\n\n{seed} als Seedkern eintragen?")
+        if self.fenster.frage("🧬 Seedkern", frage):
+            self.fenster.senden({"op": "figur_seed", "seed": seed, "pfad": pfad})
+
     @Slot()
     def uebernehmen(self) -> None:
         """Prompt und Einstellungen aus den Angaben des gezeigten Bildes eintragen."""
         pfad = self.gezeigt()
         if not pfad:
             return
-        leser = QImageReader(pfad)
-        meta = {k: leser.text(k) for k in AF.BILD_ANGABEN if leser.text(k)}
-        felder = AT.angaben_lesen(meta)
+        meta, felder = self._angaben(pfad)
         if not felder:
             self.melden("Dieses Bild trägt keine Angaben.")
             return
         gesetzt = [AF.NAMEN.get(f, f) for f, wert in felder.items() if self.wert_setzen(f, wert)]
-        if meta.get("negative_prompt"):
-            self.wert_setzen("negativ", meta["negative_prompt"])
+        if (gegen := meta.get("negative_prompt") or meta.get("neg")):
+            self.wert_setzen("negativ", gegen)
         self.melden("↩ Übernommen: " + ", ".join(gesetzt))
 
     def zeigen(self, pfad: str) -> None:
         self.vergleich_an = False
         self.titel_ab = ""
         self.bild_b = {"pfad": "", "titel": "", "leer": ""}
-        self.bild_a = {"pfad": pfad, "titel": "", "leer": ""}
+        self.bild_a = {"pfad": pfad, "titel": self._titel(self._angaben(pfad)[1]), "leer": ""}
         self.letztes = pfad
         self._neu()
 
@@ -420,8 +485,8 @@ class Bruecke(QObject):
 
     @Slot()
     def alsStandard(self) -> None:  # noqa: N802
-        if self.fenster.frage("⭐ Als Standard", "Diese Einstellungen für alle Krea-Bilder übernehmen – auch für "
-                                                "🎛 Krea 2 und die KI im Chat?"):
+        if self.fenster.frage("⭐ Als Standard", f"Diese Einstellungen für alle Bilder mit {AT.MOTOR_NAMEN[self.motor()]} "
+                                                "übernehmen – auch für die KI im Chat?"):
             self.fenster.senden({"op": "als_standard", "einst": self.einst_lesen()})
 
     # -- Ereignisse der Sitzung ----------------------------------------------------------
@@ -433,7 +498,9 @@ class Bruecke(QObject):
             self.einst_setzen(ev.get("einst") or {})
             self.vorlagen = ev.get("vorlagen") if isinstance(ev.get("vorlagen"), dict) else {}
             self.loras = [e for e in ev.get("loras") or [] if isinstance(e, dict) and e.get("name")]
-            f.nemi.stand(str(ev.get("name") or ""), bool(ev.get("modell")), ev.get("gesichter"))
+            self.figur_name = str(ev.get("name") or "")
+            self.seedkern = ev.get("seedkern") if isinstance(ev.get("seedkern"), int) else None
+            f.nemi.stand(self.figur_name, bool(ev.get("modell")), ev.get("gesichter"))
             self._fehlt = str(ev.get("fehlt") or "")
             self.abFeld(self.ab_feld)
             self._neu()
@@ -464,6 +531,8 @@ class Bruecke(QObject):
             f.fertig(bool(ev.get("ok")), str(ev.get("text") or ""))
         elif t == "hinweis":
             self.melden(str(ev.get("text") or ""))
+        elif t == "seedkern":
+            self.seedkern = ev.get("seed") if isinstance(ev.get("seed"), int) else None
         elif t == "aktion":
             f.aktion(ev)
         elif t == "status":
@@ -519,6 +588,8 @@ class Bruecke(QObject):
 class AtelierQuick(QWidget):
     """Hülle: QML-Atelier als QQuickWidget, darüber Geist-Zeiger und Nemi-Kugel."""
 
+    angehalten = Signal()                                    # ESC – die Bild-Werkstatt hält damit auch die Motive an
+
     def __init__(self, leitung=None):
         super().__init__()
         self.leitung = leitung
@@ -540,7 +611,7 @@ class AtelierQuick(QWidget):
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._anhalten)
         self._pruef_uhr = QTimer(self)
         self._pruef_uhr.setSingleShot(True)
-        self._pruef_uhr.timeout.connect(lambda: self.senden({"op": "pruefen",
+        self._pruef_uhr.timeout.connect(lambda: self.senden({"op": "pruefen", "modell": self.bruecke.einst.get("modell"),
                                                              "prompt": str(self.bruecke.einst.get("prompt") or "").strip()}))
 
     def verbinden(self, leitung) -> None:
@@ -563,6 +634,9 @@ class AtelierQuick(QWidget):
     def frage(self, titel: str, text: str) -> bool:
         return QMessageBox.question(self, titel, text) == QMessageBox.StandardButton.Yes
 
+    def hinweis_fenster(self, titel: str, text: str) -> None:
+        QMessageBox.information(self, titel, text)
+
     def text_fragen(self, titel: str, text: str) -> str:
         name, ok = QInputDialog.getText(self, titel, text)
         return name.strip() if ok else ""
@@ -579,6 +653,7 @@ class AtelierQuick(QWidget):
         if self.bruecke.malt:
             self.senden({"op": "stopp_malen"})
         self.nemi.anhalten()
+        self.angehalten.emit()
 
     def fertig(self, ok: bool, text: str) -> None:
         if self.warten is not None:

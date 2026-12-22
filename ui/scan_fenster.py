@@ -104,7 +104,7 @@ def _bruecke_klasse():
             super().__init__()
             self.art = art
             self._stand: dict = {}
-            self._meldung = ""
+            self._meldung = self._gezeigt = ""
             self.neu()
             self._takt = QTimer(self)
             self._takt.timeout.connect(self.neu)
@@ -121,12 +121,12 @@ def _bruecke_klasse():
             m = scanlauf.modul(self.art)
             neu = ansicht(self.art, m.stand_lesen(), m.laeuft() is not None, scanlauf.pausiert(self.art),
                           anzeige=getattr(m, "anzeige", None))
-            if neu != self._stand:
-                self._stand = neu
+            if neu != self._stand or self._meldung != self._gezeigt:      # Meldung kann aus einem Faden kommen
+                self._stand, self._gezeigt = neu, self._meldung
                 self.geaendert.emit()
 
         def _melden(self, text: str) -> None:
-            self._meldung = text
+            self._meldung = self._gezeigt = text
             self.geaendert.emit()
 
         @Slot(str)
@@ -136,7 +136,10 @@ def _bruecke_klasse():
                 self._melden("⏳ Startet …")
 
                 def los():
-                    self._meldung = scanlauf.starten(self.art)
+                    try:
+                        self._meldung = scanlauf.starten(self.art)
+                    except Exception as exc:
+                        self._meldung = f"⚠ Start fehlgeschlagen: {exc}"
                 threading.Thread(target=los, daemon=True, name=f"scan-{self.art}").start()
             elif was in ("pause", "weiter"):
                 self._melden(scanlauf.pausieren(self.art, was == "pause"))

@@ -32,6 +32,7 @@ def _system32(name: str) -> str:
 # der Bericht nennt sie alle – statt „die erste passende Regel gilt“. Ab ROT_AB rot, ab GELB_AB gelb.
 ROT_AB, GELB_AB = 50, 15
 PUNKTE = {
+    "treiber_boesartig": (100, "Treiber steht mit seiner SHA-256 auf der Liste bekannter bösartiger Treiber"),
     "fehlt_nutzer": (60, "Programm fehlt in einem Nutzer-beschreibbaren Ordner (dort könnte jemand eine Datei "
                          "nachlegen)"),
     "fehlt": (25, "verwaister Eintrag: Programm fehlt (meist ein Überbleibsel einer Deinstallation)"),
@@ -42,6 +43,7 @@ PUNKTE = {
     "eigen": (-30, "NemiCLI-exe, SHA-256 stimmt mit der Liste ihrer Installation (SHA256SUMS.txt)"),
     "nutzerort": (30, "in einem Nutzer-beschreibbaren Ordner (Benutzer, ProgramData, Temp)"),
     "neu": (30, "seit dem letzten Lauf neu"),
+    "treiber_luecke": (15, "Treiber mit bekannter Sicherheitslücke – eine neuere Fassung einspielen"),
     "skript": (15, "Skript als Ziel (bat, cmd, vbs, js, ps1 …)"),
     "lnk": (25, "Verknüpfung, deren Ziel sich nicht lesen ließ"),
     "hosts": (60, "hosts-Eintrag leitet auf eine öffentliche Adresse um"),
@@ -525,6 +527,8 @@ def ampel(e: dict) -> tuple[str, str]:
     if not pfad:
         return GRUEN, "kein Programmpfad (z. B. COM-Handler)"
     gruende: list[str] = []
+    if e.get("liste") in PUNKTE:                       # treiberliste.abgleichen
+        gruende.append(e["liste"])
     endung = os.path.splitext(pfad)[1].lower()
     nutzerort = _nutzerort(pfad)
     if status == "fehlt":
@@ -582,4 +586,9 @@ def sammeln(signatur, melden=None) -> tuple[list[dict], list[str]]:
             else:
                 e["status"], e["signierer"] = "", ""
         raus += eintraege
+    try:
+        from . import treiberliste
+        fehler += treiberliste.abgleichen(raus)
+    except Exception as exc:
+        fehler.append(f"Treiberliste: {exc!r}"[:200])
     return raus, fehler

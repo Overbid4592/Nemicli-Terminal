@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import vorpruefer as V
+from .speicher import AUTOMATISCH
 
 RANG, ALPHA, DROPOUT = 16, 32, 0.05
 ZIELE = ("q_proj", "k_proj", "v_proj", "o_proj", "in_proj", "out_proj", "input_linear", "output_linear")
@@ -257,8 +258,8 @@ def lernstoff(db: Path, seed: int = SEED) -> tuple[list[dict], list[dict], dict]
             f"SELECT a.id aid, a.zeit, a.titel, a.text, a.schwere, a.regel, a.score, a.status, a.begruendung, "
             f"a.subjekt, a.anzahl, a.urteil_von, {mw}, e.id eid, e.prozess, e.eltern, e.exe, e.cmdline, e.ziel, "
             f"e.zielport, e.datei, e.extra FROM alarme a LEFT JOIN ereignisse e ON e.id = a.ereignis_id "
-            f"WHERE a.status IN ('harmlos', 'unpruefbar') AND a.urteil_von NOT IN ('', ?) ORDER BY a.zeit",
-            (V.WER,)).fetchall()
+            f"WHERE a.status IN ('harmlos', 'unpruefbar') AND a.urteil_von NOT IN ('', ?, ?) ORDER BY a.zeit",
+            AUTOMATISCH).fetchall()
         bek = _Bekannt(con)
         zaehl = {"beurteilt": len(rows), "andere Regel": 0, "ohne Ereignis": 0, "Begründung passt nicht": 0,
                  "Datei fehlt": 0}

@@ -10,7 +10,8 @@ Einstellungen (nemicli.config.json): `terminal_thema` (auto | breeze | mint; aut
 `terminal_schrift`, `terminal_groesse`, `terminal_hintergrund` (0.3–1.0, Durchsicht
 nur des Hintergrunds, verschwommen), `terminal_unschaerfe` (true/false), `terminal_deckkraft`
 (0.5–1.0, ganzes Fenster), `terminal_ki_reiter` (true/false), `terminal_leuchten` (true/false, Leuchten im
-Hintergrund), `terminal_weich` (true/false, weiches Rollen und gleitender Cursor), `terminal_geteilt`
+Hintergrund), `terminal_weich` (true/false, weiches Rollen und gleitender Cursor), `terminal_schweif`
+(true/false, Leuchtschweif hinter dem Cursor), `terminal_geteilt`
 (true/false, Reiter „KI“ rechts neben dem Chat).
 
 Reiter wie bei GNOME-Terminal: die Leiste erscheint ab dem zweiten; ein Punkt im Reiter zeigt, dass NemiCLI
@@ -152,13 +153,27 @@ def akzente(thema: dict) -> tuple[str, str]:
 
 
 def steuer_wert(befehl: str) -> tuple[str, str] | None:
-    """Steuerbefehle mit Wert: „grund=rrggbb“ (Grundfarbe des Programms), „puls=0|1“ (es arbeitet) und die
-    Schalter von /terminal: „leuchten=0|1“, „weich=0|1“, „geteilt=0|1“, „figur=0|1“."""
-    m = re.fullmatch(r"grund=([0-9a-fA-F]{6})", befehl or "")
+    """Steuerbefehle mit Wert: „grund=rrggbb“ (Grundfarbe des Programms), „cursor=rrggbb“ (Farbe,
+    mit der es seinen Cursor selbst malt), „puls=0|1“ (es arbeitet), „frage=0|1“ (es wartet auf den Nutzer) und die
+    Schalter von /terminal: „leuchten=0|1“, „weich=0|1“, „geteilt=0|1“, „figur=0|1“, „schweif=0|1“;
+    „balken=<Stand>“ für den Taskleisten-Knopf (hintergrund.balken)."""
+    m = re.fullmatch(r"(grund|cursor)=([0-9a-fA-F]{6})", befehl or "")
     if m:
-        return "grund", "#" + m.group(1).lower()
-    m = re.fullmatch(r"(puls|leuchten|weich|geteilt|figur)=([01])", befehl or "")
+        return m.group(1), "#" + m.group(2).lower()
+    m = re.fullmatch(r"(puls|frage|leuchten|weich|geteilt|figur|schweif)=([01])", befehl or "") \
+        or re.fullmatch(r"(balken)=(aus|laeuft|fertig|fehler|\d{1,3})", befehl or "")
     return (m.group(1), m.group(2)) if m else None
+
+
+SCHWEIF_S = 0.11                     # Zeitmaß, mit dem das Ende des Schweifs dem Cursor folgt
+SCHWEIF_DECKUNG = 150                 # Deckkraft am Cursor (0 … 255), zum Ende hin durchsichtig
+
+
+def schweif_schritt(ende: tuple[float, float], ziel: tuple[float, float], dt: float) -> tuple[float, float] | None:
+    """Ende des Schweifs nach `dt` Sekunden (Zellen); None, wenn es den Cursor eingeholt hat."""
+    rest = math.exp(-max(0.0, dt) / SCHWEIF_S)
+    x, y = ziel[0] + (ende[0] - ziel[0]) * rest, ziel[1] + (ende[1] - ziel[1]) * rest
+    return None if abs(x - ziel[0]) < 0.08 and abs(y - ziel[1]) < 0.08 else (x, y)
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +281,7 @@ def figur_reserve(spalten: int, zb: float, breite_px: float) -> int:
 
 
 PULS_S = 2.4                          # Dauer eines Atemzugs des Hintergrunds, solange das Programm arbeitet
+BALKEN_FERTIG_MS = 6000                # so lange bleibt der Taskleisten-Knopf nach dem Ende grün
 GLANZ_S = 0.9                         # kurzes Aufleuchten, wenn das Programm fertig ist (mit „Leuchten“ abschaltbar)
 ZEILEN_SPEICHER = 48 * 1024 * 1024    # so viele Bytes dürfen gemerkte Zeilenbilder belegen
 ROLL_ZEILEN = 3                       # Zeilen je Raste des Mausrads (Reiter „KI“)
@@ -748,6 +764,7 @@ def _einstellungen() -> dict:
             "weich": bool(c.get("terminal_weich", True)),
             "geteilt": bool(c.get("terminal_geteilt", False)),
             "figur": bool(c.get("terminal_figur", True)),
+            "schweif": bool(c.get("terminal_schweif", True)),
             "schrift": str(c.get("terminal_schrift") or ""),
             # /schriftgröße terminal (px) → Punkt; terminal_groesse (Punkt) hat Vorrang
             "groesse": int(c.get("terminal_groesse") or _terminal_punkt(c)),
@@ -934,10 +951,11 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
     from PySide6.QtCore import (QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt, QTimer,
                                 QVariantAnimation, Signal)
     from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
-                               QKeySequence, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
+                               QKeySequence, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient,
                                QRegion, QShortcut)
     from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QSplitter, QStackedWidget,
                                    QSystemTrayIcon, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
+    import kugelknopf
     import terminal_pty
 
     e = _einstellungen()
@@ -1041,6 +1059,12 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.roll = self.roll_ziel = 0.0          # nur Lesen: Bildpunkte über dem Ende des Verlaufs
             self.geschoben_alt = 0
             self.cursor_xy = None         # gleitender Cursor (Spalte, Zeile als Kommazahl)
+            self.schweif = None           # Ende des Leuchtschweifs (Spalte, Zeile) oder None
+            self.schweif_ziel = None      # (Spalte, Zeile, Spalten, Zeilen): wo der Cursor zuletzt ruhte
+            self.schweif_probe = None     # Stelle vom letzten Takt; gilt erst, wenn sie bleibt
+            self.schweif_zeit = 0.0
+            self.cursor_farbe = ""        # „rrggbb“: so malt das Programm seinen eigenen Cursor …
+            self.cursor_gemalt = None     # … und hier (Spalte, Zeile) stand er zuletzt
             self.such_begriff = ""
             self.treffer = []             # (bleibende Zeilennummer, erste Zelle, letzte Zelle)
             self.treffer_nr = -1
@@ -1179,7 +1203,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             return FIGUR_RUHE_BILDER if ruhe else FIGUR_BILDER
 
         def _takt_planen(self, sichtbar):
-            schnell = (self.neu or self.alles_neu or self.cursor_gleitet or self.ki_rest or self.ki_bau is not None
+            schnell = (self.neu or self.alles_neu or self.cursor_gleitet or self.schweif is not None
+                       or self.schweif_probe != self.schweif_ziel or self.ki_rest or self.ki_bau is not None
                        or (self.nur_lesen and self.roll != self.roll_ziel))
             if schnell:
                 self._antreiben()
@@ -1210,6 +1235,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     zeilen |= self.cursor_spur
                     y = self.cursor_xy[1] if self.cursor_xy is not None else c.y
                     zeilen |= {math.floor(y), math.ceil(y)}
+                    if self.schweif is not None:
+                        zeilen |= self._schweif_zeilen()
                     self.cursor_spur = set()
                     flaeche = QRegion()
                     for oben, hoehe in zeilen_streifen(zeilen, self.zh, 8 + self.roll):
@@ -1270,6 +1297,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             if self.nur_lesen:
                 self._rollen_takt()
             if self._cursor_takt():
+                self.neu = True
+            if self._schweif_takt():
                 self.neu = True
             sichtbar = self._sichtbar()
             jetzt = time.monotonic()
@@ -1340,6 +1369,9 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 if self.fenster.durchsichtig:
                     self.grund.setAlphaF(e["hintergrund"])
                 self.bilder_verwerfen()
+            elif name == "cursor":
+                self.cursor_farbe = wert.lstrip("#")
+                self.bilder_verwerfen()                      # alle Zeilen neu lesen: wo steht er?
             elif name == "puls":
                 an = wert == "1"
                 if an and not self.puls:
@@ -1349,6 +1381,10 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.puls, self.neu = an, True
                 self.puls_naechste = 0.0
                 self.fenster.reiter_punkt(self, "arbeitet" if an else "neu")
+                if self.haupt:
+                    self.fenster.kugelform.stand_setzen("arbeitet", an)
+            elif name == "frage" and self.haupt:
+                self.fenster.kugelform.stand_setzen("frage", wert == "1")
             elif name == "leuchten":
                 self.fenster.leuchten_setzen(wert == "1")
             elif name == "weich":
@@ -1357,6 +1393,10 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.fenster.teilen(wert == "1")
             elif name == "figur":
                 self.fenster.figur_setzen(wert == "1")
+            elif name == "schweif":
+                self.fenster.schweif = wert == "1"
+            elif name == "balken" and self.haupt:
+                self.fenster.balken_setzen(wert)
 
         def _figur_steuern(self, name, wert):
             if name == "pose":
@@ -1432,6 +1472,64 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.cursor_xy = ziel if abs(x - ziel[0]) < 0.05 and abs(y - ziel[1]) < 0.05 else (x, y)
             self.cursor_gleitet = self.cursor_xy != ziel
             return True
+
+        def _schweif_takt(self) -> bool:
+            """Leuchtschweif: Das Ende folgt dem Cursor verzögert. True: neu zeichnen.
+            Malt das Programm seinen Cursor selbst (Chat), gilt die Zelle in dessen Farbe (paintEvent merkt sie).
+            Der echte Cursor wandert, während ein Bild ausgegeben wird: Er gilt erst, wenn er einen Takt lang bleibt."""
+            c = self.schirm.cursor
+            wo = self.cursor_gemalt if self.cursor_farbe else None if c.hidden else (c.x, c.y)
+            if not self.fenster.schweif or self.nur_lesen or wo is None:
+                weg, self.schweif = self.schweif is not None, None
+                self.schweif_ziel = self.schweif_probe = None
+                return weg
+            jetzt = time.monotonic()
+            stelle = (*wo, self.schirm.columns, self.schirm.lines)
+            if (stelle == self.schweif_probe or self.cursor_farbe) and stelle != self.schweif_ziel:
+                alt, self.schweif_ziel = self.schweif_ziel, stelle
+                if alt is None or alt[2:] != stelle[2:]:      # erste Stelle oder neue Fenstergröße: kein Schweif
+                    self.schweif = None
+                elif self.schweif is None:
+                    self.schweif, self.schweif_zeit = (float(alt[0]), float(alt[1])), jetzt
+            self.schweif_probe = stelle
+            if self.schweif is None:
+                return False
+            self.schweif = schweif_schritt(self.schweif, self.schweif_ziel[:2], jetzt - self.schweif_zeit)
+            self.schweif_zeit = jetzt
+            return True
+
+        def _schweif_zeilen(self) -> set:
+            y1, y2 = sorted((self.schweif[1], float(self.schweif_ziel[1])))
+            return set(range(math.floor(y1), math.ceil(y2) + 1))
+
+        def _schweif_malen(self, p, y0):
+            """Vom Cursor zum Ende hin schmaler und durchsichtig; `y0` = Oberkante der ersten Bildschirmzeile."""
+            zx, zy = 8 + (self.schweif_ziel[0] + 0.5) * self.zb, y0 + (self.schweif_ziel[1] + 0.5) * self.zh
+            ex, ey = 8 + (self.schweif[0] + 0.5) * self.zb, y0 + (self.schweif[1] + 0.5) * self.zh
+            weg = math.hypot(zx - ex, zy - ey)
+            if weg < 1.0:
+                return
+            nx, ny = -(zy - ey) / weg, (zx - ex) / weg
+            rand = 0.5 * min(self.zb / max(abs(ny), 1e-6), self.zh / max(abs(nx), 1e-6))    # bis an den Cursor heran
+            if weg <= rand:
+                return
+            zx, zy = zx - ny * rand, zy + nx * rand
+            halb = 0.5 * (abs(nx) * self.zb + abs(ny) * self.zh) * 0.9      # so breit, wie der Cursor quer dazu ist
+            verlauf = QLinearGradient(QPointF(ex, ey), QPointF(zx, zy))
+            for ort, farbe, deckung in ((0.0, akzent2, 0), (0.6, akzent2, SCHWEIF_DECKUNG // 3),
+                                        (1.0, akzent, SCHWEIF_DECKUNG)):
+                f = QColor(farbe)
+                f.setAlpha(deckung)
+                verlauf.setColorAt(ort, f)
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setBrush(verlauf)
+            p.drawPolygon(QPolygonF([QPointF(zx + nx * halb, zy + ny * halb), QPointF(zx - nx * halb, zy - ny * halb),
+                                     QPointF(ex - nx * halb * 0.15, ey - ny * halb * 0.15),
+                                     QPointF(ex + nx * halb * 0.15, ey + ny * halb * 0.15)]))
+            p.restore()
+            self.cursor_spur |= self._schweif_zeilen()       # dort später löschen
 
         # -- Zeilen: Verlauf und Bildschirm als eine Folge --------------------------
         def _oben(self) -> int:
@@ -1601,6 +1699,11 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                             self.zeilen_schluessel[y] = schluessel
                             gemerkt = None
                             gemalt.add(y)
+                            if self.cursor_farbe:
+                                x = next((x for x, z in enumerate(schluessel) if z.bg == self.cursor_farbe), None)
+                                if x is not None and (x, y) != self.cursor_gemalt:
+                                    self.cursor_gemalt = (x, y)
+                                    self._antreiben()
                     else:                        # Verlauf (Reiter „KI“): Zeilen ändern sich dort nicht mehr
                         gemerkt = self.verlauf_bild.get(v + versatz)
                         schluessel = None
@@ -1649,6 +1752,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 y = y_von(nummer - versatz) + self.zh - 1
                 p.setPen(QColor(akzent))
                 p.drawLine(QPointF(8 + x0 * self.zb, y), QPointF(8 + (x1 + 1) * self.zb, y))
+            if self.schweif is not None and self.schweif_ziel is not None:
+                self._schweif_malen(p, y_von(oben))
             if cursor is not None:
                 r = QRectF(8 + cursor[0] * self.zb, y_von(oben) + cursor[1] * self.zh, self.zb, self.zh)
                 if bereich.intersects(r.toAlignedRect()):
@@ -2285,6 +2390,13 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.leuchten = bool(e.get("leuchten", True))
             self.figur = bool(e.get("figur", True))
             self.weich = bool(e.get("weich", True))
+            self.schweif = bool(e.get("schweif", True))
+            self.balken = taskleiste.Balken()
+            self.balken_stand = "aus"
+            self.balken_aus = QTimer(self)                  # „fertig“ bleibt kurz grün stehen
+            self.balken_aus.setSingleShot(True)
+            self.balken_aus.setInterval(BALKEN_FERTIG_MS)
+            self.balken_aus.timeout.connect(lambda: self.balken.setzen(int(self.winId()), "aus"))
             self.tray = None
             self.haupt = None
             self.ki = None
@@ -2294,6 +2406,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.reiter: list = []
             self.resize(int(self.zb * 110 + 16), int(self.zh * 32 + 16))
             self.setWindowOpacity(e["deckkraft"])
+            self.kugelform = kugelknopf.Kugelform(self, thema["hintergrund"], akzent, akzent2)
             # In der exe liegt das Icon in NemiCLIT2 (sys._MEIPASS), im Quelltext daneben.
             for icon in (Path(getattr(sys, "_MEIPASS", "")) / "nemicli.ico",
                          Path(__file__).resolve().parent.parent / "nemicli.ico"):
@@ -2490,6 +2603,24 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 if ansicht.haupt:
                     ansicht.raster_anwenden()
                     ansicht.update()
+
+        def balken_setzen(self, stand: str):
+            """Fortschritt auf dem Taskleisten-Knopf. Fertig oder gescheitert, während man woanders ist: Der Knopf
+            macht sich bemerkbar."""
+            if stand == "aus" and self.balken_aus.isActive():
+                return                                      # das kurze Grün läuft von selbst ab
+            self.balken_aus.stop()
+            self.balken_stand = stand
+            self.balken.setzen(int(self.winId()), "100" if stand == "fertig" else stand)
+            if stand == "fertig":
+                self.balken_aus.start()
+            if stand in ("fertig", "fehler") and not self.isActiveWindow():
+                app.alert(self, 0 if stand == "fehler" else BALKEN_FERTIG_MS)
+
+        def balken_neu(self):
+            """Den letzten Fortschritt auf einen neuen Taskleisten-Knopf setzen (das Fenster war versteckt)."""
+            if self.balken_stand not in ("aus", "fertig"):
+                self.balken.setzen(int(self.winId()), self.balken_stand)
 
         def leuchten_setzen(self, an: bool):
             """Leuchten ein- oder ausschalten (/terminal). Die Zeilenbilder entstehen neu: mit Leuchten
@@ -2707,7 +2838,11 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
     fenster.hinzufuegen(fenster.haupt, titel)
     if e.get("geteilt"):
         fenster.teilen(True)
-    fenster.showMinimized() if klein else fenster.show()
+    if klein:
+        fenster.showMinimized()
+    else:
+        fenster.show()
+        fenster.kugelform.erster_auftritt()
     fenster.haupt.programm_starten()
     fenster.haupt.setFocus()
     app.exec()

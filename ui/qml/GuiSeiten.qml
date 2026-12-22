@@ -479,7 +479,7 @@ Item {
                         id: zeSteuer
                         x: ze.stapel ? ze.innen : ze.width - ze.innen - width
                         y: ze.stapel ? zeText.y + zeText.height + Math.round(10 * seiten.f) : Math.round((ze.height - height) / 2)
-                        sourceComponent: ({ kipp: kippK, wahl: wahlK, liste: listeK, zahl: zahlK, info: infoK,
+                        sourceComponent: ({ kipp: kippK, wahl: wahlK, liste: listeK, zahl: zahlK, text: textK, info: infoK,
                                             knopf: knopfK })[ze.zl.art] || null
                     }
                     Component {
@@ -613,6 +613,33 @@ Item {
                             }
                             TX { anchors.verticalCenter: parent.verticalCenter; text: ze.zl.einheit; gr: 12.5; color: farbe.blass
                                  visible: text !== "" }
+                        }
+                    }
+                    Component {
+                        id: textK
+                        Rectangle {                        // Freier Text: Enter übernimmt, leer = Vorgabe
+                            width: Math.round(240 * seiten.f)
+                            height: Math.round(36 * seiten.f)
+                            radius: 10
+                            color: farbe.flaeche_hell
+                            border.width: 1
+                            border.color: tf.activeFocus ? farbe.cyan : farbe.rand
+                            TextField {
+                                id: tf
+                                anchors { fill: parent; leftMargin: 10; rightMargin: 8 }
+                                text: ze.zl.wert_feld
+                                maximumLength: ze.zl.hi || 200
+                                placeholderText: ze.zl.vorgabe_text
+                                placeholderTextColor: farbe.blass
+                                color: farbe.text
+                                selectionColor: farbe.cyan
+                                font.family: schrift.familie
+                                font.pixelSize: Math.round(13 * seiten.f)
+                                verticalAlignment: Text.AlignVCenter
+                                background: Item {}
+                                onAccepted: if (text !== ze.zl.wert_feld) gui.einstellWahl(ze.zl.id, text)
+                                Keys.onEscapePressed: { text = ze.zl.wert_feld; focus = false }
+                            }
                         }
                     }
                     Component {

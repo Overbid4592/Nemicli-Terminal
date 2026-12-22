@@ -997,14 +997,15 @@ Item {
             nummer: 3
             aktuell: fenster.zs.seite
             Flickable {
-                anchors { fill: parent; leftMargin: 36; rightMargin: 36; topMargin: 30 }
-                contentHeight: uebersicht.implicitHeight + 140
+                anchors.fill: parent                      // Ränder innen, sonst schneidet clip das Leuchten ab
+                contentHeight: uebersicht.implicitHeight + 170
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 Column {
                     id: uebersicht
-                    width: parent.width
+                    x: 36; y: 30
+                    width: parent.width - 72
                     spacing: 22
                     Row {
                         spacing: 26

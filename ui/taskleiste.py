@@ -102,6 +102,64 @@ def kennzeichnen(hwnd: int, kennung: str) -> bool:
         return False
 
 
+_CLSID_TASKLEISTE, _IID_TASKLEISTE = "56FDF344-FD6D-11D0-958A-006097C9A090", "EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"
+_IDX_HRINIT, _IDX_WERT, _IDX_ZUSTAND = 3, 9, 10         # Plätze in der vtable von ITaskbarList3
+_BALKEN = {"aus": 0, "laeuft": 1, "normal": 2, "fehler": 4}
+
+
+def balken_werte(stand: str) -> tuple[int, int | None]:
+    """„aus“, „laeuft“ (ohne bekannten Anteil), „fehler“ oder „0“ … „100“ -> (Zustand, Prozent oder None)."""
+    if stand in ("aus", "laeuft"):
+        return _BALKEN[stand], None
+    if stand == "fehler":
+        return _BALKEN["fehler"], 100
+    return _BALKEN["normal"], max(0, min(100, int(stand)))
+
+
+class Balken:
+    """Fortschritt auf dem Taskleisten-Knopf eines Fensters (ITaskbarList3, Teil der Windows-Shell). Nur aus dem
+    Faden des Fensters rufen; geht etwas nicht, bleibt der Knopf wie er ist."""
+
+    def __init__(self):
+        self._zeiger = None
+        self._versucht = False
+
+    def _verbinden(self) -> bool:
+        if self._versucht:
+            return self._zeiger is not None
+        self._versucht = True
+        ctypes.windll.ole32.CoInitializeEx(None, 2)
+        zeiger = ctypes.c_void_p()
+        klasse, iid = _guid(_CLSID_TASKLEISTE), _guid(_IID_TASKLEISTE)
+        if ctypes.windll.ole32.CoCreateInstance(ctypes.byref(klasse), None, 1, ctypes.byref(iid),
+                                                ctypes.byref(zeiger)) != 0 or not zeiger:
+            return False
+        self._zeiger = zeiger
+        if self._ruf(_IDX_HRINIT) != 0:
+            self._zeiger = None
+        return self._zeiger is not None
+
+    def _ruf(self, platz: int, *paare) -> int:
+        tabelle = ctypes.cast(self._zeiger, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        art = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *(typ for typ, _ in paare))
+        return art(tabelle[platz])(self._zeiger, *(wert for _, wert in paare))
+
+    def setzen(self, hwnd: int, stand: str) -> bool:
+        if os.name != "nt" or not hwnd:
+            return False
+        try:
+            zustand, prozent = balken_werte(stand)
+            if not self._verbinden():
+                return False
+            fenster = (ctypes.c_void_p, hwnd)
+            ok = self._ruf(_IDX_ZUSTAND, fenster, (ctypes.c_int, zustand)) == 0
+            if prozent is not None:
+                ok = self._ruf(_IDX_WERT, fenster, (ctypes.c_ulonglong, prozent), (ctypes.c_ulonglong, 100)) == 0 and ok
+            return ok
+        except Exception:
+            return False
+
+
 def prozess_kennung(kennung: str) -> None:
     """Kennung für den ganzen Prozess (Fenster ohne eigene Eigenschaften, z. B. Meldungen)."""
     if os.name == "nt":

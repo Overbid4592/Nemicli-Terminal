@@ -1849,8 +1849,9 @@ class Fenster(QWidget):
         self.status = label("", 9, "blass", umbruch=False)
         oben.addWidget(self.status)
         self.speicher = QProgressBar()              # Einlese-Speicher: Aufschrift mittig, Farbe nach Füllstand
-        self.speicher.setRange(0, 100_000)
-        self.speicher.setFormat("100k")
+        import einlesen
+        self.speicher.setRange(0, einlesen.VOLL)
+        self.speicher.setFormat(einlesen.AUFSCHRIFT)
         self.speicher.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.speicher.setFixedSize(104, 18)
         self.speicher.hide()

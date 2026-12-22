@@ -27,7 +27,7 @@ from office_malen import MalSeite, mal_icon
 from office_planer import PlanerSeite
 from office_schreiben import SchreibSeite
 from office_tabelle import TabellenSeite
-from office_teile import APP_FARBEN, AppKachel, FlussLayout, werkzeug_stil, Werkzeugknopf
+from office_teile import APP_FARBEN, AppKachel, FlussLayout, ja_nein, werkzeug_stil, Werkzeugknopf
 import office_aussehen as OA
 import office_datenbank as DB
 import office_sicherung as SI
@@ -191,6 +191,20 @@ class ZuletztListe(QListWidget):
 # Startseite
 # ---------------------------------------------------------------------------
 
+def sicherungen_verwerfen(fenster) -> None:
+    """„Verwerfen“: nach Rückfrage die übrig gebliebenen Sicherungen löschen. Die offener Dokumente bleiben."""
+    offen = {getattr(s, "_sicherung_id", None) for s in fenster._seiten()} if hasattr(fenster, "stapel") else set()
+    weg = [e for e in SI.vorhanden(fenster.ordner) if Path(e["datei"]).stem not in offen]
+    if not weg:
+        return
+    namen = ", ".join(f"„{e.get('titel') or 'Dokument'}“" for e in weg[:5]) + (" …" if len(weg) > 5 else "")
+    if ja_nein(fenster, f"Nicht gespeicherte Arbeit endgültig löschen? {namen}\n"
+                        "Das lässt sich nicht zurückholen. Schon gespeicherte Dateien bleiben, wie sie sind.",
+               "Ja, endgültig löschen", "Nein, behalten"):
+        for e in weg:
+            SI.verwerfen(e)
+
+
 class StartSeite(QWidget):
     def __init__(self, fenster: "OfficeFenster"):
         super().__init__()
@@ -291,11 +305,7 @@ class StartSeite(QWidget):
                                       "Wiederherstellen?")
 
     def _sicherungen_verwerfen(self) -> None:
-        offen = {getattr(s, "_sicherung_id", None) for s in self.fenster._seiten()} if hasattr(
-            self.fenster, "stapel") else set()
-        for e in SI.vorhanden(self.fenster.ordner):
-            if Path(e["datei"]).stem not in offen:        # Sicherungen offener Dokumente bleiben
-                SI.verwerfen(e)
+        sicherungen_verwerfen(self.fenster)
         self.sicherungen_zeigen()
 
     def _oeffnen(self, it: QListWidgetItem) -> None:

@@ -1596,6 +1596,20 @@ class SchreibSeite(QWidget):
             self.feld.document().setModified(True)
             self._quelle_basis = text
 
+    def dokument_zum_sichern(self) -> QTextDocument:
+        """Aktueller Stand für die automatische Sicherung: in der Quellansicht eine Kopie mit dem Quelltext –
+        Ansicht und Dokument bleiben unberührt."""
+        doc = self.feld.document()
+        text = self.quelle.toPlainText()
+        if not self.k_quelle.isChecked() or text == self._quelle_basis:
+            return doc
+        kopie = doc.clone()
+        kopie.setBaseUrl(doc.baseUrl())
+        kopie.setMarkdown(text)
+        papier_setzen(kopie, papier_von(doc))
+        kopf_fuss_setzen(kopie, *kopf_fuss(doc))
+        return kopie
+
     # -- Laden / Speichern -----------------------------------------------------------------
     def laden(self, pfad: str) -> None:
         art, inhalt = ablage.text_laden(pfad)

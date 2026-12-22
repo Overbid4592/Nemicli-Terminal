@@ -15,6 +15,7 @@ import random
 import re
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -207,6 +208,8 @@ def _build_theme(name: str) -> Theme:
             "tool":       f"bold {f['warn']}",
             "diff.add":   "#c3f5cd on #17351f",
             "diff.del":   "#ffc2c6 on #3e1b1f",
+            "diff.add.wort": "bold #eafff0 on #2b6b3d",      # das geänderte Stück der Zeile
+            "diff.del.wort": "bold #fff0f1 on #7d2f38",
             "diff.nr":    f["leise"],
         }
     )
@@ -1214,6 +1217,9 @@ ANZEIGE_STILE = ("kompakt", "rahmen")
 _anzeige: str | None = None
 _KOMPAKT_ZEILEN = 3              # eingeklappt im Vollbild
 _DIFF_ZEILEN = 40                # ausgeklappt; der Rest steht in der Datei
+_DIFF_FARBE_MAX = 25_000         # so viele Zeichen Code (ab Dateianfang) werden höchstens eingefärbt
+_DIFF_WORT_MAX = 400             # längere Zeilen ohne Wort-Vergleich
+_DIFF_GRUND = {"+": "#17351f", "-": "#3e1b1f"}
 
 _WERKZEUG_NAMEN = {
     "befehl": "Befehl", "datei_lesen": "Lesen", "datei_schreiben": "Schreiben",
@@ -1324,13 +1330,68 @@ def _ergebnis_kompakt(result: str, ok: bool | None, sekunden: float | None, kurz
     return _haengend("  ⎿  ", Group(body, fuss))
 
 
+def _code_farben(pfad: str, zeilen: list[str], bis: int, grund: str) -> dict[int, list[tuple[int, int, str]]]:
+    """Schriftfarben je Zeile (ab 1): [(von, bis, Farbe)], lesbar auf `grund`. Leer bei unbekannter Sprache oder
+    zu viel Code. Gelesen wird ab Dateianfang, sonst gälten Zeilen mitten in einem langen Text als Code."""
+    code = "\n".join(zeilen[:bis])
+    if not code or len(code) > _DIFF_FARBE_MAX:
+        return {}
+    from pygments.lexers import get_lexer_for_filename
+    from pygments.util import ClassNotFound
+    try:
+        lexer = get_lexer_for_filename(Path(pfad).name, stripnl=False, ensurenl=False)
+    except ClassNotFound:
+        return {}
+    thema, k = Syntax.get_theme(code_theme_name()), _kontrast()
+    farben: dict = {}                            # Token-Art -> Farbe oder None
+    raus: dict[int, list[tuple[int, int, str]]] = {}
+    nr, x = 1, 0
+    for art, stueck in lexer.get_tokens(code):
+        if art not in farben:
+            c = thema.get_style_for_token(art).color
+            farben[art] = k.lesbar(c.get_truecolor().hex, grund) if c is not None else None
+        for i, teil in enumerate(stueck.split("\n")):
+            if i:
+                nr, x = nr + 1, 0
+            if teil.strip() and farben[art]:
+                raus.setdefault(nr, []).append((x, x + len(teil), farben[art]))
+            x += len(teil)
+    return raus
+
+
+def _wort_unterschied(alt: str, neu: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Geänderte Stücke zweier Zeilen als (von, bis) in der alten und der neuen – leer, wenn sie sich zu wenig
+    ähneln (dann ist die ganze Zeile neu)."""
+    import difflib
+    if max(len(alt), len(neu)) > _DIFF_WORT_MAX:
+        return [], []
+    a, b = (re.findall(r"\w+|\s+|[^\w\s]", z) for z in (alt, neu))
+    m = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    gleich = sum(len(w.strip()) for i, _, n in m.get_matching_blocks() for w in a[i:i + n])
+    if gleich * 2 < max(len("".join(z.split())) for z in (alt, neu)):
+        return [], []
+
+    def ort(teile: list[str], i: int) -> int:
+        return sum(map(len, teile[:i]))
+    links, rechts = [], []
+    for op, i1, i2, j1, j2 in m.get_opcodes():
+        if op != "equal":
+            if i2 > i1:
+                links.append((ort(a, i1), ort(a, i2)))
+            if j2 > j1:
+                rechts.append((ort(b, j1), ort(b, j2)))
+    return links, rechts
+
+
 def diff_anzeige(pfad: str, alt: str | None, neu: str | None):
-    """Rot/grüner Diff einer Dateiänderung mit Zeilennummern; None ohne Unterschied."""
+    """Rot/grüner Diff einer Dateiänderung mit Zeilennummern, Code in Farbe und das geänderte Stück einer Zeile
+    hervorgehoben; None ohne Unterschied."""
     import difflib
     if neu is None or alt == neu:
         return None
     a, b = (alt or "").splitlines(), neu.splitlines()
     plus = minus = 0
+    worte: dict[tuple[str, int], list[tuple[int, int]]] = {}
     zeilen: list[tuple[str, int | None, str]] = []
     for gruppe in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(2):
         if zeilen:
@@ -1339,6 +1400,10 @@ def diff_anzeige(pfad: str, alt: str | None, neu: str | None):
             if op == "equal":
                 zeilen += [(" ", j1 + k + 1, b[j1 + k]) for k in range(j2 - j1)]
                 continue
+            if op == "replace" and len(zeilen) < _DIFF_ZEILEN:
+                for k in range(min(i2 - i1, j2 - j1, _DIFF_ZEILEN)):
+                    worte[("-", i1 + k + 1)], worte[("+", j1 + k + 1)] = _wort_unterschied(
+                        a[i1 + k].expandtabs(4), b[j1 + k].expandtabs(4))
             if op in ("replace", "delete"):
                 zeilen += [("-", i1 + k + 1, a[i1 + k]) for k in range(i2 - i1)]
                 minus += i2 - i1
@@ -1350,6 +1415,13 @@ def diff_anzeige(pfad: str, alt: str | None, neu: str | None):
     breite = max(len(str(n)) for _, n, _ in zeilen if n) if any(n for _, n, _ in zeilen) else 1
     text = Text(no_wrap=True, overflow="ellipsis")
     gezeigt = zeilen[:_DIFF_ZEILEN]
+    farben = {}
+    for art, quelle in (("-", a), ("+", b)):
+        if bis := max((n for z, n, _ in gezeigt if z == art), default=0):
+            try:
+                farben[art] = _code_farben(pfad, [z.expandtabs(4) for z in quelle[:bis]], bis, _DIFF_GRUND[art])
+            except Exception:                    # ein Lexer darf die Anzeige nie kosten
+                farben[art] = {}
     for idx, (zeichen, nr, inhalt) in enumerate(gezeigt):
         if idx:
             text.append("\n")
@@ -1358,7 +1430,14 @@ def diff_anzeige(pfad: str, alt: str | None, neu: str | None):
             continue
         stil = {"+": "diff.add", "-": "diff.del"}.get(zeichen)
         text.append(f"{nr:>{breite}} ", style="diff.nr")
-        text.append(f"{zeichen} {inhalt.expandtabs(4)}", style=stil or "muted")
+        text.append(f"{zeichen} ", style=stil or "muted")
+        ab = len(text)
+        text.append(inhalt.expandtabs(4), style=stil or "muted")
+        if stil:
+            for von, bis, farbe in farben.get(zeichen, {}).get(nr, ()):
+                text.stylize(farbe, ab + von, ab + bis)
+            for von, bis in worte.get((zeichen, nr), ()):
+                text.stylize(f"{stil}.wort", ab + von, ab + bis)
     if len(zeilen) > len(gezeigt):
         text.append(f"\n… +{len(zeilen) - len(gezeigt)} Zeilen", style="accent.dim")
     neu_datei = alt is None

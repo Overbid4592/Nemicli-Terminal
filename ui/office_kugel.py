@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffec
 
 import kugelglanz as KG
 from design import FARBE, schrift
-from gui_fenster import Knopf, Markdown, Tippen, label
+from gui_fenster import Knopf, Markdown, Tippen, label, rollbereich
 from office_teile import FlussLayout
 
 KUGEL = 64
@@ -353,7 +353,12 @@ class _Blase(QFrame):
         v.addWidget(self.zeile)
         self.text = Markdown()
         self.text.setFont(schrift(10.5))
-        v.addWidget(self.text)
+        # Lange Antworten: die Blase wächst mit dem Text bis zum oberen Fensterrand, darüber rollt der Text –
+        # Name und ✕ bleiben immer sichtbar.
+        self.rollen = rollbereich(self.text)
+        self.rollen.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        v.addWidget(self.rollen)
+        self.max_hoehe: int | None = None      # höchstens so hoch (setzt OfficeAI.anordnen), None = ohne Grenze
         self.chips = QWidget()
         self.chips_lay = FlussLayout(self.chips, 4)          # bricht um, statt Wörter abzuschneiden
         self.chips_lay.setContentsMargins(0, 2, 0, 0)
@@ -386,9 +391,23 @@ class _Blase(QFrame):
         self.status.setText(status)
         (self.tippen.start if laeuft else self.tippen.stop)()
         self.tippen.setVisible(laeuft)
-        self.text.setVisible(bool(text))
+        self.rollen.setVisible(bool(text))
         if text:
             self.text.setzen(text)
+            self.rollen.verticalScrollBar().setValue(0)        # neue Antwort: von oben lesen
+        self.hoehe_anpassen()
+
+    def hoehe_anpassen(self) -> None:
+        """Textbereich so hoch wie der Text – die ganze Blase aber höchstens max_hoehe; der Rest rollt."""
+        if not self.rollen.isHidden():
+            breite = self.rollen.viewport().width() or (self.width() - 28)
+            self.text.document().setTextWidth(max(50, breite))
+            voll = int(self.text.document().size().height()) + 6
+            self.text.setFixedHeight(voll)
+            self.rollen.setFixedHeight(voll)
+            if self.max_hoehe is not None:
+                rest = self.sizeHint().height() - voll           # Kopf, Statuszeile, Knöpfe, Ränder
+                self.rollen.setFixedHeight(max(60, min(voll, self.max_hoehe - rest)))
         self.adjustSize()
 
 
@@ -498,7 +517,8 @@ class OfficeAI(QWidget):
         self.feld.move(x_k - self.feld.width() - 8 + LICHTHOF, y_k + (self.kugel.height() - self.feld.height()) // 2)
         self.feld.raise_()
         if self.blase.isVisible():
-            self.blase.adjustSize()
+            self.blase.max_hoehe = max(160, y_k + LICHTHOF - 10 - RAND)    # Oberkante bleibt im Fenster
+            self.blase.hoehe_anpassen()
             self.blase.move(f.width() - self.blase.width() - RAND, y_k + LICHTHOF - self.blase.height() - 10)
             self.blase.raise_()
 

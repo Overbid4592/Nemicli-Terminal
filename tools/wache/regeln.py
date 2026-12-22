@@ -183,6 +183,36 @@ def _flags_in(cmd: str) -> list[str]:
 
 
 _IEX = re.compile(r"(?<![\w-])iex(?![\w-])")
+# Nachladen aus dem Netz im verschlüsselten Teil: zur Laufzeit zusammengesetzt wie oben.
+_NACHLADEN = tuple("download" + t for t in ("string", "file", "data"))
+
+
+def kodiert_pruefen(cmdline: str) -> dict | None:
+    """Verschlüsselten Befehl (Base64) im Speicher entschlüsseln und prüfen. Der Klartext wird nie abgelegt –
+    zurück kommen nur Länge, Prüfsumme und Befund: {"zeichen", "sha256", "flags", "nachladen"}. None: nichts
+    Verschlüsseltes."""
+    import hashlib
+    text = kitracker.entschluesselt_ganz(cmdline)
+    if not text:
+        return None
+    low = text.lower()
+    return {"zeichen": len(text), "sha256": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest(),
+            "flags": _flags_in(text), "nachladen": any(w in low for w in _NACHLADEN)}
+
+
+_GUID = re.compile(r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?", re.I)
+_SID = re.compile(r"\bS-1-5-21(?:-\d+){3,4}\b", re.I)
+_LANGE_HEX = re.compile(r"(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])", re.I)
+_LANGE_ZAHL = re.compile(r"\d{6,}")
+
+
+def glaetten(text: str) -> str:
+    """Wechselnde Teile eines Namens (GUID, Benutzer-SID, lange Zahlen und Hex-Folgen) durch Platzhalter
+    ersetzen – derselbe Eintrag mit neuer Nummer bleibt so wiedererkennbar."""
+    t = _GUID.sub("{GUID}", str(text or ""))
+    t = _SID.sub("<SID>", t)
+    t = _LANGE_HEX.sub("#", t)
+    return _LANGE_ZAHL.sub("#", t)
 
 
 def _ist_shell(e: Ereignis) -> bool:
@@ -349,10 +379,10 @@ def stumme_paare(e: dict) -> set[tuple[str, str]]:
 def subjekt_von(e: Ereignis) -> str:
     """Worum es bei einem Ereignis geht – der Schlüssel, unter dem gleiche Alarme
     zusammengefasst werden: Prozess (bei Netz „prozess → ziel“), sonst Datei,
-    sonst der Text des Eintrags (Inventar: neuer Dienst, neue Aufgabe …)."""
+    sonst der Text des Eintrags (Inventar: neuer Dienst, neue Aufgabe …), geglättet."""
     if e.kategorie == NETZ and e.prozess and e.ziel:
         return f"{e.prozess} → {e.ziel}"
-    return e.prozess or e.datei or e.ziel or " ".join(str(e.text or "").split())[:120]
+    return e.prozess or e.datei or e.ziel or " ".join(glaetten(e.text).split())[:120]
 
 
 def subjekt_fuer(regel: str, e: Ereignis) -> str:
@@ -483,10 +513,23 @@ class Regelwerk:
         gefunden = _flags_in(e.cmdline)
         if not gefunden or not _ist_shell(e):      # msiexec /i, robocopy /E … sind keine Shell-Schalter
             return None
+        schwere = Schwere.HOCH if len(gefunden) >= 2 else Schwere.MITTEL
+        kodiert = kodiert_pruefen(e.cmdline)
+        zusatz = ""
+        if kodiert:
+            innen = kodiert["flags"]
+            zusatz = (f" Verschlüsselter Teil im Speicher geprüft ({kodiert['zeichen']} Zeichen, SHA-256 "
+                      f"{kodiert['sha256'][:16]}): "
+                      + (f"darin auffällig: {', '.join(innen[:3])}." if innen else "darin nichts Auffälliges.")
+                      + (" Er lädt Code aus dem Netz nach." if kodiert["nachladen"] else ""))
+            if kodiert["nachladen"]:
+                schwere = Schwere.KRITISCH
+            elif innen:
+                schwere = Schwere.HOCH
         return Treffer("R001", "Verdächtige Kommandozeile",
                        f"{e.prozess} wurde mit auffälligen Parametern gestartet "
-                       f"({', '.join(gefunden[:3])}). Kommandozeile: {e.cmdline[:200]}",
-                       Schwere.HOCH if len(gefunden) >= 2 else Schwere.MITTEL)
+                       f"({', '.join(gefunden[:3])}). Kommandozeile: {e.cmdline[:200]}{zusatz}",
+                       schwere)
 
     def _r002(self, e):
         if e.kategorie != PROZESS or e.aktion != "process_start":

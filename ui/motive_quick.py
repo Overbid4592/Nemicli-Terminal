@@ -39,6 +39,8 @@ class Bruecke(QObject):
         self.malt = False
         self.hinweis = ""
         self.laedt = True
+        self.wunsch = {"oberteil": "", "unten": "", "schuhe": ""}    # Outfit-Wunsch, wie die Sitzung ihn kennt
+        self.wunsch_an = False                                        # trägt sie ihn gerade?
         self.modell = quickbasis.ListenModell(ROLLEN, self)
 
     # -- Ansicht -------------------------------------------------------------------------
@@ -80,7 +82,8 @@ class Bruecke(QObject):
                 "laedt": self.laedt, "leiste": leiste, "aktiv": self.aktiv, "suche": self.suche, "titel": titel,
                 "anzahl": len(liste), "an": len(an), "fehlend": sum(1 for m in an if not m.get("pfad")),
                 "gesamt_an": sum(1 for m in alle if m.get("an")), "gesamt": len(alle),
-                "malbar": bool(self.figur and not self.malt and not self.suche.strip()), "leer": leer}
+                "malbar": bool(self.figur and not self.malt and not self.suche.strip()), "leer": leer,
+                "wunsch": dict(self.wunsch), "wunsch_an": self.wunsch_an}
 
     stand = Property("QVariant", _stand, notify=geaendert)
     motive_modell = Property(QObject, lambda self: self.modell, constant=True)
@@ -123,6 +126,28 @@ class Bruecke(QObject):
             self.geaendert.emit()
             self.leitung.senden({"op": "malen", "bereich": self.aktiv})
 
+    @Slot(str, str, str)
+    def einkleiden(self, oberteil: str, unten: str, schuhe: str) -> None:
+        """👗 Outfit-Wunsch speichern und als eigenes Outfit malen – leere Teile wählt die Persönlichkeit."""
+        if self.leitung is None or self.malt or not self.figur:
+            return
+        self.wunsch = {"oberteil": " ".join(str(oberteil).split())[:120], "unten": " ".join(str(unten).split())[:120],
+                       "schuhe": " ".join(str(schuhe).split())[:120]}
+        self.malt = True
+        self.geaendert.emit()
+        self.leitung.senden({"op": "einkleiden", "wunsch": dict(self.wunsch)})
+
+    @Slot()
+    def anhalten(self) -> None:
+        """⏹ oder ESC: hält „Fehlende malen“ und „Einkleiden“ an."""
+        if self.leitung is not None and self.malt:
+            self.leitung.senden({"op": "stopp"})
+
+    @Slot()
+    def grundkleidung(self) -> None:
+        if self.leitung is not None and not self.malt:
+            self.leitung.senden({"op": "grundkleidung"})
+
     @Slot()
     def neuLaden(self) -> None:  # noqa: N802
         if self.leitung is not None:
@@ -139,6 +164,9 @@ class Bruecke(QObject):
                              for b in ev.get("bereiche") or [] if isinstance(b, dict) and b.get("id")]
             self.name, self.figur = str(ev.get("name") or ""), bool(ev.get("figur"))
             self.malt, self.laedt = bool(ev.get("malt")), False
+            if isinstance(ev.get("wunsch"), dict):
+                self.wunsch = {k: str(ev["wunsch"].get(k) or "") for k in ("oberteil", "unten", "schuhe")}
+            self.wunsch_an = bool(ev.get("wunsch_an"))
             if not any(b["id"] == self.aktiv for b in self.bereiche):
                 self.aktiv = self.bereiche[0]["id"] if self.bereiche else ""
             self._neu()
@@ -167,7 +195,7 @@ class MotiveWidget(QWidget):
         oben = QHBoxLayout()
         for text, fn in (("✅ Alle an", lambda: self.bruecke.alleSchalten(True)),
                          ("⭕ Alle aus", lambda: self.bruecke.alleSchalten(False)),
-                         ("🎨 Fehlende malen", self.bruecke.fehlendeMalen), ("↻", self.bruecke.neuLaden)):
+                         ("🎨 Fehlende malen", self.bruecke.fehlendeMalen), ("⏹ Anhalten", self.bruecke.anhalten), ("↻", self.bruecke.neuLaden)):
             k = QPushButton(text)
             k.clicked.connect(fn)
             oben.addWidget(k)

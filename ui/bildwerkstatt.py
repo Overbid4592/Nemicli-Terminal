@@ -132,6 +132,9 @@ class BildWerkstatt(QWidget):
         for name in REITER:
             self.stapel.addWidget(self.seiten[name])
         lay.addWidget(self.stapel, 1)
+        motive = getattr(self.seiten["motive"], "bruecke", None)
+        if motive is not None and hasattr(self.seiten["malen"], "angehalten"):
+            self.seiten["malen"].angehalten.connect(motive.anhalten)
         self.zeigen(reiter)
 
     def zeigen(self, reiter: str) -> None:
@@ -162,7 +165,7 @@ class BildWerkstatt(QWidget):
             weiche.getrennt.emit()
 
     def keyPressEvent(self, e):  # noqa: N802
-        """ESC aus dem LoRA-, Galerie- oder Motive-Reiter hält das Bild des Malen-Reiters an (dort fängt das Atelier ESC
+        """ESC aus dem LoRA-, Galerie- oder Motive-Reiter hält das Malen an, auch das der Motive (im Malen-Reiter fängt das Atelier ESC
         selbst; die Galerie nimmt ESC zuerst für Großansicht und Auswahl)."""
         if e.key() == Qt.Key.Key_Escape and hasattr(self.seiten["malen"], "_anhalten"):
             self.seiten["malen"]._anhalten()

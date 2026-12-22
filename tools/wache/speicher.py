@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from .ereignisse import Alarm, Ereignis
+from .ereignisse import KI, Alarm, Ereignis
 
 ID_PRAEFIX_AB = 6                 # abgekürzte Alarm-ids (KIs kürzen gern): erst ab so vielen Zeichen, eindeutig
 DAEMPFEN_TAGE = 30                # nur so junge harmlos-Urteile dämpfen – keine Freigabe für immer
@@ -27,6 +27,11 @@ UNKLAR_TAGE = 7                   # so lange hält ein „unklar“-Urteil Tray,
 # Urteile des lokalen Vorprüfers schließen Alarme, dämpfen aber weder Regeln noch ML-Score (vorpruefer.WER)
 # und machen nichts lernbar: lern_ereignisse und offene_pfade zählen sie weiter als belastet.
 VORPRUEFER = "Vorprüfer"
+# Wiedererkennung (wiedererkennung.py): schließt einen Fall, der genau so schon mehrfach harmlos war. Wie der
+# Vorprüfer ein automatisches Urteil – zählt nirgends als neues Urteil.
+WIEDERERKANNT = "Wache · Wiedererkennung"
+AUTOMATISCH = (VORPRUEFER, WIEDERERKANNT)
+_AUTO_SQL = "('" + "', '".join(AUTOMATISCH) + "')"
 _BELASTET_STATUS = "('offen', 'gesehen', 'unpruefbar', 'echt', 'erledigt')"
 _OFFEN_STATUS = "('offen', 'gesehen', 'unpruefbar')"
 # Ansichten des Wache-Fensters. „gesehen“ ohne Urteiler (früher: „an die Persönlichkeit übergeben“) wartet noch
@@ -45,8 +50,8 @@ FENSTER_ANSICHTEN = {**FENSTER_ZAEHLEN, "aktiv": "status IN ('offen', 'gesehen',
 
 
 def _belastet(status: str, p: str = "") -> str:
-    """SQL-Bedingung: Alarm mit einem dieser Status oder vom Vorprüfer als harmlos geschlossen (`p`: Tabellen-Präfix)."""
-    return f"({p}status IN {status} OR ({p}status = 'harmlos' AND {p}urteil_von = '{VORPRUEFER}'))"
+    """SQL-Bedingung: Alarm mit einem dieser Status oder automatisch als harmlos geschlossen (`p`: Tabellen-Präfix)."""
+    return f"({p}status IN {status} OR ({p}status = 'harmlos' AND {p}urteil_von IN {_AUTO_SQL}))"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ereignisse (
@@ -115,6 +120,14 @@ CREATE TABLE IF NOT EXISTS gefahr (
     ort TEXT DEFAULT '', anzahl INTEGER DEFAULT 0, max_cvss REAL DEFAULT 0.0, ids TEXT DEFAULT '',
     alarm_id TEXT DEFAULT '', zeit REAL NOT NULL
 );
+
+-- Wiedererkennung (wiedererkennung.py): je Fingerabdruck eines Falls die Urteile darüber. `harmlos` zählt
+-- getrennte Urteile (nicht automatisch), `tage` die Kalendertage dazu; ein „echt“ sperrt für immer.
+CREATE TABLE IF NOT EXISTS wiedererkennung (
+    kennung TEXT PRIMARY KEY, regel TEXT DEFAULT '', subjekt TEXT DEFAULT '', harmlos INTEGER DEFAULT 0,
+    tage TEXT DEFAULT '', letztes REAL DEFAULT 0, gesperrt INTEGER DEFAULT 0, pruefer TEXT DEFAULT '',
+    grund TEXT DEFAULT '', geschlossen INTEGER DEFAULT 0, erstmals REAL NOT NULL, zuletzt REAL NOT NULL
+);
 """
 # CVE-001 belastet das Lernen, solange der Alarm offen, unklar, nicht voll prüfbar oder echt ist.
 _GEFAHR_STATUS = "('offen', 'gesehen', 'unpruefbar', 'echt')"
@@ -155,7 +168,8 @@ def bekannt_schluessel(ereignis) -> list[tuple[str, str, str]]:
     if ereignis.datei:
         out.append(("datei:" + str(ereignis.datei).lower(), "datei", str(ereignis.datei)))
     if not out and ereignis.text:
-        kurz = " ".join(str(ereignis.text).split())[:160]
+        from .regeln import glaetten               # neue Nummer im Namen = derselbe Eintrag
+        kurz = " ".join(glaetten(ereignis.text).split())[:160]
         out.append(("eintrag:" + kurz.lower(), "eintrag", kurz))
     return out
 
@@ -312,6 +326,14 @@ class Speicher:
             r = self._c.execute("SELECT * FROM ereignisse WHERE id = ?", (eid,)).fetchone()
         return Ereignis.aus_zeile(r) if r else None
 
+    def ereignisse_zum_alarm(self, a: Alarm, limit: int) -> list[Ereignis]:
+        """Die Wiederholungen, die in diesem Alarm mitgezählt wurden (`extra.alarm`)."""
+        with self._lock:
+            rows = self._c.execute(
+                "SELECT * FROM ereignisse WHERE zeit BETWEEN ? AND ? AND instr(extra, ?) > 0 LIMIT ?",
+                (a.zeit - 1, max(a.zeit, a.zuletzt) + 1, a.id, limit)).fetchall()
+        return [e for e in map(Ereignis.aus_zeile, rows) if (e.extra or {}).get("alarm") == a.id]
+
     def ereignisse_seit(self, seit: float, limit: int = 20_000) -> list[Ereignis]:
         """Fürs Training: die NEUESTEN `limit` Ereignisse seit `seit`, aufsteigend sortiert
         (DESC LIMIT, dann umgedreht – sonst fielen bei Überlauf die neuesten weg)."""
@@ -322,7 +344,7 @@ class Speicher:
         return [Ereignis.aus_zeile(r) for r in reversed(rows)]
 
     def lern_ereignisse(self, seit: float, bis: float, limit: int = 20_000,
-                        kategorie: str | None = None) -> list[Ereignis]:
+                        kategorie: str | None = None, ohne_ki: bool = False) -> list[Ereignis]:
         """Fürs Training: Ereignisse zwischen `seit` und `bis` ohne alles, was mit einem
         offenen, unklaren oder echten Alarm zusammenhängt – höchstens `limit`, gleichmäßig über
         das ganze Zeitfenster verteilt (nicht nur die neuesten Stunden).
@@ -338,14 +360,19 @@ class Speicher:
         Gefiltert wird über alle Ereignisse des Fensters (nur die nötigen Spalten), erst danach
         ausgedünnt – eine Stichprobe vorher könnte das markierte Ereignis einer Kette verfehlen.
         Ein „harmlos“ des lokalen Vorprüfers zählt weiter als belastet – lernbar macht erst die Cloud-KI
-        oder der Nutzer."""
+        oder der Nutzer.
+
+        `ohne_ki`: keine KI-Ereignisse – sie zählen auch nicht in `limit`, ihre Schatten-Funde belasten die
+        Kette aber weiter."""
+        nur = " AND kategorie = ?" if kategorie else ""
+        if ohne_ki:
+            nur += f" AND (kategorie != '{KI}' OR extra LIKE '%\"alarm\"%' OR extra LIKE '%\"ki_fund\"%')"
         with self._lock:
             rows = self._c.execute(
-                "SELECT id, zeit, aktion, pid, ppid, start, eltern_start, prozess, "
+                "SELECT id, zeit, kategorie, aktion, pid, ppid, start, eltern_start, prozess, "
                 "CASE WHEN extra LIKE '%\"alarm\"%' OR extra LIKE '%\"dl_fund\"%' "
                 "OR extra LIKE '%\"netz_fund\"%' OR extra LIKE '%\"ki_fund\"%' THEN extra ELSE '' END AS extra "
-                "FROM ereignisse WHERE zeit >= ? AND zeit < ?" + (" AND kategorie = ?" if kategorie else "")
-                + " ORDER BY zeit DESC LIMIT ?",
+                "FROM ereignisse WHERE zeit >= ? AND zeit < ?" + nur + " ORDER BY zeit DESC LIMIT ?",
                 (seit, bis, *((kategorie,) if kategorie else ()), LERN_ROH_MAX)).fetchall()
             belastet = self._c.execute(
                 "SELECT e.id, e.pid, e.start, LOWER(e.prozess) prozess, e.zeit FROM alarme a "
@@ -381,6 +408,8 @@ class Speicher:
                     ketten.add((r["pid"], round(r["start"], 3)))
         frei = []
         for r in reversed(rows):
+            if ohne_ki and r["kategorie"] == KI:
+                continue
             if r["id"] in ids or str(r["aktion"] or "").startswith("evtlog_"):   # Protokolle: nur Regeln
                 continue
             if r["pid"] and r["start"] and (r["pid"], round(r["start"], 3)) in ketten:
@@ -452,13 +481,69 @@ class Speicher:
                 r = treffer[0] if len(treffer) == 1 else None
         return Alarm.aus_zeile(r) if r else None
 
-    def alarm_urteil(self, aid: str, status: str, wer: str, begruendung: str = "") -> bool:
+    def alarm_urteil(self, aid: str, status: str, wer: str, begruendung: str = "",
+                     nur_bei: int | None = None) -> bool:
+        """`nur_bei`: nur, wenn der Alarm noch offen ist und genau so oft gezählt wurde (nichts kam dazu)."""
         with self._lock:
-            cur = self._c.execute(
-                "UPDATE alarme SET status = ?, urteil_von = ?, begruendung = ? WHERE id = ?",
-                (status, wer, begruendung[:500], aid))
+            sql, args = "UPDATE alarme SET status = ?, urteil_von = ?, begruendung = ? WHERE id = ?", \
+                [status, wer, begruendung[:500], aid]
+            if nur_bei is not None:
+                sql += " AND status = 'offen' AND anzahl = ?"
+                args.append(nur_bei)
+            cur = self._c.execute(sql, args)
+            ok = cur.rowcount > 0
+            if ok and wer not in AUTOMATISCH:
+                self._wk_urteil(aid, status, wer, begruendung)
             self._c.commit()
-            return cur.rowcount > 0
+            return ok
+
+    # Wiedererkennung: getrennte Urteile – ein Gruppenurteil über viele gleiche Alarme zählt einmal.
+    WK_ABSTAND_S = 300
+
+    def _wk_urteil(self, aid: str, status: str, wer: str, begruendung: str) -> None:
+        """Urteil zum Fingerabdruck des Alarms mitzählen (Aufrufer hält das Lock). harmlos zählt, echt sperrt
+        für immer, gesehen/unprüfbar setzt die Zählung zurück."""
+        r = self._c.execute("SELECT regel, subjekt, messwerte FROM alarme WHERE id = ?", (aid,)).fetchone()
+        try:
+            mw = json.loads(r["messwerte"]) if r and r["messwerte"] else {}
+        except ValueError:
+            mw = {}
+        kennung = str(mw.get("wk") or "") if isinstance(mw, dict) else ""
+        if not kennung or status not in ("harmlos", "echt", "gesehen", "unpruefbar"):
+            return
+        jetzt = time.time()
+        self._c.execute("INSERT OR IGNORE INTO wiedererkennung (kennung, regel, subjekt, erstmals, zuletzt) "
+                        "VALUES (?, ?, ?, ?, ?)", (kennung, r["regel"], (r["subjekt"] or "")[:200], jetzt, jetzt))
+        w = self._c.execute("SELECT * FROM wiedererkennung WHERE kennung = ?", (kennung,)).fetchone()
+        if status == "echt":
+            self._c.execute("UPDATE wiedererkennung SET gesperrt = 1, harmlos = 0, tage = '', zuletzt = ?, "
+                            "grund = ? WHERE kennung = ?", (jetzt, begruendung[:300], kennung))
+        elif status != "harmlos":
+            self._c.execute("UPDATE wiedererkennung SET harmlos = 0, tage = '', zuletzt = ? WHERE kennung = ?",
+                            (jetzt, kennung))
+        elif jetzt - float(w["letztes"] or 0) >= self.WK_ABSTAND_S:
+            tag = time.strftime("%Y-%m-%d", time.localtime(jetzt))
+            self._c.execute(
+                "UPDATE wiedererkennung SET harmlos = harmlos + 1, tage = ?, letztes = ?, zuletzt = ?, "
+                "pruefer = ?, grund = ? WHERE kennung = ?",
+                (_menge_plus(w["tage"], tag), jetzt, jetzt, _menge_plus(w["pruefer"], wer[:60], 6),
+                 begruendung[:300], kennung))
+
+    def wk_stand(self, kennung: str) -> dict | None:
+        with self._lock:
+            r = self._c.execute("SELECT * FROM wiedererkennung WHERE kennung = ?", (kennung,)).fetchone()
+        return dict(r) if r else None
+
+    def wk_geschlossen(self, kennung: str) -> None:
+        with self._lock:
+            self._c.execute("UPDATE wiedererkennung SET geschlossen = geschlossen + 1, zuletzt = ? WHERE kennung = ?",
+                            (time.time(), kennung))
+            self._c.commit()
+
+    def wk_liste(self, limit: int = 300) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._c.execute(
+                "SELECT * FROM wiedererkennung ORDER BY zuletzt DESC LIMIT ?", (limit,))]
 
     def alarm_loeschen(self, aid: str) -> bool:
         """Den Alarm-Eintrag entfernen (die Ereignisse bleiben). Nur für die Hand des Nutzers im Wache-Fenster."""
@@ -555,8 +640,8 @@ class Speicher:
         with self._lock:
             return int(self._c.execute(
                 f"SELECT COUNT(*) FROM alarme WHERE status IN ('harmlos', 'unpruefbar') AND urteil_von NOT IN "
-                f"('', ?) AND ereignis_id <> '' AND regel IN ({','.join('?' * len(regeln))})",
-                (VORPRUEFER, *regeln)).fetchone()[0])
+                f"('', ?, ?) AND ereignis_id <> '' AND regel IN ({','.join('?' * len(regeln))})",
+                (*AUTOMATISCH, *regeln)).fetchone()[0])
 
     def programm_alarme(self, subjekt: str, limit: int = 30) -> list[Alarm]:
         """Frühere Alarme zu diesem Subjekt (jede Regel, jedes Urteil), neueste zuerst."""
@@ -635,8 +720,8 @@ class Speicher:
         with self._lock:
             rows = self._c.execute(
                 "SELECT regel, LOWER(subjekt) s, "
-                f"SUM(status = 'harmlos' AND urteil_von != '{VORPRUEFER}' AND MAX(zeit, zuletzt) >= ?) harmlos, "
-                f"MAX(CASE WHEN status = 'harmlos' AND urteil_von != '{VORPRUEFER}' AND MAX(zeit, zuletzt) >= ? "
+                f"SUM(status = 'harmlos' AND urteil_von NOT IN {_AUTO_SQL} AND MAX(zeit, zuletzt) >= ?) harmlos, "
+                f"MAX(CASE WHEN status = 'harmlos' AND urteil_von NOT IN {_AUTO_SQL} AND MAX(zeit, zuletzt) >= ? "
                 "THEN schwere END) schwere, "
                 "SUM(status IN ('echt', 'erledigt')) echt "
                 f"FROM alarme WHERE subjekt != '' AND regel IN ({','.join('?' * len(regeln))}) "
@@ -746,8 +831,8 @@ class Speicher:
             rows = self._c.execute(
                 "SELECT LOWER(e.exe) exe, a.status, a.urteil_von, MAX(a.zeit, a.zuletzt) t, a.messwerte "
                 "FROM alarme a JOIN ereignisse e ON a.ereignis_id = e.id WHERE e.exe != '' "
-                "AND (a.status IN ('echt', 'erledigt') OR (a.status = 'harmlos' AND a.urteil_von != ?))",
-                (VORPRUEFER,)).fetchall()
+                f"AND (a.status IN ('echt', 'erledigt') OR (a.status = 'harmlos' AND a.urteil_von NOT IN {_AUTO_SQL}))"
+                ).fetchall()
         echt = {r["exe"] for r in rows if r["status"] in ("echt", "erledigt")}
         juengster: dict[str, tuple[float, str]] = {}
         for r in rows:
@@ -1037,10 +1122,12 @@ class Speicher:
 
     HARMLOS_TAGE = 90           # so lange zählen harmlos-Urteile fürs Dämpfen
 
-    def aufraeumen(self, tage: int, max_ereignisse: int) -> int:
+    def aufraeumen(self, tage: int, max_ereignisse: int, max_ki_prozesse: int = 100_000) -> int:
         """Alte Ereignisse und Urteile weg. Ereignisse echter, erledigter und noch unbeurteilter Alarme
         (offen, gesehen, unprüfbar) bleiben – sonst lernte das Normalprofil sie mit. Harmlose und nicht
-        voll prüfbare Alarme bleiben HARMLOS_TAGE, gesehene `tage`, gezählt ab der letzten Wiederholung."""
+        voll prüfbare Alarme bleiben HARMLOS_TAGE, gesehene `tage`, gezählt ab der letzten Wiederholung.
+        Programmstarts der KIs (`ki_prozess`, Zehntausende am Tag) haben ein eigenes Fach: sonst verdrängen sie
+        in gut zwei Tagen alles, woraus die übrigen Modelle lernen."""
         grenze = time.time() - tage * 86400
         behalten = ("id NOT IN (SELECT ereignis_id FROM alarme WHERE status IN "
                     "('echt', 'erledigt', 'offen', 'gesehen', 'unpruefbar'))")
@@ -1049,12 +1136,13 @@ class Speicher:
             self._c.execute("DELETE FROM alarme WHERE MAX(zeit, zuletzt) < ? AND status = 'gesehen'", (grenze,))
             self._c.execute("DELETE FROM alarme WHERE MAX(zeit, zuletzt) < ? AND status IN ('harmlos', 'unpruefbar')",
                             (time.time() - max(tage, self.HARMLOS_TAGE) * 86400,))
-            zuviel = self.anzahl_ereignisse() - max_ereignisse
-            if zuviel > 0:
-                self._c.execute(
-                    "DELETE FROM ereignisse WHERE id IN "
-                    f"(SELECT id FROM ereignisse WHERE {behalten} ORDER BY zeit ASC LIMIT ?)", (zuviel,))
-                n += zuviel
+            for fach, hoechstens in (("aktion = 'ki_prozess'", max_ki_prozesse),
+                                     ("aktion != 'ki_prozess'", max_ereignisse)):
+                zuviel = self._c.execute(f"SELECT COUNT(*) FROM ereignisse WHERE {fach}").fetchone()[0] - hoechstens
+                if zuviel > 0:
+                    n += self._c.execute(
+                        "DELETE FROM ereignisse WHERE id IN (SELECT id FROM ereignisse "
+                        f"WHERE {fach} AND {behalten} ORDER BY zeit ASC LIMIT ?)", (zuviel,)).rowcount
             self._c.commit()
         return n
 

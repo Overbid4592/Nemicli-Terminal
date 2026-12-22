@@ -225,6 +225,7 @@ def status(a: dict) -> str:
         m = zugang.motor.stand()
         zeilen.append(f"Verarbeitet: {m['verarbeitet']} Ereignisse ({m['pro_sekunde']:.2f}/s), "
                       f"{m['alarme']} Alarme, {m['anomalien']} Anomalien seit Start"
+                      + (f" (davon {m['ml_notiert']} nur notiert)" if m.get("ml_notiert") else "")
                       + (f", {m['verdichtet']} Wiederholungen nur gezählt" if m.get("verdichtet") else ""))
         if m.get("gedaempft"):
             zeilen.append("Gedämpft (meldet nicht mehr, nur gezählt): "
@@ -247,6 +248,12 @@ def status(a: dict) -> str:
                          f"nächstes Training in {max(0, m['training_alle'] - m['seit_training'])} Ereignissen, "
                          f"frühestens {e.get('training_stunden', 6)} h nach dem letzten")
                       + f", lernt aus der ganzen Woche, nur aus Ereignissen älter als {e.get('ml_karenz_h', 24)} h")
+        if ml["trainiert"] and not ml.get("uhr", True):
+            zeilen.append("  Uhrzeit und Wochentag zählen noch nicht mit – dafür braucht das Modell 5 Tage samt Wochenende")
+        from .pruefstand import zeile as pruefstand_zeile
+        zeilen.append(pruefstand_zeile(m.get("pruefstand")))
+        from .treiberliste import zeile as treiberliste_zeile
+        zeilen.append(treiberliste_zeile())
         mld = m["ml_dateien"]
         zeilen.append(f"Modell Dateien: {'trainiert' if mld['trainiert'] else 'Kaltstart'} – {mld['ereignisse']} Ereignisse")
         for d in (ml, mld):
@@ -279,7 +286,7 @@ def status(a: dict) -> str:
     zeilen.append(f"Alarme: {st.get('offen', 0)} offen, {st.get('gesehen', 0)} gesehen, "
                   f"{st.get('harmlos', 0)} harmlos, {st.get('unpruefbar', 0)} nicht voll prüfbar, "
                   f"{st.get('echt', 0)} ECHT, {st.get('erledigt', 0)} erledigt ({st.get('gesamt', 0)} gesamt)")
-    zeilen.append(f"Einstellungen: Schwelle {e['schwelle']}, Cooldown {e['cooldown']}s (gleicher Alarm = "
+    zeilen.append(f"Einstellungen: Schwelle {e['schwelle']} (allein meldet das Modell ab {e.get('ml_allein', 0.995)}, darunter nur mit zweiter Stimme), Cooldown {e['cooldown']}s (gleicher Alarm = "
                   f"Zähler statt neue Zeile), Dämpfung ab {e.get('daempfen_ab', 3)}× harmlos, wecken ab "
                   f"{e['trigger_ab']} und ab {pruefen_ab(e)} ungeprüften Alarmen (setzt nur der Nutzer), Training alle {e['training_alle']}, stumme Regeln: "
                   f"{', '.join(e.get('stumme_regeln') or []) or 'keine'}, stille Paare: "

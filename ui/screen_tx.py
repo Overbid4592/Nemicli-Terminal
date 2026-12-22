@@ -67,7 +67,7 @@ eingabe_win.einschalten()           # Emojis über Alt+Ziffernblock nicht verlie
 
 
 SCROLL_ZEILEN = 4             # Zeilen je Mausrad-Raste (Textual-Vorgabe: 2)
-SPEICHER_BLITZ_S = 1.5        # so lange leuchtet der 100k-Balken nach einer Änderung auf
+SPEICHER_BLITZ_S = 1.5        # so lange leuchtet der Balken des Einlese-Speichers nach einer Änderung auf
 _ALIVE_SPERRE = threading.Lock()   # Lebenszeichen schreiben und beim Ende löschen nicht gleichzeitig
 
 
@@ -120,6 +120,7 @@ def terminal_safe(text: str) -> str:
 
 _SCHIRM_BG = "#0c0d14"       # Grundfarbe; das eigene Fenster lässt Zellen in dieser Farbe frei
 _COMPOSER_BG = "#11131d"
+_CURSOR_BG = "#e6e3f5"         # Cursor der Eingabe; nur er hat diese Farbe, das eigene Fenster erkennt ihn daran
 _TOOLBAR_BG = "#15151f"
 _MARKIER_FARBE = "#ff6b7a"   # hellrot: hebt sich von den lila Rahmen und Leisten ab
 _ROLL_SCHRITTE = (0.45, 0.8, 1.0)    # weiches Blättern: Anteile des Wegs, je Schritt ein Bild
@@ -1406,6 +1407,22 @@ class _InlineText(Vertical):
 
 
 # ---------------------------------------------------------------------------
+# Hintergrund-Aufgaben: Kopfzeile der Eingabe (Klick) und Liste darunter (↓)
+# ---------------------------------------------------------------------------
+class _Kopfzeile(Static):
+    """Kopfzeile über der Eingabe. Ein Klick klappt die Liste der Hintergrund-Aufgaben auf oder zu."""
+
+    def on_click(self, event: events.Click) -> None:
+        event.stop()
+        self.app.nemi.aufgaben_umschalten()
+
+
+class _AufgabenListe(Static):
+    """Hintergrund-Aufgaben unter der Eingabe: ↑↓ wählen, Enter zeigt die letzten Zeilen, Entf hält an. Wer
+    weitertippt, schließt sie – dann gehören die Tasten wieder der Eingabe."""
+
+
+# ---------------------------------------------------------------------------
 # Eingabefeld: Enter sendet, Strg+J = neue Zeile, Tab = Vervollständigung
 # ---------------------------------------------------------------------------
 class _Composer(TextArea):
@@ -1415,6 +1432,17 @@ class _Composer(TextArea):
 
     async def _on_key(self, event: events.Key) -> None:
         nemi = self.app.nemi
+        nemi.aufgaben_zu_beim_tippen()
+        if nemi._aufgaben_offen and event.key in ("up", "down", "enter", "delete"):
+            event.stop()
+            event.prevent_default()
+            nemi.aufgaben_taste(event.key)
+            return
+        if (event.key == "down" and not (nemi._complete is not None and nemi._complete.display)
+                and self.cursor_location[0] >= self.document.line_count - 1 and nemi.aufgaben_auf()):
+            event.stop()                            # ↓ in der letzten Zeile: Hintergrund-Liste aufklappen
+            event.prevent_default()
+            return
         if event.key == "enter":
             event.stop()
             event.prevent_default()
@@ -1703,9 +1731,11 @@ class _NemiApp(App):
     #input {{ height: {_MIN_INPUT_ROWS}; background: {_COMPOSER_BG}; border: none; padding: 0 0 0 2;
               color: #e4e7f2; scrollbar-size-vertical: 1; }}
     #input:focus {{ border: none; }}
+    #input .text-area--cursor {{ background: {_CURSOR_BG}; color: {_COMPOSER_BG}; }}
     #input .text-area--cursor-line {{ background: {_COMPOSER_BG}; }}
     #toolbar {{ height: 1; background: {_TOOLBAR_BG}; }}
     #hints {{ height: 1; background: {_COMPOSER_BG}; }}
+    #aufgaben {{ height: auto; display: none; background: {_COMPOSER_BG}; padding: 0 1 0 2; }}
     """
     # Esc/F2/Shift+Tab ohne priority: ein offenes Modal behandelt seine Tasten
     # selbst (Screen-Bindings kommen vor App-Bindings). Strg+C muss priority
@@ -1749,12 +1779,13 @@ class _NemiApp(App):
         with Horizontal(id="suchzeile"):
             yield _SuchFeld(placeholder="Im Verlauf suchen …  Enter/↑ älter · ↓ neuer · Esc schließt", id="verlaufsuche")
             yield Static("", id="suchzahl")
-        yield Static("", id="header")
+        yield _Kopfzeile("", id="header")
         with Vertical(id="frame"):
             yield Static("", id="complete")
             yield Vertical(id="inline")
             yield _Composer("", id="input", soft_wrap=True, show_line_numbers=False,
                             tab_behavior="focus")
+        yield _AufgabenListe("", id="aufgaben")
         yield Static("", id="toolbar")
         yield Static("", id="hints")
 
@@ -1777,6 +1808,7 @@ class _NemiApp(App):
 
     # --- Eingabe ---
     def on_text_area_changed(self, _event) -> None:
+        self.nemi.aufgaben_zu_beim_tippen()
         self.nemi._on_text_changed()
 
     # --- Aktionen (Tasten) ---
@@ -1969,6 +2001,12 @@ class Screen:
         self._leiste = None
         self._cockpit_takt = 0
         self._input = self._complete = self._frame = self._inline = None
+        self._aufgaben = None                   # Liste der Hintergrund-Aufgaben unter der Eingabe
+        self._aufgaben_offen = False
+        self._aufgaben_wahl = 0
+        self._aufgaben_details = False
+        self._aufgaben_stand = None
+        self._aufgaben_entwurf = ""             # Eingabetext beim Aufklappen
         self._pending: list = []              # Blöcke, die vor dem Start gedruckt wurden
         self._tx_theme_pushed = False
         self._follow = True                   # Verlauf hängt am unteren Ende?
@@ -1978,6 +2016,8 @@ class Screen:
         self._such_treffer: list = []         # (Block, Zeile, erstes Zeichen, Zeichen dahinter), alt nach neu
         self._such_nr = -1
         self._such_kennung = 0                # eine neue Suche löst die laufende ab
+        self._balken_gemeldet, self._balken_naechste = "aus", 0.0      # Taskleisten-Knopf
+        self._frage_gemeldet = False          # … und ob eine Rückfrage auf den Nutzer wartet
         self._puls_gemeldet = None            # dem eigenen Fenster zuletzt gemeldet: arbeitet / ruht
         self._sitz_gemeldet = 0               # dem eigenen Fenster zuletzt gemeldet: Zeile der Figur
         self._wecker: list = []               # fällige Erinnerungen der KI an sich selbst, noch nicht abgearbeitet
@@ -2032,10 +2072,12 @@ class Screen:
         self._complete = app.query_one("#complete", Static)
         self._frame = app.query_one("#frame", Vertical)
         self._inline = app.query_one("#inline", Vertical)
+        self._aufgaben = app.query_one("#aufgaben", _AufgabenListe)
         self._suchzeile = app.query_one("#suchzeile", Horizontal)
         self._suchfeld = app.query_one("#verlaufsuche", _SuchFeld)
         self._suchzahl = app.query_one("#suchzahl", Static)
         _fenster_melden("grund=" + _SCHIRM_BG.lstrip("#"))
+        _fenster_melden("cursor=" + _CURSOR_BG.lstrip("#"))
         self._log.set_class(not ui.BANNER_KOMPAKT, "start")   # Startseite oben, der Chat danach unten
         self.apply_theme()
         pending, self._pending = self._pending, []
@@ -2367,7 +2409,7 @@ class Screen:
         self._refresh_chrome()
 
     def set_speicher(self, token: int | None) -> None:
-        """Füllstand des Einlese-Speichers → Balken „4k │ 100k“ in der Statuszeile; ändert er sich, leuchtet der
+        """Füllstand des Einlese-Speichers → Balken „4k │ 500k“ in der Statuszeile; ändert er sich, leuchtet der
         Balken kurz auf."""
         alt = getattr(self, "speicher_token", None)
         self.speicher_token = token
@@ -2398,6 +2440,8 @@ class Screen:
         if self.helfer_aktiv > 0:
             self._pulse_on = int(time.time() * 2) % 2 == 0      # halbe Sekunde hell/dunkel
         self._refresh_chrome()
+        if self._aufgaben_offen:
+            self._aufgaben_zeichnen()
         self._cockpit_takt += 1
         if self._cockpit_takt % 5 == 0:                        # Cockpit einmal je Sekunde
             self._cockpit_zeichnen()
@@ -2413,6 +2457,121 @@ class Screen:
                 self.app.screen.refresh()
         except Exception:
             pass
+
+    # -- Hintergrund-Aufgaben: ↓ in der letzten Eingabezeile oder Klick auf die Kopfzeile ---------------------
+    def _aufgaben_eintraege(self) -> list[dict]:
+        """Laufende und erledigte Aufgaben, dazu Bibliothekar und Wache-Vollscan (nur zum Ansehen)."""
+        try:
+            import hintergrund
+            eintraege = hintergrund.liste()
+        except Exception:
+            eintraege = []
+        for symbol, titel, text in (("📚", "Bibliothekar", self.bibliothekar_text),
+                                    ("🛡", "Wache-Vollscan", self.vollscan_text)):
+            if text:
+                eintraege.append({"nr": None, "symbol": symbol, "titel": titel, "zustand": "läuft", "anteil": "",
+                                  "dauer": "", "zeilen": [text], "anhaltbar": False})
+        return eintraege
+
+    def aufgaben_auf(self) -> bool:
+        """Liste aufklappen – False, wenn nichts läuft oder gerade eine Rückfrage offen ist."""
+        if self._aufgaben is None or self._modal is not None or not self._aufgaben_eintraege():
+            return False
+        self._aufgaben_offen, self._aufgaben_wahl, self._aufgaben_details = True, 0, False
+        self._aufgaben_entwurf = self._input.text
+        self._aufgaben_stand = None
+        try:
+            import hintergrund
+            hintergrund.gesehen()                    # gescheiterte verschwinden danach aus der Kopfzeile
+        except Exception:
+            pass
+        self._aufgaben.display = True
+        self._aufgaben_zeichnen()
+        self._refresh_chrome()
+        return True
+
+    def aufgaben_zu(self) -> None:
+        self._aufgaben_offen = False
+        if self._aufgaben is not None:
+            self._aufgaben.display = False
+        self._refresh_chrome()
+
+    def aufgaben_zu_beim_tippen(self) -> None:
+        """Liste schließen, sobald sich der Eingabetext geändert hat (getippt, eingefügt, gelöscht)."""
+        if self._aufgaben_offen and self._input.text != self._aufgaben_entwurf:
+            self.aufgaben_zu()
+
+    def aufgaben_umschalten(self) -> None:
+        if self._aufgaben_offen:
+            self.aufgaben_zu()
+        elif not self.aufgaben_auf() and self._modal is None:
+            ui.info("Gerade läuft nichts im Hintergrund.")
+
+    def aufgaben_taste(self, taste: str) -> None:
+        eintraege = self._aufgaben_eintraege()
+        if not eintraege:
+            self.aufgaben_zu()
+            return
+        self._aufgaben_wahl = min(self._aufgaben_wahl, len(eintraege) - 1)
+        if taste == "up":
+            if self._aufgaben_wahl == 0:
+                self.aufgaben_zu()                   # ganz oben: zurück in die Eingabe
+                return
+            self._aufgaben_wahl -= 1
+        elif taste == "down":
+            self._aufgaben_wahl = min(len(eintraege) - 1, self._aufgaben_wahl + 1)
+        elif taste == "enter":
+            self._aufgaben_details = not self._aufgaben_details
+        elif taste == "delete":
+            e = eintraege[self._aufgaben_wahl]
+            if e.get("anhaltbar") and e.get("nr") is not None:
+                asyncio.get_running_loop().create_task(self._aufgabe_anhalten_fragen(e["nr"], e["titel"]))
+            return
+        self._aufgaben_zeichnen()
+
+    async def _aufgabe_anhalten_fragen(self, nr: int, titel: str) -> None:
+        if self._modal is not None:
+            return
+        self.aufgaben_zu()
+        wahl = await self.select(f"Aufgabe #{nr} anhalten? ({titel})",
+                                 [("nein", "Nein, weiterlaufen lassen"), ("ja", "Ja, anhalten")])
+        if wahl == "ja":
+            import hintergrund
+            ui.info(hintergrund.anhalten(nr))
+
+    def _aufgaben_zeichnen(self) -> None:
+        if self._aufgaben is None:
+            return
+        eintraege = self._aufgaben_eintraege()
+        if not eintraege:
+            self.aufgaben_zu()
+            return
+        self._aufgaben_wahl = min(self._aufgaben_wahl, len(eintraege) - 1)
+        p = ui.THEMES[ui.current_theme()]
+        bg = _COMPOSER_BG
+        muted = Style(color=ui.leise(), bgcolor=bg)
+        accent = Style(color=p["accent"], bgcolor=bg)
+        brand = Style(color=p["brand"], bgcolor=bg, bold=True)
+        breite = max(40, self._terminal_width() - 4)
+        out = Text(no_wrap=True, overflow="ellipsis")
+        for i, e in enumerate(eintraege):
+            gewaehlt = i == self._aufgaben_wahl
+            rechts = " · ".join(x for x in (e["anteil"], e["zustand"], e["dauer"]) if x)
+            links = f"{'❯' if gewaehlt else ' '} {ueberhang(e['symbol'])} " + (f"#{e['nr']} " if e["nr"] else "")
+            platz = max(8, breite - cell_len(links) - cell_len(rechts) - 2)
+            titel = e["titel"] if cell_len(e["titel"]) <= platz else e["titel"][:platz - 1] + "…"
+            out.append(links, brand if gewaehlt else accent)
+            out.append(titel, brand if gewaehlt else Style(color="#e4e7f2", bgcolor=bg))
+            out.append(" " * max(1, breite - cell_len(links) - cell_len(titel) - cell_len(rechts)), muted)
+            out.append(rechts + "\n", muted)
+            if gewaehlt and self._aufgaben_details:
+                for z in (e["zeilen"] or ["(noch keine Ausgabe)"])[-8:]:
+                    out.append(f"     {z[:breite - 6]}\n", muted)
+        out.append("  ↑↓ wählen · Enter Details · Entf anhalten · Esc zu", muted)
+        stand = out.plain
+        if stand != self._aufgaben_stand:            # nur bei Änderung neu setzen (Takt 5× je Sekunde)
+            self._aufgaben_stand = stand
+            self._aufgaben.update(out)
 
     # -- Cockpit (F3) und Palette (Strg+K) ---------------------------------------
     def cockpit_umschalten(self) -> None:
@@ -2481,6 +2640,18 @@ class Screen:
                 self._submit(menue=True)
         self.app.push_screen(_PaletteScreen(liste), callback=fertig)
 
+    def _balken_melden(self) -> None:
+        """Stand der Hintergrund-Arbeit für den Taskleisten-Knopf – höchstens einmal je Sekunde, nur Geändertes."""
+        jetzt = time.monotonic()
+        if jetzt < self._balken_naechste:
+            return
+        self._balken_naechste = jetzt + 1.0
+        import hintergrund
+        stand = hintergrund.balken()
+        if stand != self._balken_gemeldet:
+            self._balken_gemeldet = stand
+            _fenster_melden(f"balken={stand}")
+
     def _figur_sitz(self) -> int:
         """Zeilen vom unteren Rand bis zur Kopfzeile der Eingabe (0 = unbekannt oder noch nicht angeordnet)."""
         try:
@@ -2521,6 +2692,11 @@ class Screen:
             if self.busy != self._puls_gemeldet:        # eigenes Fenster: Hintergrund atmet beim Arbeiten
                 self._puls_gemeldet = self.busy
                 _fenster_melden("puls=1" if self.busy else "puls=0")
+            frage = self.busy and self._modal is not None      # Rückfrage: die Kugel sagt Bescheid
+            if frage != self._frage_gemeldet:
+                self._frage_gemeldet = frage
+                _fenster_melden("frage=1" if frage else "frage=0")
+            self._balken_melden()
             sitz = self._figur_sitz()
             if sitz and sitz != self._sitz_gemeldet:     # Figur sitzt auf der Kopfzeile der Eingabe
                 self._sitz_gemeldet = sitz
@@ -2573,12 +2749,17 @@ class Screen:
             """Arbeit nebenher sichtbar machen; „i/n“ im Text wird zum Mini-Balken.
             kompakt: nur Symbol, Balken und Prozent (ohne Balken: Text gekürzt)."""
             m = _re.search(r"(\d+)\s*/\s*(\d+)", text)
+            prozent = None if m else _re.search(r"(\d{1,3})\s*%", text)
+            if prozent:                          # „📦 modell.gguf 43 %“: Prozent wird zum Balken
+                text = text[:prozent.start()].rstrip()
             ziel.append("· ", muted)
             ziel.append(ueberhang(symbol) + " ", accent)
-            if not (kompakt and m):
+            if not (kompakt and (m or prozent)):
                 ziel.append(text.strip()[:16 if kompakt else 60], Style(color=p["accent"], bgcolor=_COMPOSER_BG))
-            if m and int(m.group(2)) > 0:
-                frac = max(0.0, min(1.0, int(m.group(1)) / int(m.group(2))))
+            if (m and int(m.group(2)) > 0) or prozent:
+                frac = (int(prozent.group(1)) / 100 if prozent
+                        else int(m.group(1)) / int(m.group(2)))
+                frac = max(0.0, min(1.0, frac))
                 zellen = 5 if kompakt else 8
                 voll = round(frac * zellen)
                 if not kompakt:
@@ -2602,10 +2783,9 @@ class Screen:
                 left.append(zeichen, Style(color="#ffffff", bold=True, bgcolor=grund))
             left.append(" ", muted)
         plaketten: list[tuple[str, str]] = []
-        try:                                     # Hintergrund-Aufgabe zuerst: sie darf nie wegfallen
+        try:                                     # Hintergrund-Aufgaben zuerst: sie dürfen nie wegfallen
             import hintergrund
-            if (plakette := hintergrund.plakette()):
-                plaketten.append(plakette)
+            plaketten += hintergrund.zusammenfassung()
         except Exception:
             pass
         if self.bibliothekar_text:
@@ -2621,6 +2801,9 @@ class Screen:
             left = basis
             for sym, txt in plaketten:
                 hintergrund_badge(left, sym, txt, kompakt=True)
+        if plaketten and self._modal is None and left.cell_len + 16 < width:
+            left.append("↑" if self._aufgaben_offen else "↓", accent)
+            left.append(" ", muted)
         right = fragments_to_text(mascot.rprompt(mit_hintergrund=False))
         right.append("─╮", border)
         if width >= 70 and self._modal is None:
@@ -2650,7 +2833,7 @@ class Screen:
             out.append("─" * gap, border)
         out.append_text(right)
         # Hintergrund der ganzen Zeile
-        out.stylize(Style(bgcolor=_COMPOSER_BG))
+        out.stylize_before(Style(bgcolor=_COMPOSER_BG))       # davor: eigene Hintergründe (Balken) bleiben sichtbar
         return out
 
     # -- Eingabe ------------------------------------------------------------
@@ -2920,7 +3103,8 @@ class Screen:
         try:
             from wache import erinnerungen as ER
             import persoenlichkeiten as PS
-            faellig = ER.abholen(terminal=True, wer=PS.active().name)
+            import kugelform                       # als Kugel: die für den Nutzer zeigt sie
+            faellig = ER.abholen(terminal=True, wer=PS.active().name, nur="ki" if kugelform.ist_kugel() else "")
         except Exception:
             return
         for d in faellig:
@@ -3041,6 +3225,8 @@ class Screen:
 
     def _on_escape(self) -> None:
         self._last_input = time.monotonic()
+        if self._aufgaben_offen:            # klappt die Liste zu – und Esc wirkt wie immer weiter
+            self.aufgaben_zu()
         if self._modal is not None:
             return                          # das Modal hat eigene Esc-Behandlung
         import sys

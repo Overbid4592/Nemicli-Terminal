@@ -81,8 +81,55 @@ def _json_schreiben(name: str, daten) -> None:
     os.replace(tmp, pfad)
 
 
+def _liste_lesen(name: str) -> list:
+    """Liste aus der Datei, sonst aus ihrer Sicherung. Beide fehlen: leer. Sonst OSError (gerade gesperrt) oder
+    ValueError (kaputt) – eine nicht lesbare Liste ist nicht leer."""
+    fehler = None
+    for n in (name, name + ".bak"):
+        try:
+            d = json.loads((basis() / n).read_text(encoding="utf-8"))
+            if isinstance(d, list):
+                return d
+            fehler = fehler or ValueError(f"{n}: keine Liste")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            fehler = fehler or exc
+    if fehler is not None:
+        raise fehler
+    return []
+
+
+def _liste_schreiben(name: str, daten: list) -> None:
+    _json_schreiben(name, daten)
+    try:
+        _json_schreiben(name + ".bak", daten)
+    except OSError as exc:
+        _vermerken(f"Ordnerwache: Sicherung von {name} nicht geschrieben ({exc})")
+
+
+def _liste_zum_aendern(name: str) -> list:
+    """Wie _liste_lesen. Ist sie samt Sicherung kaputt, bleibt sie als .kaputt liegen und eine neue beginnt."""
+    try:
+        return _liste_lesen(name)
+    except ValueError as exc:
+        try:
+            os.replace(basis() / name, basis() / f"{name}.kaputt")
+        except FileNotFoundError:
+            pass
+        _vermerken(f"Ordnerwache: {name} war nicht lesbar und liegt als .kaputt daneben ({exc})")
+        return []
+
+
+def _ordner_eintraege(roh: list) -> list[dict]:
+    return [o for o in roh if isinstance(o, dict) and o.get("id") and o.get("pfad")]
+
+
 def liste() -> list[dict]:
-    return [o for o in _json_lesen("liste.json", []) if isinstance(o, dict) and o.get("id") and o.get("pfad")]
+    try:
+        return _ordner_eintraege(_liste_lesen("liste.json"))
+    except (OSError, ValueError):
+        return []
 
 
 def stand() -> dict:
@@ -90,7 +137,10 @@ def stand() -> dict:
 
 
 def eintraege() -> list[dict]:
-    return [e for e in _json_lesen("quarantaene.json", []) if isinstance(e, dict) and e.get("id")]
+    try:
+        return [e for e in _liste_lesen("quarantaene.json") if isinstance(e, dict) and e.get("id")]
+    except (OSError, ValueError):
+        return []
 
 
 def dienst_laeuft(st: dict | None = None) -> bool:
@@ -150,8 +200,15 @@ def ordner_pruefen(pfad: str, vorhandene: list[dict] | None = None) -> tuple[Pat
     return p, ""
 
 
+NICHT_LESBAR = "Die Liste der Ordner ist gerade nicht lesbar – bitte gleich noch einmal."
+ENTFERNT = "entfernt"                       # Merkdatei im Tresor-Ordner: vom Nutzer aus der Liste genommen
+
+
 def ordner_hinzufuegen(pfad: str) -> tuple[bool, str]:
-    alle = liste()
+    try:
+        alle = _ordner_eintraege(_liste_zum_aendern("liste.json"))
+    except OSError:
+        return False, NICHT_LESBAR
     if len(alle) >= MAX_ORDNER:
         return False, f"Mehr als {MAX_ORDNER} Ordner bewacht die Wache nicht."
     p, grund = ordner_pruefen(pfad, alle)
@@ -159,16 +216,19 @@ def ordner_hinzufuegen(pfad: str) -> tuple[bool, str]:
         return False, grund
     alle.append({"id": uuid.uuid4().hex[:12], "pfad": str(p), "name": p.name or str(p), "an": True,
                  "seit": time.time()})
-    _json_schreiben("liste.json", alle)
+    _liste_schreiben("liste.json", alle)
     return True, f"„{p.name}“ wird jetzt eingelesen und danach bewacht."
 
 
 def _liste_aendern(oid: str, **werte) -> bool:
-    alle = liste()
+    try:
+        alle = _ordner_eintraege(_liste_lesen("liste.json"))
+    except (OSError, ValueError):
+        return False
     for o in alle:
         if o["id"] == oid:
             o.update(werte)
-            _json_schreiben("liste.json", alle)
+            _liste_schreiben("liste.json", alle)
             return True
     return False
 
@@ -184,11 +244,17 @@ def ordner_umbenennen(oid: str, name: str) -> bool:
 
 def ordner_entfernen(oid: str) -> bool:
     """Aus der Liste nehmen; seine Kopien im Tresor räumt der Dienst weg. Die Dateien im Ordner bleiben."""
-    alle = liste()
+    try:
+        alle = _ordner_eintraege(_liste_lesen("liste.json"))
+    except (OSError, ValueError):
+        return False
     rest = [o for o in alle if o["id"] != oid]
     if len(rest) == len(alle):
         return False
-    _json_schreiben("liste.json", rest)
+    ordner = basis() / "tresor" / oid
+    ordner.mkdir(parents=True, exist_ok=True)
+    (ordner / ENTFERNT).touch()                 # nur damit räumt der Dienst die Kopien weg
+    _liste_schreiben("liste.json", rest)
     return True
 
 
@@ -388,7 +454,8 @@ class Ordnerwache:
         self._ende = threading.Event()
         self._observer = None
         self._beobachtet: tuple = ()
-        self._liste_stand = None
+        self._liste_stand: tuple | None = ()           # () = noch nie gelesen, None = Datei fehlt
+        self._liste_fehler = False
         self._eintraege: list[dict] | None = None
         self._meldungen: list[str] = []
         self._faden: threading.Thread | None = None
@@ -424,6 +491,10 @@ class Ordnerwache:
         """Ein Schritt: Liste abgleichen, Aufträge, Ereignisse, Vollprüfung, Stand schreiben."""
         aktiv = bool(self._aktiv())
         self._liste_abgleichen()
+        try:
+            self._liste_q()
+        except OSError:                             # gerade gesperrt: ohne sie nichts isolieren, gleich noch einmal
+            return
         self._auftraege()
         if not aktiv:
             self._beobachter_stopp()
@@ -456,18 +527,25 @@ class Ordnerwache:
             kennung = None
         if kennung == self._liste_stand:
             return
-        self._liste_stand = kennung
-        neu = {e["id"]: e for e in liste()}
+        try:
+            neu = {e["id"]: e for e in _ordner_eintraege(_liste_lesen("liste.json"))}
+        except (OSError, ValueError) as exc:         # nicht lesbar heißt nicht leer: alles bleibt, wie es ist
+            if not self._liste_fehler:
+                self._liste_fehler = True
+                _vermerken(f"Ordnerwache: Liste nicht lesbar, bewacht wird weiter wie bisher ({exc})")
+            return
+        self._liste_stand, self._liste_fehler = kennung, False
         try:                                         # auch entfernt, während der Dienst nicht lief
             for d in (basis() / "tresor").iterdir():
-                if d.is_dir() and d.name not in neu:
+                if d.is_dir() and d.name not in neu and (d / ENTFERNT).exists():
                     _ordner_leeren(d)
         except OSError:
             pass
         for oid in list(self.ordner):
             if oid not in neu:                       # entfernt: Kopien weg, die Dateien im Ordner bleiben
                 o = self.ordner.pop(oid)
-                _ordner_leeren(o.tresor)
+                if (o.tresor / ENTFERNT).exists():
+                    _ordner_leeren(o.tresor)
         for oid, e in neu.items():
             if oid in self.ordner:
                 o = self.ordner[oid]
@@ -669,7 +747,7 @@ class Ordnerwache:
     # -- Quarantäne
     def _liste_q(self) -> list[dict]:
         if self._eintraege is None:
-            self._eintraege = eintraege()
+            self._eintraege = [e for e in _liste_zum_aendern("quarantaene.json") if isinstance(e, dict) and e.get("id")]
         return self._eintraege
 
     def _q_speichern(self) -> None:
@@ -678,7 +756,7 @@ class Ordnerwache:
         if len(erledigt) > MAX_ERLEDIGT:
             weg = {e["id"] for e in erledigt[MAX_ERLEDIGT:]}
             q[:] = [e for e in q if e["id"] not in weg]
-        _json_schreiben("quarantaene.json", q)
+        _liste_schreiben("quarantaene.json", q)
 
     def _schon_gemeldet(self, oid: str, rel: str, sha: str) -> bool:
         return any(e.get("ordner") == oid and e.get("rel") == rel and e.get("sha_neu") == sha

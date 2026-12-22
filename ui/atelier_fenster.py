@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap,
                            QShortcut)
 from PySide6.QtWidgets import (
@@ -48,7 +48,7 @@ GALERIE_SEITE = 118
 STREIFEN_MAX = 10                      # so viele Bilder dieser Sitzung im Streifen unter dem Bild
 VORLAGEN_CHIPS = 5                     # so viele Vorlagen als Chips im Kopf, der Rest in der Liste
 LADEN_JE_TAKT = 4                      # Vorschaubilder je Takt (die Galerie füllt sich, ohne das Fenster aufzuhalten)
-BILD_ANGABEN = ("prompt", "model", "params", "negative_prompt")
+BILD_ANGABEN = ("prompt", "model", "params", "negative_prompt", "neg")      # neg: Gegen-Prompt der Bild-Motoren
 NAMEN = {"prompt": "Prompt", "negativ": "Gegen-Prompt", "modell": "Bildmodell", "text": "Text-Encoder", "vae": "VAE",
          "sampler": "Sampler", "zeitplan": "Zeitplan", "schritte": "Schritte", "cfg": "CFG", "shift": "Verschiebung",
          "breite": "Breite", "hoehe": "Höhe", "seed": "Seed", "detail": "Detail-Satz", "detail_satz": "Detail-Satz",
@@ -244,10 +244,13 @@ class AtelierFenster(QWidget):
     """Links Klappgruppen (Format & Seed, Rechnen, Modelle, A/B, Gegen-Prompt), in der Mitte das Bild mit
     Werkzeugleiste, darunter der Prompt mit LoRA-Chips und dem Malen-Knopf, rechts die Galerie mit Raster."""
 
+    angehalten = Signal()
+
     def __init__(self, leitung=None):
         super().__init__()
         self.leitung = leitung
         self.wahl: dict = {}
+        self._modell_alt = ""
         self.letztes = ""
         self.vergleich: dict = {}
         self.malt = False
@@ -286,7 +289,8 @@ class AtelierFenster(QWidget):
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._anhalten)
         self._pruef_uhr = QTimer(self)
         self._pruef_uhr.setSingleShot(True)
-        self._pruef_uhr.timeout.connect(lambda: self.senden({"op": "pruefen", "prompt": self._prompt()}))
+        self._pruef_uhr.timeout.connect(lambda: self.senden(
+            {"op": "pruefen", "prompt": self._prompt(), "modell": self.w["modell"].currentText()}))
         self._lade_uhr = QTimer(self)
         self._lade_uhr.timeout.connect(self._vorschau_laden)
 
@@ -332,7 +336,7 @@ class AtelierFenster(QWidget):
         self.zustand = label("", 10.5, "warn", umbruch=False)
         k.addWidget(self.zustand, 1)
         standard = Knopf("Als Standard", "⭐", klein=True)
-        standard.setToolTip("Für alle Krea-Bilder übernehmen (auch 🎛 Krea 2 und die KI im Chat)")
+        standard.setToolTip("Für alle Bilder mit diesem Motor übernehmen (auch für die KI im Chat)")
         standard.clicked.connect(self._als_standard)
         k.addWidget(standard)
         return kopf
@@ -421,7 +425,7 @@ class AtelierFenster(QWidget):
         g.addLayout(chips)
         self._merken("format", "breite", "hoehe", "seed", "detail", "gesicht", "figur")
 
-        g = self._gruppe(lay, "rechnen", "⚙  Rechnen", "Krea-Werte")
+        g = self._gruppe(lay, "rechnen", "⚙  Rechnen", "je Modell")
         self.w["sampler"], self.w["zeitplan"] = QComboBox(), QComboBox()
         self._zeile(g, ("Sampler", self.w["sampler"]), ("Zeitplan", self.w["zeitplan"]))
         self.w["schritte"] = QSpinBox()
@@ -436,8 +440,7 @@ class AtelierFenster(QWidget):
         for feld in ("modell", "text", "vae"):
             self.w[feld] = QComboBox()
             self._zeile(g, (NAMEN[feld], self.w[feld]))
-        self.w["modell"].currentTextChanged.connect(
-            lambda t: self.modell_chip.setText(f"Krea 2 · {t}" if t else "Krea 2"))
+        self.w["modell"].currentTextChanged.connect(self._modell_gewechselt)
         self._merken("modelle", "modell", "text", "vae")
 
         g = self._gruppe(lay, "ab", "⚖  A/B-Vergleich", "gleicher Seed", offen=False)
@@ -676,12 +679,14 @@ class AtelierFenster(QWidget):
     def _lora_menue(self) -> None:
         menue = QMenu(self)
         drin = {m.group(1).strip().lower() for m in _LORA_TAG.finditer(self._prompt())}
-        for e in self.loras:
+        motor = "zimage" if self.w["modell"].currentText() in (self.wahl.get("zimage") or []) else "krea"
+        passend = [e for e in self.loras if e.get("motor", "krea") == motor]
+        for e in passend:
             aktion = menue.addAction(f"{e['name']}  ({float(e.get('staerke') or 0.8):g})")
             aktion.setEnabled(e["name"].lower() not in drin)
             aktion.triggered.connect(lambda _=False, e=e: self._lora_dazu(e))
-        if not self.loras:
-            menue.addAction("Keine freigegebene Krea-LoRA – im Controllcenter 🧩 LoRAs freigeben").setEnabled(False)
+        if not passend:
+            menue.addAction("Keine freigegebene LoRA für dieses Modell – im Controllcenter 🧩 LoRAs freigeben").setEnabled(False)
         menue.exec(self.lora_knopf.mapToGlobal(QPoint(0, self.lora_knopf.height())))
 
     def _lora_dazu(self, e: dict) -> None:
@@ -774,7 +779,16 @@ class AtelierFenster(QWidget):
         return True
 
     def einst_setzen(self, einst: dict) -> None:
-        for feld, wert in (einst or {}).items():
+        for feld, wert in sorted((einst or {}).items(), key=lambda x: x[0] != "modell"):   # bringt eigene Werte mit
+            self.wert_setzen(feld, wert)
+
+    def _modell_gewechselt(self, neu: str) -> None:
+        alt, self._modell_alt = self._modell_alt, neu
+        motor = "zimage" if neu in (self.wahl.get("zimage") or []) else "krea"
+        self.modell_chip.setText(f"{AT.MOTOR_NAMEN[motor]} · {neu}" if neu else "Krea 2")
+        if (bereich := (self.wahl.get("shift") or {}).get(motor)):
+            self.w["shift"].setRange(*bereich)
+        for feld, wert in AT.beim_wechsel(self.wahl, alt, neu).items():
             self.wert_setzen(feld, wert)
 
     def _auswahl_setzen(self, wahl: dict) -> None:
@@ -793,6 +807,7 @@ class AtelierFenster(QWidget):
         for feld in ("schritte", "cfg", "shift"):
             lo, hi = (bereich.get(feld) or [0, 100])[:2]
             self.w[feld].setRange(lo, hi)
+        self._modell_gewechselt(self.w["modell"].currentText())     # beim Füllen ruhte sein Signal
         self._ab_feld_gewechselt()
 
     def _ab_feld_gewechselt(self, _i: int = 0) -> None:
@@ -831,6 +846,7 @@ class AtelierFenster(QWidget):
         if self.malt:
             self.senden({"op": "stopp_malen"})
         self.nemi.anhalten()
+        self.angehalten.emit()
 
     def _urteil(self, wertung: str) -> None:
         pfad = self._gezeigt()
@@ -856,8 +872,8 @@ class AtelierFenster(QWidget):
             self.status.setText("Dieses Bild trägt keine Angaben.")
             return
         gesetzt = [NAMEN.get(f, f) for f, wert in felder.items() if self.wert_setzen(f, wert)]
-        if meta.get("negative_prompt"):
-            self.wert_setzen("negativ", meta["negative_prompt"])
+        if (gegen := meta.get("negative_prompt") or meta.get("neg")):
+            self.wert_setzen("negativ", gegen)
         self.status.setText("↩ Übernommen: " + ", ".join(gesetzt))
 
     # -- Vorlagen --------------------------------------------------------------------------
@@ -913,8 +929,8 @@ class AtelierFenster(QWidget):
             self.senden({"op": "vorlage", "name": name, "loeschen": True})
 
     def _als_standard(self) -> None:
-        if QMessageBox.question(self, "⭐ Als Standard", "Diese Einstellungen für alle Krea-Bilder übernehmen – auch "
-                                                         "für 🎛 Krea 2 und die KI im Chat?") == \
+        if QMessageBox.question(self, "⭐ Als Standard", "Diese Einstellungen für alle Bilder mit diesem Motor "
+                                                         "übernehmen – auch für die KI im Chat?") == \
                 QMessageBox.StandardButton.Yes:
             self.senden({"op": "als_standard", "einst": self.einst_lesen()})
 

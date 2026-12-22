@@ -293,7 +293,7 @@ Item {
             anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
             spacing: 8
             T { text: "🎨 Atelier"; font.pixelSize: 20; font.bold: true }
-            KleinKnopf { text: "🟣 " + fenster.st.modell_chip; an: true; tipp: "Bildmodell, Text-Encoder und VAE – klappt „Modelle“ auf"
+            KleinKnopf { text: fenster.st.modell_chip; an: true; tipp: "Bildmodell, Text-Encoder und VAE – klappt „Modelle“ auf"
                          onGeklickt: atelier.klappen("modelle", true) }
             Item { width: 10 }
             Klein { text: "Vorlagen:"; color: farbe.dim; font.pixelSize: 13 }
@@ -316,7 +316,7 @@ Item {
             KleinKnopf { text: "＋ merken"; tipp: "Die Einstellungen unter einem Namen merken"; onGeklickt: atelier.vorlageMerken() }
             KleinKnopf { text: "🗑"; tipp: "Die zuletzt gewählte Vorlage löschen"; onGeklickt: atelier.vorlageLoeschen() }
             T { Layout.fillWidth: true; text: fenster.st.fehlt ? "⚠ " + fenster.st.fehlt : ""; color: farbe.warn; elide: Text.ElideRight }
-            KleinKnopf { text: "⭐ Als Standard"; tipp: "Für alle Krea-Bilder übernehmen (auch 🎛 Krea 2 und die KI im Chat)"
+            KleinKnopf { text: "⭐ Als Standard"; tipp: "Für alle Bilder mit diesem Motor übernehmen (auch für die KI im Chat)"
                          onGeklickt: atelier.alsStandard() }
         }
     }
@@ -391,7 +391,7 @@ Item {
                 }
 
                 Klapp {
-                    schluessel: "rechnen"; titel: "⚙  Rechnen"; zusatz: "Krea-Werte"
+                    schluessel: "rechnen"; titel: "⚙  Rechnen"; zusatz: fenster.st.motor === "zimage" ? "Z-Image-Werte" : "Krea-Werte"
                     RowLayout {
                         width: parent.width
                         spacing: 8
@@ -414,10 +414,10 @@ Item {
                     schluessel: "modelle"; titel: "🧠  Modelle"; zusatz: "Text-Encoder · VAE"
                     Klein { text: "Bildmodell" }
                     Auswahl { width: parent.width; feld: "modell" }
-                    Klein { text: "Text-Encoder" }
-                    Auswahl { width: parent.width; feld: "text" }
-                    Klein { text: "VAE" }
-                    Auswahl { width: parent.width; feld: "vae" }
+                    Klein { text: "Text-Encoder"; visible: fenster.st.motor === "krea" }
+                    Auswahl { width: parent.width; feld: "text"; visible: fenster.st.motor === "krea" }
+                    Klein { text: "VAE"; visible: fenster.st.motor === "krea" }
+                    Auswahl { width: parent.width; feld: "vae"; visible: fenster.st.motor === "krea" }
                 }
 
                 Klapp {
@@ -465,6 +465,8 @@ Item {
                     schluessel: "gegen"; titel: "🚫  Gegen-Prompt & Detail-Satz"; zusatz: "ab CFG > 1"
                     Klein { text: "Gegen-Prompt" }
                     TextKasten { width: parent.width; feld: "negativ"; platzhalter: "Gegen-Prompt – wirkt erst ab CFG über 1" }
+                    Klein { width: parent.width; wrapMode: Text.WordWrap; visible: fenster.st.gegen_ruht; color: farbe.warn
+                            text: "⚠ Wirkt gerade nicht: oben bei ⚙ Rechnen CFG über 1 stellen (dann dauert es doppelt so lange)." }
                     Klein { text: "✨ Detail-Satz (mit „Detail“ an)" }
                     TextKasten { width: parent.width; height: 52; feld: "detail_satz"; enabled: !!fenster.ein.detail }
                 }
@@ -488,6 +490,13 @@ Item {
                 KleinKnopf { id: knopfSchlecht; objectName: "knopfSchlecht"; text: "👎"; tipp: "Gefällt mir nicht – auf Wunsch mit Grund"
                              onGeklickt: bewerten.oeffnen("schlecht", knopfSchlecht) }
                 KleinKnopf { text: "↩ Werte übernehmen"; tipp: "Prompt und Einstellungen dieses Bildes eintragen"; onGeklickt: atelier.uebernehmen() }
+                KleinKnopf { text: "🧬 Seed für " + (fenster.st.figur_name || "die Figur")
+                             tipp: "Den Seed dieses Bildes als Referenz-Seed der Figur übernehmen – „--figur“ malt dann damit"
+                             onGeklickt: atelier.seedFuerFigur() }
+                KleinKnopf { text: "🔐 SeedKern"
+                             tipp: "Den Seed dieses Bildes als Seedkern von " + (fenster.st.figur_name || "der Figur")
+                                   + " eintragen – vorher fragt NemiCLI: alter Seed durch neuen überschreiben?"
+                             onGeklickt: atelier.seedKern() }
                 KleinKnopf { text: "🔍 Öffnen"; tipp: "Im Bildbetrachter öffnen"; onGeklickt: atelier.oeffnen() }
                 KleinKnopf { text: "📂 Ordner"; tipp: "Den Ordner des Bildes öffnen"; onGeklickt: atelier.ordner() }
                 Item { Layout.fillWidth: true }
@@ -578,7 +587,7 @@ Item {
                             }
                             KleinKnopf {
                                 id: loraKnopf
-                                text: "＋ LoRA"; tipp: "Eine freigegebene Krea-LoRA in den Prompt setzen (<lora:name:stärke>)"
+                                text: "＋ LoRA"; tipp: "Eine freigegebene LoRA in den Prompt setzen (<lora:name:stärke>)"
                                 onGeklickt: loraMenue.popup(loraKnopf, 0, loraKnopf.height)
                                 Menu {
                                     id: loraMenue
@@ -590,7 +599,7 @@ Item {
                                         onObjectRemoved: (i, o) => loraMenue.removeItem(o)
                                     }
                                     MenuItem { visible: fenster.st.loras_menue.length === 0; height: visible ? implicitHeight : 0; enabled: false
-                                               text: "Keine freigegebene Krea-LoRA – im Controllcenter 🧩 LoRAs freigeben" }
+                                               text: "Keine freigegebene LoRA für dieses Modell – im Controllcenter 🧩 LoRAs freigeben" }
                                 }
                             }
                         }

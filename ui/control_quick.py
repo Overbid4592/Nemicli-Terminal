@@ -533,8 +533,7 @@ class ControlQuick(CF.ControlFenster):
 
     def _item(self, kennung: str) -> dict | None:
         """Eintrag der Leiste – für „befehl:/x“ der Bereich, in dem der Befehl steht."""
-        if kennung.startswith("befehl:"):
-            kennung = self.befehl_ort.get(kennung[7:], "")
+        kennung = self._eintrag_id(kennung)
         return next((z for z in self.bruecke.zeilen if z["id"] == kennung and z["art"] != "gruppe"), None)
 
     def _markieren(self, kennung: str) -> None:

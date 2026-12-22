@@ -1,7 +1,7 @@
 """control_fenster.py – 🎛 Nemi Controllcenter (/control): alle Befehle und Einstellungen an einem Ort.
 
-Oben die Kopfleiste mit der Suche über alle Befehle, links die Bereiche in Gruppen (Übersicht · Einstellungen ·
-Daten & Werkzeuge · Info & Prüfen), rechts ein Bereich als Karten: je Befehl Zeichen, Titel, Befehlsname und ein
+Oben die Kopfleiste mit der Suche über alle Befehle, links die Bereiche in Gruppen
+(kontrollzentrum.LEISTE; zusammengehörige Seiten als Reiter über dem Inhalt), rechts ein Bereich als Karten: je Befehl Zeichen, Titel, Befehlsname und ein
 Satz, rechts die Bedienung (Schalter, Auswahl oder Ausführen); ein Klick klappt weitere Knöpfe, eigene Eingabe,
 Hilfe, Favorit und das Ergebnis auf. Ein Sammelbefehl wird zum Abschnitt mit seinen Unterbefehlen. Zu Beginn die
 KI mit großem Eingabefeld und Kacheln; beim ersten Klick fliegt das Feld als Kugel nach unten rechts.
@@ -16,14 +16,14 @@ import os
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QPushButton,
                                QHBoxLayout, QLayout,
                                QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QScrollArea, QSizePolicy, QSpinBox,
+                               QScrollArea, QSizePolicy, QSlider, QSpinBox,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -50,12 +50,12 @@ _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufba
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
           "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13, "bild": 14,
           "kennzeichnung": 15, "nachbearbeitung": 16, "motoren": 17, "privatschutz": 18, "ressourcen": 19,
-          "office": 20, "freigaben": 21}
+          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23}
 EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                    "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
                    "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen",
-                   "office": "🗂 Nemi Office", "freigaben": "✅ Freigaben"}
-EINSTELL_NICHT_BILDER = ("privatschutz", "ressourcen", "office", "freigaben")      # Einstellungsseiten in der Gruppe „Einstellungen“
+                   "office": "🗂 Nemi Office", "freigaben": "✅ Freigaben",
+                   "guthaben": "🎁 Guthaben", "krea_raw": "🎞 Krea 2 Raw"}
 # Seiten, die beim Öffnen ihre Daten von der Sitzung holen ({"op": <id>})
 SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras")
 BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
@@ -1153,6 +1153,67 @@ class Kippschalter(QCheckBox):
         p.drawEllipse(QRectF(bahn.right() - d - 3.5 if an else bahn.left() + 3.5, bahn.top() + 3.5, d, d))
 
 
+class StempelVorschau(QFrame):
+    """Live-Vorschau des Bildstempels: ganzes Beispielbild und der Stempel in Originalgröße. Die Sitzung malt sie aus
+    den Werten der Seite, auch den noch nicht gespeicherten; bei schnellen Änderungen zählt nur die letzte."""
+    WARTEN_MS = 120
+
+    def __init__(self, fenster: "ControlFenster", f: dict, werte, form: str = ""):
+        super().__init__()
+        self.fenster, self.werte, self.nr = fenster, werte, 0
+        self.setObjectName("feld")
+        self.setStyleSheet(_stil_rahmen("feld", 12))
+        self.uhr = QTimer(self)
+        self.uhr.setSingleShot(True)
+        self.uhr.setInterval(self.WARTEN_MS)
+        self.uhr.timeout.connect(self.holen)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 10, 14, 12)
+        kopf = QHBoxLayout()
+        kopf.addWidget(label(str(f.get("titel") or ""), 10.5, "text", fett=True), 1)
+        self.form = _wahlliste([{"text": str(t), "zusatz": str(w)} for w, t in f.get("optionen") or []])
+        self.form.setAccessibleName("Bildformat der Vorschau")
+        self.form.setCurrentIndex(max(0, self.form.findData(form)))
+        self.form.currentIndexChanged.connect(self.anstossen)
+        kopf.addWidget(self.form)
+        v.addLayout(kopf)
+        v.addWidget(label(str(f.get("hilfe") or ""), 9.5, "dim"))
+        reihe = QHBoxLayout()
+        reihe.setSpacing(16)
+        self.ganz, self.nah = QLabel(), QLabel()
+        self.ganz.setMinimumHeight(300)                       # die Felder darunter springen beim Formatwechsel nicht
+        reihe.addWidget(self.ganz, 0, Qt.AlignmentFlag.AlignTop)
+        rechts = QVBoxLayout()
+        self.titel = label("", 9.5, "dim")
+        rechts.addWidget(self.titel)
+        rechts.addSpacing(6)
+        rechts.addWidget(label("Stempel in Originalgröße", 9.5, "dim"))
+        rechts.addWidget(self.nah)
+        rechts.addStretch(1)
+        reihe.addLayout(rechts, 1)
+        v.addLayout(reihe)
+
+    def anstossen(self, *_args) -> None:
+        self.uhr.start()
+
+    def holen(self) -> None:
+        self.nr += 1
+        self.fenster.senden({"op": "stempel_vorschau", "nr": self.nr, "werte": self.werte(),
+                             "form": str(self.form.currentData() or "")})
+
+    def zeigen(self, ev: dict) -> None:
+        if ev.get("nr") != self.nr:                           # überholt
+            return
+        if ev.get("fehler"):
+            self.titel.setText(f"⚠ {ev['fehler']}")
+            return
+        self.titel.setText(f"Ganzes Bild, verkleinert: {ev.get('titel') or ''}")
+        for feld, schluessel in ((self.ganz, "ganz"), (self.nah, "nah")):
+            bild = QPixmap()
+            if bild.loadFromData(QByteArray.fromBase64(str(ev.get(schluessel) or "").encode("ascii"))):
+                feld.setPixmap(bild)
+
+
 class EinstellSeite(_Seite):
     """Einstellungsseite aus kontrollzentrum.einstell_seiten(): Abschnitte mit Schaltern und Zahlenfeldern, je Feld
     ein Config-Schlüssel. Geänderte Felder tragen einen Punkt; „↺“ setzt ein Feld auf die Vorgabe."""
@@ -1163,15 +1224,18 @@ class EinstellSeite(_Seite):
         self.kennung = kennung
         self.daten: dict = {}
         self.felder: dict[str, tuple[dict, QWidget]] = {}
+        self.vorschau: StempelVorschau | None = None
         self.lay.addWidget(label(titel, 20, "text", fett=True))
         self.lay.addWidget(label("wird geladen …", 11, "dim"))
 
     def setzen(self, daten: dict) -> None:
         self.daten = daten
         self.felder = {}
+        self._form = str(self.vorschau.form.currentData() or "") if self.vorschau is not None else ""
+        self.vorschau = None
         self.leeren()
-        gruppe = "Einstellungen" if self.kennung in EINSTELL_NICHT_BILDER else "Bilder"
-        self.lay.addWidget(label(f"Controllcenter  ›  {gruppe}", 9, "blass", umbruch=False))
+        gruppe = self.fenster.gruppe_von.get(self.kennung, "")
+        self.lay.addWidget(label("  ›  ".join(x for x in ("Controllcenter", gruppe) if x), 9, "blass", umbruch=False))
         self.lay.addWidget(label(str(daten.get("titel") or ""), 20, "text", fett=True))
         if daten.get("satz"):
             self.lay.addWidget(label(str(daten["satz"]), 10.5, "dim"))
@@ -1188,8 +1252,18 @@ class EinstellSeite(_Seite):
             knoepfe.addWidget(speichern)
             self.lay.addLayout(knoepfe)
         self.lay.addStretch(1)
+        if self.vorschau is not None:
+            for _f, feld in self.felder.values():
+                signal = (feld.textChanged if isinstance(feld, QLineEdit) else feld.currentIndexChanged
+                          if isinstance(feld, QComboBox) else feld.valueChanged if isinstance(feld, QSlider) else None)
+                if signal is not None:
+                    signal.connect(self.vorschau.anstossen)
+            self.vorschau.holen()
 
     def _zeile(self, f: dict) -> QWidget:
+        if f.get("art") == "vorschau":
+            self.vorschau = StempelVorschau(self.fenster, f, self.werte, self._form)
+            return self.vorschau
         rahmen = QFrame()
         rahmen.setObjectName("feld")
         rahmen.setStyleSheet(f"QFrame#feld {{ background: {FARBE['flaeche']}; border: 1px solid {FARBE['rand']}; "
@@ -1201,7 +1275,7 @@ class EinstellSeite(_Seite):
         titel = str(f.get("titel") or "") + ("  •" if f.get("geaendert") and not f.get("sofort") else "")
         texte.addWidget(label(titel, 10.5, "text", fett=True))
         if f.get("art") == "info" and f.get("wert"):
-            texte.addWidget(label(str(f["wert"]), 10.5, "cyan"))
+            texte.addWidget(label(str(f["wert"]), 18 if f.get("gross") else 10.5, "cyan", fett=bool(f.get("gross"))))
         if f.get("hilfe"):
             texte.addWidget(label(str(f["hilfe"]), 9.5, "dim"))
         h.addLayout(texte, 1)
@@ -1219,6 +1293,31 @@ class EinstellSeite(_Seite):
             feld = Kippschalter()
             feld.setAccessibleName(str(f.get("titel") or ""))
             feld.setChecked(bool(f.get("wert")))
+        elif art == "text":
+            feld = QLineEdit(str(f.get("wert") or ""))
+            feld.setMaxLength(int(f.get("hi") or 200))
+            feld.setPlaceholderText(str(f.get("vorgabe") or ""))
+            feld.setAccessibleName(str(f.get("titel") or ""))
+            feld.setFont(schrift(10.5))
+            feld.setMinimumWidth(380)
+            feld.setStyleSheet(_feld_stil())
+        elif art == "auswahl":
+            feld = _wahlliste([{"text": str(t), "zusatz": str(w)} for w, t in f.get("optionen") or []])
+            feld.setAccessibleName(str(f.get("titel") or ""))
+            feld.setCurrentIndex(max(0, feld.findData(str(f.get("wert") or ""))))
+        elif art == "regler":
+            feld = QSlider(Qt.Orientation.Horizontal)
+            feld.setRange(int(f.get("lo") or 0), int(f.get("hi") or 100))
+            feld.setSingleStep(int(f.get("schritt") or 1))
+            feld.setPageStep(int(f.get("schritt") or 1) * 4)
+            feld.setAccessibleName(str(f.get("titel") or ""))
+            feld.setFixedWidth(240)
+            stand = label("", 10.5, "text", umbruch=False)
+            stand.setMinimumWidth(52)
+            feld.valueChanged.connect(lambda n, e=str(f.get("einheit") or ""): stand.setText(f"{n} {e}".strip()))
+            feld.setValue(int(f["wert"] if f.get("wert") is not None else f.get("vorgabe") or 0))
+            stand.setText(f"{feld.value()} {f.get('einheit') or ''}".strip())
+            h.addWidget(stand)
         else:
             komma = art == "komma"
             feld = QDoubleSpinBox() if komma else QSpinBox()
@@ -1253,6 +1352,10 @@ class EinstellSeite(_Seite):
     def _vorgabe(f: dict, feld: QWidget) -> None:
         if isinstance(feld, QCheckBox):
             feld.setChecked(bool(f.get("vorgabe")))
+        elif isinstance(feld, QLineEdit):
+            feld.setText(str(f.get("vorgabe") or ""))
+        elif isinstance(feld, QComboBox):
+            feld.setCurrentIndex(max(0, feld.findData(str(f.get("vorgabe") or ""))))
         elif f.get("vorgabe") is None:
             feld.setValue(feld.minimum())
         else:
@@ -1263,6 +1366,10 @@ class EinstellSeite(_Seite):
         for schluessel, (f, feld) in self.felder.items():
             if isinstance(feld, QCheckBox):
                 raus[schluessel] = feld.isChecked()
+            elif isinstance(feld, QLineEdit):
+                raus[schluessel] = feld.text().strip() or None
+            elif isinstance(feld, QComboBox):
+                raus[schluessel] = feld.currentData()
             elif f.get("vorgabe") is None and feld.value() == feld.minimum():
                 raus[schluessel] = None
             else:
@@ -2898,6 +3005,44 @@ class FrageDialog(QDialog):
         self.accept()
 
 
+class ReiterLeiste(QWidget):
+    """Reiter über dem Inhalt: die Seiten, die in der Leiste unter einem Eintrag stehen."""
+    gewaehlt = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.knoepfe: dict[str, QPushButton] = {}
+        self.lay = QHBoxLayout(self)
+        self.lay.setContentsMargins(36, 14, 36, 0)
+        self.lay.setSpacing(8)
+        self.hide()
+
+    def zeigen(self, teile: list[tuple[str, str]], aktiv: str) -> None:
+        """teile: [(Seiten-ID, Text)]; weniger als zwei = keine Reiter."""
+        if [k for k, _ in teile] != list(self.knoepfe):
+            while self.lay.count():
+                if (w := self.lay.takeAt(0).widget()) is not None:
+                    w.hide()
+                    w.deleteLater()
+            self.knoepfe = {}
+            for kennung, text in teile:
+                k = QPushButton(text)
+                k.setFont(schrift(10.5))
+                k.setCheckable(True)
+                k.setCursor(Qt.CursorShape.PointingHandCursor)
+                k.setStyleSheet(f"QPushButton {{ background: {FARBE['flaeche']}; color: {FARBE['dim']}; border: 1px solid "
+                                f"{FARBE['rand']}; border-radius: 12px; padding: 7px 16px; }}"
+                                f"QPushButton:hover {{ color: {FARBE['text']}; }}"
+                                f"QPushButton:checked {{ color: {FARBE['text']}; border: 1px solid {FARBE['lila']}; }}")
+                k.clicked.connect(lambda _an=False, i=kennung: self.gewaehlt.emit(i))
+                self.lay.addWidget(k)
+                self.knoepfe[kennung] = k
+            self.lay.addStretch(1)
+        for kennung, k in self.knoepfe.items():
+            k.setChecked(kennung == aktiv)
+        self.setVisible(len(teile) > 1)
+
+
 class ControlFenster(QWidget):
     def __init__(self, leitung=None, fortsetzen: bool = False):
         super().__init__()
@@ -2909,6 +3054,9 @@ class ControlFenster(QWidget):
         self.bereich_daten: dict[str, dict] = {}
         self.befehl_ort: dict[str, str] = {}
         self.befehl_kurz: dict[str, str] = {}
+        self.unter: dict[str, str] = {}                       # Seite mit Reiter -> ihr Eintrag in der Leiste
+        self.reiter_von: dict[str, list[tuple[str, str]]] = {}
+        self.gruppe_von: dict[str, str] = {}
         self.suchindex: list[dict] = []
         self.testbilder, self.testbild_max = 0, 1
         self.setObjectName("control")
@@ -2945,7 +3093,14 @@ class ControlFenster(QWidget):
                   self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich,
                   *self.einstell.values()):
             self.stapel.addWidget(s)
-        koerper.addWidget(self.stapel, 1)
+        self.reiter = ReiterLeiste()
+        self.reiter.gewaehlt.connect(self.waehlen_id)
+        rechts = QVBoxLayout()
+        rechts.setContentsMargins(0, 0, 0, 0)
+        rechts.setSpacing(0)
+        rechts.addWidget(self.reiter)
+        rechts.addWidget(self.stapel, 1)
+        koerper.addLayout(rechts, 1)
         v.addLayout(koerper, 1)
 
         self.zeiger = Geistzeiger(self)
@@ -3129,21 +3284,28 @@ class ControlFenster(QWidget):
 
     # -- Baum ---------------------------------------------------------------------------------
     def _baum_bauen(self, aeste: list[dict]) -> None:
-        """Leiste links in den Gruppen aus kontrollzentrum.baum(): Übersicht (Start, Häufig genutzt) · Einstellungen ·
-        Bilder · Daten · Info & Prüfen. Befehle stehen nicht in der Leiste, sondern als Karten im Bereich."""
+        """Leiste links in den Gruppen aus kontrollzentrum.baum(), zuerst der Überblick (Start, Häufig genutzt).
+        Seiten mit „unter“ sind Reiter ihres Eintrags. Befehle stehen nicht in der Leiste, sondern als Karten im Bereich."""
         self.baum_daten = aeste
         self.bereich_daten: dict[str, dict] = {}
         self.befehl_ort: dict[str, str] = {}
         self.befehl_kurz: dict[str, str] = {}
+        self.unter, self.reiter_von, self.gruppe_von = {}, {}, {}
         reihen: list[tuple[str, list]] = []
         for ast in aeste:
             kennung = str(ast.get("id") or "")
             if ast.get("gruppe"):
                 titel = str(ast.get("titel") or "")
-                reihen.append((titel, [("start", "🏠 Start", 0)] if titel == "Übersicht" else []))
+                reihen.append((titel, [("start", "🏠 Start", 0)] if titel == "Überblick" else []))
                 continue
             if not reihen:
-                reihen.append(("Übersicht", [("start", "🏠 Start", 0)]))
+                reihen.append(("Überblick", [("start", "🏠 Start", 0)]))
+            eltern = str(ast.get("unter") or "")
+            self.gruppe_von[kennung] = reihen[-1][0]
+            if ast.get("reiter") and (kennung in SEITEN or kennung.startswith("thema:")):
+                self.reiter_von.setdefault(eltern or kennung, []).append((kennung, str(ast["reiter"])))
+            if eltern:
+                self.unter[kennung] = eltern
             if kennung.startswith("thema:") or kennung == "favoriten":
                 befehle = []
                 for kind in ast.get("kinder") or []:
@@ -3156,14 +3318,26 @@ class ControlFenster(QWidget):
                         self.befehl_ort.setdefault(name, kennung)
                 titel = "⭐ Häufig genutzt" if kennung == "favoriten" else str(ast.get("titel") or "")
                 self.bereich_daten[kennung] = {"titel": titel, "befehle": befehle}
-                reihen[-1][1].append((kennung, titel, len(befehle) if kennung != "favoriten" else 0))
-            elif kennung in SEITEN:
+                if not eltern:
+                    reihen[-1][1].append((kennung, titel, len(befehle) if kennung != "favoriten" else 0))
+            elif kennung in SEITEN and not eltern:
                 reihen[-1][1].append((kennung, str(ast.get("titel") or kennung), 0))
         self._leiste_fuellen(reihen)
         if self.gewaehlt:
             self._markieren(self.gewaehlt)
         if self.stapel.currentIndex() == SEITEN["bereich"] and self.bereich.kennung in self.bereich_daten:
             self._bereich_zeigen(self.bereich.kennung, self.bereich.fokus)        # neuer Stand (z. B. Favoriten)
+        self._reiter_zeigen(self.gewaehlt)
+
+    def _eintrag_id(self, kennung: str) -> str:
+        """Der Eintrag der Leiste zu einer Seite oder einem Befehl („befehl:/x“ -> Bereich, Reiter -> sein Eintrag)."""
+        if kennung.startswith("befehl:"):
+            kennung = self.befehl_ort.get(kennung[7:], "")
+        return self.unter.get(kennung, kennung)
+
+    def _reiter_zeigen(self, kennung: str) -> None:
+        seite = self.befehl_ort.get(kennung[7:], "") if kennung.startswith("befehl:") else kennung
+        self.reiter.zeigen(self.reiter_von.get(self._eintrag_id(kennung), []), seite)
 
     def _leiste_fuellen(self, reihen: list) -> None:
         """reihen: [(Gruppe, [(kennung, Text, Zahl), …]), …] als Einträge im Baum."""
@@ -3186,8 +3360,7 @@ class ControlFenster(QWidget):
 
     def _item(self, kennung: str) -> QTreeWidgetItem | None:
         """Eintrag der Leiste – für „befehl:/x“ der Bereich, in dem der Befehl steht."""
-        if kennung.startswith("befehl:"):
-            kennung = self.befehl_ort.get(kennung[7:], "")
+        kennung = self._eintrag_id(kennung)
         if kennung == "suche":
             return None
         for i in range(self.baum.topLevelItemCount()):
@@ -3260,6 +3433,7 @@ class ControlFenster(QWidget):
         self.gewaehlt = "suche"
         self._zur_kugel()
         self._markieren("suche")
+        self._reiter_zeigen("suche")
         self.stapel.setCurrentIndex(SEITEN["bereich"])
         liste = self.treffer(text)
         self.bereich.spruenge = self.einstell_treffer(text)
@@ -3291,6 +3465,7 @@ class ControlFenster(QWidget):
         """Eine Seite zeigen: „start“, „favoriten“, „thema:…“, „befehl:/x“ (sein Bereich, die Karte offen),
         „gesundheit“, „system“, „modelle“, „terminal“ …"""
         self.gewaehlt = kennung
+        self._reiter_zeigen(kennung)
         if kennung == "start":
             self._markieren("start")
             self.stapel.setCurrentIndex(SEITEN["start"])
@@ -3423,6 +3598,9 @@ class ControlFenster(QWidget):
             self.bereich.setzen(str(ev.get("id") or ""), ev["eintraege"])
         elif t == "einstellungen" and str(ev.get("id") or "") in self.einstell:
             self.einstell[str(ev["id"])].setzen(ev)
+        elif t == "stempel_vorschau":
+            if (seite := self.einstell.get("kennzeichnung")) is not None and seite.vorschau is not None:
+                seite.vorschau.zeigen(ev)
         elif t == "ausgefuehrt":
             text = ("✓ " if ev.get("ok") else "⚠ ") + str(ev.get("zeile") or "") + (
                 f" – {ev['text']}" if ev.get("text") else "")

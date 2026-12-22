@@ -38,7 +38,7 @@ def schreiben(seite, office: str | Path) -> Path | None:
     if app == "schreiben":
         from buero import ablage
         from office_schreiben import qt_zu_modell
-        ablage.text_speichern(ziel, "docx", qt_zu_modell(seite.feld.document()))
+        ablage.text_speichern(ziel, "docx", qt_zu_modell(seite.dokument_zum_sichern()))
     elif app == "tabelle":
         from buero import tabformate
         atomar.bytes_schreiben(str(ziel), tabformate.ods_bytes(seite.modell.mappe))
@@ -46,7 +46,7 @@ def schreiben(seite, office: str | Path) -> Path | None:
         from PySide6.QtCore import QBuffer, QIODevice
         puffer = QBuffer()
         puffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        seite.leinwand.bild.save(puffer, "PNG")
+        seite.leinwand.mit_herkunft(seite.leinwand.bild).save(puffer, "PNG")
         atomar.bytes_schreiben(str(ziel), bytes(puffer.data()))
     atomar.text_schreiben(ziel.with_suffix(".json"), json.dumps(
         {"app": app, "titel": seite.name(), "pfad": seite.pfad or "", "zeit": time.time(), "datei": ziel.name},

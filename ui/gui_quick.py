@@ -92,7 +92,7 @@ def chat_liste(chats: list, aktuell, suche: str = "", heute: date | None = None)
 
 
 # -- Einstellungsseite: Bereiche links, Zeilen rechts ---------------------------------------
-# Arten einer Zeile: kipp (An/Aus), wahl (wenige kurze Optionen), liste (Aufklappliste), zahl, info, knopf.
+# Arten einer Zeile: kipp (An/Aus), wahl (wenige kurze Optionen), liste (Aufklappliste), zahl, text, info, knopf.
 _ZEILE_LEER = {"id": "", "art": "", "titel": "", "hilfe": "", "optionen": [], "an": False, "wert_text": "",
                "wert_feld": "", "einheit": "", "vorgabe_text": "", "geaendert": False, "knopf_text": ""}
 WAHL_ZEICHEN_MAX = 44                                  # mehr Text als Knöpfe nebeneinander: Aufklappliste
@@ -134,11 +134,21 @@ def kz_zeile(seite: str, f: dict) -> dict | None:
          "hilfe": str(f.get("hilfe") or ""), "seite": seite, "schluessel": schluessel}
     if art == "schalter":
         z.update(art="kipp", an=bool(f.get("wert")))
-    elif art in ("zahl", "komma"):
+    elif art in ("zahl", "komma", "regler"):
         vorgabe = f.get("vorgabe")
         z.update(art="zahl", wert_feld=zahl_text(f.get("wert")), einheit=str(f.get("einheit") or ""),
                  vorgabe_text=f"Vorgabe {zahl_text(vorgabe)}" if vorgabe is not None else "Vorgabe",
                  geaendert=bool(f.get("geaendert")), lo=f.get("lo"), hi=f.get("hi"))
+    elif art == "text":
+        z.update(art="text", wert_feld=str(f.get("wert") or ""), vorgabe_text=str(f.get("vorgabe") or ""),
+                 geaendert=bool(f.get("geaendert")), hi=f.get("hi") or 200)
+    elif art == "auswahl":
+        z["optionen"] = [{"wert": str(w), "text": str(t), "aktiv": w == f.get("wert"), "tipp": str(t)}
+                         for w, t in f.get("optionen") or []]
+        if sum(len(o["text"]) for o in z["optionen"]) <= WAHL_ZEICHEN_MAX and len(z["optionen"]) <= 4:
+            z["art"] = "wahl"
+        else:
+            z.update(art="liste", wert_text=next((o["text"] for o in z["optionen"] if o["aktiv"]), "Wählen …"))
     elif art == "info":
         z.update(art="info", wert_text=str(f.get("wert") or ""))
     elif art == "knopf":
@@ -487,6 +497,10 @@ class Bruecke(QObject):
             neu = wert == "an"
         elif z["art"] == "zahl":
             neu = wert.strip().replace(",", ".") or None       # leer = Vorgabe; prüfen tut die Sitzung
+        elif z["art"] == "text":
+            neu = wert.strip() or None
+        elif z["art"] in ("wahl", "liste") and any(o["wert"] == wert for o in z["optionen"]):
+            neu = wert
         else:
             return
         self._einst_zeigen(f"⏳ {z['titel']} …")

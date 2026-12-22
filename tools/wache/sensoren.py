@@ -119,8 +119,9 @@ class ProzessSensor:
             extra = {"cpu": round(p["cpu"], 2), "mem_mb": round(p["mem"], 2), "threads": p["threads"]}
             if luecke:
                 extra["nachgeholt"] = True
-            if self._eigen_kandidat(p["name"], eltern):      # Pfad des Elternprozesses für regeln.eigener_aufruf
-                extra["eltern_exe"] = self._elternexe(p["ppid"], aktuell)
+            if (eltern_exe := self._elternexe(p["ppid"], aktuell)):      # Teil des Fingerabdrucks (wiedererkennung)
+                extra["eltern_exe"] = eltern_exe
+            if self._eigen_kandidat(p["name"], eltern):      # Aufruf des Elternprozesses für regeln.eigener_aufruf
                 extra.update(self._elternaufruf(p["ppid"]))
             out.append(Ereignis(
                 PROZESS, "process_start", f"Prozess gestartet: {p['name']} (PID {pid})",

@@ -873,7 +873,7 @@ class Lauf:
             e["ampel"], e["grund"] = systemstand.ampel(e)
             if e.get("pfad") and e["ampel"] == systemstand.ROT:      # Stand der Datei für VS-001
                 k = self.c.execute("SELECT sha256 FROM code WHERE pfad=?", (e["pfad"],)).fetchone()
-                e["sha256"] = (k[0] or "") if k else ""
+                e["sha256"] = e.get("sha256") or ((k[0] or "") if k else "")
             zeilen.append((self.lid, e["art"], e["name"], e["pfad"], e["detail"], e["status"],
                            e["signierer"], e["ampel"], e["grund"], e["neu"]))
         self.c.execute("DELETE FROM system WHERE lauf=?", (self.lid,))
@@ -988,8 +988,10 @@ def funde_als_alarme(speicher, eintraege: list[dict], scan: str = "Vollscan") ->
     """Rote Einträge des Systemstands werden einmal je Fund ein Alarm (Vorbild: Hayabusa/Chainsaw liefern
     Treffer statt Listen) – so bekommen sie ein Urteil und wiederholen sich nicht bei jedem Lauf. Was
     schon einmal gemeldet wurde (egal mit welchem Urteil), kommt nicht noch einmal – außer die Datei hat
-    seitdem einen anderen SHA-256 (ausgetauschtes Programm am selben Ort): dann ein neuer Alarm."""
+    seitdem einen anderen SHA-256 (ausgetauschtes Programm am selben Ort) oder steht erst jetzt auf der
+    Liste bösartiger Treiber: dann ein neuer Alarm."""
     from .ereignisse import Alarm, Schwere
+    from .treiberliste import BOESARTIG
     from .systemstand import ROT
     ganz_stumm, paare = _vs_stumm()
     if ganz_stumm:
@@ -1009,25 +1011,30 @@ def funde_als_alarme(speicher, eintraege: list[dict], scan: str = "Vollscan") ->
                 sha = sha256_datei(str(e["pfad"]))
             except Exception:
                 sha = ""
+        boesartig = e.get("liste") == BOESARTIG
         stand = {"sha256": sha, "signierer": str(e.get("signierer") or "")}
+        if boesartig:
+            stand["liste"] = BOESARTIG
         vorher = speicher.letzter_alarm_zu(VS_REGEL, subjekt)
         geaendert = ""
         if vorher is not None:
             mw = speicher.messwerte(vorher.id)
-            if "sha256" not in mw:                  # Fund von vor dem Stand-Vergleich: heutigen Stand übernehmen
+            erst_jetzt = boesartig and mw.get("liste") != BOESARTIG
+            if not erst_jetzt and "sha256" not in mw:   # Fund von vor dem Stand-Vergleich: heutigen Stand übernehmen
                 speicher.messwerte_setzen(vorher.id, {**mw, **stand})
                 continue
-            if not sha or sha == mw.get("sha256"):
+            if not erst_jetzt and (not sha or sha == mw.get("sha256")):
                 continue
-            geaendert = (f"\nDatei seit dem letzten Fund verändert: SHA-256 vorher {str(mw.get('sha256') or '–')[:16]}…, "
-                         f"jetzt {sha[:16]}…" + (f"; Signierer vorher {mw.get('signierer') or '–'}"
-                                                 if mw.get("signierer") != stand["signierer"] else ""))
+            if sha and mw.get("sha256") and sha != mw["sha256"]:
+                geaendert = (f"\nDatei seit dem letzten Fund verändert: SHA-256 vorher {str(mw.get('sha256') or '–')[:16]}…, "
+                             f"jetzt {sha[:16]}…" + (f"; Signierer vorher {mw.get('signierer') or '–'}"
+                                                     if mw.get("signierer") != stand["signierer"] else ""))
         text = (f"{_ART_NAME.get(e['art'], e['art'])} „{e['name']}“ – {e.get('pfad') or 'ohne Pfad'}\n"
                 f"Ampel rot: {e.get('grund', '')}\n"
                 f"Signatur: {e.get('status') or '?'}" + (f" ({e['signierer']})" if e.get("signierer") else "")
                 + (f"\nDetail: {str(e.get('detail'))[:300]}" if e.get("detail") else "") + geaendert)
         a = Alarm(titel=f"{scan}: {_ART_NAME.get(e['art'], e['art'])} rot" + (" – Datei verändert" if geaendert else ""),
-                  text=text, schwere=Schwere.HOCH if geaendert else Schwere.MITTEL, regel=VS_REGEL,
+                  text=text, schwere=Schwere.HOCH if geaendert or boesartig else Schwere.MITTEL, regel=VS_REGEL,
                   quelle="vollscan", subjekt=subjekt)
         neu.append(a)
         staende[a.id] = stand
@@ -1065,6 +1072,9 @@ def _systemteil(c: sqlite3.Connection, lid: int) -> list[str]:
             continue
         gruen = sum(1 for r in teil if r[6] == GRUEN)
         z += ["", f"### {titel} ({len(teil)}, davon {gruen} grün)", ""]
+        if art == "treiber":
+            from . import treiberliste
+            z += [f"Verglichen mit: {treiberliste.zeile()}", ""]
         # Grüne nur bei kleinen Listen einzeln – sonst ginge das Wichtige unter.
         zeigen = [r for r in teil if r[6] != GRUEN or len(teil) <= 15]
         zeigen.sort(key=lambda r: ({ROT: 0, GELB: 1}.get(r[6], 2), r[1].lower()))

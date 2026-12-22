@@ -18,6 +18,40 @@ Item {
 
     component KleinKnopf: WellenKnopf { grundfarbe: farbe.flaeche_hoch; implicitHeight: 38 }
 
+    // Ein Teil des Outfit-Wunschs: leer = sie wählt es selbst
+    component WunschFeld: Rectangle {
+        property alias text: eingabe.text
+        property string titel: ""
+        property string teil: ""
+        property string gespeichert: ""                    // nur ein wirklich neuer Wert ersetzt Getipptes
+        readonly property string figurName: fenster.st.name || ""
+        onGespeichertChanged: eingabe.text = gespeichert
+        onFigurNameChanged: eingabe.text = gespeichert
+        Layout.fillWidth: true
+        implicitHeight: 40
+        radius: 11
+        color: farbe.flaeche_hell
+        border.width: 1
+        border.color: eingabe.activeFocus ? farbe.cyan : "transparent"
+        T { id: wunschTitel; anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+            text: parent.titel; font.pixelSize: 13; color: farbe.dim }
+        TextField {
+            id: eingabe
+            objectName: "wunsch_" + parent.teil
+            anchors { left: wunschTitel.right; leftMargin: 8; right: parent.right; rightMargin: 8
+                      verticalCenter: parent.verticalCenter }
+            placeholderText: "sie wählt selbst"
+            placeholderTextColor: farbe.blass
+            color: farbe.text
+            selectionColor: farbe.cyan
+            font.family: schrift.familie
+            font.pixelSize: 14
+            maximumLength: 120
+            background: Item {}
+            Keys.onEscapePressed: { focus = false; motive.anhalten() }
+        }
+    }
+
     RowLayout {
         anchors { fill: parent; margins: 16 }
         spacing: 16
@@ -59,7 +93,7 @@ Item {
                         background: Item {}
                         text: fenster.st.suche
                         onTextEdited: motive.suchen(text)
-                        Keys.onEscapePressed: motive.suchen("")
+                        Keys.onEscapePressed: { motive.suchen(""); motive.anhalten() }
                     }
                 }
                 ListView {
@@ -119,7 +153,42 @@ Item {
                 KleinKnopf { objectName: "malen"; text: fenster.st.malt ? "🎨  Malt …" : "🎨  Fehlende malen"
                              grundfarbe: farbe.blase_a; enabled: fenster.st.malbar && fenster.st.fehlend > 0
                              onGeklickt: motive.fehlendeMalen() }
+                KleinKnopf { objectName: "anhalten"; text: "⏹  Anhalten"; visible: fenster.st.malt; onGeklickt: motive.anhalten() }
                 KleinKnopf { text: "↻"; implicitWidth: 46; onGeklickt: motive.neuLaden() }
+            }
+
+            // ------------------------------------------------------------ Outfit-Wunsch
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: wunschSpalte.implicitHeight + 20
+                radius: rund.gross
+                color: farbe.flaeche
+                border.color: fenster.st.wunsch_an ? farbe.cyan : farbe.rand
+                ColumnLayout {
+                    id: wunschSpalte
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
+                    spacing: 8
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        T { text: "👗 Dein Outfit-Wunsch"; font.bold: true; font.pixelSize: 15 }
+                        Klein { text: fenster.st.wunsch_an ? "· trägt sie gerade" : "· leer = "
+                                      + (fenster.st.name || "sie") + " wählt selbst, den Rest auch" }
+                        Item { Layout.fillWidth: true }
+                        KleinKnopf { objectName: "einkleiden"; text: fenster.st.malt ? "👗  Malt …" : "👗  Einkleiden & malen"
+                                     grundfarbe: farbe.blase_a; enabled: fenster.st.figur && !fenster.st.malt
+                                     onGeklickt: motive.einkleiden(oberteil.text, unten.text, schuhe.text) }
+                        KleinKnopf { text: "↩  Grundkleidung"; enabled: fenster.st.wunsch_an && !fenster.st.malt
+                                     onGeklickt: motive.grundkleidung() }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        WunschFeld { id: oberteil; titel: "👕 Oberteil"; teil: "oberteil"; gespeichert: fenster.st.wunsch.oberteil || "" }
+                        WunschFeld { id: unten; titel: "👖 Hose / Rock"; teil: "unten"; gespeichert: fenster.st.wunsch.unten || "" }
+                        WunschFeld { id: schuhe; titel: "👠 Schuhe"; teil: "schuhe"; gespeichert: fenster.st.wunsch.schuhe || "" }
+                    }
+                }
             }
 
             Rectangle {

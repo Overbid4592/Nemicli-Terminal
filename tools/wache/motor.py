@@ -56,7 +56,7 @@ from . import MODELL_ORDNER, ORDNER, TRAINING_LOG, ordner_anlegen
 from .absolvierung import REGEL as ABSOLVIERUNG_REGEL, Absolvierung
 from . import detektor as _detektor_modul
 from . import folgen as _folgen_modul
-from .detektor import Detektor
+from .detektor import Detektor, NIE_GESEHEN
 from .ereignisse import DATEI, KI, NETZ, PROZESS, SYSTEM, Alarm, Ereignis, Schwere
 from .folgen import FolgenDetektor
 from .inventar import Inventar, PROZESS as INV_PROZESS, neue_als_ereignisse
@@ -75,22 +75,28 @@ from .vollscan import Baseline
 def schnappschuss(speicher, alarme: list) -> int:
     """Signatur und Stand (SHA-256, Größe, Änderungszeit) des Programms beim Alarm festhalten – später kann die
     Datei fehlen oder getauscht sein; die Dämpfung nach „harmlos“ gilt nur für diesen Stand. Je Programmpfad
-    wird einmal geprüft."""
+    wird einmal geprüft. Dazu der Fingerabdruck des Falls für die Wiedererkennung (`wk`)."""
     from .herkunft import eigene_summe, fingerabdruck, signatur_zeile
+    from .wiedererkennung import kennung
     n = 0
     je_pfad: dict[str, dict] = {}
     for a in alarme:
         try:
             ev = speicher.ereignis(a.ereignis_id) if a.ereignis_id else None
-            if ev is None or not ev.exe:
+            if ev is None:
                 continue
-            werte = je_pfad.get(ev.exe.lower())
-            if werte is None:
-                fp = fingerabdruck(ev.exe)
-                werte = {"herkunft": " · ".join(t for t in (signatur_zeile(ev.exe), eigene_summe(ev.exe)) if t),
-                         **({k: fp[k] for k in ("sha256", "groesse", "mtime")} if fp else {})}
-                je_pfad[ev.exe.lower()] = werte
-            speicher.messwerte_setzen(a.id, {**werte, "zeit": time.time()})
+            werte = {}
+            if ev.exe:
+                werte = je_pfad.get(ev.exe.lower())
+                if werte is None:
+                    fp = fingerabdruck(ev.exe)
+                    werte = {"herkunft": " · ".join(t for t in (signatur_zeile(ev.exe), eigene_summe(ev.exe)) if t),
+                             **({k: fp[k] for k in ("sha256", "groesse", "mtime")} if fp else {})}
+                    je_pfad[ev.exe.lower()] = werte
+            wk = kennung(a, ev, str(werte.get("sha256") or ""))
+            if not werte and not wk:
+                continue
+            speicher.messwerte_setzen(a.id, {**werte, **({"wk": wk} if wk else {}), "zeit": time.time()})
             n += 1
         except Exception:
             continue
@@ -222,7 +228,7 @@ class Motor:
         # Selbst erzeugte Alarme (WS-001: Wache-Dateien verändert) – gehen beim nächsten Takt hinaus.
         self._selbst_alarme: deque[Alarm] = deque(maxlen=50)
         self.detektor = Detektor(MODELL_ORDNER / "prozesse.json", self.prozess_merkmale,
-                                 schwelle=self.e["schwelle"], kontamination=self.e["kontamination"],
+                                 schwelle=self.e["schwelle"], kontamination=self.e["kontamination"], schatten=True,
                                  **self._siegel("prozesse"))
         self.datei_detektor = Detektor(MODELL_ORDNER / "dateien.json", DateiMerkmale(self.baseline),
                                        schwelle=self.e["schwelle"],
@@ -294,6 +300,8 @@ class Motor:
         self.verarbeitet = 0
         self.alarme = 0
         self.anomalien = 0
+        self.pruefstand: dict | None = None           # Ergebnis nach dem letzten Training (pruefstand.py)
+        self.ml_notiert = 0                           # auffällig, aber ohne zweite Stimme: kein Alarm
         self.neue_profile = 0
         self._seit_training = 0
         self.letztes_ereignis = 0.0
@@ -527,18 +535,20 @@ class Motor:
         eigen = e.kategorie != DATEI and eigener_server(e)
         if eigen:
             self.regeln.treffer["eigen"] += 1
+        ml: tuple | None = None
+        stelle = len(alarme)
         if self.e["ml"] and not eigen:
             try:
                 d = self.datei_detektor if e.kategorie == DATEI else self.detektor
                 score, gruende = d.bewerten(e)
                 e.score = round(score, 4)
+                if (rang := d.schatten_rang(e)) is not None:
+                    e.extra = {**(e.extra or {}), "nb": round(rang, 4)}
                 e.anomalie = d.ist_anomalie(score)
                 if e.anomalie:
                     self.anomalien += 1
                     d.anomalien += 1
-                    if e.schwere < Schwere.MITTEL:
-                        e.schwere = Schwere.MITTEL
-                    alarme.append(self._ml_alarm(e, score, gruende))
+                    ml = d, score, gruende
             except Exception as exc:
                 self._fehler("ml", exc)
         if self.e.get("dl", True) and not eigen:
@@ -551,7 +561,15 @@ class Motor:
                 self._netz_bewerten(e, alarme)
             except Exception as exc:
                 self._fehler("netzwaechter", exc)
-        alarme.extend(self.regeln.pruefen(e))
+        treffer = self.regeln.pruefen(e)
+        alarme.extend(treffer)
+        if ml is not None:
+            if self._ml_meldet(e, *ml, zweite=bool(treffer)):
+                if e.schwere < Schwere.MITTEL:
+                    e.schwere = Schwere.MITTEL
+                alarme.insert(stelle, self._ml_alarm(e, *ml[1:]))
+            else:
+                self.ml_notiert += 1
         if e.kategorie == PROZESS:
             try:
                 neu = self.absolvierung.verarbeiten(e)
@@ -560,6 +578,18 @@ class Motor:
             else:
                 if ABSOLVIERUNG_REGEL not in self.regeln.stumm:
                     alarme.extend(a for a in neu if not self.regeln.paar_stumm(a.regel, a.subjekt))
+
+    def _ml_meldet(self, e: Ereignis, d: Detektor, score: float, gruende: list[str], zweite: bool) -> bool:
+        """Der Score ist ein Rang: ein fester Anteil liegt immer über der Schwelle, auch wenn alles in Ordnung ist.
+        Allein meldet das Modell deshalb erst ab `ml_allein`, darunter nur mit einer zweiten, unabhängigen Stimme:
+        eine Regel, ein Folgen-Netz (auch im Schattenmodus) oder nie gesehene Merkmale. Sonst steht der Fund nur
+        am Ereignis (`anomalie`). Der Netz-Wald zählt nicht – gleiche Bauart, gleiche Fehler."""
+        if zweite or not d.trainiert or score >= float(self.e.get("ml_allein", 0.995)):
+            return True
+        x = e.extra or {}
+        return bool(any(g.startswith(NIE_GESEHEN) for g in gruende)
+                    or x.get("dl") and self.folgen.ist_auffaellig(x["dl"])
+                    or x.get("netz_dl") and self.netz_folgen.ist_auffaellig(x["netz_dl"]))
 
     def _folgen_bewerten(self, e: Ereignis, alarme: list[Alarm]) -> None:
         score, beschreibung = self.folgen.bewerten(e)
@@ -926,11 +956,13 @@ class Motor:
             self.daempfung_aktualisieren()
             jetzt = time.time()
             karenz = float(self.e.get("ml_karenz_h", 24.0)) * 3600
-            alle = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=ML_LERN_MAX)
-            alle = [x for x in alle if x.kategorie != KI]       # KI-Taten lernt ein eigenes Modell
+            alle = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=ML_LERN_MAX,
+                                                 ohne_ki=True)       # KI-Taten lernt ein eigenes Modell
             dateien = [x for x in alle if x.kategorie == DATEI]
             andere = [x for x in alle if x.kategorie != DATEI]
             ergebnis = self.detektor.trainieren(andere)
+            if ergebnis.get("ok"):
+                self._pruefstand(andere)
             if self.datei_detektor.pausiert and wer != "Nutzer":
                 ergebnis["dateien"] = {"ok": False, "grund": "zurückgedreht – lernt erst nach einem Training durch den Nutzer"}
             elif len(dateien) >= self.e["min_training_dateien"]:
@@ -972,6 +1004,14 @@ class Motor:
                 pass
         return ergebnis
 
+    def _pruefstand(self, ereignisse: list[Ereignis]) -> None:
+        from . import pruefstand
+        try:
+            self.pruefstand = pruefstand.messen(ereignisse, self.detektor.vektoren)
+            _log(pruefstand.zeile(self.pruefstand))
+        except Exception as exc:
+            self._fehler("pruefstand", exc)
+
     def _ki_trainieren(self, wer: str, jetzt: float, karenz: float) -> dict:
         """KI-Modell aus den Taten der KIs (auch nachgetragenen) – längeres Fenster, weil KIs nicht täglich
         arbeiten; ohne Taten mit offenem oder echtem Alarm und ohne Schatten-Funde."""
@@ -1006,8 +1046,7 @@ class Motor:
             try:
                 jetzt = time.time()
                 karenz = float(self.e.get("dl_karenz_h", 24.0)) * 3600
-                ev = [x for x in self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000)
-                      if x.kategorie != KI]
+                ev = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000, ohne_ki=True)
                 r = self.folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
                     kurz = (f"{r['version']}: {r['folgen']} Ketten aus {r['ereignisse']} Ereignissen, "
@@ -1044,7 +1083,8 @@ class Motor:
             try:
                 jetzt = time.time()
                 karenz = float(self.e.get("dl_karenz_h", 24.0)) * 3600
-                ev = [x for x in self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000)
+                ev = [x for x in self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000,
+                                                               ohne_ki=True)
                       if (x.kategorie == NETZ and x.aktion == "conn_open") or x.aktion == "process_stop"]
                 r = self.netz_folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
@@ -1266,7 +1306,8 @@ class Motor:
     def _wartungsschleife(self) -> None:
         while not self._stopp.wait(300):
             try:
-                self.speicher.aufraeumen(self.e["aufbewahrung_tage"], self.e["max_ereignisse"])
+                self.speicher.aufraeumen(self.e["aufbewahrung_tage"], self.e["max_ereignisse"],
+                                         self.e.get("max_ki_prozesse", 100_000))
                 self.speicher.verdichten()
                 self._profile_spiegeln()
                 self.daempfung_aktualisieren()        # Urteile aus dem Hauptprogramm übernehmen
@@ -1289,7 +1330,7 @@ class Motor:
         return {
             "laeuft": self.laeuft, "laufzeit": laufzeit, "verarbeitet": self.verarbeitet,
             "gespeichert": self.speicher.anzahl_ereignisse(), "alarme": self.alarme,
-            "anomalien": self.anomalien, "profile": self.speicher.anzahl_profile(),
+            "anomalien": self.anomalien, "ml_notiert": self.ml_notiert, "pruefstand": self.pruefstand, "profile": self.speicher.anzahl_profile(),
             "verdichtet": self.verdichtet,
             "gedaempft": {f"{r}·{s}": (gedaempft[(r, s)][0], self.gedaempft_zaehler.get((r, s), 0))
                           for r, s in sorted(gedaempft)},

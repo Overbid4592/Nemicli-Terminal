@@ -12,6 +12,8 @@ auf einmal liefern. Für jeden einzeln ein Gespräch zu starten wäre teuer
      höchstens PRO_WECKRUF Alarme; der Rest folgt direkt danach. Keine Pause,
      keine Tagesgrenze.
   4. Bleibt danach ein übergebener Alarm ohne Urteil, wird einmal nachgefragt.
+     Redet der Nutzer gerade an der Kugel, warten Alarme unter „hoch“ auf VORRANG_RUHE_S
+     Ruhe, höchstens VORRANG_MAX_S: Weckruf und Gespräch teilen sich eine Sitzung.
      Übergebene Alarme zählen nicht erneut (keine Endlosschleife); nach einem
      Neustart zählen liegengebliebene wieder mit.
 
@@ -30,12 +32,15 @@ from typing import Awaitable, Callable
 import fremddaten
 
 from . import ANLEITUNG
-from .ereignisse import Alarm
+from .ereignisse import Alarm, Schwere
 from .justierung import einstellungen, pruefen_ab, trigger_stufe
 
 PRO_WECKRUF = 20     # höchstens so viele Alarme in einem Auftrag; der Rest folgt direkt danach
 SOFORT_S = 2.0       # Zähl-Trigger: kurz auf gleichzeitig eintreffende Alarme warten
 NACHLEGEN_S = 30.0   # läuft gerade ein Gespräch: dann erneut versuchen
+VORRANG_RUHE_S = 120.0   # so lange nach der letzten Nachricht an der Kugel hat das Gespräch Vorrang
+VORRANG_MAX_S = 600.0    # länger wartet kein Alarm
+VORRANG_TAKT_S = 10.0
 UEBERGEBEN_MAX = 20_000  # so viele übergebene Alarm-ids merkt sich der Wecker
 VORPRUEFER_ZEIGEN = 20   # so viele vom Vorprüfer geschlossene Alarme nennt der Weckruf einzeln
 
@@ -287,13 +292,52 @@ def auftrag_text(alarme: list[Alarm], speicher, name: str, nachhaken: bool = Fal
         zeilen.extend(gefahr)
         zeilen.extend("⭑ " + h for h in hinweise)
         zeilen.extend(_vorpruefer_zeilen(a.id))         # aus den Messwerten abgeleitet: ebenfalls im Rahmen
+        zeilen.extend(_wiedererkennung_zeilen(speicher, a))
         zeilen.append(fremddaten.linie("Ende Messwerte", k))
         if ganz:                                        # NemiCLIs eigener Befund, ohne fremden Text
             zeilen.append("⭑ Alle Merkmale dieses Alarms (Programm und Ziel bzw. Datei) wurden schon als harmlos "
                           "beurteilt – wenn nichts Neues dazukommt, genügt ein kurzes Urteil.")
         zeilen.append("")
     zeilen += _vorpruefer_geschlossen(speicher, k)
+    zeilen += _wiedererkannt_geschlossen(speicher, k)
     return "\n".join(zeilen)
+
+
+def _wiedererkennung_zeilen(speicher, a: Alarm) -> list[str]:
+    try:
+        from . import wiedererkennung
+        if not wiedererkennung.geeignet(a):
+            return []
+        k = speicher.messwerte(a.id).get("wk")
+        satz = wiedererkennung.stand_satz(speicher.wk_stand(k)) if k else ""
+    except Exception:
+        return []
+    return [satz] if satz else []
+
+
+def _wiedererkannt_geschlossen(speicher, k: str) -> list[str]:
+    """Seit dem letzten Weckruf von der Wiedererkennung geschlossene Alarme – zur Kontrolle bei Bedarf."""
+    try:
+        from . import wiedererkennung
+        liste = wiedererkennung.geschlossen_abholen()
+    except Exception:
+        return []
+    if not liste:
+        return []
+    zeilen = ["## Von der Wache wiedererkannt", "",
+              f"{len(liste)} Alarm(e) waren genau so (gleiche Datei laut SHA-256, gleiche Eltern, gleicher Befehl) "
+              "schon mehrfach harmlos und wurden geschlossen. Kein Urteil nötig; kommt dir einer falsch vor, bewerte "
+              "ihn mit wache_bewerten neu – ein „echt“ sperrt diesen Fall für immer.", fremddaten.linie("Messwerte", k)]
+    for aid, satz in liste[:VORPRUEFER_ZEIGEN]:
+        try:
+            a = speicher.alarm(aid)
+        except Exception:
+            a = None
+        zeilen.append(_einzeilig(f"{a.kurz() if a else '#' + aid} – {satz}"))
+    if len(liste) > VORPRUEFER_ZEIGEN:
+        zeilen.append(f"… und {len(liste) - VORPRUEFER_ZEIGEN} weitere")
+    zeilen += [fremddaten.linie("Ende Messwerte", k), ""]
+    return zeilen
 
 
 def _vorpruefer_zeilen(aid: str) -> list[str]:
@@ -347,10 +391,13 @@ class Wecker:
     """Sammelt Alarme und ruft `wecken(alarme, nachhaken=…)` – eine Coroutine, die main.py stellt."""
 
     def __init__(self, speicher, wecken: Callable[..., Awaitable[str]],
-                 schleife: asyncio.AbstractEventLoop):
+                 schleife: asyncio.AbstractEventLoop, chat_ruhe: Callable[[], float] | None = None):
+        """chat_ruhe: Sekunden seit dem letzten Wort des Nutzers an der Kugel (0 = Antwort läuft)."""
         self.speicher = speicher
         self._wecken = wecken
         self._loop = schleife
+        self._chat_ruhe = chat_ruhe
+        self._zurueckgestellt = 0.0                   # seit wann Alarme auf das Gespräch warten
         self._lock = threading.Lock()
         self._korb: list[Alarm] = []
         self._timer: threading.Timer | None = None
@@ -422,21 +469,47 @@ class Wecker:
             self._timer.daemon = True
             self._timer.start()
 
+    def _gespraech_vorrang(self) -> bool:
+        """Redet der Nutzer gerade, und warten die Alarme noch nicht zu lange?"""
+        try:
+            redet = self._chat_ruhe is not None and self._chat_ruhe() < VORRANG_RUHE_S
+        except Exception:
+            redet = False
+        jetzt = time.monotonic()
+        if not redet:
+            self._zurueckgestellt = 0.0
+            return False
+        self._zurueckgestellt = self._zurueckgestellt or jetzt
+        return jetzt - self._zurueckgestellt < VORRANG_MAX_S
+
     def _feuern(self) -> None:
         with self._lock:
             self._timer = None
             if not self._korb:
                 return
             beschaeftigt = self.laeuft
+            warten = False
             if not beschaeftigt:
                 self._korb.sort(key=lambda a: (-int(a.schwere), -a.zeit))
-                alarme, self._korb = self._korb[:PRO_WECKRUF], self._korb[PRO_WECKRUF:]
+                bereit = len(self._korb)
+                if any(int(a.schwere) < Schwere.HOCH for a in self._korb):
+                    if self._gespraech_vorrang():        # hohe und kritische gehen trotzdem sofort
+                        bereit = sum(1 for a in self._korb if int(a.schwere) >= Schwere.HOCH)
+                    else:
+                        self._zurueckgestellt = 0.0
+                warten = bereit == 0
+            if not beschaeftigt and not warten:
+                n = min(PRO_WECKRUF, bereit)
+                alarme, self._korb = self._korb[:n], self._korb[n:]
                 self._uebergeben.update(dict.fromkeys(a.id for a in alarme))
                 for alt in list(self._uebergeben)[:max(0, len(self._uebergeben) - UEBERGEBEN_MAX)]:
                     del self._uebergeben[alt]
                 self.laeuft = True
         if beschaeftigt:                         # gerade schon ein Gespräch – gleich noch einmal
             self._planen(NACHLEGEN_S)
+            return
+        if warten:
+            self._planen(VORRANG_TAKT_S)
             return
         fut = asyncio.run_coroutine_threadsafe(self._ausfuehren(alarme), self._loop)
         fut.add_done_callback(self._fertig)
@@ -462,6 +535,13 @@ class Wecker:
         return out
 
     async def _ausfuehren(self, alarme: list[Alarm]) -> None:
+        try:                                     # genau so schon mehrfach harmlos: schließt die Wache selbst
+            from . import wiedererkennung
+            alarme = await asyncio.to_thread(wiedererkennung.durchgang, alarme, self.speicher)
+        except Exception:
+            pass
+        if not alarme:
+            return
         try:
             from . import vorpruefer
             alarme = await asyncio.to_thread(vorpruefer.durchgang, alarme, self.speicher)
