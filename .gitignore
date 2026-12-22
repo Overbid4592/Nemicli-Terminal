@@ -75,6 +75,9 @@ nemicli.config.json
 nemicli.config.json.*
 # Lebenszeichen/Briefkasten des laufenden Fensters (Rechtsklick-Menue)
 .nemicli.alive
+.nemicli.form
+.nemicli.kugel
+.nemicli.holen
 .nemicli.inbox
 .nemicli.office
 .nemicli.office.wache
