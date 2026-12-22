@@ -341,8 +341,9 @@ def schaerfe(pfad: Path) -> float:
 
 def pruefung(bilder: list[Path], gesichter=None) -> list[dict]:
     """Bild-Check vor dem Training. Je Bild: {pfad, ok, zeichen, hinweis, gesichter}.
-    🛑 = doppelt, nicht lesbar oder mehrere Gesichter (vorgeschlagen: abwählen) · ⚠ = unscharf oder kein Gesicht
+    🛑 = nicht von NemiCLI gemalt (gesperrt), doppelt, nicht lesbar oder mehrere Gesichter (vorgeschlagen: abwählen) · ⚠ = unscharf oder kein Gesicht
     erkannt (vielleicht von hinten) · ✔️ = passt. `gesichter(arr) -> Kästen` (Seh-Modell), None = ohne Gesichter."""
+    import bildsperre
     import numpy as np
     from PIL import Image
     werte, raus, gesehen = [], [], {}
@@ -352,6 +353,9 @@ def pruefung(bilder: list[Path], gesichter=None) -> list[dict]:
             sha = sha256(p)
             if sha in gesehen:
                 e.update(ok=False, zeichen="🛑", hinweis=f"doppelt (wie Bild {gesehen[sha] + 1})")
+            elif not bildsperre.eigenes_bild(p):
+                gesehen[sha] = len(raus)
+                e.update(ok=False, zeichen="🛑", hinweis="nicht von NemiCLI gemalt – gesperrt")
             else:
                 gesehen[sha] = len(raus)
                 e["schaerfe"] = schaerfe(p)

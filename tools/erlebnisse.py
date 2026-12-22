@@ -123,7 +123,9 @@ def _uhr(zeit: float, jetzt: float) -> str:
 def zeile(e: dict, jetzt: float) -> str:
     uhr = _uhr(e["zeit"], jetzt)
     if e["wo"] == "zuschauen":
-        spiel = f" („{e['spiel']}“)" if e.get("spiel") else ""
+        if not e.get("spiel"):
+            return f"- {uhr} 👁 Mit offenem Auge zugeschaut – du sagtest: „{e['antwort']}“"
+        spiel = f" („{e['spiel']}“)"
         return f"- {uhr} 🎮 Beim Spielen zugeschaut{spiel} – du sagtest: „{e['antwort']}“"
     if e["wo"] == "gruppe":
         mit = f" mit {e['mit']}" if e.get("mit") else ""
@@ -213,8 +215,8 @@ def ins_gedaechtnis(*, jetzt: float | None = None, name: str | None = None) -> i
         teile = []
         spiele = {}
         for e in eintraege:
-            if e["wo"] == "zuschauen":
-                spiele.setdefault(e.get("spiel") or "ein Spiel", []).append(e["antwort"])
+            if e["wo"] == "zuschauen" and e.get("spiel"):      # Blicke des Auges bleiben aus dem Langzeit-Gedächtnis
+                spiele.setdefault(e["spiel"], []).append(e["antwort"])
         for spiel, saetze in spiele.items():
             teile.append(f"beim Spielen von „{spiel}“ zugeschaut ({len(saetze)}×), u. a. gesagt: „{_kurz(saetze[-1], 160)}“")
         fragen = [e["frage"] for e in eintraege if e["wo"] == "kugel" and e.get("frage")]

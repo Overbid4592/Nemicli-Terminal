@@ -104,6 +104,20 @@ class RunTests(unittest.TestCase):
         _, msgs = backend.calls[-1]
         self.assertIn("Obergrenze", msgs[-1]["content"])
 
+    def test_unlesbarer_aufruf_wird_zurueckgemeldet(self):
+        backend = _FakeBackend(['Ich schaue nach.\n```aktion\n{"tool": "datei_lesen", "pfad": \n```',
+                                _aktion("datei_lesen", pfad="C:/x.txt"), "Bericht: gelesen."])
+        ausgefuehrt = []
+
+        async def execute(act, lab):
+            ausgefuehrt.append(act["tool"])
+            return "ok"
+
+        bericht = self._run(subagents.run_one({"rolle": "r", "aufgabe": "a"}, backend, execute))
+        self.assertEqual(["datei_lesen"], ausgefuehrt)
+        self.assertIn("gelesen", bericht)
+        self.assertIn("nicht lesbar", backend.calls[1][1][-1]["content"])
+
     def test_helfer_ruft_keine_helfer(self):
         backend = _FakeBackend([
             _aktion("subagenten", helfer=[{"rolle": "x", "aufgabe": "y"}]),
@@ -364,6 +378,17 @@ class LaufTests(unittest.TestCase):
         self.assertEqual(log["bericht"], [])
         self.assertEqual(records[-1]["status"], "not_run")
 
+    def test_lokales_modell_bekommt_keine_helfer(self):
+        self.cfg.data["subagenten"] = "auto"
+        for ref, lokal in (("gguf:Test", True), ("lmstudio:test", True), ("ollama:test", True),
+                           ("ollama:test:cloud", False), ("ollama_cloud:test", False), ("openai:test", False)):
+            with self.subTest(ref=ref):
+                self.backend = _FakeBackend(["Bericht: fertig"])
+                self.backend.model = ref
+                r, log, _records = self._lauf("yes")
+                self.assertEqual(lokal, "nur mit einem Cloud-Modell" in r)
+                self.assertEqual([] if lokal else [1], log["start"])
+
     def test_an_fragt_und_nein_stoppt(self):
         r, log, records = self._lauf("no")
         self.assertEqual(log["frage"], ["1 Helfer losschicken?"])
@@ -462,6 +487,21 @@ class CloudAskMessagesTests(unittest.TestCase):
         self.assertEqual("system", gesehen["messages"][0]["role"])
         import textbaustein                                      # Gesetzbuch davor, Nachsatz dahinter (mit_gesetzbuch)
         self.assertTrue(gesehen["messages"][0]["content"].endswith("sys" + textbaustein.ende()))
+
+    def test_eingebauter_werkzeugaufruf_geht_nicht_verloren(self):
+        import types
+        import actions
+        be, _ = self._backend("tool_calls", "Ich schaue nach.")
+        orig = be.client.chat.completions.create
+
+        async def create(**kw):
+            r = await orig(**kw)
+            r.choices[0].message.tool_calls = [types.SimpleNamespace(function=types.SimpleNamespace(
+                name="abfragen", arguments='{"was": "proxy"}'))]
+            return r
+        be.client.chat.completions.create = create
+        text = asyncio.run(be.ask_messages("sys", [{"role": "user", "content": "x"}]))
+        self.assertEqual([{"tool": "abfragen", "was": "proxy"}], actions.parse_actions(text)[0])
 
     def test_abgeschnitten_liefert_text_statt_fehler(self):
         be, _ = self._backend("length", "Halber Ber")

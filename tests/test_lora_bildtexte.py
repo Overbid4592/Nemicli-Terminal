@@ -124,7 +124,9 @@ class Schleife(_Daten):
         def speichern(pfad, schichten, meta, opt=None):
             self.metas.append(dict(meta))
 
+        import bildsperre
         for ziel, attr, wert in (
+                (bildsperre, "eigenes_bild", lambda _p: True),
                 (K, "missing_reason", lambda: None), (K, "discover", lambda: {"m": Path("m.safetensors")}),
                 (K, "teile", lambda: {"text": Path("t"), "vae": Path("v")}),
                 (K, "_geraet", lambda: (torch.device("cpu"), torch.float32)),

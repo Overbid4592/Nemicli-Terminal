@@ -10,6 +10,9 @@ Persönlichkeit in Wache/kugel_verlauf_<name>.json). Dazu Grüße (Wache/gruesse
 {nutzer}), freie Momente (/kugel impuls), Ablegen von Dateien, Leben (kugel_leben), Musik
 (kugel_musik, klang.py) und Erinnerungen (erinnerungen.py).
 
+An den linken, rechten oder oberen Bildschirmrand gezogen, wird sie zur Randleiste (Gesicht und Knöpfe, randleiste.py);
+wegziehen macht sie wieder rund. Dort sitzt auch das Auge (auge.py): Sie sieht nur den Bereich, den der Nutzer wählt.
+
 Alles läuft im GUI-Thread; das Gespräch ist eine Coroutine aus main.py (`chat(text, bilder)`) auf der
 asyncio-Schleife des Dienstes – die Antwort kommt über `oberflaeche.im_gui` zurück.
 """
@@ -29,19 +32,23 @@ from datetime import datetime
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QUrl, Signal,
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal,
                             QVariantAnimation)
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor, QDesktopServices, QFont, QGuiApplication,
-                           QLinearGradient, QMovie, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor, QDesktopServices, QFont, QFontMetricsF,
+                           QGuiApplication, QLinearGradient, QMovie, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QTextDocument)
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 import kugelglanz as KG
 
+import taetigkeit
+
 from . import ORDNER
+from . import auge as A
 from . import lebendig as L
 from . import oberflaeche as O
+from . import randleiste as R
 from . import steuerung
 from .oberflaeche import THEME
 
@@ -71,7 +78,17 @@ RING_FARBEN = {
 WECHSEL_S = 0.45            # so lange blendet ein Bild ins nächste über
 DREH_ARBEIT, DREH_RUHE = 200.0, 7.0   # Ring in Grad je Sekunde; dazwischen beschleunigt und bremst er weich
 # Bildtakt (ms): wach rund 30 Bilder je Sekunde; schlafend ohne Maus, Arbeit, Film und Musik-Gespür 10; versteckt 4.
+FORM_MS = 150                # Takt für den Austausch mit dem Terminal-Fenster
+TERMINAL_START_S = 20        # so lange startet ein zweiter Doppelklick kein weiteres Terminal
 PULS_MS, PULS_SCHLAF_MS, PULS_VERSTECKT_MS = 33, 100, 250
+# Randleiste: Dicke des Fensters, Durchmesser des Gesichts, Tiefe der Leiste in Ruhe und unter der Maus
+RAND_DICKE, RAND_KOPF, RAND_TIEFE, RAND_TIEFE_AUF = 72, 42, 46, 56
+RAND_KOPFZONE = 82           # Platz fürs Gesicht am Anfang der Leiste
+RAND_SCHRITT = R.KNOPF + 5
+RAND_LAENGE = RAND_KOPFZONE + RAND_SCHRITT * len(R.KNOEPFE) + 14
+RAND_NAH = 12                # so nah an der Bildschirmkante dockt sie beim Loslassen an
+RAND_LOS = 110               # so weit weg von der Kante löst sie sich wieder
+RAND_AUF_MS = 520
 SCHWEBEN_S = 7.0            # ein Zug des sanften Schwebens im Standbild beim Arbeiten
 SCHIMMER_S, SCHIMMER_LAUF_S = 3.6, 1.3   # alle 3,6 s zieht ein Lichtschimmer 1,3 s lang übers Gesicht
 FILM_SUCHE_S = 30.0         # so lange gilt die Suche nach dem bewegten Porträt
@@ -364,6 +381,17 @@ IMPULS_TEXT = (
     "Willst du nichts tun, antworte genau: (still)"
 )
 _TAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+UEBERRASCHUNG_TEXT = (
+    "[Überraschung · {zeit} · {tag} · {tageszeit}] Der Nutzer hat dir Guthaben gegeben: Du darfst ihm von dir aus "
+    "Bilder malen, noch {anzahl}. Jetzt ist ein guter Moment dafür.\n"
+    "Überleg dir, womit du ihm eine Freude machst: Such in deinem Gedächtnis (gedaechtnis_suchen) nach dem, was er "
+    "dir erzählt hat, was er mag, was ihn gerade beschäftigt, und nach deinen Notizen zu früheren Überraschungen – "
+    "wie er darauf reagiert hat und was du schon gemalt hast. Nimm etwas Neues, nichts, was du schon gemalt hast.\n"
+    "{malen} Deine Antwort erscheint mit dem Bild als Sprechblase an der Kugel: ein, "
+    "zwei Sätze in deinem Ton, warum du an ihn gedacht hast. Merk dir danach kurz (merken), was du gemalt hast und "
+    "warum. Fällt dir nichts ein, das passt, antworte genau: (still)"
+)
+GUTHABEN_PRUEFEN_S = 60          # so oft wird geschaut, ob die Grafikkarte frei ist, solange ein Bild ansteht
 
 
 def _bilder_zeile(name: str) -> str:
@@ -401,6 +429,55 @@ def _spontan(an: bool) -> None:
     try:
         import vonsichaus
         vonsichaus.runde(an)
+    except ImportError:
+        pass
+
+
+def ueberraschung_text(name: str, anzahl: int) -> str:
+    jetzt = datetime.now()
+    import vonsichaus
+    je = vonsichaus.je_runde(anzahl)
+    malen = "Dann mal genau ein Bild (bild_malen)." if je < 2 else (
+        f"Dann mal ein Bild (bild_malen) – oder, wenn deine Idee als kleine Reihe schöner ist, bis zu {je} nacheinander "
+        "(ein einziger Aufruf bild_serie). Jedes kostet eins vom Guthaben.")
+    return UEBERRASCHUNG_TEXT.format(zeit=jetzt.strftime("%H:%M"), tag=_TAGE[jetzt.weekday()], malen=malen,
+                                     tageszeit=tageszeit(jetzt.hour), anzahl=anzahl) + _bilder_zeile(name)
+
+
+def _guthaben():
+    try:
+        import guthaben
+        return guthaben
+    except ImportError:
+        return None
+
+
+def _bilder_ziffer() -> str:
+    import plan
+    return taetigkeit.bilder_text(plan.medien_gesamt())
+
+
+def _vordergrund_erlauben(pid: int) -> None:
+    """Der Klick galt der Kugel: Windows lässt danach nur mit dieser Erlaubnis das andere Programm nach vorn."""
+    try:
+        import ctypes
+        ctypes.WinDLL("user32").AllowSetForegroundWindow(pid)
+    except (AttributeError, OSError):
+        pass
+
+
+def _terminal_offen() -> bool:
+    try:
+        import kontextmenue
+        return kontextmenue.nemicli_laeuft()
+    except Exception:
+        return False
+
+
+def _gemalt(anzahl: int) -> None:
+    try:
+        import vonsichaus
+        vonsichaus.gemalt(anzahl)
     except ImportError:
         pass
 
@@ -473,6 +550,21 @@ def _weg(item) -> None:
         lay.deleteLater()
 
 
+def _nativ(p: QPoint) -> tuple[int, int]:
+    """Qt-Koordinaten → Windows-Pixel (Umkehrung von _logisch)."""
+    for ursprung, dpr, g in _schirme_nativ():
+        if g.contains(p):
+            return (round(ursprung.x() + (p.x() - ursprung.x()) * dpr),
+                    round(ursprung.y() + (p.y() - ursprung.y()) * dpr))
+    return p.x(), p.y()
+
+
+def _logisch_rechteck(r) -> QRect:
+    """Windows-Rechteck (links, oben, rechts, unten) → QRect."""
+    a, b = _logisch(r[0], r[1]), _logisch(r[2] - 1, r[3] - 1)
+    return QRect(a, b)
+
+
 def _schirm(punkt: QPoint):
     """Der Bildschirm, auf dem ein Punkt liegt – sonst der Hauptbildschirm."""
     s = QGuiApplication.screenAt(punkt) or QGuiApplication.primaryScreen()
@@ -485,6 +577,7 @@ class _Kugelfenster(QWidget):
     """Rahmenlos, durchsichtig, immer oben. Malt die Kugel und meldet Klick/Ziehen."""
 
     geklickt = Signal()
+    doppelt = Signal()                              # Doppelklick: zum Terminal werden
     gezogen = Signal()
     abgelegt = Signal(list)                         # Dateien wurden auf die Kugel gezogen
     gestreichelt = Signal()
@@ -492,6 +585,7 @@ class _Kugelfenster(QWidget):
     beruehrt = Signal(str)                          # sanft · schwindelig (lebendig.Beruehrung)
     verweilt = Signal()                             # Maus ruht kurz auf der Kugel
     verlassen = Signal()
+    knopf = Signal(str)                             # Randleiste: Name aus randleiste.KNOEPFE oder "auge_zu"
 
     def __init__(self) -> None:
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -547,9 +641,168 @@ class _Kugelfenster(QWidget):
         self._verweil.setSingleShot(True)
         self._verweil.setInterval(VERWEILEN_MS)
         self._verweil.timeout.connect(self._verweilen)
+        self.rand = ""                              # angedockt: links · rechts · oben
+        self.dehnung = 0.0                          # 0 … 1: die Leiste wächst aus dem Gesicht
+        self._breit = 0.0                           # 0 … 1: Maus darüber, die Leiste kommt weiter heraus
+        self._groesse_frei = GROESSE                # Größe als Kugel, gilt nach dem Ablösen wieder
+        self._nah = False                           # beim Ziehen: Loslassen würde andocken
+        self._dehnen = QVariantAnimation(self)
+        self._dehnen.setDuration(RAND_AUF_MS)
+        self._dehnen.setStartValue(0.0)
+        self._dehnen.setEndValue(1.0)
+        self._dehnen.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._dehnen.valueChanged.connect(self._dehnung_setzen)
+        self.knoepfe: dict[str, R.Knopf] = {}
+        for name, zeichen, tipp in R.KNOEPFE:
+            k = R.Knopf(name, zeichen, tipp, self)
+            k.clicked.connect(lambda _an=False, n=name: self.knopf.emit(n))
+            if name == "auge":
+                k.lang.connect(lambda: self.knopf.emit("auge_zu"))
+            k.hide()
+            self.knoepfe[name] = k
+
+    # --- Randleiste
+    def kopf(self) -> QPointF:
+        """Mitte des Gesichts im Fenster."""
+        if not self.rand:
+            return QPointF(self.width() / 2, self.height() / 2)
+        quer = RAND_DICKE - 34 if self.rand == "rechts" else 34
+        return QPointF(quer, 41) if self.rand != "oben" else QPointF(41, quer)
+
+    def kopf_feld(self) -> QRect:
+        """Das Gesicht samt Lichthof auf dem Bildschirm – daran richten sich Leiste, Blase und Chatfenster aus."""
+        if not self.rand:
+            return self.geometry()
+        m, h = self.mapToGlobal(self.kopf().toPoint()), self.groesse // 2 + RAND
+        return QRect(m.x() - h, m.y() - h, 2 * h, 2 * h)
+
+    def _im_kopf(self, punkt: QPointF) -> bool:
+        d = punkt - self.kopf()
+        return not self.rand or math.hypot(d.x(), d.y()) <= self.groesse / 2 + 6
+
+    def rand_treffer(self, maus: QPoint | None = None) -> str:
+        """An welchem Bildschirmrand die freie Kugel gerade liegt – leer, wenn an keinem."""
+        m, r = self.geometry().center(), self.groesse / 2
+        g = _schirm(m)
+        abstand = {"links": m.x() - r - g.left(), "rechts": g.right() - m.x() - r, "oben": m.y() - r - g.top()}
+        if maus is not None:                        # weiter als bis zur Kante kommt die Maus nicht
+            s = R.schirm_bei(maus)
+            for seite, weg in (("links", maus.x() - s.left()), ("rechts", s.right() - maus.x()),
+                               ("oben", maus.y() - s.top())):
+                if weg <= 3:
+                    abstand[seite] = min(abstand[seite], 0)
+        seite = min(abstand, key=abstand.get)
+        return seite if abstand[seite] <= RAND_NAH else ""
+
+    def andocken(self, rand: str, entlang: int | None = None, animiert: bool = True) -> None:
+        """Zur Leiste am Rand werden; `entlang`: Stelle des Gesichts auf der Kante (Bildschirm-Koordinate)."""
+        m = self.geometry().center()
+        g = _schirm(m)
+        if entlang is None:
+            entlang = m.x() if rand == "oben" else m.y()
+        if not self.rand:
+            self._groesse_frei = self.groesse
+        self.rand, self._nah = rand, False
+        self.groesse = RAND_KOPF
+        self._skaliert = None
+        lang = min(RAND_LAENGE, (g.width() if rand == "oben" else g.height()))
+        self.setFixedSize(*((lang, RAND_DICKE) if rand == "oben" else (RAND_DICKE, lang)))
+        self._an_kante(g, entlang - 41)
+        for i, k in enumerate(self.knoepfe.values()):
+            laengs = RAND_KOPFZONE + i * RAND_SCHRITT
+            quer = RAND_DICKE - R.KNOPF - 5 if rand == "rechts" else 5
+            k.move(*((laengs, quer) if rand == "oben" else (quer, laengs)))
+            k.show()
+        self._dehnen.stop()
+        if animiert:
+            self.welle()
+            self._dehnen.start()
+        else:
+            self._dehnung_setzen(1.0)
+
+    def _an_kante(self, g: QRect, anfang: int) -> None:
+        if self.rand == "oben":
+            x = max(g.left(), min(anfang, g.right() + 1 - self.width()))
+            self.move(x, g.top())
+        else:
+            y = max(g.top(), min(anfang, g.bottom() + 1 - self.height()))
+            self.move(g.left() if self.rand == "links" else g.right() + 1 - self.width(), y)
+
+    def an_kante_halten(self) -> None:
+        """Auflösung oder Taskleiste geändert: zurück an die Kante."""
+        if self.rand and self._druck is None:
+            ecke = self.pos()
+            self._an_kante(_schirm(self.geometry().center()), ecke.x() if self.rand == "oben" else ecke.y())
+
+    def abloesen(self, mitte: QPoint | None = None) -> None:
+        """Wieder die runde Kugel, mit der Mitte an `mitte`."""
+        if not self.rand:
+            return
+        mitte = mitte or self.mapToGlobal(self.kopf().toPoint())
+        self._dehnen.stop()
+        self.rand, self.dehnung = "", 0.0
+        for k in self.knoepfe.values():
+            k.hide()
+        self.groesse = self._groesse_frei
+        self._skaliert = None
+        self.setFixedSize(self.groesse + 2 * RAND, self.groesse + 2 * RAND)
+        self.move(mitte.x() - self.width() // 2, mitte.y() - self.height() // 2)
+        self.update()
+
+    def _dehnung_setzen(self, wert) -> None:
+        self.dehnung = max(0.0, min(1.0, float(wert)))
+        ende = self.dehnung * RAND_LAENGE
+        for i, k in enumerate(self.knoepfe.values()):       # jeder Knopf erscheint, wenn die Leiste ihn erreicht
+            k.deckung = max(0.0, min(1.0, (ende - RAND_KOPFZONE - i * RAND_SCHRITT) / RAND_SCHRITT))
+        self.update()
+
+    def _leiste_malen(self, p: QPainter) -> None:
+        """Die Leiste hinter dem Gesicht: an der Kante gerade, innen rund, der Rand im fließenden Ringverlauf."""
+        tiefe = RAND_TIEFE + (RAND_TIEFE_AUF - RAND_TIEFE) * self._breit
+        voll = self.width() if self.rand == "oben" else self.height()
+        lang = RAND_KOPFZONE * 0.7 + (voll - 3 - RAND_KOPFZONE * 0.7) * self.dehnung
+        rund = 22.0
+        if self.rand == "rechts":                   # über die Kante hinaus: dort schneidet das Fenster ab
+            r = QRectF(RAND_DICKE - tiefe, 1.5, tiefe + rund + 4, lang)
+        elif self.rand == "links":
+            r = QRectF(-rund - 4, 1.5, tiefe + rund + 4, lang)
+        else:
+            r = QRectF(1.5, -rund - 4, lang, tiefe + rund + 4)
+        grund = QColor(THEME["flaeche"])
+        grund.setAlpha(238)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grund)
+        p.drawRoundedRect(r, rund, rund)
+        farben, fluss = self._ring_farben(), self._winkel / 360.0
+        a, b = (QPointF(-fluss * voll, 0), QPointF((1 - fluss) * voll, 0)) if self.rand == "oben" else \
+            (QPointF(0, -fluss * voll), QPointF(0, (1 - fluss) * voll))
+        v = QLinearGradient(a, b)
+        v.setSpread(QLinearGradient.Spread.RepeatSpread)
+        for pos, c in ((0.0, farben[0]), (0.33, farben[1]), (0.66, farben[2]), (1.0, farben[0])):
+            v.setColorAt(pos, QColor(c))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for breite, deckung in ((7.0, 0.10 + 0.10 * self.arbeit), (4.0, 0.22 + 0.15 * self.arbeit), (1.7, 1.0)):
+            p.setOpacity(deckung)
+            p.setPen(QPen(QBrush(v), breite))
+            p.drawRoundedRect(r, rund, rund)
+        p.setOpacity(0.35 * self.dehnung)            # Trennstrich zwischen Auge und den übrigen Knöpfen
+        s = RAND_KOPFZONE + 3 * RAND_SCHRITT - 2.5
+        q = {"rechts": RAND_DICKE - 34, "links": 12, "oben": 12}[self.rand]
+        p.setPen(QPen(QColor(farben[1]), 1))
+        p.drawLine(*((QPointF(s, q), QPointF(s, q + 22)) if self.rand == "oben" else (QPointF(q, s), QPointF(q + 22, s))))
+        p.setOpacity(1.0)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_Escape:
+            self.knopf.emit("auge_zu")
+            return
+        super().keyPressEvent(e)
 
     def groesse_setzen(self, g: int) -> None:
         g = max(steuerung.GROESSE_MIN, min(steuerung.GROESSE_MAX, int(g)))
+        if self.rand:                               # die Leiste hat ihr eigenes Maß
+            self._groesse_frei = g
+            return
         if g != self.groesse:
             self.groesse = g
             self.setFixedSize(g + 2 * RAND, g + 2 * RAND)
@@ -672,6 +925,11 @@ class _Kugelfenster(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         kern, glanz = self._farben()
         m = self.width() / 2
+        if self.rand:
+            self._leiste_malen(p)
+            m = self.groesse / 2 + 15
+            p.translate(self.kopf() - QPointF(m, m))
+        self._grund = p.worldTransform()
         atem = 0.5 + 0.5 * math.sin(self.phase)
         hoch, dreh, stauch = self._geste()
         if self.schlaeft:
@@ -801,7 +1059,7 @@ class _Kugelfenster(QWidget):
 
     def _extras(self, p: QPainter, m: float) -> None:
         """Über der Kugel: Lichtwellen, „z Z“ im Schlaf, aufsteigende Herzen nach dem Streicheln."""
-        p.resetTransform()
+        p.setWorldTransform(self._grund)
         p.setOpacity(1.0)
         jetzt = time.time()
         if self._wellen:
@@ -818,6 +1076,8 @@ class _Kugelfenster(QWidget):
                 r = innen + (aussen - innen) * weich
                 p.drawEllipse(QPointF(m, m), r, r)
             self._wellen = [w for w in self._wellen if jetzt - w < WELLE_S]
+        if self.beschaeftigt and (text := _bilder_ziffer()):
+            self._ziffer_malen(p, m, text)
         if self.schlaeft:
             f = QFont("Segoe UI", max(7, int(self.groesse * 0.14)), QFont.Weight.Bold)
             for i, zeichen in enumerate("zZ"):
@@ -847,6 +1107,22 @@ class _Kugelfenster(QWidget):
             y = m - self.groesse * 0.42 + math.sin(w) * self.groesse * 0.12 - 7
             p.drawText(QRectF(x, y, 16, 16), Qt.AlignmentFlag.AlignCenter, "✦")
 
+    def _ziffer_malen(self, p: QPainter, m: float, text: str) -> None:
+        """Kleines Schild unten rechts an der Kugel: welches Bild sie gerade malt („2/5“)."""
+        g = self.groesse
+        f = QFont("Segoe UI", -1, QFont.Weight.Bold)
+        f.setPixelSize(max(10, int(g * 0.17)))
+        h = f.pixelSize() * 1.5
+        b = max(h, QFontMetricsF(f).horizontalAdvance(text) + h * 0.7)
+        mitte = QPointF(min(m + g * 0.36, 2 * m - b / 2 - 1), min(m + g * 0.36, 2 * m - h / 2 - 1))
+        feld = QRectF(mitte.x() - b / 2, mitte.y() - h / 2, b, h)
+        p.setPen(QPen(QColor(self._ring_farben()[1]), 1.5))
+        p.setBrush(QColor(20, 16, 31, 235))
+        p.drawRoundedRect(feld, h / 2, h / 2)
+        p.setFont(f)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(feld, Qt.AlignmentFlag.AlignCenter, text)
+
     def _farben(self):
         """(Kern, Glanz) für den Lichthof der freigestellten Figur: Lagenfarbe – oder Regenbogen beim Arbeiten."""
         if not self.beschaeftigt:
@@ -868,7 +1144,7 @@ class _Kugelfenster(QWidget):
         hof.setColorAt(1.0, _qc(kern, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(hof))
-        p.drawEllipse(QRectF(RAND * 0.2, RAND * 0.2, self.width() - RAND * 0.4, self.height() - RAND * 0.4))
+        p.drawEllipse(QRectF(RAND * 0.2, RAND * 0.2, 2 * m - RAND * 0.4, 2 * m - RAND * 0.4))
         p.save()
         p.translate(m + self._blick[1], m - hoch)
         p.rotate(dreh + self._blick[0])
@@ -893,7 +1169,7 @@ class _Kugelfenster(QWidget):
                 an = int((self.phase * 2.5) % 3) == k
                 p.setBrush(QColor(255, 255, 255, 235 if an else 110))
                 p.setPen(QPen(_qc(kern, 200), 1))
-                p.drawEllipse(QRectF(m + (k - 1) * 9 - 3, self.height() - RAND - 2, 6, 6))
+                p.drawEllipse(QRectF(m + (k - 1) * 9 - 3, 2 * m - RAND - 2, 6, 6))
 
     def _pix_malen(self, p: QPainter, bild: QPixmap, g: int) -> None:
         modus = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if self._rund
@@ -916,11 +1192,16 @@ class _Kugelfenster(QWidget):
             self.arbeit = 0.0
         ziel = (0.0, 0.0)
         if self.blick_an and not self.schlaeft and self._druck is None and self.isVisible():
-            mitte, maus = self.frameGeometry().center(), QCursor.pos()
+            mitte, maus = self.kopf_feld().center(), QCursor.pos()
             ziel = L.blick((mitte.x(), mitte.y()), (maus.x(), maus.y()))
         for i in (0, 1):
             self._blick[i] += (ziel[i] - self._blick[i]) * 0.08
-        ziel = 1.0 if (self.schwebt or self.ablage) else 0.0
+        if self.rand:
+            self._breit += ((1.0 if self.schwebt else 0.0) - self._breit) * min(1.0, dt * 9)
+            for k in self.knoepfe.values():
+                k.farbe = QColor(self._ring_farben()[1])
+                k.ticken(dt)
+        ziel = 1.0 if (self.schwebt or self.ablage or self._nah) else 0.0
         self._hebung += (ziel - self._hebung) * 0.18
         self.update()
 
@@ -930,7 +1211,8 @@ class _Kugelfenster(QWidget):
         self._verweil.start()
 
     def _verweilen(self) -> None:
-        if self.schwebt and self._druck is None and not self.ablage and self.isVisible():
+        if (self.schwebt and self._druck is None and not self.ablage and self.isVisible()
+                and self._im_kopf(QPointF(self.mapFromGlobal(QCursor.pos())))):
             self.verweilt.emit()
 
     def leaveEvent(self, _e) -> None:
@@ -984,6 +1266,9 @@ class _Kugelfenster(QWidget):
     def mouseMoveEvent(self, e) -> None:
         if self._druck is None:
             punkt = e.globalPosition().toPoint()
+            if not self._im_kopf(e.position()):     # auf der Leiste neben dem Gesicht
+                self._verweil.stop()
+                return
             self._verweil.start()                   # erst wenn die Maus ruht (Kreisen = Streicheln)
             self._streicheln(punkt)
             if (art := self._beruehrung.fuettern(punkt.x(), punkt.y(), time.time())):
@@ -995,17 +1280,36 @@ class _Kugelfenster(QWidget):
             if (punkt - self._druck_punkt).manhattanLength() < QApplication.startDragDistance():
                 return
             self._bewegt = True
+        if self.rand:
+            g = _schirm(self.geometry().center())
+            weg = {"links": punkt.x() - g.left(), "rechts": g.right() - punkt.x(), "oben": punkt.y() - g.top()}
+            if weg[self.rand] < RAND_LOS:           # an der Kante entlang
+                ecke = punkt - self._druck
+                self._an_kante(g, ecke.x() if self.rand == "oben" else ecke.y())
+                self.gezogen.emit()
+                return
+            self.abloesen(punkt)
+            self._druck = QPoint(self.width() // 2, self.height() // 2)
         self.move(punkt - self._druck)
+        self._nah = bool(self.rand_treffer(punkt))
         self.gezogen.emit()
 
     def mouseReleaseEvent(self, e) -> None:
         if e.button() != Qt.MouseButton.LeftButton:
             return
-        bewegt, self._druck = self._bewegt, None
+        bewegt, gedrueckt, self._druck = self._bewegt, self._druck is not None, None
+        self._nah = False
         if bewegt:
+            if not self.rand and (rand := self.rand_treffer(e.globalPosition().toPoint())):
+                self.andocken(rand)
             self.gezogen.emit()
-        else:
+        elif gedrueckt and self._im_kopf(e.position()):
             self.geklickt.emit()
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton and self._im_kopf(e.position()):
+            self._druck = None                      # das Loslassen danach ist kein weiterer Klick
+            self.doppelt.emit()
 
 
 # ================================================================ Die Blase
@@ -1395,6 +1699,7 @@ class _Panel(QWidget):
     screenshot = Signal()
     alles_ok = Signal()
     nemicli = Signal()
+    auge = Signal(str)                              # auge · auge_zu · bereich · rahmen, wie an der Randleiste
 
     def __init__(self, name: str) -> None:
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -1441,8 +1746,9 @@ class _Panel(QWidget):
         neu = QPushButton("+ Neu"); neu.setObjectName("neu"); neu.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         neu.setToolTip("Neuer Chat – der bisherige Verlauf wird geleert")
         neu.clicked.connect(self.neu.emit)
+        self.guthaben = QLabel(""); self.guthaben.setObjectName("status")   # 🎁 Bilder von sich aus
         k.addWidget(self.portraet); k.addLayout(namen); k.addStretch(1)
-        k.addWidget(neu); k.addWidget(zu)
+        k.addWidget(self.guthaben); k.addWidget(neu); k.addWidget(zu)
         lay.addWidget(self.kopf)
 
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
@@ -1487,6 +1793,14 @@ class _Panel(QWidget):
             knoepfe.addWidget(b)
             self.knoepfe.append(b)
         knoepfe.addStretch(1)
+        self.augen: dict[str, R.Knopf] = {}
+        for n, zeichen, tipp in R.KNOEPFE[:3]:                 # 👁 ＋ Rahmen
+            b = R.Knopf(n, zeichen, tipp, self.karte)
+            b.clicked.connect(lambda _an=False, n=n: self.auge.emit(n))
+            if n == "auge":
+                b.lang.connect(lambda: self.auge.emit("auge_zu"))
+            knoepfe.addWidget(b)
+            self.augen[n] = b
         lay.addLayout(knoepfe)
 
         self._druck: QPoint | None = None
@@ -1512,6 +1826,9 @@ class _Panel(QWidget):
         self._fluss = (self._fluss + 0.006) % 1.0
         if self._denkt:
             self._lage_zeigen()
+        for b in self.augen.values():
+            b.farbe = QColor(self.farben[1])
+            b.ticken(0.05)
         self.update()
         if self.eingabe.hasFocus():
             self.pille.update()
@@ -1680,12 +1997,14 @@ class Kugel:
     def __init__(self, *, stand, chat, schleife: asyncio.AbstractEventLoop, sichtbar,
                  name: str, nutzer: str, nemicli_oeffnen, screenshot, chat_neu=None, name_von=None,
                  erinnerungen: bool = False, leben: bool = False, musik: bool = False, melden=None,
-                 zuschauen=None, frage_taste: bool = False):
+                 zuschauen=None, frage_taste: bool = False, wache_oeffnen=None,
+                 form: bool = False):
         """name_von: liefert den Namen der gerade aktiven Persönlichkeit (Wechsel zur Laufzeit).
         erinnerungen/leben/musik schaltet der Wache-Dienst ein (Erinnerungen abholen, Desktop-Leben,
         Pegel des Lautsprechers); melden(titel, text) zeigt einen Hinweis neben der Uhr.
         zuschauen(text, pfad): Coroutine für den Blick aufs Spiel (lebendig.py); frage_taste: systemweites
-        Tastenkürzel (Config kugel_frage_taste) öffnet das Chatfenster."""
+        Tastenkürzel (Config kugel_frage_taste) öffnet das Chatfenster; wache_oeffnen: Knopf 🛡 der Randleiste;
+        form: Austausch mit dem Terminal-Fenster (kugelform.py) – es wird zur Kugel und zurück."""
         self.app = O.anwendung()
         self._stand = stand
         self._chat = chat
@@ -1702,6 +2021,10 @@ class Kugel:
         self.fenster = _Kugelfenster()
         self.fenster.buchstabe = (name[:1] or "N").upper()
         self.fenster.geklickt.connect(self._klick)
+        self.fenster.doppelt.connect(self._zum_terminal)
+        self._form: dict = {}                        # letzter Stand des Terminal-Fensters (kugelform)
+        self._form_ort: tuple | None = None
+        self._terminal_gestartet = 0.0
         self.fenster.verweilt.connect(lambda: self._feld_zeigen(aktiv=False))
         self._feld: _Feld | None = None
         self._feld_klick = False                     # per Klick geöffnet: zweiter Klick klappt es ein
@@ -1715,6 +2038,18 @@ class Kugel:
         self.fenster.gestreichelt.connect(self._gestreichelt)
         self.fenster.gestupst.connect(lambda: self._reagieren("stupsen"))
         self.fenster.beruehrt.connect(self._reagieren)
+        self.fenster.knopf.connect(self._randknopf)
+        self._wache_oeffnen = wache_oeffnen
+        self._antwortet = False                            # antwortet gerade dem Nutzer
+        self._zuletzt_geredet = 0.0
+        self._auge = A.Auge()                              # nach jedem Start zu
+        self._rahmen_an = True
+        self._rahmen: R.Rahmen | None = None
+        self._zeichen: R.Zeichen | None = None
+        self._auswahl: R.Auswahl | None = None
+        self._auge_takt = QTimer()                         # der Rahmen folgt dem Fenster
+        self._auge_takt.setInterval(120)
+        self._auge_takt.timeout.connect(self._rahmen_folgen)
         self._zuschauen = zuschauen
         self._reaktion: tuple[Path, float] | None = None   # kurzes Motiv nach einer Berührung
         self._taet = L.Taetigkeit()
@@ -1763,6 +2098,11 @@ class Kugel:
         self._naechster_gruss = self._gruss_zeit()
         self._rot_naechste = 0.0                     # Erinnerungsblase bei Rot
         self._naechster_impuls = self._impuls_zeit()
+        self._naechste_ueberraschung = time.time() + GUTHABEN_PRUEFEN_S
+        self._ueberraschung_laeuft = False
+        self._ueberraschung_zuletzt = ""             # „14:05 ein Bild gemalt“ – für das Controllcenter
+        self._guthaben_gemeldet: tuple[float, tuple] = (0.0, ())
+        self._lage_text = ""
         zuletzt = zuletzt_lesen()                    # war der Rechner aus? Dann zählt die Zeit seitdem
         self._weg_seit: float | None = (zuletzt if zuletzt and time.time() - zuletzt >= ANKOMMEN_AB_S
                                         else None)
@@ -1780,11 +2120,78 @@ class Kugel:
         self._versteckt = bool(z.get("versteckt"))
         self._zustand_anwenden(z)
         self.fenster.move(*self._lage_laden())
+        self._rand_laden()
+        self._auge_anzeigen()
 
         self._puls = QTimer(); self._puls.setInterval(PULS_MS); self._puls.timeout.connect(self._tick)
         self._takt = QTimer(); self._takt.setInterval(1500); self._takt.timeout.connect(self._takt_tick)
         self._puls.start(); self._takt.start()
+        self._form_takt: QTimer | None = None
+        if form:
+            self._form_takt = QTimer(); self._form_takt.setInterval(FORM_MS)
+            self._form_takt.timeout.connect(self._form_pruefen)
+            self._form_takt.start()
         QTimer.singleShot(0, self._takt_tick)
+
+    # ------------------------------------------------------------- Form: Terminal <-> Kugel
+
+    def _ist_form(self) -> bool:
+        return self._form.get("form") == "kugel"
+
+    def _form_pruefen(self) -> None:
+        """Terminal zur Kugel geworden oder wieder Fenster? Dazu melden, wo die Kugel sitzt."""
+        if not shiboken6.isValid(self.fenster):
+            self._form_takt.stop()
+            return
+        import kugelform
+        try:
+            erlaubt = bool(self._stand().get("kugel", True))
+        except Exception:
+            erlaubt = True
+        k = self.fenster.kopf_feld()
+        ort = (k.center().x(), k.center().y(), self.fenster.groesse) if erlaubt else None
+        if ort != self._form_ort and self.fenster._druck is None:
+            if ort is None:
+                kugelform.kugel_weg()
+                self._form_ort = None
+            elif kugelform.kugel_melden(*ort):
+                self._form_ort = ort
+        alt, neu = self._form, kugelform.fenster() or {}
+        self._form = neu
+        war, ist = alt.get("form") == "kugel", self._ist_form()
+        if war != ist:
+            self._takt_tick()                       # sofort zeigen oder Platz machen, nicht erst im nächsten Takt
+            if ist and self._gezeigt:
+                self.fenster.welle()
+            return
+        if not ist or alt.get("pid") != neu.get("pid"):
+            return
+        if neu.get("frage") and not alt.get("frage"):
+            self.fenster.bewegen("huepfen")
+            self.blase("❓ Im Terminal wartet eine Frage auf dich.\nDoppelklick öffnet es.", 60)
+        elif alt.get("arbeitet") and not neu.get("arbeitet"):
+            self.fenster.welle()
+            self.blase("✅ Im Terminal ist die Antwort fertig.\nDoppelklick öffnet es.", 20)
+
+    def _zum_terminal(self) -> None:
+        """Doppelklick: das Terminal-Fenster holen – läuft keins, eins starten."""
+        self._feld_weg()
+        self._blase_weg()
+        import kugelform
+        if (f := kugelform.fenster()) is not None:
+            _vordergrund_erlauben(int(f["pid"]))
+            kugelform.holen(int(f["pid"]))
+            return
+        if _terminal_offen():                       # läuft ohne eigenes Fenster (fremde Konsole)
+            self.blase("Das Terminal ist schon offen.", 6)
+            return
+        if time.time() - self._terminal_gestartet < TERMINAL_START_S:
+            return
+        self._terminal_gestartet = time.time()
+        kugelform.holen(0)
+        self.fenster.bewegen("huepfen")
+        self.blase("🖥 Das Terminal öffnet sich …", 6)
+        self._nemicli()
 
     # ------------------------------------------------------------- Takt
 
@@ -1794,7 +2201,8 @@ class Kugel:
             self._takt.stop()
             return
         self.fenster.beschaeftigt = (self._beschaeftigt or steuerung.im_hintergrund()
-                                     or time.time() < self._ankuendigung_bis)
+                                     or time.time() < self._ankuendigung_bis
+                                     or (self._ist_form() and bool(self._form.get("arbeitet"))))
         if self._gespuer is not None:
             self._gespuer.fuettern(self._pegel.wert, time.time())
         if self._gezeigt or self.fenster.schleife_laeuft:      # versteckt: nur eine laufende Schleife beenden
@@ -1889,7 +2297,9 @@ class Kugel:
         t = float(z.get("lage_zeit") or 0)
         if t > st["lage"]:
             st["lage"] = t
-            if z.get("ecke"):
+            if self.fenster.rand:                  # angedockt hat der Nutzer sie: dort bleibt sie
+                pass
+            elif z.get("ecke"):
                 self._in_ecke(str(z["ecke"]))
             elif isinstance(z.get("position"), list) and len(z["position"]) == 2:
                 g = _schirm(QPoint(int(z["position"][0]), int(z["position"][1])))
@@ -1986,15 +2396,16 @@ class Kugel:
             s = self._stand()
             self._farbe = s.get("farbe", "gruen")
             self.fenster.farbe = self._farbe
-            self.fenster.setToolTip(str(s.get("text", "")))
-            if self._panel is not None:
-                self._feld_lage()
+            self._lage_text = str(s.get("text", ""))
+            self._guthaben_zeigen()
+            self._feld_lage()
+            self._denkblase_auffrischen()
             try:
                 self._zustand_anwenden(steuerung.lesen())
             except Exception:
                 pass
             # „versteckt“ der Persönlichkeit wartet, solange der Nutzer im Fenster mit ihr redet
-            versteckt = self._versteckt and self._panel is None
+            versteckt = self._versteckt and self._panel is None and not self._ist_form()
             soll = ((bool(self._sichtbar()) or (self._taste_offen and self._panel is not None))
                     and not self._versteckt_fuer_foto and not versteckt)
             if soll and not self._gezeigt:
@@ -2005,6 +2416,7 @@ class Kugel:
                 self._gezeigt = False
                 self._blase_weg()
                 self._feld_weg()
+                self._auge_schliessen()
                 if self._panel is not None and not self._versteckt_fuer_foto:
                     self._panel_schliessen()
             self._ankommen_pruefen(s)
@@ -2013,13 +2425,21 @@ class Kugel:
             self._musik_an = self._gespuer is not None and schalter("kugel_musik", True)
             self._erinnerungen_pruefen()
             self._vorne_pruefen()
+            self.fenster.an_kante_halten()
             if self._gezeigt:
                 self._gruss_pruefen(s)
                 self._impuls_pruefen(s)
+                self._ueberraschung_pruefen(s)
                 self._leben_pruefen(s)
                 self._lebendig_pruefen(s)
                 self._spiel_pruefen(s)
+                self._auge_pruefen(s)
                 self._musik_pruefen(s)
+            elif s.get("kugel", True) and _terminal_offen():      # weicht nur dem Terminal: das Bild kommt in den Chat
+                self._ueberraschung_pruefen(s)
+            else:
+                self._guthaben_melden("Die Kugel ist ausgeblendet")
+            self._zeichen_pruefen()
             if self._blase is not None and time.time() > self._blase_bis:
                 self._blase_weg()
         except Exception:
@@ -2033,9 +2453,8 @@ class Kugel:
             self._flug.stop()
             self._flug = None
         self._panel_platzieren()
-        if self._blase is not None:
-            self._blase_platzieren()
         self._feld_platzieren()
+        self._blase_platzieren()
         if self.fenster._druck is None:             # beim Ziehen erst nach dem Loslassen speichern
             self._lage_speichern()
 
@@ -2052,9 +2471,23 @@ class Kugel:
 
     def _lage_speichern(self) -> None:
         try:
+            f = self.fenster
+            d = {"x": f.x(), "y": f.y()}
+            if f.rand:
+                m = f.mapToGlobal(f.kopf().toPoint())
+                d.update(rand=f.rand, entlang=m.x() if f.rand == "oben" else m.y())
             LAGE_DATEI.parent.mkdir(parents=True, exist_ok=True)
-            LAGE_DATEI.write_text(json.dumps({"x": self.fenster.x(), "y": self.fenster.y()}), encoding="utf-8")
+            LAGE_DATEI.write_text(json.dumps(d), encoding="utf-8")
         except OSError:
+            pass
+
+    def _rand_laden(self) -> None:
+        """War sie zuletzt angedockt, ist sie es nach dem Start wieder."""
+        try:
+            d = json.loads(LAGE_DATEI.read_text(encoding="utf-8"))
+            if d.get("rand") in ("links", "rechts", "oben"):
+                self.fenster.andocken(d["rand"], int(d["entlang"]), animiert=False)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
 
     # ------------------------------------------------------------- Blase / Grüße
@@ -2096,6 +2529,80 @@ class Kugel:
                 or s.get("farbe") != "gruen" or stunde < 8 or stunde >= 23 or vollbild()):
             return
         self._impuls_starten(impuls_text(self.name) + _vram_zeile(), ins_chat=True)
+
+    def _ueberraschung_pruefen(self, s: dict) -> None:
+        """Guthaben für Bilder (Controllcenter › Guthaben): frühestens nach dem eingestellten Abstand ein Bild von
+        sich aus – nur, wenn Guthaben da ist und kein fremdes Programm die Grafikkarte belegt; sonst gleich wieder
+        schauen. Offene Alarme (gelb) halten sie nicht auf, ein echter Alarm oder eine stehende Wache schon."""
+        jetzt = time.time()
+        if (g := _guthaben()) is None:
+            return
+        if jetzt < self._naechste_ueberraschung:
+            self._guthaben_melden(self._guthaben_gemeldet[1][0] if self._guthaben_gemeldet[1] else "")
+            return
+        self._naechste_ueberraschung = jetzt + GUTHABEN_PRUEFEN_S
+        try:
+            if not g.an():
+                return
+            grund = self._ueberraschung_grund(s)
+            anzahl = g.verfuegbar()
+            abstand = g.stand()["abstand_min"] * 60
+        except Exception:
+            return
+        if grund:
+            self._guthaben_melden(grund)
+            return
+        self._naechste_ueberraschung = jetzt + abstand
+        self._ueberraschung_laeuft = True
+        self._guthaben_melden("")
+        self._impuls_starten(ueberraschung_text(self.name, anzahl) + _vram_zeile(), ins_chat=True)
+        self._ueberraschung_laeuft = self._beschaeftigt      # Start misslungen: keine Runde offen
+
+    def _ueberraschung_grund(self, s: dict) -> str:
+        """Warum gerade kein Bild von sich aus kommt – leer, wenn nichts im Weg steht."""
+        farbe = s.get("farbe")
+        if self._chat is None:
+            return "Die Kugel ist noch nicht bereit"
+        if self._beschaeftigt:
+            return "Sie ist gerade beschäftigt"
+        if self._panel is not None:
+            return "Das Kugel-Fenster ist offen"
+        if farbe == "rot":
+            return "Die Wache meldet einen echten Alarm"
+        if farbe not in ("gruen", "gelb"):
+            return "Die Wache ist pausiert oder gestört"
+        if not 8 <= datetime.now().hour < 23:
+            return "Nachtruhe von 23 bis 8 Uhr"
+        if vollbild():
+            return "Ein Programm läuft im Vollbild"
+        import vonsichaus
+        ok, grund = vonsichaus.bild_erlaubt()            # Guthaben, fremde Programme, freier Grafikspeicher
+        return "" if ok else grund
+
+    def _guthaben_melden(self, grund: str) -> None:
+        """Lage für das Controllcenter: sofort bei Änderung, sonst einmal je Minute als Lebenszeichen."""
+        if (g := _guthaben()) is None:
+            return
+        jetzt = time.time()
+        neu = (grund, 0.0 if grund else self._naechste_ueberraschung, self._ueberraschung_zuletzt)
+        if neu == self._guthaben_gemeldet[1] and jetzt - self._guthaben_gemeldet[0] < GUTHABEN_PRUEFEN_S:
+            return
+        self._guthaben_gemeldet = (jetzt, neu)
+        g.lage_melden(*neu)
+
+    def _guthaben_zeigen(self) -> None:
+        """Guthaben im Hinweis der Kugel und im Kopf des Kugel-Fensters."""
+        text = ""
+        try:
+            if (g := _guthaben()) is not None:
+                s = g.stand()
+                text = f"🎁 {s['bilder']}" if s["an"] else ""
+                self.fenster.setToolTip(f"{self._lage_text}\n🎁 Guthaben: {g.stand_text()}".strip())
+        except Exception:
+            self.fenster.setToolTip(self._lage_text)
+        if self._panel is not None:
+            self._panel.guthaben.setText(text)
+            self._panel.guthaben.setToolTip("So viele Bilder darf ich noch von mir aus malen" if text else "")
 
     def _ankommen_pruefen(self, s: dict) -> None:
         """Nach mindestens ANKOMMEN_AB_S ohne Eingabe – oder im Standby, dann ruht dieser Prozess
@@ -2174,7 +2681,20 @@ class Kugel:
         self._beschaeftigt = False
         self.fenster.beschaeftigt = False
         self._zustand_anwenden(steuerung.lesen())
+        if antwort.strip() == A.BLIND:                   # nur ein Blick des Auges bekommt diese Antwort
+            if self._auge.offen:
+                self._auge_schliessen("Ich kann gerade keine Bilder sehen – dafür brauche ich ein Modell mit "
+                                      "Bild-Eingang oder mehr freien Grafikspeicher.")
+            return
         bilder = [Path(b) for b in bilder]
+        _gemalt(len(bilder))                             # Guthaben: jedes Bild von sich aus kostet eins
+        ohne_blase = self._ueberraschung_laeuft and not self._gezeigt      # Kugel ausgeblendet: nur in den Chat
+        if self._ueberraschung_laeuft:
+            self._ueberraschung_laeuft = False
+            self._ueberraschung_zuletzt = time.strftime("%H:%M") + (
+                " kein Bild gemalt" if not bilder else " ein Bild gemalt" if len(bilder) == 1
+                else f" {len(bilder)} Bilder gemalt")
+            self._guthaben_melden("")
         text = "" if still(antwort) else antwort.strip()
         if not text and not bilder:
             return
@@ -2189,7 +2709,7 @@ class Kugel:
         kurz = " ".join(text.split())[:steuerung.SAGEN_MAX] if text else ""
         if self._melden is not None and (not self._gezeigt or leerlauf_s() >= NICHT_DA_S):
             self._melden(self.name, kurz or "🎨 hat dir ein Bild gemalt")      # schaut gerade niemand hin
-        if self._panel is not None:
+        if self._panel is not None or ohne_blase:
             return
         self.blase(kurz, 14, bild=bilder[-1] if bilder else None)
 
@@ -2216,15 +2736,44 @@ class Kugel:
     def _blase_platzieren(self) -> None:
         if self._blase is None:
             return
-        k = self.fenster.geometry()
+        k = self.fenster.kopf_feld()
         g = _schirm(k.center())
         b = self._blase
+        if self.fenster.rand:
+            p = self._neben_leiste(b.width(), b.height(), k.center().y() - b.height() // 2)
+            b.move(self._feld_frei_halten(p, b.width(), b.height()))
+            return
         x = max(g.left(), min(k.right() - RAND - b.width() + 8, g.right() - b.width()))
         oben = min(k.top() + RAND, k.center().y() - FELD_HOEHE // 2)
         y = oben - b.height() - 8                           # über Kugel und Leiste: die Leiste bleibt frei
         if y < g.top():
             y = min(k.bottom() - RAND + 8, g.bottom() - b.height())
-        b.move(x, y)
+        b.move(self._feld_frei_halten(QPoint(x, y), b.width(), b.height()))
+
+    def _feld_frei_halten(self, p: QPoint, w: int, h: int) -> QPoint:
+        """Die Blase deckt das offene Eingabefeld nie zu: darunter, darüber, sonst daneben."""
+        if self._feld is None or not self._feld.offen:
+            return p
+        f = self._feld.geometry()
+        if not QRect(p.x(), p.y(), w, h).intersects(f):
+            return p
+        g, kugel = _schirm(f.center()), self.fenster.kopf_feld().adjusted(RAND, RAND, -RAND, -RAND)
+        for x, y, hoch in ((p.x(), f.bottom() + 7, True), (p.x(), f.top() - h - 6, True),
+                           (f.left() - w - 6, p.y(), False), (f.right() + 7, p.y(), False)):
+            passt = g.left() <= x <= g.right() + 1 - w and (not hoch or g.top() <= y <= g.bottom() + 1 - h)
+            if passt and not QRect(x, y, w, h).intersects(kugel):
+                return QPoint(x, y)
+        return p
+
+    def _neben_leiste(self, w: int, h: int, y: int) -> QPoint:
+        """Platz für ein Fenster (w × h) neben der Randleiste, auf der Innenseite; `y`: Wunschhöhe."""
+        f, l = self.fenster, self.fenster.geometry()
+        g = _schirm(l.center())
+        if f.rand == "oben":
+            x, y = f.kopf_feld().center().x() - w // 2, l.bottom() + 6
+        else:
+            x = l.right() + 6 if f.rand == "links" else l.left() - w - 6
+        return QPoint(max(g.left(), min(x, g.right() - w)), max(g.top(), min(y, g.bottom() - h)))
 
     def _blase_weg(self) -> None:
         if self._blase is not None:
@@ -2262,6 +2811,7 @@ class Kugel:
         if not self._feld.offen:
             self.fenster.welle()
         self._feld.aufklappen()
+        self._blase_platzieren()                        # eine schon offene Blase macht Platz
         self._feld.raise_()
         if aktiv:
             self._feld.activateWindow()
@@ -2273,8 +2823,12 @@ class Kugel:
     def _feld_platzieren(self) -> None:
         if self._feld is None:
             return
-        k = self.fenster.geometry()
+        k = self.fenster.kopf_feld()
         g = _schirm(k.center())
+        if self.fenster.rand:
+            self._feld.anker = "links" if self.fenster.rand == "links" else "rechts"
+            self._feld.move(self._neben_leiste(FELD_BREITE, FELD_HOEHE, k.center().y() - FELD_HOEHE // 2))
+            return
         x = k.left() + RAND - FELD_BREITE - 4
         self._feld.anker = "rechts"                     # die Kugel sitzt rechts der Leiste
         if x < g.left():
@@ -2289,7 +2843,7 @@ class Kugel:
             return
         f = self.fenster
         if self._beschaeftigt:
-            text = "denkt nach"
+            text = taetigkeit.aktuell()
         elif f.schlaeft:
             text = "ruht 🌙"
         else:
@@ -2343,14 +2897,32 @@ class Kugel:
         """Die Leiste bleibt offen. Antwortet sie noch, wartet die Nachricht und geht danach von selbst raus."""
         if self._beschaeftigt:
             self._wartend.append(text)
-            self.blase(f"💭 denkt nach …\n\n📨 {len(self._wartend)} "
+            self.blase(f"💭 {taetigkeit.aktuell()} …\n\n📨 {len(self._wartend)} "
                        f"{'Nachricht wartet' if len(self._wartend) == 1 else 'Nachrichten warten'}", 300,
                        titel=self.name)
             return
         self.senden(text, aus_feld=True)
         self._feld_lage()
         if self._beschaeftigt:
-            self.blase("💭 denkt nach …", 300, titel=self.name)
+            self.blase(f"💭 {taetigkeit.aktuell()} …", 300, titel=self.name)
+
+    def _denkblase_auffrischen(self) -> None:
+        """Die Blase „💭 denkt nach …“ sagt, was sie gerade wirklich tut."""
+        if self._blase is None or not self._beschaeftigt:
+            return
+        alt = self._blase.label.text()
+        kopf, trenner, rest = alt.partition("\n\n")
+        if not (kopf.startswith("💭 ") and kopf.endswith(" …")):
+            return
+        neu = f"💭 {taetigkeit.aktuell()} …{trenner}{rest}"
+        if neu != alt:
+            self._blase.label.setText(neu)
+            self._blase.adjustSize()
+            self._blase_platzieren()
+
+    def chat_ruhe_s(self) -> float:
+        """Sekunden seit dem letzten Wort des Nutzers an der Kugel; 0, solange sie ihm antwortet."""
+        return 0.0 if self._antwortet else time.time() - self._zuletzt_geredet
 
     # ------------------------------------------------------------- Chatfenster
 
@@ -2363,9 +2935,12 @@ class Kugel:
     def _panel_platzieren(self) -> None:
         if self._panel is None:
             return
-        k = self.fenster.geometry()
+        k = self.fenster.kopf_feld()
         g = _schirm(k.center())
         w, h = PANEL_BREITE, PANEL_HOEHE
+        if self.fenster.rand:
+            self._panel.move(self._neben_leiste(w, h, self.fenster.y()))
+            return
         x = k.left() + RAND - w - 12
         if x < g.left():
             x = min(k.right() - RAND + 12, g.right() - w)
@@ -2381,9 +2956,12 @@ class Kugel:
         p.alles_ok.connect(lambda: self.senden("Alles ok bei dir? Gib mir kurz die Lage der Wache."))
         p.nemicli.connect(self._nemicli)
         p.eingabe.textChanged.connect(self._tippt)
+        p.auge.connect(self._randknopf)
         p.profil_setzen(self._profil_pix())
         self._feld_weg()
         self._panel = p
+        self._guthaben_zeigen()
+        self._auge_knoepfe()
         self._feld_lage()
         self._panel_platzieren()
         p.setWindowOpacity(0.0)                        # blendet weich ein, die Kugel schickt eine Lichtwelle
@@ -2460,6 +3038,9 @@ class Kugel:
     def _senden_klick(self) -> None:
         if self._panel is None:
             return
+        if self._beschaeftigt:                         # der Text bleibt in der Eingabe stehen
+            self._schreiben("hinweis", f"({self.name} antwortet gerade noch …)")
+            return
         text = self._panel.text_nehmen()
         if not text and not self._anhaenge:
             return
@@ -2487,7 +3068,8 @@ class Kugel:
             self._panel_oeffnen()
         anhaenge, self._anhaenge = self._anhaenge, []
         self._schreiben("du", text)
-        self._beschaeftigt = True
+        self._beschaeftigt = self._antwortet = True
+        self._zuletzt_geredet = time.time()
         self.fenster.beschaeftigt = True
         if self._panel is not None:
             self._panel.denkt(True)
@@ -2509,7 +3091,8 @@ class Kugel:
         fut.add_done_callback(fertig)
 
     def _antwort(self, antwort: str, bilder: list, todo: str = "") -> None:
-        self._beschaeftigt = False
+        self._beschaeftigt = self._antwortet = False
+        self._zuletzt_geredet = time.time()
         self.fenster.beschaeftigt = False
         self.fenster.welle()                           # Antwort ist da: Lichtwelle um die Kugel
         self._feld_lage()
@@ -2571,9 +3154,11 @@ class Kugel:
         if not self._erinnerungen:
             return
         from . import erinnerungen
-        if erinnerungen.terminal_offen():            # ein offenes NemiCLI-Fenster holt sie selbst ab
+        als_kugel = self._ist_form()                 # dann holt das Terminal nur, was für die KI selbst ist
+        if erinnerungen.terminal_offen() and not als_kugel:      # ein offenes NemiCLI-Fenster holt sie selbst ab
             return
-        texte = [erinnerungen.meldung(d) for d in erinnerungen.abholen()]
+        faellig = erinnerungen.abholen(nur="nutzer") if als_kugel else erinnerungen.abholen()
+        texte = [erinnerungen.meldung(d) for d in faellig]
         if texte:                                    # mehrere fällige: eine Blase, sonst verdeckt die letzte alle
             self.erinnern("\n".join(texte))
 
@@ -2638,14 +3223,14 @@ class Kugel:
         if jetzt < self._naechster_ausflug:
             return
         self._naechster_ausflug = jetzt + random.uniform(*AUSFLUG_ALLE_MIN) * 60
-        if (self._beschaeftigt or self._panel is not None or self._blase is not None or schlafen
+        if (self.fenster.rand or self._beschaeftigt or self._panel is not None or self._blase is not None or schlafen
                 or s.get("farbe") != "gruen" or leer > 120 or not 8 <= stunde < 23 or vollbild()):
             return
         self._ausflug_starten()
 
     def _eigene_fenster(self) -> set[int]:
         out = {int(self.fenster.winId())}
-        for w in (self._panel, self._blase):
+        for w in (self._panel, self._blase, self._feld, self._rahmen, self._zeichen, self._auswahl):
             if w is not None:
                 out.add(int(w.winId()))
         return out
@@ -2700,7 +3285,7 @@ class Kugel:
         if not self._gezeigt or self._panel is not None:      # mit offenem Chatfenster bleibt die Ordnung
             return
         vorne = L.vorne_an()
-        for w in (self.fenster, self._blase):              # jedes Mal: Qt setzt „immer oben“ beim Zeigen neu
+        for w in (self.fenster, self._blase, self._zeichen, self._rahmen):   # jedes Mal: Qt setzt „immer oben“ beim Zeigen neu
             if w is not None:
                 L.ganz_vorne(int(w.winId()), vorne)
 
@@ -2760,6 +3345,8 @@ class Kugel:
         jetzt = time.time()
         getippt = ((self._panel is not None and self._panel.eingabe.toPlainText().strip())
                    or (self._feld is not None and self._feld.offen and self._feld.eingabe.text().strip()))
+        if getippt:
+            self._zuletzt_geredet = jetzt
         if jetzt - self._getippt >= L.REAKTION_S["tippt"] and not self._beschaeftigt and getippt:
             self._getippt = jetzt
             self._reagieren("tippt")
@@ -2797,6 +3384,7 @@ class Kugel:
             return
         finally:
             self.verstecken(False)
+        self._zeichen_blitz()
         self._beschaeftigt = True
         self.fenster.beschaeftigt = True
 
@@ -2810,7 +3398,8 @@ class Kugel:
 
         threading.Thread(target=vorbereiten, name="nemi-spielfoto", daemon=True).start()
 
-    def _spiel_blick(self, pfad: Path, brauchbar: bool) -> None:
+    def _spiel_blick(self, pfad: Path, brauchbar: bool, text: str | None = None) -> None:
+        """Foto an die Sitzung geben; `text`: Auftrag des Auges, sonst der Blick aufs Spiel."""
         if not brauchbar:
             pfad.unlink(missing_ok=True)
             self._beschaeftigt = False
@@ -2819,7 +3408,7 @@ class Kugel:
         self._ins_chat = False
         _spontan(True)                                   # Grafikspeicher-Regel: das Spiel braucht ihn
         try:
-            fut = asyncio.run_coroutine_threadsafe(self._zuschauen(L.spiel_text(self._spiel), str(pfad)), self._loop)
+            fut = asyncio.run_coroutine_threadsafe(self._zuschauen(text or L.spiel_text(self._spiel), str(pfad)), self._loop)
         except Exception:
             _spontan(False)
             pfad.unlink(missing_ok=True)
@@ -2836,6 +3425,263 @@ class Kugel:
             O.im_gui(lambda: self._impuls_antwort(antwort, bilder, todo))
 
         fut.add_done_callback(fertig)
+
+    # ------------------------------------------------------------- Randleiste und Auge
+
+    def _randknopf(self, name: str) -> None:
+        if name == "auge":
+            self._auge_klick()
+        elif name == "auge_zu":
+            self._auge_schliessen()
+        elif name == "bereich":
+            self._bereich_aufziehen()
+        elif name == "rahmen":
+            self._rahmen_an = not self._rahmen_an
+            if self._rahmen is not None:
+                self._rahmen.kraeftig_bis = 0.0
+            self._auge_anzeigen()
+            if not self._auge.offen:
+                self._auge_sagen("Der Rahmen erscheint, sobald mein Auge offen ist." if self._rahmen_an else
+                                 "Der Rahmen bleibt ausgeblendet. Der rote Punkt zeigt weiter, wenn ich hinschaue.")
+        elif name == "chat":
+            self.panel_umschalten()
+        elif name == "foto":
+            if self._panel is None:
+                self._panel_oeffnen()
+            self._screenshot_klick()
+        elif name == "malen":
+            self._feld_zeigen(aktiv=True)
+            if self._feld is not None and self._feld.offen and not self._feld.eingabe.text():
+                self._feld.eingabe.setText("Mal mir ")
+        elif name == "wache" and self._wache_oeffnen is not None:
+            self._wache_oeffnen()
+
+    def _auge_sagen(self, text: str) -> None:
+        """Hinweis des Auges: ins offene Chatfenster, sonst als Blase."""
+        if self._panel is not None:
+            self._panel.hinweis(text)
+        else:
+            self.blase(text, 7)
+
+    def _auge_knoepfe(self, wartet: bool = False) -> None:
+        """Die Knöpfe an der Randleiste und im Chatfenster zeigen denselben Stand."""
+        for k in (self.fenster.knoepfe, self._panel.augen if self._panel is not None else None):
+            if k:
+                k["auge"].an, k["auge"].wartet = self._auge.offen, wartet
+                k["rahmen"].an = self._rahmen_an
+
+    def _schreibt_gerade(self) -> bool:
+        """Im offenen Chatfenster steht etwas Ungesendetes – dann kein Blick, die Nachricht geht vor."""
+        return self._panel is not None and bool(self._panel.eingabe.toPlainText().strip() or self._anhaenge)
+
+    def _auge_klick(self) -> None:
+        """Zu → auf (vorderstes Fenster, ganz) → rechte Hälfte → linke Hälfte → wieder ganz."""
+        if self._zuschauen is None:
+            return
+        if self._auge.offen:
+            self._auge.weiter()
+            self._auge_anzeigen(kraeftig=True)
+            return
+        self._auge_auf(A.ziel_fenster(self._eigene_fenster()))
+
+    def _auge_auf(self, fenster: dict | None, bereich=None) -> None:
+        grund = self._auge.oeffnen(fenster, bereich)
+        self._auge_anzeigen(kraeftig=not grund)
+        if grund:
+            self._auge_sagen("🙈 " + grund)
+        else:
+            self._zeichen_pruefen()
+
+    def _auge_schliessen(self, grund: str = "") -> None:
+        war = self._auge.offen
+        self._auge.schliessen()
+        self._auswahl_weg()
+        self._auge_anzeigen()
+        self._zeichen_pruefen()
+        if war and grund:
+            self._auge_sagen("🙈 " + grund)
+
+    def _bereich_aufziehen(self) -> None:
+        if self._zuschauen is None or self._auswahl is not None:
+            return
+        self._auge_schliessen()
+        self._feld_weg()
+        self._blase_weg()
+        if self._panel is not None:                      # steht sonst im Weg; kommt danach wieder
+            self._panel.hide()
+        a = self._auswahl = R.Auswahl(R.schirm_bei(self.fenster.geometry().center()))
+        a.gewaehlt.connect(self._bereich_gewaehlt)
+        a.abgebrochen.connect(self._auswahl_weg)
+        a.show()
+        a.raise_()
+        a.activateWindow()
+        a.setFocus()
+
+    def _bereich_gewaehlt(self, r: QRect) -> None:
+        self._auswahl_weg()
+        a, b = _nativ(r.topLeft()), _nativ(r.bottomRight())
+        bereich = (a[0], a[1], b[0] + 1, b[1] + 1)
+        mitte = ((bereich[0] + bereich[2]) // 2, (bereich[1] + bereich[3]) // 2)
+        self._auge_auf(A.ziel_fenster(self._eigene_fenster(), mitte), bereich)
+
+    def _auswahl_weg(self) -> None:
+        if self._auswahl is not None:
+            a, self._auswahl = self._auswahl, None
+            a.hide()
+            a.deleteLater()
+            if self._panel is not None:
+                self._panel.show()
+
+    def _auge_anzeigen(self, kraeftig: bool = False) -> None:
+        """Knöpfe und Rahmen an den Stand des Auges angleichen; `kraeftig`: den Rahmen kurz hell zeigen."""
+        self._auge_knoepfe()
+        if not self._auge.offen:
+            self._auge_takt.stop()
+            if self._rahmen is not None:
+                self._rahmen.hide()
+            return
+        if self._rahmen is None:
+            self._rahmen = R.Rahmen()
+        if kraeftig:                                     # ein neuer Bereich ist immer kurz zu sehen
+            self._rahmen.kraeftig_bis = time.time() + 3.5
+        self._rahmen_folgen()
+        self._auge_takt.start()
+
+    def _rahmen_folgen(self) -> None:
+        if self._rahmen is None or not self._auge.offen:
+            return
+        b = self._auge.bereich()
+        zeigen = self._rahmen_an or time.time() < self._rahmen.kraeftig_bis
+        if b is None or not zeigen or self._versteckt_fuer_foto or self.fenster.knoepfe["auge"].wartet:
+            self._rahmen.hide()
+            return
+        self._rahmen.farben = self.fenster._ring_farben()
+        self._rahmen.zeigen(_logisch_rechteck(b))
+
+    def _zeichen_pruefen(self) -> None:
+        """Das rote Zeichen steht, solange das Auge offen ist oder sie beim Spielen zuschaut – ohne Schalter."""
+        spiel = self._gezeigt and self._spiel is not None and self._zuschauen is not None and L.zuschauen_an()
+        if not (self._auge.offen or spiel) or self._versteckt_fuer_foto:
+            if self._zeichen is not None:
+                self._zeichen.hide()
+            return
+        if self._zeichen is None:
+            self._zeichen = R.Zeichen()
+        b = self._auge.bereich() if self._auge.offen else None
+        punkt = _logisch_rechteck(b).center() if b else QGuiApplication.primaryScreen().geometry().center()
+        self._zeichen.zeigen(R.schirm_bei(punkt))
+
+    def _zeichen_blitz(self) -> None:
+        self._zeichen_pruefen()
+        if self._zeichen is not None:
+            self._zeichen.blitz()
+
+    def _auge_pruefen(self, s: dict) -> None:
+        """In jedem Takt: Darf das Auge offen bleiben? Und ist ein Blick fällig?"""
+        a = self._auge
+        if not a.offen:
+            return
+        stand, grund = a.pruefen(self._eigene_fenster())
+        if stand == "zu":
+            self._auge_schliessen(f"Auge zu: {grund}." if grund else "")
+            return
+        self._auge_knoepfe(wartet=stand == "warten")
+        if (stand != "frei" or time.time() < a.naechster or self._beschaeftigt or self._schreibt_gerade()
+                or self._auswahl is not None or s.get("farbe") == "rot" or leerlauf_s() > 90):
+            return
+        a.geplant()
+        self._auge_blick()
+
+    def _bereich_foto(self):
+        """Nur den Bereich aufnehmen, ohne Rahmen; eigene Fenster darüber werden grau übermalt."""
+        b = self._auge.bereich()
+        if b is None:
+            return None
+        p = A.RAND_PX
+        r = _logisch_rechteck((b[0] + p, b[1] + p, b[2] - p, b[3] - p))
+        schirm = QGuiApplication.screenAt(r.center())
+        if schirm is None:
+            return None
+        g = schirm.geometry()
+        r = r.intersected(g)
+        if r.width() < 40 or r.height() < 40:
+            return None
+        bild = schirm.grabWindow(0, r.x() - g.x(), r.y() - g.y(), r.width(), r.height())
+        if bild.isNull():
+            return None
+        m = QPainter(bild)
+        for w in (self.fenster, self._feld, self._blase, self._zeichen, self._panel):
+            if w is not None and w.isVisible() and w.geometry().intersects(r):
+                m.fillRect(w.geometry().translated(-r.topLeft()), QColor("#50505a"))
+        m.end()
+        return bild.toImage()
+
+    def _auge_blick(self) -> None:
+        """Passwortfeld suchen (Thread) → Foto (GUI) → noch einmal suchen → erst dann an die Sitzung."""
+        a = self._auge
+        hwnd, runde = a.hwnd, a.runde
+        self._beschaeftigt = True
+
+        def suchen():
+            fund = A.passwort_im_fenster(hwnd)
+            O.im_gui(lambda: self._auge_foto(fund, runde))
+
+        threading.Thread(target=suchen, name="nemi-augenschutz", daemon=True).start()
+
+    def _auge_feld_frei(self, fund: bool | None, runde: int) -> bool:
+        """Antwort der Suche nach Passwortfeldern auswerten; nur True erlaubt das Foto."""
+        a = self._auge
+        if not a.offen or a.runde != runde:
+            return False
+        if fund:
+            self._auge_schliessen("Auge zu: Passwortfeld.")
+            return False
+        if fund is None:
+            a.ungeprueft += 1
+            if a.ungeprueft >= A.UNGEPRUEFT_ZU:
+                self._auge_schliessen("Auge zu: Ich kann bei diesem Fenster nicht prüfen, ob ein Passwortfeld da ist.")
+            else:
+                a.naechster = time.time() + A.BLICK_ERSTER_S
+            return False
+        a.ungeprueft = 0
+        return True
+
+    def _auge_foto(self, fund: bool | None, runde: int) -> None:
+        a = self._auge
+        self._beschaeftigt = False
+        if (not self._auge_feld_frei(fund, runde) or self._schreibt_gerade() or self._auswahl is not None
+                or a.pruefen(self._eigene_fenster())[0] != "frei"):
+            return
+        try:
+            bild = self._bereich_foto()
+        except Exception:
+            bild = None
+        if bild is None:
+            return
+        if a.pruefen(self._eigene_fenster())[0] != "frei":   # währenddessen gewechselt: Foto verwerfen
+            return
+        klein = bild.scaled(32, 18).convertToFormat(bild.Format.Format_Grayscale8)
+        probe = b"".join(bytes(klein.constScanLine(y))[:32] for y in range(18))
+        if not a.neu(probe):
+            return
+        self._zeichen_blitz()
+        import tempfile
+        pfad = Path(tempfile.gettempdir()) / "NemiCLI" / f"auge_{datetime.now():%Y%m%d_%H%M%S}.png"
+        text, hwnd = a.text(), a.hwnd
+        self._beschaeftigt = True
+        self.fenster.beschaeftigt = True
+
+        def vorbereiten():                               # Suchen und Packen dauern: nicht im GUI-Thread
+            brauchbar, danach = False, A.passwort_im_fenster(hwnd)
+            if danach is False and a.offen and a.runde == runde:
+                try:
+                    O.foto_speichern(bild, pfad)
+                    brauchbar = not L.dunkel(pfad)
+                except Exception:
+                    brauchbar = False
+            O.im_gui(lambda: self._spiel_blick(pfad, self._auge_feld_frei(danach, runde) and brauchbar, text))
+
+        threading.Thread(target=vorbereiten, name="nemi-augenfoto", daemon=True).start()
 
     # ------------------------------------------------------------- Musik
 
@@ -2870,6 +3716,9 @@ class Kugel:
                 self._panel.hide()
             self._blase_weg()
             self._feld_weg()
+            for w in (self._rahmen, self._zeichen):
+                if w is not None:
+                    w.hide()
         else:
             if self._gezeigt:
                 self.fenster.show()
@@ -2887,6 +3736,9 @@ class Kugel:
         self.app.exec()
 
     def stop(self) -> None:
+        if self._form_takt is not None:
+            import kugelform
+            kugelform.kugel_weg()
         if self._pegel is not None:
             self._pegel.stop()
         if self._taste is not None:

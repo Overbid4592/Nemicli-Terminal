@@ -44,13 +44,13 @@ class QwenXmlTests(unittest.TestCase):
         self.assertEqual((name, felder), ("verschieben", {"von": "C:\\temp\\a.png", "nach": "C:\\temp\\b.png"}))
 
     def test_aktion_zu_nativ_und_zurueck(self):
-        aktion = '```aktion\n{"tool": "ordner_erstellen", "pfad": "C:\\\\Users\\\\user\\\\Urlaub"}\n```'
+        aktion = '```aktion\n{"tool": "ordner_erstellen", "pfad": "C:\\\\example\\\\Urlaub"}\n```'
         nativ = W.aktion_zu_nativ(self.d, "Klar.\n" + aktion + "\nDanach bestätigen.")
         self.assertIn("<function=ordner_erstellen>", nativ)
         self.assertNotIn("```", nativ)
         zurueck = W.nativ_zu_aktion(self.d, nativ)
         gelesen, rest = actions.parse_actions(zurueck)
-        self.assertEqual(gelesen, [{"tool": "ordner_erstellen", "pfad": "C:\\Users\\user\\Urlaub"}])
+        self.assertEqual(gelesen, [{"tool": "ordner_erstellen", "pfad": "C:\\example\\Urlaub"}])
         self.assertIn("Klar.", rest)
         # die Vorlage im Prompt ({"tool": "<name>", ...felder...}) wird zum Muster des Formats
         muster = W.aktion_zu_nativ(self.d, '```aktion\n{{"tool": "<name>", ...felder...}}\n```')

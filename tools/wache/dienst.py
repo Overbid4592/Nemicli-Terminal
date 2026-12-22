@@ -49,7 +49,9 @@ class Dienst:
         self.motor = Motor(DB_PFAD)
         zugang.motor = self.motor
         self.loop = asyncio.new_event_loop()
-        self.wecker = Wecker(self.motor.speicher, wecken, self.loop)
+        self.kugel = None
+        self.wecker = Wecker(self.motor.speicher, wecken, self.loop,
+                             chat_ruhe=lambda: self.kugel.chat_ruhe_s() if self.kugel is not None else float("inf"))
         self.motor.bei_alarm.append(self.wecker.alarm)
         self.motor.bei_alarm.append(self._tray_hinweis)
         self._ordnerwache_an = True
@@ -68,7 +70,6 @@ class Dienst:
         self._zuschauen = zuschauen
         self._office = office                 # Coroutine: Nemi Office öffnen (Desktop-Verknüpfung, /office)
         self.tray = None
-        self.kugel = None
         self.gui = None
         try:
             from . import oberflaeche
@@ -160,12 +161,19 @@ class Dienst:
         self.tray.aktualisieren()
 
     def kugel_sichtbar(self) -> bool:
-        """Kugel nur, wenn erlaubt, nicht pausiert und kein NemiCLI-Terminal offen ist."""
+        """Kugel nur, wenn erlaubt, nicht pausiert und kein NemiCLI-Terminal offen ist – oder wenn das Terminal
+        selbst zur Kugel geworden ist (kugelform). Hat der Nutzer sie an den Rand geheftet, bleibt sie dort auch
+        neben dem Terminal."""
         if not self.kugel_erlaubt or self._ende.is_set():
             return False
         try:
             import kontextmenue
             if kontextmenue.nemicli_laeuft():
+                import kugelform
+                if kugelform.ist_kugel():
+                    return True
+                if (k := getattr(self, "kugel", None)) is not None and k.fenster.rand:
+                    return True
                 from . import lebendig
                 return lebendig.zuschauen_an() and lebendig.spiel_im_vordergrund() is not None   # Spiel-Begleiterin
         except Exception:
@@ -179,7 +187,16 @@ class Dienst:
             (lambda: "Kugel verstecken" if self.kugel_erlaubt else "Kugel zeigen", lambda: self.aktion("kugel")),
             (lambda: f"Mit {self.kugel.name if self.kugel is not None else self.name} reden (Kugel-Fenster)",
              lambda: self.aktion("chat")),
+            (self._guthaben_text, lambda: None),
         ]
+
+    @staticmethod
+    def _guthaben_text() -> str:
+        try:
+            import guthaben
+            return f"🎁 Guthaben: {guthaben.stand_text()}"
+        except Exception:
+            return "🎁 Guthaben: unbekannt"
 
     def aktion(self, name: str) -> None:
         if name == "inventar":
@@ -238,6 +255,10 @@ class Dienst:
 
     def nemicli_oeffnen(self) -> None:
         try:
+            import kugelform
+            if kugelform.ist_kugel() and (f := kugelform.fenster()) is not None:
+                kugelform.holen(int(f["pid"]))      # läuft schon, nur als Kugel: kein zweites starten
+                return
             import kontextmenue
             kontextmenue.fenster_starten()
         except Exception:
@@ -425,7 +446,8 @@ class Dienst:
                                        nemicli_oeffnen=self.nemicli_oeffnen, screenshot=self.screenshot,
                                        chat_neu=self._chat_neu, name_von=self._name_von,
                                        erinnerungen=True, leben=True, musik=True, melden=self._melden,
-                                       zuschauen=self._zuschauen, frage_taste=True)
+                                       zuschauen=self._zuschauen, frage_taste=True, form=True,
+                                       wache_oeffnen=lambda: self.aktion("wache_fenster"))
                 except Exception as exc:
                     print(f"Kugel nicht verfügbar: {exc}")
                     self.kugel = None

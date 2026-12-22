@@ -51,8 +51,25 @@ class RegelTests(unittest.TestCase):
             self.assertIn("1,0 GB", modes.block_message(bild))
         with self.frei(8 * GB):
             self.assertNotEqual("block", modes.decide(bild, False))
-            self.assertEqual("block", modes.decide({"tool": "bild_serie", "prompt": "x"}, False))
+            self.assertEqual("block", modes.decide({"tool": "comic_malen", "panels": ["x"]}, False))
             self.assertNotEqual("block", modes.decide({"tool": "merken", "text": "x"}, False))
+
+    def test_serie_und_weitere_bilder(self):
+        """Eine Serie darf auch spontan laufen; das zweite Bild scheitert nicht am eigenen, noch geladenen Motor."""
+        serie = {"tool": "bild_serie", "varianten": ["a", "b", "c"]}
+        V.runde(True)
+        with self.frei(8 * GB), mock.patch.object(V, "_guthaben") as g:
+            g.return_value.bild_erlaubt.return_value = (True, "")
+            g.return_value.verfuegbar.return_value = 3
+            self.assertNotEqual("block", modes.decide(serie, False))
+            g.return_value.verfuegbar.return_value = 2
+            self.assertEqual("block", modes.decide(serie, False))
+            self.assertIn("nur noch für 2 Bilder", modes.block_message(serie))
+            V.bild_merken("a.png")
+            with self.frei(1 * GB):
+                self.assertTrue(V.bild_erlaubt()[0])
+            V.bild_merken("b.png")
+            self.assertIn("aufgebraucht", V.bild_erlaubt()[1])
 
     def test_wache_prozess_nennt_den_grafikspeicher(self):
         bild = {"tool": "bild_malen", "prompt": "x"}

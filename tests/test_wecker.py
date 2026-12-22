@@ -103,7 +103,7 @@ class Abholen(_MitOrdner):
             self.assertFalse(ER.terminal_offen())
         quelle = (R / "tools" / "wache" / "kugel.py").read_text(encoding="utf-8") \
             + (R / "tools" / "wache" / "dienst.py").read_text(encoding="utf-8")
-        self.assertEqual(quelle.count("if erinnerungen.terminal_offen():"), 2)
+        self.assertEqual(quelle.count("if erinnerungen.terminal_offen()"), 2)
 
 
 class Werkzeug(_MitOrdner):

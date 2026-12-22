@@ -121,6 +121,8 @@ def _connect() -> sqlite3.Connection:
     # REPLACE löscht die alte Zeile – ohne diesen Schalter liefe der Lösch-Trigger
     # dafür nicht, und der Stichwort-Index behielte eine Leiche.
     con.execute("PRAGMA recursive_triggers=ON")
+    # Gelöschtes wird mit Nullen überschrieben, statt in freien Seiten der Datei weiterzuleben.
+    con.execute("PRAGMA secure_delete=ON")
     if vorhanden and str(path) in _SCHEMA_FERTIG:      # Tabellen und Nachrüsten nur einmal je Prozess
         return con
     con.execute(
@@ -652,6 +654,38 @@ def drop_ref(ref: str) -> None:
     finally:
         con.close()
     _invalidate()
+
+
+def drop_refs(refs) -> None:
+    """Wie drop_ref, für viele Quellen in einer Verbindung."""
+    refs = [(r,) for r in dict.fromkeys(refs) if r]
+    if not refs:
+        return
+    con = _connect()
+    try:
+        con.executemany("DELETE FROM chunks WHERE ref=?", refs)
+        con.commit()
+    finally:
+        con.close()
+    _invalidate()
+
+
+def spurlos_nachputzen() -> bool:
+    """Nach dem Leeren: Der Stichwort-Index (FTS5) behält gelöschte Wörter, bis seine Teile zusammengelegt
+    werden – „optimize“ legt alles zusammen und wirft sie hinaus. Danach das WAL leeren, in dem alte Seiten
+    sonst bis zum nächsten Checkpoint liegen. False = Datenbank gerade belegt oder fehlt."""
+    if not _db_path().exists():
+        return False
+    con = _connect()
+    try:
+        con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
+        con.commit()
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        con.close()
 
 
 def _chat_ref(chat_id: int) -> str:
@@ -2410,7 +2444,7 @@ def neuheit_nachtragen(limit: int = NEUHEIT_JE_LAUF) -> int:
         teil = [(r, ref) for r, ref in offen[a:a + NEUHEIT_STUECK] if _vektor_von(ix, r) is not None]
         if not teil:
             continue
-        sims = np.vstack([_vektor_von(ix, r) for r, _ in teil]) @ mat.T
+        sims = mat.mal(np.vstack([_vektor_von(ix, r) for r, _ in teil]).T).T
         for j, (r, ref) in enumerate(teil):
             frueher = (vz < r) & (refs != ref)
             bester = float(sims[j][frueher].max()) if frueher.any() else -1.0
@@ -2635,6 +2669,60 @@ def backfill(limit: int = BACKFILL_BATCH, ausser: int | None = None) -> int:
 # nachgeladen: Jeder Vektor steht als JSON-Text in der DB, ein voller Aufbau kostet bei vielen Brocken
 # Minuten-Bruchteile bis Minuten. Den vollen Aufbau übernimmt im Prompt-Pfad ein Hintergrund-Faden.
 
+_VERGLEICH_BLOCK = 512             # so viele Zeilen rechnet ein Vergleich auf einmal nach float32 um (passt in den Cache)
+_BAU_BLOCK = 8192                  # so viele Vektoren sammelt der Aufbau, bevor er sie verkleinert
+
+
+class Vektoren:
+    """Normierte Vektoren als int8 – ein Viertel des Platzes von float32. Je Zeile ein Faktor, mit dem sie wieder
+    Länge 1 hat; der Kosinus weicht dadurch nur in der dritten Nachkommastelle ab. Verhält sich wie eine Matrix:
+    len(), shape, v[j] (float32-Zeile), v[[…]] (Auswahl), v.mal(q)."""
+    __slots__ = ("roh", "faktor")
+
+    def __init__(self, roh, faktor):
+        self.roh, self.faktor = roh, faktor
+
+    @classmethod
+    def aus(cls, matrix):
+        import numpy as np
+        m = np.atleast_2d(np.asarray(matrix, dtype="float32"))
+        groesstes = np.abs(m).max(axis=1, keepdims=True)
+        roh = np.rint(m * (127.0 / np.where(groesstes > 0, groesstes, 1.0))).astype("int8")
+        laenge = np.sqrt(np.square(roh, dtype="float32").sum(axis=1))
+        return cls(roh, (1.0 / np.where(laenge > 0, laenge, 1.0)).astype("float32"))
+
+    @classmethod
+    def verbinden(cls, teile):
+        import numpy as np
+        if len(teile) == 1:
+            return teile[0]
+        return cls(np.concatenate([t.roh for t in teile]), np.concatenate([t.faktor for t in teile]))
+
+    @property
+    def shape(self):
+        return self.roh.shape
+
+    def __len__(self):
+        return len(self.roh)
+
+    def __getitem__(self, j):
+        if isinstance(j, list):
+            return Vektoren(self.roh[j], self.faktor[j])
+        return self.roh[j].astype("float32") * self.faktor[j]
+
+    def mal(self, q):
+        """Kosinus aller Zeilen zu q: (Breite,) → (Zeilen,), (Breite, n) → (Zeilen, n)."""
+        import numpy as np
+        q = np.asarray(q, dtype="float32")
+        raus = np.empty((len(self.roh),) + q.shape[1:], dtype="float32")
+        for a in range(0, len(self.roh), _VERGLEICH_BLOCK):
+            raus[a:a + _VERGLEICH_BLOCK] = self.roh[a:a + _VERGLEICH_BLOCK].astype("float32") @ q
+        raus *= self.faktor if q.ndim == 1 else self.faktor[:, None]
+        return raus
+
+
+# meta je Brocken: (kind, ref, None, datum, rowid, herkunft). Der Text bleibt in der Datenbank und wird nur für
+# Treffer geholt (_texte_holen).
 _CACHE: dict = {"stamp": None, "meta": None, "mat": None, "vecs": None, "idx": None, "zeile": {}}
 _INDEX_SPERRE = threading.Lock()
 _BAU_SPERRE = threading.Lock()
@@ -2734,6 +2822,28 @@ def _zustand_lesen(con, kennung: str) -> dict:
         "SELECT rowid, hash, vec_modell, datum FROM chunks INDEXED BY idx_chunks_stand")}
 
 
+def _texte_holen(rowids) -> dict[int, str]:
+    """rowid → Text; inzwischen gelöschte Zeilen fehlen."""
+    rowids = [int(r) for r in rowids]
+    raus: dict[int, str] = {}
+    if not rowids:
+        return raus
+    con = _connect()
+    try:
+        for i in range(0, len(rowids), _IN_BLOCK):
+            teil = rowids[i:i + _IN_BLOCK]
+            raus.update(con.execute(f"SELECT rowid, text FROM chunks WHERE rowid IN ({','.join('?' * len(teil))})", teil))
+    finally:
+        con.close()
+    return raus
+
+
+def _meta_zeile(kind, ref, text, datum, rowid, herkunft) -> tuple:
+    """Eintrag für `meta`; sys.intern: gleiche Namen (Quelle, Datum) liegen nur einmal im Speicher."""
+    return (sys.intern(kind), sys.intern(ref), None, sys.intern(datum or ""), rowid,
+            sys.intern(herkunft or herkunft_ableiten(kind, ref, text)))
+
+
 def _vektor(vec_s, np):
     if np is not None and isinstance(vec_s, (bytes, bytearray, memoryview)):
         a = np.frombuffer(vec_s, dtype="<f4").astype("float32")   # float32: ohne Zerlegen
@@ -2751,23 +2861,33 @@ def _vektor(vec_s, np):
 
 def _voll_aufbauen(stamp, kennung: str, db: str, np) -> None:
     meta: list[tuple] = []
-    vecs: list = []
+    vecs: list = []                       # nur ohne numpy
     vec_zeilen: list[int] = []
     zustand: dict = {}
+    je_laenge: dict[int, tuple[list, list, list]] = {}    # Länge → (fertige Blöcke, offener Block, rowids)
     try:
         con = _connect()
         try:
             for rowid, h, kind, ref, text, vec_s, datum, vec_modell, herkunft in con.execute(
                     "SELECT rowid, hash, kind, ref, text, vec, datum, vec_modell, herkunft FROM chunks"):
-                meta.append((kind, ref, text, datum or "", rowid, herkunft or herkunft_ableiten(kind, ref, text)))
+                meta.append(_meta_zeile(kind, ref, text, datum, rowid, herkunft))
                 hat = vec_s is not None and bool(kennung) and vec_modell == kennung
-                zustand[rowid] = (h, hat, datum or "")
+                zustand[rowid] = (h, hat, meta[-1][3])
                 if not hat:
                     continue                  # kein Vektor oder von einem anderen Modell
                 v = _vektor(vec_s, np)
-                if v is not None:
+                if v is None:
+                    continue
+                if np is None:
                     vecs.append(v)
                     vec_zeilen.append(rowid)
+                    continue
+                fertig, offen_, zeilen = je_laenge.setdefault(len(v), ([], [], []))
+                offen_.append(v)
+                zeilen.append(rowid)
+                if len(offen_) >= _BAU_BLOCK:      # gleich verkleinern: nie liegt alles als float32 da
+                    fertig.append(Vektoren.aus(np.vstack(offen_)))
+                    offen_.clear()
         finally:
             con.close()
     except Exception as e:
@@ -2782,14 +2902,12 @@ def _voll_aufbauen(stamp, kennung: str, db: str, np) -> None:
         _CACHE.pop("zustand", None)               # kein Nachladen auf halbem Stand
         return
     mat = None
-    if vecs and np is not None:
-        laengen = [len(v) for v in vecs]
-        if len(set(laengen)) > 1:             # gemischte Längen (Rechenweise gewechselt): die häufigste gilt
-            haeufig = max(set(laengen), key=laengen.count)
-            behalten = [i for i, n in enumerate(laengen) if n == haeufig]
-            vecs, vec_zeilen = [vecs[i] for i in behalten], [vec_zeilen[i] for i in behalten]
-        mat = np.vstack(vecs)
-        vecs = []                         # numpy hat die Daten, Listen freigeben
+    if je_laenge:                             # gemischte Längen (Rechenweise gewechselt): die häufigste gilt
+        fertig, offen_, vec_zeilen = max(je_laenge.values(), key=lambda x: len(x[2]))
+        je_laenge.clear()
+        if offen_:
+            fertig.append(Vektoren.aus(np.vstack(offen_)))
+        mat = Vektoren.verbinden(fertig)
     _CACHE_setzen(stamp, kennung, db, meta, mat, vecs, vec_zeilen, zustand)
 
 
@@ -2819,13 +2937,13 @@ def _nachladen(stamp, kennung: str, np) -> bool:
     meta_von = {m[4]: m for m in _CACHE["meta"] if m[4] not in weg}
     for r, d in datum_neu.items():
         if r in meta_von:
-            meta_von[r] = meta_von[r][:3] + (d,) + meta_von[r][4:]
+            meta_von[r] = meta_von[r][:3] + (sys.intern(d),) + meta_von[r][4:]
     dazu_r, dazu_v = [], []
     for r in neu + vec_dazu:
         if r not in zeilen:
             continue                      # inzwischen gelöscht: der nächste Abgleich sieht es
         kind, ref, text, vec_s, datum, herkunft = zeilen[r]
-        meta_von[r] = (kind, ref, text, datum or "", r, herkunft or herkunft_ableiten(kind, ref, text))
+        meta_von[r] = _meta_zeile(kind, ref, text, datum, r, herkunft)
         if jetzt[r][1] and (v := _vektor(vec_s, np)) is not None:
             dazu_r.append(r)
             dazu_v.append(v)
@@ -2838,7 +2956,8 @@ def _nachladen(stamp, kennung: str, np) -> bool:
         breite = mat.shape[1] if mat is not None and len(mat) else len(dazu_v[0])
         passend = [(r, v) for r, v in zip(dazu_r, dazu_v) if len(v) == breite]      # andere Länge: nicht mischen
         if passend:
-            mat = np.vstack(([mat] if mat is not None and len(mat) else []) + [v for _r, v in passend])
+            mat = Vektoren.verbinden(([mat] if mat is not None and len(mat) else [])
+                                     + [Vektoren.aus(np.vstack([v for _r, v in passend]))])
             vz += [r for r, _v in passend]
     if mat is not None and not len(mat):
         mat = None
@@ -2862,10 +2981,35 @@ def _scores(ix: dict, qv: list[float], ab: float = -1.0) -> list[tuple[float, in
         import numpy as np
         q = np.asarray(qv, dtype="float32")
         n = float(np.linalg.norm(q)) or 1.0
-        sims = mat @ (q / n)
+        sims = mat.mal(q / n)
         return [(float(sims[j]), idx[j]) for j in np.flatnonzero(sims >= ab)]
     import memory
     return [(s, idx[j]) for j, v in enumerate(ix["vecs"] or []) if (s := memory._cos(qv, v)) >= ab]
+
+
+def _genau(ix: dict, qv, bewertet: list[tuple[float, int]]) -> list[tuple[float, int]]:
+    """Die Ähnlichkeiten der besten Treffer mit den vollen Vektoren aus der Datenbank nachrechnen, beste zuerst –
+    die int8-Fassung im Speicher trifft die Auswahl, nicht die Reihenfolge. Was fehlt, behält seinen Wert."""
+    if ix["mat"] is None or not bewertet:
+        return bewertet
+    import numpy as np
+    q = np.asarray(qv, dtype="float32")
+    q = q / (float(np.linalg.norm(q)) or 1.0)
+    rowids = [ix["meta"][i][4] for _s, i in bewertet]
+    genau: dict[int, float] = {}
+    try:
+        con = _connect()
+        try:
+            for r, roh in con.execute(f"SELECT rowid, vec FROM chunks WHERE vec_modell = ? AND rowid IN "
+                                      f"({','.join('?' * len(rowids))})", [ix.get("kennung") or "", *rowids]):
+                v = _vektor(roh, np) if roh is not None else None
+                if v is not None and len(v) == len(q):
+                    genau[r] = float(v @ q)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return bewertet
+    return sorted(((genau.get(r, s), i) for r, (s, i) in zip(rowids, bewertet)), key=lambda x: -x[0])
 
 
 def _hit(meta_row: tuple, score: float, wie: str = "") -> dict:
@@ -3233,14 +3377,25 @@ def suchen(frage, k: int = SEARCH_K, *, arten=None, seit: str = "", bis: str = "
             for s, i in sorted(_scores(ix, qv, kandidat_ab), key=lambda x: -x[0]):
                 if _passt(meta[i], arten, seit, bis, ref_praefix, aktiv, herkunft) and meta[i][1] not in fremd:
                     bewertet.append((s, i))
-                    if len(bewertet) >= KANDIDATEN:
+                    if len(bewertet) >= 2 * KANDIDATEN:
                         break
-            for rang, (s, i) in enumerate(bewertet):
+            for rang, (s, i) in enumerate(_genau(ix, qv, bewertet)[:KANDIDATEN]):
                 rowid = meta[i][4]
                 gefunden.setdefault(rowid, meta[i])
                 punkte[rowid] = punkte.get(rowid, 0.0) + 1.0 / (RRF_K + rang)
                 wie.setdefault(rowid, set()).add(art)
                 aehnlich[rowid] = max(aehnlich.get(rowid, -1.0), s)
+        ohne_text = [r for r, m in gefunden.items() if m[2] is None]
+        try:
+            texte = _texte_holen(ohne_text)
+        except sqlite3.Error:
+            texte = {}
+        for r in ohne_text:
+            if r in texte:
+                gefunden[r] = gefunden[r][:2] + (texte[r],) + gefunden[r][3:]
+            else:                            # inzwischen gelöscht
+                for d in (gefunden, punkte, wie, aehnlich):
+                    d.pop(r, None)
         _messen("Vergleich", uhr)
 
     if laden and verknuepfen and punkte:
@@ -3352,9 +3507,13 @@ def nachbarn(rowid: int) -> tuple[str, str]:
     if i is None:
         return "", ""
     ref = meta[i][1]
-    vorher = meta[i - 1][2] if i > 0 and meta[i - 1][1] == ref else ""
-    nachher = meta[i + 1][2] if i + 1 < len(meta) and meta[i + 1][1] == ref else ""
-    return vorher, nachher
+    vor = meta[i - 1][4] if i > 0 and meta[i - 1][1] == ref else None
+    nach = meta[i + 1][4] if i + 1 < len(meta) and meta[i + 1][1] == ref else None
+    try:
+        texte = _texte_holen(r for r in (vor, nach) if r is not None)
+    except sqlite3.Error:
+        return "", ""
+    return texte.get(vor, ""), texte.get(nach, "")
 
 
 def quelle_lesen(ref: str, max_zeichen: int = 12_000, ab: int = 1) -> dict | None:

@@ -95,6 +95,7 @@ def raster(n: int) -> list[tuple[int, int, int]]:
 def seite_bauen(felder: list[dict], ziel: Path, titel: str = "") -> Path:
     """felder: [{bild: Pfad, text: str, art: sprechblase|erzaehler}] -> PNG-Seite."""
     from PIL import Image, ImageDraw, ImageOps
+    import bildstempel
     if not felder:
         raise ValueError("Keine Felder für die Comicseite.")
     lage = raster(len(felder))
@@ -118,7 +119,7 @@ def seite_bauen(felder: list[dict], ziel: Path, titel: str = "") -> Path:
         x0, y0, h = RAND + s * (fb + LUECKE), oben[z], zeilen_h[z]
         breite = fb * w + LUECKE * (w - 1)
         with Image.open(f["bild"]) as im:            # Ausschnitt eher oben: dort sind meist die Gesichter
-            seite.paste(ImageOps.fit(im.convert("RGB"), (breite, h), Image.LANCZOS, centering=(0.5, 0.3)),
+            seite.paste(ImageOps.fit(bildstempel.sauber(im).convert("RGB"), (breite, h), Image.LANCZOS, centering=(0.5, 0.3)),
                         (x0, y0))
         kasten = (x0, y0, x0 + breite, y0 + h)
         if str(f.get("text") or "").strip():
@@ -126,5 +127,5 @@ def seite_bauen(felder: list[dict], ziel: Path, titel: str = "") -> Path:
         draw.rectangle(kasten, outline=(0, 0, 0), width=RAHMEN)
     ziel = Path(ziel)
     ziel.parent.mkdir(parents=True, exist_ok=True)
-    seite.save(ziel)
+    bildstempel.speichern(seite, ziel)
     return ziel

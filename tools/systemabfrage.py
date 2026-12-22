@@ -42,6 +42,8 @@ ARTEN = {
     "netz":         "Netzwerkadapter mit Adressen und Zählern",
     "ereignisse":   "Ereignisprotokoll (kanal, optional id, anzahl)",
     "nutzer":       "angemeldete Benutzer",
+    "umgebung":     "Umgebungsvariablen für Ordner und System (filter: Name); andere werden nicht genannt",
+    "proxy":        "Proxy-Einstellungen des Benutzers (ohne Zugangsdaten)",
 }
 
 _ALIASE = {
@@ -52,6 +54,8 @@ _ALIASE = {
     "sha256": "hash", "registrierung": "registry", "reg": "registry",
     "laufwerk": "laufwerke", "datentraeger": "laufwerke", "ereignis": "ereignisse",
     "events": "ereignisse", "benutzer": "nutzer",
+    "umgebungsvariablen": "umgebung", "umgebungsvariable": "umgebung", "variablen": "umgebung", "env": "umgebung",
+    "environment": "umgebung", "proxies": "proxy", "proxy_einstellungen": "proxy", "proxyeinstellungen": "proxy",
 }
 
 _HIVES = {
@@ -66,6 +70,16 @@ class AbfrageFehler(ValueError):
 
 def hilfe() -> str:
     return "Mögliche Werte für 'was':\n" + "\n".join(f"  {k:<13} {v}" for k, v in ARTEN.items())
+
+
+def _unbekannt(roh) -> str:
+    """Kurze Meldung in einer Zeile: nächstliegender Name, sonst alle Namen."""
+    import difflib
+    name = str(roh or "").strip()[:40]
+    nah = difflib.get_close_matches(name.lower(), [*ARTEN, *_ALIASE], n=1, cutoff=0.75)
+    if nah:
+        return f"Unbekannte Abfrage '{name}'. Meintest du '{_ALIASE.get(nah[0], nah[0])}'?"
+    return f"Unbekannte Abfrage '{name}'. Es gibt: " + ", ".join(ARTEN) + "."
 
 
 def art(roh: str) -> str | None:
@@ -303,6 +317,60 @@ def software(filt: str = "") -> str:
 def nutzer() -> str:
     zeilen = [f"{u.name}  seit {_zeit(u.started)}  {u.host or ''}".rstrip() for u in psutil.users()]
     return _kuerzen(zeilen, "nutzer")
+
+
+# ---------------------------------------------------------------------------
+# Umgebung und Proxy
+# ---------------------------------------------------------------------------
+
+# Nur diese Variablen: In anderen stehen oft Schlüssel und Kennwörter.
+_UMGEBUNG_FREI = ("USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PUBLIC",
+                  "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemDrive", "SystemRoot", "windir", "ComSpec",
+                  "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "PATH", "PATHEXT", "PSModulePath")
+
+
+def umgebung(filt: str = "") -> str:
+    f = filt.strip().strip("%$").lower().removeprefix("env:")
+    zeilen = []
+    for name in _UMGEBUNG_FREI:
+        wert = os.environ.get(name)
+        if wert is not None and (not f or f in name.lower() or f == wert.lower()):
+            zeilen.append(f"{name} = {schwaerzen(wert)}")
+    if not zeilen:
+        return f"'{filt}' ist nicht gesetzt oder wird nicht genannt (nur Ordner- und Systemangaben)."
+    return _kuerzen(zeilen, "umgebung")
+
+
+def _ohne_zugangsdaten(text: str) -> str:
+    """name:kennwort@ und den Abfrageteil einer Adresse entfernen."""
+    text = re.sub(r"[^/\s;=@]+(?::[^/\s;@]*)?@", "[Zugangsdaten entfernt]@", str(text))
+    return schwaerzen(re.sub(r"\?\S*", "?…", text))
+
+
+def proxy() -> str:
+    zeilen = []
+    if winreg is not None:
+        werte = {}
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as k:
+                for name in ("ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"):
+                    try:
+                        werte[name] = winreg.QueryValueEx(k, name)[0]
+                    except FileNotFoundError:
+                        pass
+            zeilen.append("Windows-Proxy: " + ("an" if werte.get("ProxyEnable") else "aus"))
+            for name, text in (("ProxyServer", "Server"), ("ProxyOverride", "Ausnahmen"),
+                               ("AutoConfigURL", "Setup-Skript")):
+                if werte.get(name):
+                    zeilen.append(f"  {text}: {_ohne_zugangsdaten(werte[name])}")
+        except OSError as exc:
+            zeilen.append(f"Windows-Proxy: nicht lesbar ({exc})")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        if os.environ.get(name):
+            zeilen.append(f"{name} = {_ohne_zugangsdaten(os.environ[name])}")
+    zeilen.append("(Nicht enthalten: Proxy der Windows-Dienste und eigene Einstellungen einzelner Programme)")
+    return "\n".join(zeilen)
 
 
 # ---------------------------------------------------------------------------
@@ -553,7 +621,7 @@ def ausfuehren(a: dict, *, von_hand: bool = False) -> str:
     (Werkzeug `abfragen`); `von_hand=True` für Abfragen des Nutzers ohne die Grenzen der KI."""
     w = art(a.get("was") or a.get("art") or "")
     if not w:
-        raise AbfrageFehler(f"Unbekannte Abfrage '{a.get('was', '')}'.\n" + hilfe())
+        raise AbfrageFehler(_unbekannt(a.get("was") or a.get("art")))
     filt = str(a.get("filter") or a.get("name") or "").strip()
     pid = _int(a.get("pid"))
     pfad = a.get("pfad") or ""
@@ -589,4 +657,8 @@ def ausfuehren(a: dict, *, von_hand: bool = False) -> str:
         return ereignisse(a.get("kanal") or "", _int(a.get("id")), _int(a.get("anzahl"), 20) or 20)
     if w == "nutzer":
         return nutzer()
+    if w == "umgebung":
+        return umgebung(filt)
+    if w == "proxy":
+        return proxy()
     raise AbfrageFehler(hilfe())            # pragma: no cover

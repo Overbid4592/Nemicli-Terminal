@@ -506,6 +506,8 @@ class DesignTest(unittest.TestCase):
     viele Plaketten werden kurz, Antworten haben eine Leiste und Kopieren bleibt sauber."""
 
     def test_banner_verlauf_plaketten(self):
+        import hintergrund
+        hintergrund._test_reset()                # sonst nehmen Meldungen anderer Tests der Plakette den Platz
         async def go():
             sc = screen_tx.Screen()
             sc.install()

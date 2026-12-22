@@ -130,6 +130,12 @@ def charakter_aussehen(name: str) -> tuple[str, int | None] | None:
     return beschreibung, d.get("seed_referenz")
 
 
+def figur_seed(name: str) -> int | None:
+    """Fester Seed der Charakter-Datei – auch bei eigener Beschreibung, damit das Gesicht ähnlich bleibt."""
+    c = charakter_aussehen(name)
+    return c[1] if c else None
+
+
 def _gleich(a: str, b: str) -> bool:
     return " ".join(str(a).split()) == " ".join(str(b).split())
 
@@ -177,6 +183,9 @@ def freistellen(quelle: Path, ziel: Path, groesse: int = GROESSE, quadrat: bool 
     """Hintergrund weg (rembg), auf den Inhalt beschneiden, quadratisch auffüllen, skalieren.
     quadrat=False: nur beschneiden und auf `groesse` Höhe bringen (Figur-Posen, unten bündig)."""
     from PIL import Image
+    import bildsperre
+    import bildstempel
+    vermerk = bildstempel.vermerk() if bildsperre.eigenes_bild(quelle) else None
     bild = Image.open(quelle).convert("RGBA")
     global _rembg_session
     try:
@@ -200,7 +209,7 @@ def freistellen(quelle: Path, ziel: Path, groesse: int = GROESSE, quadrat: bool 
         bild = frei.resize((max(1, round(frei.width * groesse / frei.height)), groesse), Image.LANCZOS)
     ziel.parent.mkdir(parents=True, exist_ok=True)
     teil = ziel.with_suffix(".tmp")
-    bild.save(teil, "PNG")                            # erst ganz schreiben, dann umbenennen:
+    bild.save(teil, "PNG", pnginfo=vermerk)                            # erst ganz schreiben, dann umbenennen:
     teil.replace(ziel)                                # ein Abbruch hinterlässt kein halbes Bild
     return ziel
 
@@ -250,10 +259,13 @@ def _maler():
 def malen(name: str, beschreibung: str, *, seed: int | None = None, on_status=None,
           stimmungen=None, kleidung: str = "") -> list[Path]:
     """Alle Stimmungsbilder für `name` malen und ablegen. Gibt die Zieldateien zurück.
+    seed: ohne Angabe der feste Seed der Charakter-Datei, gibt es keinen, ein zufälliger.
     kleidung: was die Figur trägt (von der Persönlichkeit gewählt, "" = nichts dazu) – gilt auch für alle Motive."""
     if not beschreibung.strip():
         raise RuntimeError("Keine Beschreibung – wie soll die Figur aussehen?")
     stimmungen = list(stimmungen or STIMMUNGEN)
+    if seed is None:
+        seed = figur_seed(name)
     seed = random.randint(0, 2 ** 31 - 1) if seed is None else int(seed)
     paint = _maler()
     beschreibung = _basis(name, beschreibung)
@@ -413,7 +425,62 @@ def outfits(name: str, streng: bool = False) -> dict:
             raise
         d = {}
     liste = d.get("liste") if isinstance(d.get("liste"), dict) else {}
-    return {"aktiv": str(d.get("aktiv") or ""), "liste": {str(k): str(v) for k, v in liste.items()}}
+    return {"aktiv": str(d.get("aktiv") or ""), "liste": {str(k): str(v) for k, v in liste.items()},
+            "wunsch": _wunsch_sauber(d.get("wunsch"))}
+
+
+# --- Outfit-Wunsch des Nutzers (Reiter 🔮 Motive): einzelne Teile legt er fest, den Rest wählt die Persönlichkeit.
+# Gemalt wird es als eigenes Outfit WUNSCH_KEY – die Grundbilder und alle anderen Outfits bleiben.
+WUNSCH_KEY = "mein_wunsch"
+WUNSCH_TEILE = (("oberteil", "Oberteil"), ("unten", "Hose / Rock"), ("schuhe", "Schuhe"))
+WUNSCH_MAX = 120                    # Zeichen je Teil
+
+
+def _wunsch_sauber(roh) -> dict:
+    roh = roh if isinstance(roh, dict) else {}
+    return {k: " ".join(str(roh.get(k) or "").split())[:WUNSCH_MAX] for k, _ in WUNSCH_TEILE}
+
+
+def wunsch(name: str) -> dict:
+    """{oberteil, unten, schuhe} – "" = sie wählt dieses Teil selbst."""
+    return outfits(name)["wunsch"]
+
+
+def wunsch_speichern(name: str, teile: dict) -> dict:
+    """Den Wunsch zu den Outfits legen (Liste und aktives Outfit bleiben)."""
+    d = outfits(name, streng=True)
+    d["wunsch"] = _wunsch_sauber(teile)
+    _outfits_schreiben(name, d)
+    return d["wunsch"]
+
+
+WUNSCH_SYSTEM = (
+    "Du bist {name}. Für deine Schwebekugel auf dem Desktop wird deine Figur gemalt. Dein Aussehen: {beschreibung}\n"
+    "Der Nutzer hat sich für diese Bilder Kleidung gewünscht:\n{teile}\n"
+    "Diese Teile trägst du genau so – übersetze sie nur ins Englische. {offen}\n"
+    "Antworte mit EINER Zeile auf Englisch: nur die ganze Kleidung, keine Erklärung."
+)
+WUNSCH_PROMPT = "Was trägst du jetzt auf deinen Kugel-Bildern? Nur die eine Zeile."
+
+
+@_gesetzbuch
+def wunsch_system(name: str, beschreibung: str, teile: dict, persoenlichkeit: str = "") -> str:
+    """Auftrag: den Wunsch des Nutzers übernehmen, offene Teile selbst wählen."""
+    namen = dict(WUNSCH_TEILE)
+    gesetzt = "\n".join(f"- {namen[k]}: {v}" for k, v in teile.items() if v)
+    offen = [namen[k] for k, v in teile.items() if not v]
+    satz = (f"Was er offen gelassen hat ({', '.join(offen)}), wählst du selbst passend dazu – nach deinem Geschmack."
+            if offen else "Dazu darfst du Schmuck und Kleinigkeiten nach deinem Geschmack ergänzen.")
+    text = WUNSCH_SYSTEM.format(name=name, beschreibung=beschreibung.strip(), teile=gesetzt or "- (nichts)",
+                                offen=satz)
+    if persoenlichkeit.strip():
+        text += "\n\n# Deine Persönlichkeit\n" + persoenlichkeit.strip()
+    return text
+
+
+def wunsch_ohne_ki(teile: dict) -> str:
+    """Ohne Sprachmodell: nur die gewünschten Teile, so wie der Nutzer sie geschrieben hat."""
+    return ", ".join(v for k, v in teile.items() if v)
 
 
 def _outfits_schreiben(name: str, d: dict) -> None:

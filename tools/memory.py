@@ -72,6 +72,10 @@ MAX_NOTIZ = 800           # länger ist keine Notiz mehr, sondern ein Dokument
 MAX_ARCHIV = 500          # ersetzte/vergessene Einträge, die aufgehoben werden
 _UNSICHTBAR = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 letzter_grund = ""        # warum die letzte Notiz abgelehnt wurde (für das Werkzeug)
+# Herkunft einer Notiz: das Hauptprogramm setzt hier eine Funktion, die {"von": Modell, "chat": Nummer,
+# "wer": Persönlichkeit} der laufenden Sitzung liefert. Ohne sie (Tests, Wache) bleibt die Notiz ohne Herkunft.
+herkunft_geber = None
+HERKUNFT_FELDER = ("von", "chat", "wer")
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +96,8 @@ class NichtGespeichert(OSError):
 
 SPERRE_WARTEN_S = 10.0   # so lange wartet ein Schreiber auf einen anderen Prozess, dann gilt: nicht gespeichert
 _sperre_tiefe = 0        # Verschachtelung der Prozess-Sperre im Faden, der _schreib_lock hält
+_faden = threading.local()   # schreibt = dieser Faden hält gerade die Schreibsperre
+LESEN_VERSUCHE = 5       # gesperrte Datei (Virenscanner): so oft nachlesen, bevor sie als „gerade nicht lesbar“ gilt
 
 
 def _sperr_pfad() -> Path:
@@ -159,9 +165,11 @@ def _datei_sperre():
                     raise NichtGespeichert("Notizen gerade von einem anderen Prozess gesperrt")
                 time.sleep(0.02)
         _sperre_tiefe = 1
+        _faden.schreibt = True
         try:
             yield
         finally:
+            _faden.schreibt = False
             _sperre_tiefe = 0
             if fd is not None:
                 _sperre_lassen(fd)
@@ -213,9 +221,19 @@ def _lesen(pfad: Path) -> dict | None:
         treffer = _gelesen.get(pfad)
     if treffer is not None and treffer[0] == stand:
         return _kopie(treffer[1])
+    for versuch in range(LESEN_VERSUCHE):
+        try:
+            roh = pfad.read_bytes()
+            break
+        except FileNotFoundError:
+            return None
+        except OSError:                              # gesperrt: kurz warten – das ist nicht „kaputt“
+            if versuch == LESEN_VERSUCHE - 1:
+                raise
+            time.sleep(0.05 * (versuch + 1))
     try:
-        data = json.loads(pfad.read_text(encoding="utf-8-sig"))      # von Hand mit BOM gespeichert
-    except Exception:
+        data = json.loads(roh.decode("utf-8-sig"))      # von Hand mit BOM gespeichert
+    except ValueError:
         return None
     if isinstance(data, dict) and isinstance(data.get("entries"), list):
         for e in data["entries"]:                    # Vektoren liegen in memory.db; alte Felder fallen weg
@@ -232,12 +250,33 @@ def _load(datei: Path | None = None) -> dict:
     """Notizen laden. Ist die Datei beschädigt (Absturz beim Schreiben), gilt die letzte gute
     Fassung `memory.json.bak` – sonst würde das nächste Speichern alles durch eine leere ersetzen."""
     ziel = datei or _FILE
-    data = _lesen(ziel)
+    schreibt = getattr(_faden, "schreibt", False)
+    try:
+        data = _lesen(ziel)
+    except OSError as exc:
+        # Gerade nicht lesbar (gesperrt) ist nicht leer: ein Schreiber bricht ab, statt einen alten oder leeren
+        # Stand zurückzuschreiben; ein Leser bekommt den zuletzt gelesenen.
+        if schreibt:
+            raise NichtGespeichert(f"{ziel.name} gerade nicht lesbar: {exc}") from exc
+        with _gelesen_lock:
+            treffer = _gelesen.get(ziel)
+        return _kopie(treffer[1]) if treffer is not None else {"next_id": 1, "entries": []}
     if data is not None:
         return data
     bak = ziel.with_name(ziel.name + ".bak")
     if ziel.exists() or bak.exists():
-        sicher = _lesen(bak)
+        if schreibt and ziel.exists():               # wirklich kaputt: aufheben, bevor gleich neu geschrieben wird
+            try:
+                from atomar import beiseitelegen
+                beiseitelegen(ziel)
+            except Exception:
+                pass
+        try:
+            sicher = _lesen(bak)
+        except OSError as exc:
+            if schreibt:
+                raise NichtGespeichert(f"{bak.name} gerade nicht lesbar: {exc}") from exc
+            sicher = None
         _DBG.fehler(f"Gedächtnis {ziel.name} unlesbar – " + ("letzte gute Fassung (.bak) geladen"
                                                              if sicher is not None else "keine .bak vorhanden"))
         if sicher is not None:
@@ -1130,10 +1169,9 @@ def detail_verdaechtig(inhalt: str) -> str | None:
     return None
 
 
-@_schreibend
 def detail_schreiben(name: str, inhalt: str, eigen: bool = False) -> tuple[Path, bool]:
     """Datei anlegen oder ersetzen (alter Stand in den Papierkorb). Gibt (Pfad, neu) zurück.
-    ValueError mit Grund, wenn Name oder Inhalt nicht passen."""
+    ValueError mit Grund, wenn Name oder Inhalt nicht passen oder das Gedächtnis gerade nicht schreibbar ist."""
     n = detail_name(name)
     inhalt = (inhalt or "").strip()
     if not n:
@@ -1142,6 +1180,13 @@ def detail_schreiben(name: str, inhalt: str, eigen: bool = False) -> tuple[Path,
         raise ValueError("die Details sind leer")
     if (grund := detail_verdaechtig(inhalt)):
         raise ValueError(f"die Details {grund}")
+    if (geschrieben := _detail_ablegen(n, inhalt, eigen)) is None:
+        raise ValueError(letzter_grund or "nicht gespeichert")
+    return geschrieben
+
+
+@_schreibend
+def _detail_ablegen(n: str, inhalt: str, eigen: bool) -> tuple[Path, bool]:
     pfad = detail_pfad(n)
     neu = pfad is None
     if neu:
@@ -1150,9 +1195,12 @@ def detail_schreiben(name: str, inhalt: str, eigen: bool = False) -> tuple[Path,
     else:
         import snapshot
         snapshot.sichern(pfad, "merken")
-    pfad.parent.mkdir(parents=True, exist_ok=True)
     from atomar import text_schreiben
-    text_schreiben(pfad, inhalt + "\n")
+    try:
+        pfad.parent.mkdir(parents=True, exist_ok=True)
+        text_schreiben(pfad, inhalt + "\n")
+    except OSError as exc:
+        raise NichtGespeichert(str(exc)) from exc
     return pfad, neu
 
 
@@ -1193,6 +1241,33 @@ def _detail_wegraeumen(name: str) -> None:
             pass
 
 
+def _herkunft() -> dict:
+    """Wer die Notiz gerade schreibt: Modell, Chat, Persönlichkeit – nur was bekannt ist."""
+    if herkunft_geber is None:
+        return {}
+    try:
+        roh = herkunft_geber() or {}
+    except Exception:
+        return {}
+    return {k: roh[k] for k in HERKUNFT_FELDER if roh.get(k) not in (None, "")}
+
+
+def _herkunft_setzen(eintrag: dict) -> None:
+    """Neue Fassung = neue Herkunft; die alte bleibt mit der alten Fassung im Archiv."""
+    for k in HERKUNFT_FELDER:
+        eintrag.pop(k, None)
+    eintrag.update(_herkunft())
+
+
+def herkunft_text(eintrag: dict) -> str:
+    """Kurz für die Anzeige: „modell-x · Chat 7 · Beispiel“ ('' ohne Herkunft)."""
+    von = str(eintrag.get("von") or "")
+    teile = [von.split(":", 1)[-1] if von else "",
+             f"Chat {eintrag['chat']}" if eintrag.get("chat") not in (None, "") else "",
+             str(eintrag.get("wer") or "")]
+    return " · ".join(t for t in teile if t)
+
+
 @_schreibend
 def remember(text: str, kind: str = "fakt", detail: str | None = None) -> dict | None:
     """Schreibt eine Notiz nach learned/memory.json. Kein Embedding hier –
@@ -1221,6 +1296,7 @@ def remember(text: str, kind: str = "fakt", detail: str | None = None) -> dict |
     }
     if detail:
         entry["detail"] = detail
+    entry.update(_herkunft())
     eigen = _profil_datei() if kind in PROFIL_ARTEN else None
     if eigen is None:
         zaehler["entries"].append(entry)
@@ -1283,6 +1359,7 @@ def ersetzen(entry_id: int, text: str, kind: str | None = None, detail: str | No
         return None
     _archivieren(data, e, "ersetzt")
     e.update(text=text, ts=datetime.now().strftime("%Y-%m-%d %H:%M"))
+    _herkunft_setzen(e)
     if kind in KINDS:
         e["kind"] = kind
     alt_detail = e.get("detail") or ""
@@ -1342,6 +1419,7 @@ def zusammenlegen(behalten: int, weg: list[int], text: str, grund: str = "zusamm
         return None
     _archivieren(data_b, e, f"{grund} (alte Fassung)")
     e.update(text=text, ts=datetime.now().strftime("%Y-%m-%d %H:%M"))
+    _herkunft_setzen(e)
     for data_w, x in entfernt:
         _archivieren(data_w, x, f"{grund} in #{behalten}")
         if x.get("detail") and not e.get("detail"):
@@ -1458,25 +1536,114 @@ def forget(entry_id: int) -> bool:
     return False
 
 
-@_schreibend(bei_fehler=0)
+def _ueberschreiben(pfad: Path) -> None:
+    """Inhalt an Ort und Stelle mit Nullen überschreiben, bevor die Datei ersetzt oder gelöscht wird."""
+    try:
+        groesse = pfad.stat().st_size
+        with open(pfad, "r+b") as f:
+            f.write(b"\0" * groesse)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
 def clear() -> int:
-    ids, namen = [], set()
-    for datei in _dateien():
-        data = _load(datei)
-        ids += [e["id"] for e in data["entries"]]
-        namen |= {e["detail"] for e in data["entries"] if e.get("detail")}
-        data["entries"] = []
-        _save(data, datei)
-    n = len(ids)
+    """Wie leeren(), nur die Zahl der gelöschten Notizen."""
+    return leeren()[0]
+
+
+_leeren_rest: dict = {"offen": False, "refs": set()}     # was das letzte Leeren nicht schaffte
+
+
+def leeren_offen() -> bool:
+    """Blieb beim letzten Leeren etwas übrig?"""
+    return _leeren_rest["offen"]
+
+
+def leeren() -> tuple[int, list[str]]:
+    """/gedaechtnis leeren – endgültig (siehe _leeren). Gibt (gelöschte Notizen, was nicht ging) zurück. Das Nachputzen von Papierkorb und Datenbank läuft nach
+    der Schreibsperre: es kann bei großem Index dauern, andere Notizen sollen solange nicht warten."""
+    global letzter_grund
+    letzter_grund = ""
+    ergebnis = _leeren()
+    if ergebnis is None:
+        return 0, [letzter_grund or "nicht gespeichert"]
+    n, ordner, offen = ergebnis
+    _leeren_rest["offen"] = bool(offen)
+    if ordner and _FILE == _STANDARD_FILE:   # nur die echten Daten, nie ein umgelenktes Notizbuch
+        _reste_entfernen(ordner)
+    return n, offen
+
+
+@_schreibend(bei_fehler=None)
+def _leeren() -> tuple[int, list[Path], list[str]] | None:
+    """/gedaechtnis leeren – endgültig: Notizen, Archiv, die .bak-Fassung, alle Details-Dateien samt früherer
+    Kopien im Papierkorb und ihre Brocken in memory.db. Betrifft die gemeinsamen Notizen und die der aktiven
+    Persönlichkeit. Lässt sich eine der beiden nicht schreiben, bleiben auch ihre Details stehen.
+    Gibt (gelöschte Notizen, Details-Ordner, was nicht ging) zurück."""
+    from atomar import text_schreiben
+    ids, n, ordner, offen = set(), 0, [], []
+    for eigen, datei in enumerate(_dateien()):
+        try:
+            data = _load(datei)
+            anzahl = len(data["entries"])
+            weg = {e.get("id") for e in data["entries"] + (data.get("archiv") or []) if isinstance(e, dict)}
+            data["entries"], data["archiv"] = [], []
+            _save(data, datei)
+        except NichtGespeichert as exc:
+            offen.append(("Notizen der Persönlichkeit" if eigen else "gemeinsame Notizen") + f" ({exc})")
+            continue
+        n += anzahl
+        ids |= weg
+        if (o := _detail_ordner(bool(eigen))) is not None:
+            ordner.append(o)
+        bak = datei.with_name(datei.name + ".bak")       # _save hat dort gerade den alten Stand abgelegt
+        if bak.exists():
+            _ueberschreiben(bak)
+            try:
+                text_schreiben(bak, _als_text(data))
+            except OSError as exc:
+                _DBG.fehler(f"Gedächtnis {bak.name} nicht geleert: {exc}")
+                offen.append(f"Sicherungskopie {bak.name}")
+    namen = []
+    for o in ordner:
+        for p in (sorted(o.glob("*.md")) if o.is_dir() else []):
+            _ueberschreiben(p)
+            try:
+                p.unlink()
+                namen.append(p.stem)
+            except OSError:
+                offen.append(f"Details {p.name}")
+    refs = _leeren_rest["refs"] | {f"note:{i}" for i in ids if isinstance(i, int)} | {f"detail:{x}" for x in namen}
     try:
         import indexdb
-        for i in ids:
-            indexdb.drop_ref(f"note:{i}")
+        indexdb.drop_refs(sorted(refs))
+        _leeren_rest["refs"] = set()
+    except Exception as exc:
+        _leeren_rest["refs"] = refs
+        offen.append(f"Einträge in der Suche ({type(exc).__name__})")
+    return n, ordner, offen
+
+
+def _reste_entfernen(detail_ordner: list[Path]) -> None:
+    """Nach dem Leeren: frühere Details im Papierkorb, gelöschte Wörter im Stichwort-Index, Einbruch-Alarm der
+    automatischen Sicherung."""
+    try:
+        import snapshot
+        snapshot.entfernen_aus(detail_ordner)
     except Exception:
         pass
-    for name in namen:                                # Details in den Papierkorb, nicht endgültig weg
-        _detail_wegraeumen(name)
-    return n
+    try:
+        import indexdb
+        indexdb.spurlos_nachputzen()
+    except Exception:
+        pass
+    try:
+        import autobackup
+        autobackup.absichtlich_geleert()
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------

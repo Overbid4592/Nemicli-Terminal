@@ -188,12 +188,13 @@ class Anbindung(unittest.TestCase):
         self.assertEqual(sym, "🎨")
         self.assertTrue(text.startswith("#2 male deine Serie ("))
         H._test_reset()
-        for datei in ("ui/screen_tx.py", "ui/screen.py"):                # links und vor allen anderen Plaketten
+        for datei, aufruf in (("ui/screen_tx.py", "hintergrund.zusammenfassung()"),   # links und vor allen
+                              ("ui/screen.py", "hintergrund.plakette()")):          # anderen Plaketten
             quelle = (ROOT / datei).read_text(encoding="utf-8-sig")
-            self.assertIn("hintergrund.plakette()", quelle)
+            self.assertIn(aufruf, quelle)
             self.assertIn("mascot.rprompt(mit_hintergrund=False)", quelle)
         tx = (ROOT / "ui/screen_tx.py").read_text(encoding="utf-8-sig")
-        self.assertLess(tx.index("hintergrund.plakette()"), tx.index("if self.bibliothekar_text:"))
+        self.assertLess(tx.index("hintergrund.zusammenfassung()"), tx.index("if self.bibliothekar_text:"))
 
 
 if __name__ == "__main__":

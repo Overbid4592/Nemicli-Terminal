@@ -110,7 +110,7 @@ class FensterGrundlagen(unittest.TestCase):
     def test_steuerwerte(self):
         self.assertEqual(TF.steuer_wert("grund=0C0D14"), ("grund", "#0c0d14"))
         self.assertEqual(TF.steuer_wert("puls=1"), ("puls", "1"))
-        for name in ("leuchten", "weich", "geteilt"):
+        for name in ("leuchten", "weich", "geteilt", "schweif"):
             self.assertEqual(TF.steuer_wert(f"{name}=0"), (name, "0"))
         for falsch in ("grund=0c0d1", "grund=zzzzzz", "puls=2", "puls=", "tray", "", "weich=an", "thema=1"):
             self.assertIsNone(TF.steuer_wert(falsch), falsch)
@@ -285,6 +285,28 @@ class FensterImLauf(unittest.TestCase):
             ki.rollen(5 * ki.zh)
             ki._rollen_takt()
             b["ohne_weich"] = ki.roll == ki.roll_ziel
+            # Schweif: Der Cursor, den das Programm selbst malt, zieht ihn nach; danach ist Ruhe und nichts bleibt stehen
+            haupt.puls = False
+            haupt._steuer_wert(*TF.steuer_wert("cursor=e6e3f5"))
+            orte = []
+            for spalte in (3, 30):
+                with haupt.lock:
+                    haupt.strom.feed(f"\x1b[7;1H\x1b[0m\x1b[2K\x1b[7;{spalte}H\x1b[48;2;230;227;245m \x1b[0m\x1b[1;1H")
+                haupt.repaint()
+                haupt._schweif_takt()
+                orte.append((haupt.cursor_gemalt, haupt.schweif is not None))
+            b["schweif"] = orte
+            for _ in range(80):
+                QTest.qWait(10)
+                if haupt.schweif is None:
+                    break
+            b["schweif_weg"] = haupt.schweif
+            haupt._steuer_wert(*TF.steuer_wert("schweif=0"))
+            b["schweif_aus"] = fenster.schweif
+            with mock.patch.object(fenster.balken, "setzen") as setzen:
+                for stand in ("43", "fertig", "aus"):
+                    haupt._steuer_wert(*TF.steuer_wert(f"balken={stand}"))
+                b["balken"] = [a.args[1] for a in setzen.call_args_list]
             fenster.close()
 
         QTimer.singleShot(2500, pruefen)
@@ -310,7 +332,36 @@ class FensterImLauf(unittest.TestCase):
         self.assertEqual(b["geteilt"], (False, 2, 1))
         self.assertEqual(b["zurueck"], (True, -1))
         self.assertEqual(b["schalter"], (False, False, True, 0))
+        self.assertEqual([((2, 6), False), ((29, 6), True)], b["schweif"])
+        self.assertIsNone(b["schweif_weg"])
+        self.assertFalse(b["schweif_aus"])
+        self.assertEqual(["43", "100"], b["balken"])          # „aus“ löscht das kurze Grün nicht
         self.assertTrue(b["ohne_weich"])                      # ohne „weich“ springt das Rollen ans Ziel
+
+
+class Schweif(unittest.TestCase):
+    def test_ende_holt_den_cursor_ein(self):
+        ende, schritte = (40.0, 5.0), 0
+        while ende is not None and schritte < 200:
+            neu = TF.schweif_schritt(ende, (2, 5), 0.016)
+            self.assertTrue(neu is None or 2 < neu[0] < ende[0])
+            ende, schritte = neu, schritte + 1
+        self.assertIsNone(ende)
+        self.assertLess(schritte * 0.016, 1.0)
+
+    def test_steuerbefehle(self):
+        self.assertEqual(("schweif", "0"), TF.steuer_wert("schweif=0"))
+        self.assertEqual(("cursor", "#e6e3f5"), TF.steuer_wert("cursor=E6E3F5"))
+        for stand in ("aus", "laeuft", "fertig", "fehler", "0", "100"):
+            self.assertEqual(("balken", stand), TF.steuer_wert(f"balken={stand}"))
+        self.assertIsNone(TF.steuer_wert("balken=quatsch"))
+
+    def test_cursorfarbe_gibt_es_nur_einmal(self):
+        import screen_tx
+        import ui
+        farbe = screen_tx._CURSOR_BG.lstrip("#")
+        self.assertRegex(farbe, r"^[0-9a-f]{6}$")
+        self.assertNotIn(farbe, repr(ui.THEMES).lower())
 
 
 class TerminalBefehl(unittest.TestCase):
@@ -346,14 +397,14 @@ class TerminalBefehl(unittest.TestCase):
         import config
         import einstellseite
         werte = [z for z, _t, _f in commands.UNTERMENUES["/terminal"]]
-        for schalter in ("leuchten", "weich", "geteilt"):
+        for schalter in ("leuchten", "weich", "geteilt", "schweif"):
             self.assertIn(f"{schalter} an", werte)
             self.assertIn(f"{schalter} aus", werte)
         self.assertIn("/terminal", [c.name for c in commands.COMMAND_LIST])
         with mock.patch.object(config, "load", lambda: {"terminal_leuchten": False, "terminal_thema": "mint"}):
             seite = [e for e in einstellseite.seite() if e["befehl"] == "/terminal"]
             aktiv = {o["wert"] for e in seite for o in e["optionen"] if o["aktiv"]}
-            self.assertEqual(aktiv, {"leuchten aus", "geteilt aus", "weich an", "thema mint", "tempo 30"})
+            self.assertEqual(aktiv, {"leuchten aus", "geteilt aus", "weich an", "schweif an", "thema mint", "tempo 30"})
             self.assertEqual(einstellseite.befehl_fuer("/terminal", "geteilt an"), "/terminal geteilt an")
             self.assertIsNone(einstellseite.befehl_fuer("/terminal", "geteilt an; /exit"))
 
@@ -505,15 +556,17 @@ class Vollbild(unittest.TestCase):
             try:
                 async with app.run_test(size=(100, 24)) as pilot:
                     await pilot.pause(0.3)
-                    ohne_sitz = [b for b in befehle if not b.startswith("sitz=")]
-                    self.assertEqual(ohne_sitz[:2], ["grund=0c0d14", "puls=0"])
+                    ohne_sitz = [b for b in befehle if not b.startswith(("sitz=", "balken="))]
+                    self.assertEqual(ohne_sitz[:3], ["grund=0c0d14", "cursor=e6e3f5", "puls=0"])
+                    cursor = sc._input.get_component_rich_style("text-area--cursor")     # daran erkennt es das Fenster
+                    self.assertEqual("#e6e3f5", (cursor.color if cursor.reverse else cursor.bgcolor).get_truecolor().hex)
                     sc.busy = True
                     sc._refresh_chrome()
                     sc.busy = False
                     sc._refresh_chrome()
                     sc._refresh_chrome()
-                    ohne_sitz = [b for b in befehle if not b.startswith("sitz=")]
-                    self.assertEqual(ohne_sitz[2:], ["puls=1", "puls=0"])
+                    ohne_sitz = [b for b in befehle if not b.startswith(("sitz=", "balken="))]
+                    self.assertEqual(ohne_sitz[3:], ["puls=1", "puls=0"])
                     # Figur: die Kopfzeile der Eingabe, einmal gemeldet, solange sich nichts verschiebt
                     sitz = [b for b in befehle if b.startswith("sitz=")]
                     self.assertEqual(len(sitz), 1)

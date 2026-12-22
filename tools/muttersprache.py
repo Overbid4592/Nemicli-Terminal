@@ -36,10 +36,11 @@ MODELL: Callable[[], str] = lambda: ""        # noqa: E731 – das aktive Modell
 
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`|(?m:^[ \t]*>[^\n]*)", re.DOTALL)   # Code und Zitat-Zeilen (> …)
 _LEER = r"[\s\u200b-\u200d\u2060\ufeff]*"           # Leerraum samt unsichtbarer Zeichen (Nullbreite, BOM)
-_TOOL_CALL_JSON = re.compile(r"<tool_call>" + _LEER + r"(?:(?P<wort>[A-Za-z_]\w*)" + _LEER + r")?(?=\{)")   # auch <tool_call>zeichnen {…}
+_AKTION_TAG = r"(?:<aktion>" + _LEER + r")?"         # Mischform: <tool_call><aktion>{…}</aktion>
+_TOOL_CALL_JSON = re.compile(r"<tool_call>" + _LEER + _AKTION_TAG + r"(?:(?P<wort>[A-Za-z_]\w*)" + _LEER + r")?(?=\{)")   # auch <tool_call>zeichnen {…}
 # <tool_call> als Aufruf-Anfang: danach JSON oder das Textende (abgeschnitten) – sonst ist nur von der Marke die Rede.
-_TOOL_CALL_ANFANG = re.compile(r"<tool_call>" + _LEER + r"(?:[A-Za-z_]\w*" + _LEER + r")?(?:\{|\Z)")
-_TOOL_CALL_ENDE = re.compile(r"\s*</tool_call>")
+_TOOL_CALL_ANFANG = re.compile(r"<tool_call>" + _LEER + _AKTION_TAG + r"(?:[A-Za-z_]\w*" + _LEER + r")?(?:\{|\Z)")
+_TOOL_CALL_ENDE = re.compile(r"\s*</aktion>(?:\s*</tool_call>)?|\s*</tool_call>")
 _KIMI = re.compile(r"<\|tool_call_begin\|>\s*(?:functions\.)?([\w.-]+?)(?::\d+)?\s*<\|tool_call_argument_begin\|>\s*")
 _KIMI_ENDE = re.compile(r"\s*<\|tool_call_end\|>")
 _KIMI_HUELLE = re.compile(r"<\|tool_calls_section_(?:begin|end)\|>")

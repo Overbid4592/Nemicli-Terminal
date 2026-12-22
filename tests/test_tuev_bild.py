@@ -114,7 +114,7 @@ class KreaGrenzen(unittest.TestCase):
 
     def _malen(self, config: dict, model="k2", **kw):
         with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as st:
-            for p in _krea_attrappe(np.zeros((8, 8, 3), np.uint8), _uhr_neu=mock.Mock(), OUT_DIR=Path(d)):
+            for p in _krea_attrappe(np.zeros((64, 64, 3), np.uint8), _uhr_neu=mock.Mock(), OUT_DIR=Path(d)):
                 st.enter_context(p)
             st.enter_context(mock.patch.object(krea, "discover", return_value={model: Path(f"{model}.safetensors")}))
             st.enter_context(mock.patch("profilordner.bild_ziel", return_value=Path(d) / "b.png"))
@@ -551,21 +551,6 @@ class WebUI(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "kein Bild"):
                 sdwebui.generate("a fox")
         self.assertTrue(any(p.startswith("VORSATZ") and n and "GEGENTEIL" in n for p, n in gesehen))
-
-    def test_png_text_utf8(self):
-        import io
-        import sdwebui
-        from PIL import Image
-        buf = io.BytesIO()
-        Image.new("RGB", (4, 4)).save(buf, format="PNG")
-        text = "Gedankenstrich – „Zitat“ ✓"
-        roh = sdwebui._png_with_text(buf.getvalue(), {"prompt": text, "model": "äöü"})
-        self.assertIn(b"iTXtprompt", roh)
-        self.assertIn(b"tEXtmodel", roh)                          # Latin-1 bleibt tEXt
-        with Image.open(io.BytesIO(roh)) as im:
-            im.load()
-            self.assertEqual(text, im.text["prompt"])
-            self.assertEqual("äöü", im.text["model"])
 
 
 class ComfyUI(unittest.TestCase):

@@ -2,6 +2,7 @@
 Anbieter (OpenAI, Google Interactions, xAI …), Wahl über die Config, Anschluss an imagegen.
 Gespielte Anbieter – ohne Netz, ohne echte Schlüssel."""
 import base64
+import io
 import sys
 import tempfile
 import unittest
@@ -14,10 +15,20 @@ for _d in ("", "core", "engines", "tools", "ui"):
     if str(ROOT / _d) not in sys.path:
         sys.path.insert(0, str(ROOT / _d))
 
+from PIL import Image                                  # noqa: E402
+
+import bildstempel                                     # noqa: E402
 import imagegen                                        # noqa: E402
 import videobildcloud as VC                            # noqa: E402
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+def _bild(form: str = "PNG") -> bytes:
+    puffer = io.BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(puffer, format=form)
+    return puffer.getvalue()
+
+
+PNG = _bild()
 
 
 class _Antwort:
@@ -121,7 +132,7 @@ class BildTests(Basis):
     def test_openai(self):
         n = self.netz(_Antwort(daten={"data": [{"b64_json": base64.b64encode(PNG).decode()}]}))
         pfad = VC.generate("a fox", size=(832, 1216), anbieter="openai", neg="blur")
-        self.assertEqual(PNG, Path(pfad).read_bytes())
+        self.assertTrue(bildstempel.pruefen(Path(pfad).read_bytes()))
         art, url, kw = n.anfragen[0]
         self.assertEqual("https://api.openai.com/v1/images/generations", url)
         self.assertEqual("Bearer sk-test", kw["headers"]["Authorization"])
@@ -136,7 +147,7 @@ class BildTests(Basis):
                                  {"type": "text", "text": "hier"},
                                  {"type": "image", "mime_type": "image/png", "data": base64.b64encode(PNG).decode()}]}]}
         n = self.netz(_Antwort(daten=antwort))
-        self.assertEqual(PNG, Path(VC.generate("a fox", size=(1216, 832), anbieter="google")).read_bytes())
+        self.assertTrue(bildstempel.pruefen(Path(VC.generate("a fox", size=(1216, 832), anbieter="google")).read_bytes()))
         _, url, kw = n.anfragen[0]
         self.assertTrue(url.endswith("/v1beta/interactions"))
         self.assertEqual("g-test", kw["headers"]["x-goog-api-key"])
@@ -145,9 +156,9 @@ class BildTests(Basis):
 
     def test_xai_mit_adresse(self):
         n = self.netz(_Antwort(daten={"data": [{"url": "https://bild.example/a.jpg"}]}),
-                      _Antwort(inhalt=b"\xff\xd8\xff" + b"z" * 10))
+                      _Antwort(inhalt=_bild("JPEG")))
         pfad = VC.generate("a fox", anbieter="xai")
-        self.assertTrue(pfad.endswith(".jpg"))
+        self.assertTrue(pfad.endswith(".png"))                # umgewandelt: nur PNG trägt Vermerk und Stempel
         self.assertEqual("https://bild.example/a.jpg", n.anfragen[1][1])
 
     def test_fehler_des_anbieters_ohne_schluessel(self):
@@ -184,7 +195,7 @@ class NeueAnbieterTests(Basis):
                       _Antwort(daten={"status": "Ready", "result": {"sample": "https://delivery.example/b.png"}}),
                       _Antwort(inhalt=PNG))
         pfad = VC.generate("fox", size=(832, 1216), anbieter="bfl")
-        self.assertEqual(PNG, Path(pfad).read_bytes())
+        self.assertTrue(bildstempel.pruefen(Path(pfad).read_bytes()))
         art, url, kw = n.anfragen[0]
         self.assertEqual(("POST", "https://api.bfl.ai/v1/flux-2-pro"), (art, url))
         self.assertEqual("b-test", kw["headers"]["x-key"])
@@ -241,7 +252,7 @@ class NeueAnbieterTests(Basis):
     def test_stability_formular_und_bytes(self):
         n = self.netz(_Antwort(inhalt=PNG))
         pfad = VC.generate("see", size=(1920, 1080), anbieter="stability")
-        self.assertEqual(PNG, Path(pfad).read_bytes())
+        self.assertTrue(bildstempel.pruefen(Path(pfad).read_bytes()))
         art, url, kw = n.anfragen[0]
         self.assertEqual("https://api.stability.ai/v2beta/stable-image/generate/core", url)
         self.assertEqual("image/*", kw["headers"]["Accept"])

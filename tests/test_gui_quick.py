@@ -108,11 +108,11 @@ class Aufbau(Grundlage):
         self.b.vorschlag(9)
 
     def test_speicher_balken(self):
-        self.f.ereignis({"t": "speicher", "token": 60_000})
+        self.f.ereignis({"t": "speicher", "token": 300_000})
         sp = self.b.kopf["speicher"]
         self.assertTrue(sp["an"])
         self.assertAlmostEqual(0.6, sp["anteil"])
-        self.assertIn("100k", sp["text"])
+        self.assertIn("500k", sp["text"])
         self.f.ereignis({"t": "speicher", "token": None})
         self.assertFalse(self.b.kopf["speicher"]["an"])
 
@@ -457,8 +457,11 @@ SEITEN_KZ = [
         {"schluessel": "bild_krea_entladen", "art": "komma", "titel": "Krea entladen nach", "hilfe": "",
          "vorgabe": 30.0, "wert": None, "lo": 5, "hi": 3600, "einheit": "s", "geaendert": False}]}]},
     {"id": "kennzeichnung", "titel": "🏷 Kennzeichnung", "abschnitte": [{"titel": "Sichtbar", "felder": [
-        {"schluessel": "bild_stempel", "art": "schalter", "titel": "Stempel", "hilfe": "", "vorgabe": True,
-         "wert": True}]}]},
+        {"schluessel": "@stempel_vorschau", "art": "vorschau", "titel": "Vorschau", "hilfe": "", "wert": "x"},
+        {"schluessel": "bild_stempel_name", "art": "text", "titel": "Stempeltext", "hilfe": "", "vorgabe": "NemiCLI",
+         "wert": "Studio Example", "hi": 40, "geaendert": True},
+        {"schluessel": "bild_stempel_groesse", "art": "auswahl", "titel": "Größe", "hilfe": "", "vorgabe": "mittel",
+         "wert": "mittel", "optionen": [["klein", "Klein"], ["mittel", "Mittel"]]}]}]},
     {"id": "ressourcen", "titel": "🧮 Speicher", "abschnitte": [{"titel": "Gerade geladen", "felder": [
         {"schluessel": "@geladen", "art": "info", "titel": "In NemiCLI", "hilfe": "", "wert": "Nichts"},
         {"schluessel": "!chat", "art": "knopf", "titel": "Chat-Modell freigeben", "hilfe": "",
@@ -492,6 +495,9 @@ class Einstellungen(Grundlage):
         self.assertEqual(("info", "Nichts"), (z["In NemiCLI"]["art"], z["In NemiCLI"]["wert_text"]))
         self.assertEqual(("knopf", "Freigeben"), (z["Chat-Modell freigeben"]["art"],
                                                   z["Chat-Modell freigeben"]["knopf_text"]))
+        self.assertEqual(("text", "Studio Example"), (z["Stempeltext"]["art"], z["Stempeltext"]["wert_feld"]))
+        self.assertEqual(("wahl", [False, True]), (z["Größe"]["art"], [o["aktiv"] for o in z["Größe"]["optionen"]]))
+        self.assertNotIn("Vorschau", z)
         self.assertNotIn("Nicht gezeigt", z)                             # Seite ohne Bereich
         self.b.einstellBereich("bilder")
         self.assertEqual(["Bilder allgemein · Speicher", "Kennzeichnung · Sichtbar"],
@@ -526,8 +532,12 @@ class Einstellungen(Grundlage):
         self.assertEqual({"op": "kz_setzen", "id": "bild", "werte": {"bild_krea_entladen": None}}, lt[-1])
         self.b.einstellWahl(z["Chat-Modell freigeben"]["id"], "")
         self.assertEqual({"op": "kz_knopf", "id": "ressourcen", "knopf": "!chat"}, lt[-1])
+        self.b.einstellWahl(z["Stempeltext"]["id"], " Atelier Example ")
+        self.assertEqual({"op": "kz_setzen", "id": "kennzeichnung", "werte": {"bild_stempel_name": "Atelier Example"}}, lt[-1])
+        self.b.einstellWahl(z["Größe"]["id"], "klein")
+        self.assertEqual({"op": "kz_setzen", "id": "kennzeichnung", "werte": {"bild_stempel_groesse": "klein"}}, lt[-1])
         vorher = len(lt)
-        for kennung, wert in ((z["Schrift"]["id"], "ki 99; /schluessel"), (z["In NemiCLI"]["id"], "x"),
+        for kennung, wert in ((z["Größe"]["id"], "aus"), (z["Schrift"]["id"], "ki 99; /schluessel"), (z["In NemiCLI"]["id"], "x"),
                               (z["Eigener Prozess"]["id"], "vielleicht"), ("k:fremd:geheim", "an")):
             self.b.einstellWahl(kennung, wert)
         self.assertEqual(vorher, len(lt))

@@ -34,6 +34,11 @@ def _engine(n_ctx):
     return NS(n_ctx=n_ctx, chat_format=_Format(), tokenizer=NS(encode=lambda t: [0] * len(t.split())))
 
 
+def _text(n: int) -> str:
+    """n verschiedene Wörter – ein Wort n-mal hintereinander hielte der Schleifen-Wächter (wiederholung.py) für Müll."""
+    return " ".join(f"wort{i}" for i in range(n)) + " "
+
+
 class Einpassen(unittest.TestCase):
     def chat(self, *texte):
         c = G.GgufChat("Test")
@@ -42,7 +47,7 @@ class Einpassen(unittest.TestCase):
         return c
 
     def test_aelteste_fallen_heraus_und_werden_gemerkt(self):
-        c = self.chat(*(["wort " * 1500] * 6), "neue Frage")    # 6 × 1500 + System: passt nicht in 8k
+        c = self.chat(*([_text(1500)] * 6), "neue Frage")      # 6 × 1500 + System: passt nicht in 8k
         c._einpassen(_engine(8192), "system " * 500)
         self.assertEqual(c.messages[-1]["content"], "neue Frage")
         self.assertEqual(c.messages[0]["role"], "user")
@@ -184,7 +189,7 @@ class GanzerAblauf(unittest.TestCase):
         c = G.GgufChat("Test")
         for i in range(8):
             c.messages += [{"role": "user", "content": f"Frage {i} " + "wort " * 300},
-                           {"role": "assistant", "content": f"Antwort {i} " + "wort " * 300}]
+                           {"role": "assistant", "content": f"Antwort {i} " + _text(300)}]
         stand_aufrufe = []
 
         async def einmal(system, verlauf, max_tokens=2048, denken_aus=False, hintergrund=False):

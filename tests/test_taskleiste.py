@@ -16,6 +16,18 @@ for _d in ("", "core", "ui"):
 import taskleiste as T                                 # noqa: E402
 
 
+class Balken(unittest.TestCase):
+    def test_stand_zu_windows(self):
+        self.assertEqual([(0, None), (1, None), (2, 43), (2, 100), (4, 100)],
+                         [T.balken_werte(s) for s in ("aus", "laeuft", "43", "250", "fehler")])
+
+    def test_ohne_fenster_oder_bei_fehler_bleibt_der_knopf(self):
+        b = T.Balken()
+        self.assertFalse(b.setzen(0, "43"))
+        with mock.patch.object(b, "_verbinden", side_effect=OSError("x")):
+            self.assertFalse(b.setzen(1, "43"))
+
+
 class Werte(unittest.TestCase):
     def test_kennung_zuletzt_und_alles_dabei(self):
         w = T.werte("NemiCLI.Terminal")

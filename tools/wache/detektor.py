@@ -32,12 +32,16 @@ import numpy as np
 
 from . import TRAINING_LOG
 from .ereignisse import Ereignis
+from .nachbilder import Nachbilder
 from .wald import IsolationForest, Skalierer
 
 VERSIONEN = 3                  # so viele Vorversionen bleiben
 REFERENZ_MAX = 8192            # Stützpunkte der Rang-Tabelle (Auflösung ~0,0001 – fein genug für Schwelle 0,995)
+NIE_GESEHEN = "im Training nie gesehen"
 AUSREISSER = 0.995             # ab hier dämpft kein „harmlos“-Urteil mehr
 DAEMPFUNG = 0.35
+UHR = ("stunde_sin", "stunde_cos", "wochenende", "nacht")
+UHR_AB_TAGEN = 5
 
 
 def _skript_host(e: Ereignis) -> bool:
@@ -56,6 +60,13 @@ def _stand_wie_beurteilt(exe: str, gedaempft: dict) -> bool:
         return stand_gleich(exe, stand, rechnen=False)
     except Exception:
         return False
+
+
+def uhr_belegt(ereignisse: list[Ereignis]) -> bool:
+    """Reicht das Gelernte, um Uhrzeit und Wochentag zu beurteilen? Aus ein, zwei Tagen gelernt wäre jeder
+    andere Wochentag für sich schon auffällig."""
+    tage = {datetime.fromtimestamp(e.zeit).date() for e in ereignisse}
+    return len(tage) >= UHR_AB_TAGEN and len({t.weekday() >= 5 for t in tage}) == 2
 
 
 def _log(text: str) -> None:
@@ -114,7 +125,11 @@ class Detektor:
     nicht geladen, `bei_fremd(pfad)` meldet ihn (einmal je fremdem Stand)."""
 
     def __init__(self, pfad: Path, merkmale, *, schwelle: float = 0.97,
-                 kontamination: float = 0.02, label: str = "Prozesse & Netz", siegel=None, bei_fremd=None):
+                 kontamination: float = 0.02, label: str = "Prozesse & Netz", siegel=None, bei_fremd=None,
+                 schatten: bool = False):
+        self.schatten = schatten                      # Nachbilder mitlernen und mitbewerten (nur Protokoll)
+        self._netz: Nachbilder | None = None
+        self.uhr = True                               # False: Uhrzeit und Wochentag bleiben außen vor
         self.siegel = siegel
         self.bei_fremd = bei_fremd
         self._fremd = ""                              # SHA-256 des zuletzt abgewiesenen fremden Stands
@@ -154,6 +169,17 @@ class Detektor:
 
     # -------------------------------------------------------------- Training
 
+    def _ohne_uhr(self, X: np.ndarray, uhr: bool) -> np.ndarray:
+        if not uhr:
+            X[:, [i for i, n in enumerate(self.merkmale.namen) if n in UHR]] = 0.0
+        return X
+
+    def vektoren(self, ereignisse: list[Ereignis]) -> np.ndarray:
+        """Merkmalsmatrix mit dem Stand des letzten Trainings (für den Prüfstand)."""
+        with self._lock:
+            merkmale, uhr = copy.copy(self.merkmale), self.uhr
+        return self._ohne_uhr(np.array([merkmale.vektor(e) for e in ereignisse], dtype=np.float64), uhr)
+
     def trainieren(self, ereignisse: list[Ereignis]) -> dict:
         if len(ereignisse) < 20:
             return {"ok": False, "grund": f"zu wenige Ereignisse ({len(ereignisse)})"}
@@ -165,14 +191,17 @@ class Detektor:
             arbeit = copy.copy(self.merkmale)
         if hasattr(arbeit, "anpassen"):
             arbeit.anpassen(ereignisse)
-        X = np.array([arbeit.vektor(e) for e in ereignisse], dtype=np.float64)
+        uhr = uhr_belegt(ereignisse)
+        X = self._ohne_uhr(np.array([arbeit.vektor(e) for e in ereignisse], dtype=np.float64), uhr)
         sk = Skalierer().anpassen(X)
         Xs = sk.anwenden(X)
         wald = IsolationForest(baeume=100, stichprobe=256, zufall=42).anpassen(Xs)
         referenz = np.sort(wald.rohwert(Xs))
         if len(referenz) > REFERENZ_MAX:              # feste Stützpunkte statt aller Werte: gleicher Rang, kleine Datei
             referenz = np.quantile(referenz, np.linspace(0.0, 1.0, REFERENZ_MAX))
+        netz = Nachbilder().anpassen(Xs) if self.schatten else None
         with self._lock:
+            self._netz, self.uhr = netz, uhr
             if hasattr(arbeit, "anpassen"):
                 if hasattr(self.merkmale, "zustand_laden"):
                     self.merkmale.zustand_laden(arbeit.zustand())
@@ -193,6 +222,8 @@ class Detektor:
     def bewerten(self, e: Ereignis) -> tuple[float, list[str]]:
         with self._lock:
             v = self.merkmale.vektor(e)
+            if not self.uhr:
+                v = [0.0 if n in UHR else w for n, w in zip(self.merkmale.namen, v)]
             wald, sk, ref = self._wald, self._skalierer, self._referenz
         if wald is None or sk is None or ref is None or not len(ref):
             return self._kaltstart(v), self.merkmale.erklaeren(v)
@@ -213,7 +244,7 @@ class Detektor:
             if neuheit > score:
                 score = neuheit
                 namen = [self.merkmale.namen[i] for i in unbekannt[:4]]
-                gruende = [f"im Training nie gesehen: {', '.join(namen)}"] + gruende
+                gruende = [f"{NIE_GESEHEN}: {', '.join(namen)}"] + gruende
         self.bewertet += 1
         # Gedämpft wird nur dasselbe Programm (Pfad) und nur unterhalb der Ausreißer-Grenze:
         # nie Gesehenes und extreme Abweichungen melden auch nach einem „harmlos“.
@@ -223,6 +254,15 @@ class Detektor:
                 and not len(unbekannt) and not _skript_host(e) and _stand_wie_beurteilt(e.exe, self.gedaempft)):
             score *= DAEMPFUNG
         return score, gruende
+
+    def schatten_rang(self, e: Ereignis) -> float | None:
+        """Rang des Nachbilders für dieses Ereignis – None ohne Schattenmodell."""
+        with self._lock:
+            netz, sk, uhr = self._netz, self._skalierer, self.uhr
+            if netz is None or sk is None:
+                return None
+            v = np.array([self.merkmale.vektor(e)], dtype=np.float64)
+        return float(netz.rang(sk.anwenden(self._ohne_uhr(v, uhr)))[0])
 
     def ist_anomalie(self, score: float) -> bool:
         return score >= self.schwelle
@@ -253,6 +293,7 @@ class Detektor:
                      "referenz": self._referenz.tolist() if self._referenz is not None else None,
                      "merkmale": list(self.merkmale.namen),
                      "merkmale_zustand": self.merkmale.zustand() if hasattr(self.merkmale, "zustand") else None,
+                     "netz": self._netz.zustand() if self._netz else None, "uhr": self.uhr,
                      "stichprobe": self.stichprobe, "trainings": self.trainings,
                      "zuletzt": self.zuletzt, "kontamination": self.kontamination}
             self.pfad.parent.mkdir(parents=True, exist_ok=True)
@@ -301,6 +342,8 @@ class Detektor:
                 self._wald = IsolationForest.aus_zustand(z["wald"]) if z.get("wald") else None
                 self._skalierer = Skalierer.aus_zustand(z["skalierer"]) if z.get("skalierer") else None
                 self._referenz = np.asarray(z["referenz"], dtype=np.float64) if z.get("referenz") else None
+                self._netz = Nachbilder.aus_zustand(z["netz"]) if self.schatten and z.get("netz") else None
+                self.uhr = bool(z.get("uhr", True))
                 self.stichprobe = int(z.get("stichprobe", 0))
                 self.trainings = int(z.get("trainings", 0))
                 self.zuletzt = float(z.get("zuletzt", 0.0))
@@ -335,7 +378,8 @@ class Detektor:
 
     def zuruecksetzen(self) -> None:
         with self._lock:
-            self._wald = self._skalierer = self._referenz = None
+            self._wald = self._skalierer = self._referenz = self._netz = None
+            self.uhr = True
             self.trainiert = False
             self.stichprobe = self.trainings = 0
             self.zuletzt = 0.0
@@ -353,5 +397,5 @@ class Detektor:
                 "laeufe": self.trainings, "zuletzt": self.zuletzt, "sekunden": round(self.dauer, 2),
                 "bewertet": self.bewertet, "anomalien": self.anomalien, "schwelle": self.schwelle,
                 "merkmale": len(self.merkmale.namen), "gedaempft": len(self.gedaempft),
-                "pausiert": self.pausiert, "fehler": self.fehler,
+                "uhr": self.uhr, "pausiert": self.pausiert, "fehler": self.fehler,
                 "versionen": sum(_version(self.pfad, n).exists() for n in range(1, VERSIONEN + 1))}

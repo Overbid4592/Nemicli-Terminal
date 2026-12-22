@@ -43,16 +43,18 @@ def plaetze(wunsch) -> int | None:
 def zusammensetzen(pfade: list, wunsch=None, ziel: Path | None = None) -> str:
     """Raster aus den Bildern in `pfade` (Reihenfolge bleibt) – gibt den Pfad des neuen PNG zurück."""
     from PIL import Image, PngImagePlugin
+    import bildstempel
     pfade = [Path(p) for p in pfade if p]
     if (n := plaetze(wunsch)) is not None:
         pfade = pfade[:n]
     if not MIN_BILDER <= len(pfade) <= MAX_BILDER:
         raise RasterFehler(f"Ein Raster braucht {MIN_BILDER} bis {MAX_BILDER} Bilder (hier {len(pfade)}).")
-    bilder = []
+    bilder, ki = [], False
     try:
         for p in pfade:
             with Image.open(p) as im:
-                bilder.append(im.convert("RGB"))
+                ki = ki or bildstempel.ist_ki_bild(im)
+                bilder.append(bildstempel.sauber(im).convert("RGB"))
     except (OSError, ValueError) as e:
         raise RasterFehler(f"Bild nicht lesbar: {e}") from None
     sp = spalten(len(bilder), wunsch)
@@ -75,5 +77,8 @@ def zusammensetzen(pfade: list, wunsch=None, ziel: Path | None = None) -> str:
     meta = PngImagePlugin.PngInfo()
     meta.add_text("raster", f"{sp}x{zeilen}")
     meta.add_text("raster_bilder", "\n".join(p.name for p in pfade))
-    leinwand.save(ziel, pnginfo=meta)
+    if ki:                                     # ein lesbarer Stempel für das ganze Raster statt vieler kleiner
+        bildstempel.speichern(leinwand, ziel, meta)
+    else:
+        leinwand.save(ziel, pnginfo=meta)
     return str(ziel)

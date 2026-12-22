@@ -1,5 +1,5 @@
 """
-atelier.py - 🎨 Krea-Atelier (/atelier, /pic): alle Einstellungen von Krea 2 in einem Fenster.
+atelier.py - 🎨 Atelier (/atelier, /pic): alle Einstellungen von Krea 2 und Z-Image in einem Fenster.
 
 Hier liegt, was Sitzung und Fenster gemeinsam brauchen: die Felder mit ihren Grenzen, Standard und Vorlagen,
 die Galerie, das Lesen der Angaben in einem Bild und die Anleitung der KI, die das Atelier sichtbar bedient
@@ -39,10 +39,13 @@ FELDER = {
     "prompt": ("text", PROMPT_MAX), "negativ": ("text", 1500),
     "modell": ("wahl", "modelle"), "text": ("wahl", "text"), "vae": ("wahl", "vae"),
     "sampler": ("wahl", "sampler"), "zeitplan": ("wahl", "zeitplan"),
-    "schritte": ("int", 1, 80), "cfg": ("float", 1.0, 5.0), "shift": ("float", 0.5, 3.0),
+    "schritte": ("int", 1, 80), "cfg": ("float", 1.0, 5.0), "shift": ("float", 0.5, 10.0),
     "breite": ("int", 256, 2048), "hoehe": ("int", 256, 2048), "seed": ("int", -1, SEED_MAX),
     "detail": ("bool",), "detail_satz": ("text", 400), "gesicht": ("bool",), "figur": ("bool",),
 }
+# Je Motor eigene Werte: Beim Wechsel des Bildmodells zwischen Krea 2 und Z-Image kommen die des anderen.
+MOTOR_FELDER = ("schritte", "cfg", "shift", "sampler", "zeitplan", "negativ")
+MOTOR_NAMEN = {"krea": "Krea 2", "zimage": "Z-Image"}
 # Was ein A/B-Vergleich ändern darf (eine Einstellung, alles andere gleich – auch der Seed)
 VERGLEICHBAR = ("modell", "text", "vae", "sampler", "zeitplan", "schritte", "cfg", "shift", "detail", "negativ",
                 "prompt")
@@ -68,30 +71,102 @@ def abholen() -> bool:
 # Felder, Standard, Vorlagen
 # ---------------------------------------------------------------------------
 
+def zimage_modelle() -> list[str]:
+    try:
+        import bildmotoren
+        return [n for n, m in bildmotoren.modelle().items() if m["bauart"] == "zimage"]
+    except Exception:
+        return []
+
+
+def motor_von(modell: str | None) -> str:
+    return "zimage" if modell and modell in zimage_modelle() else "krea"
+
+
+def art_von(modell: str | None) -> str:
+    """Wessen Rechenwerte gelten: „krea“, „zimage“ (Turbo) oder „zimage_basis“ (Grundmodell)."""
+    if motor_von(modell) == "krea":
+        return "krea"
+    import bildmotoren
+    return bildmotoren.zimage.config_name(bildmotoren.modelle()[modell]["dit"])
+
+
+def shift_bereich(motor: str) -> tuple[float, float]:
+    if motor == "zimage":
+        from bildmotoren import zimage
+        return zimage.SHIFT_BEREICH
+    import krea
+    return krea.SHIFT_BEREICH
+
+
+def motor_werte(modell: str | None) -> dict:
+    """Die gespeicherten Rechenwerte (MOTOR_FELDER) für dieses Modell; None = Krea 2."""
+    if motor_von(modell) == "zimage":
+        import bildmotoren
+        return {"schritte": bildmotoren.schritte(modell),
+                **bildmotoren.zimage.werte(None, bildmotoren.modelle()[modell]["dit"])}
+    import krea
+    ein = krea.einstellungen()
+    raw = krea.ist_raw(krea.chosen_model() or "")
+    return {"schritte": krea.raw_schritte() if raw else krea.schritte(), "cfg": ein["cfg"], "shift": ein["shift"],
+            "sampler": "euler" if raw else ein["sampler"], "zeitplan": ein["zeitplan"], "negativ": ein["negativ"]}
+
+
+def beim_wechsel(wahl: dict, alt: str, neu: str) -> dict:
+    """Felder, die sich ändern, wenn das neue Bildmodell andere Rechenwerte hat (art_von) – sonst leer."""
+    z, arten = (wahl or {}).get("zimage") or [], (wahl or {}).get("arten") or {}
+    a, n = (arten.get(m, "zimage") if m in z else "krea" for m in (alt, neu))
+    return {} if a == n else dict((wahl.get("motor_werte") or {}).get(n) or {})
+
+
+def fehlt() -> str:
+    """Warum hier nichts gemalt werden kann – leer, sobald Krea 2 oder Z-Image bereit ist."""
+    import krea
+    grund = krea.missing_reason() or ""
+    if grund and (z := zimage_modelle()):
+        import bildmotoren
+        return bildmotoren.missing_reason(z[0]) or ""
+    return grund
+
+
 def auswahl() -> dict:
     """Was die Wahlfelder anbieten: Modelle, Text-Encoder, VAEs, Sampler, Zeitpläne – dazu Formate und Grenzen."""
     import krea
-    return {"modelle": list(krea.discover()), "text": krea.teil_dateien("text"), "vae": krea.teil_dateien("vae"),
+    z = zimage_modelle()
+    return {"modelle": [*krea.discover(), *z], "zimage": z,
+            "arten": {m: art_von(m) for m in z},
+            "motor_werte": {"krea": motor_werte(None), **{art_von(m): motor_werte(m) for m in z}},
+            "shift": {m: list(shift_bereich(m)) for m in MOTOR_NAMEN},
+            "text": krea.teil_dateien("text"), "vae": krea.teil_dateien("vae"),
             "sampler": list(krea.SAMPLER), "zeitplan": list(krea.ZEITPLAENE),
             "formate": [list(f) for f in FORMATE],
             "bereich": {k: list(v[1:]) for k, v in FELDER.items() if v[0] in ("int", "float", "text")}}
 
 
 def standard() -> dict:
-    """Die gespeicherten Einstellungen (dieselben wie in 🎛 Krea 2) als Felder des Ateliers."""
+    """Die gespeicherten Einstellungen (dieselben wie in 🎛 Krea 2) als Felder des Ateliers. Ist Z-Image der
+    gewählte Bild-Motor (oder fehlt Krea 2), steht es auch hier."""
     import krea
     ein = krea.einstellungen()
     t = krea.teile()
     modell = krea.chosen_model() or ""
     raw = krea.ist_raw(modell)
     w, h = krea.DEFAULTS["size"]
-    return {"prompt": "", "negativ": ein["negativ"], "modell": modell,
-            "text": t["text"].name if t.get("text") else "", "vae": t["vae"].name if t.get("vae") else "",
-            "sampler": "euler" if raw else ein["sampler"], "zeitplan": ein["zeitplan"],
-            "schritte": krea.raw_schritte() if raw else krea.schritte(), "cfg": ein["cfg"], "shift": ein["shift"],
-            "breite": w, "hoehe": h, "seed": -1, "detail": bool(krea._cfg("bild_krea_detail", True)),
-            "detail_satz": krea._cfg("bild_krea_detail_satz", krea.DETAIL_SATZ), "gesicht": krea.gesicht_an(),
-            "figur": False}
+    basis = {"prompt": "", "negativ": ein["negativ"], "modell": modell,
+             "text": t["text"].name if t.get("text") else "", "vae": t["vae"].name if t.get("vae") else "",
+             "sampler": "euler" if raw else ein["sampler"], "zeitplan": ein["zeitplan"],
+             "schritte": krea.raw_schritte() if raw else krea.schritte(), "cfg": ein["cfg"], "shift": ein["shift"],
+             "breite": w, "hoehe": h, "seed": -1, "detail": bool(krea._cfg("bild_krea_detail", True)),
+             "detail_satz": krea._cfg("bild_krea_detail_satz", krea.DETAIL_SATZ), "gesicht": krea.gesicht_an(),
+             "figur": False}
+    if (z := zimage_modelle()):
+        import bildmotoren
+        import imagegen
+        g = bildmotoren.gewaehlt()
+        if g in z and imagegen.backend() == imagegen.MOTOR or not modell:
+            m = g if g in z else z[0]
+            basis.update(motor_werte(m), modell=m)
+    return basis
 
 
 def wert_pruefen(feld: str, wert, wahl: dict | None = None):
@@ -133,9 +208,14 @@ def einst_pruefen(roh: dict | None, wahl: dict | None = None) -> dict:
     basis = standard()
     roh = roh if isinstance(roh, dict) else {}
     raus = {}
+    modell, fehler = wert_pruefen("modell", roh.get("modell"), wahl)
+    if not fehler and art_von(modell) != art_von(basis["modell"]):
+        basis = {**basis, **motor_werte(modell)}                   # was fehlt, kommt vom Motor des Modells
     for feld in FELDER:
         wert, fehler = wert_pruefen(feld, roh[feld], wahl) if feld in roh else (None, "fehlt")
         raus[feld] = basis[feld] if fehler else wert
+    lo, hi = shift_bereich(motor_von(raus["modell"]))
+    raus["shift"] = min(max(raus["shift"], lo), hi)
     return raus
 
 
@@ -154,6 +234,13 @@ def als_standard_speichern(einst: dict) -> None:
     """Die Felder als gespeicherte Einstellungen übernehmen (gelten dann auch für 🎛 Krea 2 und die KI im Chat)."""
     import config
     import krea
+    if motor_von(einst.get("modell")) == "zimage":
+        import bildmotoren
+        werte = {f"bild_{art_von(einst['modell'])}_{f}": einst[f] for f in MOTOR_FELDER}
+        if motor_von(bildmotoren.gewaehlt()) == "zimage":      # ein anderer gewählter Bild-Motor bleibt gewählt
+            werte["bild_motor_modell"] = einst["modell"]
+        config.update(**werte)
+        return
     werte = {"bild_krea_negativ": einst["negativ"], "bild_krea_sampler": einst["sampler"],
              "bild_krea_zeitplan": einst["zeitplan"], "bild_krea_cfg": float(einst["cfg"]),
              "bild_krea_shift": float(einst["shift"]), "bild_krea_detail": bool(einst["detail"]),
@@ -203,12 +290,13 @@ def vorlage_loeschen(name: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def loras() -> list[dict]:
-    """Krea-LoRAs aus der Ablage, die der Nutzer im Atelier nutzen darf (freigegeben, nicht gesperrt):
-    [{name, staerke}] – für die LoRA-Chips unter dem Prompt."""
+    """LoRAs für Krea 2 und Z-Image aus der Ablage, die der Nutzer im Atelier nutzen darf (freigegeben, nicht
+    gesperrt): [{name, staerke, motor}] – für die LoRA-Chips unter dem Prompt."""
     try:
         import loraablage
-        return [{"name": e["name"], "staerke": e["staerke"]} for e in loraablage.eintraege()
-                if e["bauart"] == "krea2" and e["freigegeben"] and not e["gesperrt"]]
+        motor = {"krea2": "krea", "zimage": "zimage"}
+        return [{"name": e["name"], "staerke": e["staerke"], "motor": motor[e["bauart"]]}
+                for e in loraablage.eintraege() if e["bauart"] in motor and e["freigegeben"] and not e["gesperrt"]]
     except Exception:
         return []
 
@@ -387,8 +475,9 @@ def angaben_lesen(meta: dict) -> dict:
     return raus
 
 
-def figur_prompt(szene: str) -> tuple[str, str | None]:
-    """Mit „Figur“: der Kern der Persönlichkeit vor der Szene (ohne doppeltes Aussehen) und ihre Charakter-LoRA."""
+def figur_prompt(szene: str, motor: str = "krea") -> tuple[str, str | None]:
+    """Mit „Figur“: der Kern der Persönlichkeit vor der Szene (ohne doppeltes Aussehen) und, bei Krea 2, ihre
+    Charakter-LoRA."""
     try:
         import charakter
         import krea
@@ -396,14 +485,15 @@ def figur_prompt(szene: str) -> tuple[str, str | None]:
         if d is None:
             return szene, None
         szene, _ = charakter.ohne_aussehen(szene, d)
-        lora = krea.lora_fuer_figur()
+        lora = krea.lora_fuer_figur() if motor == "krea" else None
         return charakter.prompt_bauen(d, szene), (str(lora) if lora else None)
     except Exception:
         return szene, None
 
 
-def pruefen_text(prompt: str) -> dict:
-    """Token-Zahl (Krea liest höchstens 512) und Hinweise des Prompt-Schmieds."""
+def pruefen_text(prompt: str, modell: str | None = None) -> dict:
+    """Token-Zahl (beide Motoren lesen höchstens 512, der Tokenizer ist derselbe) und bei Krea 2 die Hinweise des
+    Prompt-Schmieds."""
     import krea
     import promptschmied
     try:
@@ -412,7 +502,8 @@ def pruefen_text(prompt: str) -> dict:
     except Exception:
         token, zuviel = 0, 0
     return {"token": max(0, token), "max": krea.MAX_TEXT, "zuviel": zuviel,
-            "funde": [h for _k, h in promptschmied.pruefen(prompt)] if (prompt or "").strip() else []}
+            "funde": [h for _k, h in promptschmied.pruefen(prompt)]
+            if (prompt or "").strip() and motor_von(modell) == "krea" else []}
 
 
 # ---------------------------------------------------------------------------
@@ -433,8 +524,8 @@ AUFTRAEGE = [
 WERKZEUGE = {
     "einstellen": "Felder: feld, wert – setzt ein Feld im Atelier; der Zeiger fliegt hin, der Nutzer sieht es. "
                   "Felder: prompt, negativ, modell, text (Text-Encoder), vae, sampler (euler | euler_ancestral), "
-                  "zeitplan (simple | beta), schritte, cfg (1–5; 1 = aus), shift (0,5–3), breite, hoehe (Vielfache "
-                  "von 16), seed (-1 = zufällig), detail, gesicht, figur (true | false).",
+                  "zeitplan (simple | beta), schritte, cfg (1–5; 1 = aus), shift (Krea 2: 0,5–3, "
+                  "Z-Image: 1–10), breite, hoehe (Vielfache von 16), seed (-1 = zufällig), detail, gesicht, figur (true | false).",
     "malen": "ohne Felder – drückt „Malen“ mit allen Feldern, wie sie gerade stehen, und wartet auf das Bild.",
     "vergleichen": "Felder: feld, wert – A/B-Vergleich: malt wie eingestellt und noch einmal mit genau diesem einen "
                    f"Feld anders (gleicher Seed), beide nebeneinander. Vergleichbar: {', '.join(VERGLEICHBAR)}.",
@@ -453,7 +544,8 @@ def jetzt_text() -> str:
 def system_prompt(name: str) -> str:
     werkzeuge = "\n".join(f"- {n}: {t}" for n, t in WERKZEUGE.items())
     return (
-        f"Du bist {name} im 🎨 Krea-Atelier von NemiCLI. Du hilfst dem Nutzer, mit Krea 2 schöne Bilder zu machen: "
+        f"Du bist {name} im 🎨 Atelier von NemiCLI. Du hilfst dem Nutzer, mit Krea 2 oder Z-Image schöne Bilder zu "
+        "machen: "
         "Prompt, Einstellungen, Vergleiche. Du bedienst das Atelier wie mit einer Maus – jedes Werkzeug sieht er "
         f"live. {jetzt_text()}\n\n"
         "Was du über Krea 2 weißt:\n"
@@ -468,6 +560,14 @@ def system_prompt(name: str) -> str:
         "„raw“ im Namen 20–80 Schritte mit CFG.\n"
         "- Ein fester Seed hält Bildaufbau und Gesicht gleich; -1 malt jedes Mal neu. Ansicht klar wählen: von "
         "hinten und zugleich Brust oder Blick in die Kamera widerspricht sich.\n\n"
+        "Steht im Feld modell ein Z-Image-Modell, gilt stattdessen:\n"
+        "- Kurzer Prompt: ein bis drei Sätze, das Wichtigste zuerst (Bildausschnitt, Motiv, zwei bis vier sichtbare "
+        "Einzelheiten, Licht oder Hintergrund). Keine Krea-Zusätze, nichts doppelt.\n"
+        "- Grundwerte: 9 Schritte, cfg 1, euler, simple, shift 3. Der Gegen-Prompt (negativ) wirkt erst mit cfg über "
+        "1, gut ist 1,5 bis 2,5; das dauert doppelt so lange und kann zu harte Farben geben. shift 1–10. Text-Encoder, "
+        "VAE, detail und gesicht gelten nur für Krea 2.\n"
+        "- Das Z-Image-Grundmodell (ohne „turbo“ im Namen) braucht 28 bis 50 Schritte, cfg 5 und shift 6; der "
+        "Gegen-Prompt wirkt dort immer.\n\n"
         "So arbeitest du:\n"
         "1. Die Felder gehören dem Nutzer. Ändere nur, worum er bittet, und sag kurz, was du geändert hast. Den "
         "prompt schreibst du immer englisch, auch wenn der Nutzer deutsch schreibt; LoRA-Tags <lora:…> bleiben "

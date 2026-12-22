@@ -274,5 +274,39 @@ class Figur(unittest.TestCase):
             self.assertIn("zweite, fremde Person", PS.nachher([szene], ["She"]))
 
 
+
+class KameraVerneinung(unittest.TestCase):
+    """„no tilt from above“ liest Krea als „from above“ – verneinte Kamerawinkel fallen weg, anderes bleibt."""
+
+    def test_verneinte_winkel_fallen_weg(self):
+        for roh, soll in (
+                ("Camera at eye level, straight horizontal angle, no tilt from above, entire body in frame.",
+                 "Camera at eye level, straight horizontal angle, entire body in frame."),
+                ("She is kneeling on a bed. Not from above. Soft light.", "She is kneeling on a bed. Soft light."),
+                ("A photo, avoid high-angle shots, warm tones", "A photo, warm tones"),
+                ("Kamera auf Augenhöhe, nicht von oben, weiches Licht", "Kamera auf Augenhöhe, weiches Licht")):
+            with self.subTest(roh):
+                neu, weg = PS.kamera_verneinungen_streichen(roh)
+                self.assertEqual(soll, neu)
+                self.assertTrue(weg)
+
+    def test_andere_verneinungen_bleiben(self):
+        for roh in ("A woman without clothes, not smiling, no jewelry.", "Photo from above of a city at night.",
+                    "She is not looking at the camera, soft light"):
+            with self.subTest(roh):
+                self.assertEqual((roh, []), PS.kamera_verneinungen_streichen(roh))
+
+    def test_nur_prompts_der_ki(self):
+        modul = mock.Mock()
+        roh = "A woman on a sofa, no tilt from above, soft light"
+        with mock.patch.object(imagegen, "backend", return_value="sdwebui"), \
+                mock.patch.object(imagegen, "_EXTERN", {"sdwebui"}), \
+                mock.patch.object(imagegen, "_extern_modul", return_value=modul):
+            imagegen.paint(roh, von_ki=True)
+            self.assertEqual("A woman on a sofa, soft light", modul.generate.call_args.args[0])
+            imagegen.paint(roh, von_ki=False)                               # der Nutzer schreibt, was er will
+            self.assertEqual(roh, modul.generate.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

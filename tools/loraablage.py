@@ -59,7 +59,7 @@ class AblageFehler(RuntimeError):
 
 def wurzel() -> Path:
     import modellorte
-    return modellorte.WURZEL / "KI-Bild" / "LoRA"
+    return modellorte.lora_ordner()
 
 
 def ordner(bauart: str, anlegen: bool = False) -> Path:

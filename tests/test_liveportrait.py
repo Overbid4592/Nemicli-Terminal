@@ -231,7 +231,9 @@ class Motor(unittest.TestCase):
         from PIL import Image
         rng = np.random.default_rng(1)
         self.bild = self.tmp / "portrait.png"
-        Image.fromarray(rng.integers(0, 255, (360, 300, 3), dtype=np.uint8)).save(self.bild)
+        import bildstempel
+        Image.fromarray(rng.integers(0, 255, (360, 300, 3), dtype=np.uint8)).save(self.bild,
+                                                                               pnginfo=bildstempel.vermerk())
         self.vorher = self.bild.read_bytes()
         self.patches = [patch.object(gewichte, "laden", lambda basis=None: sds),
                         patch.object(gewichte, "landmark_pfad", lambda basis=None: Path("x.onnx")),
@@ -271,6 +273,16 @@ class Motor(unittest.TestCase):
         self.assertTrue(Path(erg["vorschau"]).is_file())
         self.assertTrue(erg["kugel"].endswith("v_kugel.webp"))
         self.assertEqual(self.bild.read_bytes(), self.vorher)   # Original unverändert
+        for datei in (erg["pfad"], erg["vorschau"], erg["kugel"]):   # jeder Clip trägt den KI-Vermerk
+            self.assertIn(b"trainedAlgorithmicMedia", Path(datei).read_bytes())
+
+    def test_foto_wird_abgelehnt(self):
+        import bildsperre
+        from PIL import Image
+        foto = self.tmp / "foto.jpg"
+        Image.new("RGB", (64, 64), (90, 80, 70)).save(foto)
+        with self.assertRaises(bildsperre.Gesperrt):
+            motor.animieren(foto, "blinzeln", sekunden=1, geraet="cpu")
 
     def test_grafikkarte_belegt(self):
         import hintergrund
@@ -293,6 +305,11 @@ class Werkzeug(unittest.TestCase):
         self.bild = self.tmp / "ich.png"
         self.bild.write_bytes(b"x")
         self.aufrufe = []
+        import bildsperre
+        eigen = patch.object(bildsperre, "eigenes_gesicht", lambda p: self.eigen)
+        self.eigen = True
+        eigen.start()
+        self.addCleanup(eigen.stop)
 
         def animieren(bild, ablauf, sekunden=4, on_status=None, mund=None, ton=None, text="", frei=False,
                       abbruch=None):
@@ -340,6 +357,13 @@ class Werkzeug(unittest.TestCase):
         self.A._portraet_bewegen({"bild": str(self.bild), "schluessel": eigen})
         self.assertEqual(self.aufrufe[-1][1], eigen)
         self.assertFalse(self.A._portraet_bewegen({"bild": str(self.bild), "schluessel": "lächeln"}).ok)
+
+    def test_foto_wird_abgelehnt(self):
+        self.eigen = False
+        res = self.A._portraet_bewegen({"bild": str(self.bild)})
+        self.assertFalse(res.ok)
+        self.assertIn("NemiCLI selbst gemalt", str(res))
+        self.assertEqual([], self.aufrufe)
 
     def test_bild_der_kugel(self):
         from wache import steuerung

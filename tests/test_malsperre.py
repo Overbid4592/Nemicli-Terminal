@@ -153,6 +153,30 @@ class Einbindung(_Basis):
             self.assertEqual(0, malkind.hauptprogramm([str(auftraege), str(os.getpid())]))
         self.assertLess(time.monotonic() - start, 2)
 
+    def test_mal_prozess_bleibt_waehrend_der_runde_bereit(self):
+        import threading
+
+        import krea
+        import malkind
+        with mock.patch.object(malkind, "aktiv", return_value=True), \
+                mock.patch.object(malkind, "ordner", return_value=Path(self._tmp.name) / "auftraege"), \
+                mock.patch.object(malkind, "_ruhe_s", return_value=0.3), \
+                mock.patch.object(malkind, "_auftraege", None), mock.patch.object(malkind, "_letztes", 0.0), \
+                mock.patch.object(malsperre, "fremd_will_malen", return_value=False), \
+                mock.patch.dict(os.environ):
+            ordner = malkind.ordner()
+            with malkind.runde():
+                kind = threading.Thread(target=malkind.hauptprogramm, args=([str(ordner), str(os.getpid())],), daemon=True)
+                kind.start()
+                kind.join(timeout=1.2)
+                self.assertTrue(kind.is_alive())                 # länger als seine Ruhezeit
+                self.assertTrue(krea._beschaeftigt())            # die Gewichte bleiben auch
+                with mock.patch.object(malkind, "HALTEN_MAX_S", 0.0):
+                    self.assertFalse(malkind.gehalten())         # nicht ohne Ende
+            self.assertFalse(malkind.gehalten())
+            kind.join(timeout=3)
+            self.assertFalse(kind.is_alive())
+
     def test_krea_gibt_ruhende_gewichte_frei(self):
         import krea
         with mock.patch.object(krea, "RUHE_TAKT_S", 0.05), \

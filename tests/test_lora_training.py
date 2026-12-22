@@ -29,7 +29,8 @@ class Grundlage(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         for p in (mock.patch.object(paths, "DATEN", Path(self._tmp.name)),
-                  mock.patch.object(profilordner, "aktiv", return_value=NAME)):
+                  mock.patch.object(profilordner, "aktiv", return_value=NAME),
+                  mock.patch("bildsperre.eigenes_bild", side_effect=lambda p: "foto" not in Path(p).name)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -55,6 +56,13 @@ class Auswahl(Grundlage):
         (ordner / "Gesichtszuege" / "a.png").write_bytes(b"x")
         wahl = LT.bilder_auswaehlen(NAME)
         self.assertEqual([(p.parent.name, p.name) for p in wahl], [("Bilder", "b.png"), ("Gesichtszuege", "a.png")])
+
+    def test_nur_bilder_von_nemicli(self):
+        self._bilder(["a.png", "b.png", "foto.png"])
+        self.assertEqual(["b.png", "a.png"], [p.name for p in LT.bilder_auswaehlen(NAME)])
+        with self.assertRaisesRegex(RuntimeError, r"1 von 4 .*foto\.jpg"):
+            LT.trainieren(NAME, bilder=[Path("a.png"), Path("b.png"), Path("c.png"), Path("foto.jpg")])
+        self.assertFalse(LT.laeuft())
 
     def test_ohne_ordner_leer(self):
         self.assertEqual(LT.bilder_auswaehlen("niemand"), [])

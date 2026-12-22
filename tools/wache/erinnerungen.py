@@ -225,18 +225,23 @@ def naechstes_mal(zeit: float, alle: int, jetzt: float) -> float:
     return mal(verpasst)
 
 
-def abholen(jetzt: float | None = None, *, terminal: bool = False, wer: str | None = None) -> list[dict]:
+def abholen(jetzt: float | None = None, *, terminal: bool = False, wer: str | None = None,
+            nur: str = "") -> list[dict]:
     """Fällige Erinnerungen herausgeben. Einmalige werden gelöscht, wiederkehrende bekommen ihren nächsten
     Zeitpunkt (verpasste Male werden nicht nachgeholt).
 
     `terminal`: Der Aufrufer ist ein NemiCLI-Fenster und kann eine Erinnerung der KI an sich selbst abarbeiten –
     aber nur die der Persönlichkeit `wer`. Ohne `terminal` (Wache) bleibt so eine Erinnerung liegen und kommt
-    einmal mit `wartet: True` heraus, damit der Nutzer Bescheid bekommt."""
+    einmal mit `wartet: True` heraus, damit der Nutzer Bescheid bekommt.
+
+    `nur`: „ki“ oder „nutzer“ – teilt die Arbeit, solange das Terminal zur Kugel geworden ist (kugelform)."""
     jetzt = time.time() if jetzt is None else jetzt
     out = []
     for d in offen():
         if float(d["zeit"]) > jetzt:
             break
+        if nur and (nur == "ki") != (d.get("fuer") == FUER_KI):
+            continue
         if d.get("fuer") == FUER_KI:
             if not terminal:
                 if not d.get("gemeldet"):

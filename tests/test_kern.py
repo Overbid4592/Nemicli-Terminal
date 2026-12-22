@@ -98,7 +98,7 @@ class Sperre(_Daten):
         import sicherheit
         ziel = str(charakter.kern_datei("PersonA"))
         for act in ({"tool": "datei_schreiben", "pfad": ziel, "inhalt": "{}"},
-                    {"tool": "datei_bearbeiten", "pfad": ziel, "alt": "red", "neu": "blue"}):
+                    {"tool": "datei_bearbeiten", "pfad": ziel, "suchen": "red", "ersetzen": "blue"}):
             self.assertIn("Kern-Datei", sicherheit.steuerdatei_grund(act) or "")
 
     def test_ki_kann_das_ja_nicht_selbst_setzen(self):

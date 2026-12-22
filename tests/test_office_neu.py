@@ -381,6 +381,20 @@ class TabelleUndSicherung(_Basis):
         self.assertIsNone(neu.pfad)
         self.assertEqual([], SI.vorhanden(self.fenster.ordner))
 
+    def test_sicherung_enthaelt_text_aus_der_quellansicht(self):
+        from buero import docx as DX
+        s = self.schreiben("Alter Stand")
+        s.k_quelle.setChecked(True)
+        if not s.quelle_an:
+            s.quelle_umschalten()
+        s.quelle.setPlainText("Neuer Stand aus dem Quelltext")
+        s.quelle.document().setModified(True)
+        kopie = SI.schreiben(s, self.fenster.ordner)
+        text = "".join(lauf.text for b in DX.lesen(kopie).bloecke for lauf in getattr(b, "laeufe", []))
+        self.assertEqual("Neuer Stand aus dem Quelltext", text)
+        self.assertTrue(s.quelle_an and s.ungespeichert())            # Ansicht und Dokument bleiben, wie sie sind
+        self.assertEqual("Alter Stand", s.feld.toPlainText().strip())
+
 
 if __name__ == "__main__":
     unittest.main()

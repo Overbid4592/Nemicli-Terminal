@@ -3,7 +3,7 @@
 Das Fenster (ui/control_fenster.py) zeigt links die Bereiche und rechts ihre Befehle als Karten; die Sitzung
 (main_dienste.start_control) liefert die Daten von hier und führt Befehle aus, die der Nutzer anklickt.
 
-  baum()          Leiste nach LEISTE: Übersicht · Einstellungen · Bilder · Daten · Info & Prüfen
+  baum()          Leiste nach LEISTE: Überblick · Chat & KI · Persönlichkeit · Bilder · Sicherheit · Apps · Programm
   einstell_*()    Einstellungsseiten unter 🖼 Bilder: je Config-Schlüssel ein Feld, geprüft vor dem Speichern
   befunde()       feste Prüfungen mit Stufe ok/warn/fehler – die KI erklärt sie nur
   system()        Werte des Rechners
@@ -22,6 +22,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 try:                                   # Gesetzbuch des Nutzers: steht vor jeder Anleitung
     from gesetzbuch import voran as _gesetzbuch
@@ -155,7 +156,7 @@ def zusatz_gesperrt(befehl: str, zusatz: str) -> bool:
     return woerter is None or C._fold(zusatz.split()[0]) in woerter
 
 
-GRUPPEN = ("Übersicht", "Einstellungen", "Bilder", "Daten", "Info & Prüfen")
+GRUPPEN = ("Überblick", "Chat & KI", "Persönlichkeit", "Bilder", "Sicherheit", "Apps", "Programm")
 
 
 def _gruppe(titel: str) -> dict:
@@ -180,46 +181,64 @@ def _kind(c, fav: set) -> dict:
             "titel": f"{'⭐ ' if c.name in fav else ''}{c.name}  ·  {c.short}"}
 
 
-# Leiste des Controllcenters: (Gruppe, [Eintrag …]). Eintrag = Seiten-ID oder (Zeichen, Bereich, [Befehle]).
-# Ordnung nach Sache, nicht nach den Terminal-Themen (commands.THEMEN); Einstellen steht in einem Bereich vor dem
-# Tun. Ein Befehl, der hier fehlt, landet unter „📎 Weitere“.
+# Leiste des Controllcenters: (Gruppe, [Eintrag …]). Eintrag = Seiten-ID, (Zeichen, Bereich, [Befehle]) oder
+# Reiter(Titel, ((Reitertext, Seiten-ID oder Bereich), …)): mehrere Seiten unter einem Eintrag, die erste öffnet sich.
+# Ordnung nach Sache, nicht nach den Terminal-Themen (commands.THEMEN). Ein Befehl, der hier fehlt, landet unter
+# „📎 Weitere“.
+class Reiter(NamedTuple):
+    titel: str
+    teile: tuple
+
+
 LEISTE = (
-    ("Einstellungen", (
+    ("Überblick", (
+        "gesundheit",
+        Reiter("💻 System & Updates", (
+            ("💻 Dein PC", "system"),
+            ("🔢 Version & Updates", ("🔢", "Version & Updates", ("/update", "/system", "/einrichten"))))))),
+    ("Chat & KI", (
         ("💬", "Chat & Verhalten", ("/modus", "/kontext", "/compact", "/denken", "/subagenten", "/help", "/reset",
-                                   "/clear", "/restart", "/exit")),
+                                   "/clear")),
         ("🧠", "Modelle & Wissen", ("/model", "/vision", "/gedaechtnis", "/lernen", "/skills", "/llamacpp")),
-        ("👤", "Persönlichkeit", ("/charakter", "/kugel", "/buehne", "/gruppe", "/name", "/eigenes", "/nemi")),
+        "rangliste", "hub", "modelle")),
+    ("Persönlichkeit", (
+        ("👤", "Charakter & Kugel", ("/charakter", "/kugel", "/buehne", "/gruppe", "/name", "/eigenes", "/nemi")),
         ("🎵", "Stimme & Musik", ("/voice", "/musik")),
-        ("✨", "Aussehen", ("/aussehen", "/control", "/gui", "/ablauf")),
-        "terminal",
-        ("🛡️", "Sicherheit", ("/wache", "/wächter", "/web", "/freigaben", "/cve")),
-        "freigaben",
-        "privatschutz",
-        "ressourcen",
-        ("🔌", "Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
-        ("🧰", "Apps & Werkzeuge", ("/office", "/appstore", "/spiel", "/code")),
-        "office")),
+        "guthaben")),
     ("Bilder", (
         ("🎨", "Malen & Modell", ("/bild", "/lora")),
-        "bild", "kennzeichnung", "nachbearbeitung", "krea", "sd", "motoren", "loras")),
-    ("Daten", (
-        "hub", "modelle", "tresor",
-        ("💾", "Sichern & Zurückholen", ("/backup", "/undo", "/zip")))),
-    ("Info & Prüfen", (
-        "gesundheit", "system", "rangliste", "gesetzbuch",
-        ("🔢", "Version & Updates", ("/update", "/system", "/einrichten")))),
+        Reiter("⚙️ Allgemein", (("⚙️ Motor & Speicher", "bild"), ("🏷 Kennzeichnung", "kennzeichnung"))),
+        Reiter("🎛 Krea 2", (("🎛 Malen", "krea"), ("✨ Nachbearbeitung", "nachbearbeitung"), ("🎞 Raw", "krea_raw"))),
+        "sd", "motoren", "loras")),
+    ("Sicherheit", (
+        ("🛡️", "Wache & Web", ("/wache", "/wächter", "/web", "/cve")),
+        Reiter("✅ Freigaben", (("✅ Was die KI darf", "freigaben"),
+                               ("🛡 Schutzregeln", ("🛡", "Schutzregeln", ("/freigaben",))))),
+        "privatschutz", "tresor", "gesetzbuch")),
+    ("Apps", (
+        Reiter("🧰 Apps & Office", (
+            ("🧰 Apps", ("🧰", "Apps & Werkzeuge", ("/office", "/appstore", "/spiel", "/code", "/ablauf"))),
+            ("🗂 Office-Einstellungen", "office"))),
+        ("🔌", "Verbindungen", ("/chrome", "/zeitplan", "/kontextmenue", "/ordner")))),
+    ("Programm", (
+        ("✨", "Aussehen", ("/aussehen", "/control", "/gui")),
+        "terminal", "ressourcen",
+        ("💾", "Sichern & Zurückholen", ("/backup", "/undo", "/zip")),
+        ("🚀", "Start & Beenden", ("/start", "/restart", "/exit")))),
 )
 SEITEN_TITEL = {"gesetzbuch": "⚖️ Gesetzbuch", "gesundheit": "🩺 Gesundheit", "system": "💻 System",
                 "rangliste": "🏆 Toplist-KI", "hub": "⬇️ Hugging Face", "modelle": "📦 Heruntergeladenes",
                 "krea": "🎛 Krea 2", "loras": "🧩 LoRAs", "sd": "🟫 Stable Diffusion", "terminal": "⌨ Terminal-Befehle",
                 "tresor": "🔐 Tresor", "bild": "⚙️ Allgemein", "kennzeichnung": "🏷 Kennzeichnung",
-                "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
-                "freigaben": "✅ Freigaben", "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen", "office": "🗂 Nemi Office"}
+                "nachbearbeitung": "✨ Nachbearbeitung", "krea_raw": "🎞 Krea 2 Raw",
+                "motoren": "🧪 Weitere Motoren", "freigaben": "✅ Freigaben", "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen", "office": "🗂 Nemi Office",
+                "guthaben": "🎁 Guthaben"}
 
 
 def baum() -> list[dict]:
     """[{id, titel, kinder: [{id, titel, befehl, name, kurz}]}] in Gruppen ({gruppe: True}) nach LEISTE – Bereiche
-    („thema:…“) tragen Befehle, Seiten nur „id“. ⭐ Favoriten steht in der Übersicht."""
+    („thema:…“) tragen Befehle, Seiten nur „id“. ⭐ Favoriten steht im Überblick. Seiten mit Reitern tragen
+    „reiter“ (Text des Reiters); alle außer der ersten auch „unter“ (ID der ersten) – sie stehen nicht in der Leiste."""
     C = _commands()
     fav = set(C.favoriten())
     nach_name = {c.name: c for c in C.COMMAND_LIST}
@@ -231,20 +250,30 @@ def baum() -> list[dict]:
         return [{**(k := _kind(c, fav)), "titel": "   ↳ " + k["titel"]} if unter else _kind(c, fav)
                 for c, unter in mit_unterbefehlen(befehle)]
 
-    vergeben = {n for _g, eintraege in LEISTE for e in eintraege if isinstance(e, tuple) for n in e[2]}
+    def knoten(e) -> dict:
+        if isinstance(e, str):
+            return {"id": e, "titel": SEITEN_TITEL[e], "kinder": []}
+        return {"id": f"thema:{e[1]}", "titel": f"{e[0]} {e[1]}", "kinder": kinder(e[2])}
+
+    einzeln = [x for _g, eintraege in LEISTE for e in eintraege
+               for x in ([teil for _t, teil in e.teile] if isinstance(e, Reiter) else [e])]
+    vergeben = {n for e in einzeln if isinstance(e, tuple) for n in e[2]}
     rest = [c.name for c in sichtbar if c.name not in vergeben]
-    raus = [_gruppe("Übersicht"),
-            {"id": "favoriten", "titel": "⭐ Favoriten",
-             "kinder": [{**_kind(nach_name[n], set()), "titel": f"{n}  ·  {nach_name[n].short}"}
-                        for n in C.favoriten() if n in nach_name]}]
+    raus = []
     for gruppe, eintraege in LEISTE:
         raus.append(_gruppe(gruppe))
+        if gruppe == GRUPPEN[0]:
+            raus.append({"id": "favoriten", "titel": "⭐ Favoriten",
+                         "kinder": [{**_kind(nach_name[n], set()), "titel": f"{n}  ·  {nach_name[n].short}"}
+                                    for n in C.favoriten() if n in nach_name]})
         for e in eintraege:
-            if isinstance(e, str):
-                raus.append({"id": e, "titel": SEITEN_TITEL[e], "kinder": []})
-            else:
-                raus.append({"id": f"thema:{e[1]}", "titel": f"{e[0]} {e[1]}", "kinder": kinder(e[2])})
-        if gruppe == "Einstellungen" and rest:
+            if not isinstance(e, Reiter):
+                raus.append(knoten(e))
+                continue
+            teile = [{**knoten(teil), "reiter": text} for text, teil in e.teile]
+            teile[0]["titel"] = e.titel
+            raus += [teile[0], *({**k, "unter": teile[0]["id"]} for k in teile[1:])]
+        if gruppe == GRUPPEN[-1] and rest:
             raus.append({"id": "thema:Weitere", "titel": "📎 Weitere", "kinder": kinder(rest)})
     return raus
 
@@ -462,7 +491,7 @@ def modelle() -> list[dict]:
 
 WERKZEUGE = {
     "zeigen": "Felder: befehl (z. B. \"/theme\") oder seite (gesundheit · system · modelle · terminal · bild · "
-              "kennzeichnung · nachbearbeitung · krea · sd · motoren · loras · freigaben). Der Zeiger "
+              "kennzeichnung · nachbearbeitung · krea · sd · motoren · loras · freigaben · guthaben). Der Zeiger "
               "fliegt in der Leiste zum Bereich, die Karte des Befehls geht auf. Nur auf Wunsch des Nutzers oder um "
               "etwas zu erklären.",
     "hilfe": "Felder: befehl – die ausführliche Erklärung eines Befehls mit seinen Unterpunkten und dem Stand.",
@@ -476,8 +505,8 @@ WERKZEUGE = {
                 f"Nutzer ausdrücklich ein Testbild will; höchstens {TESTBILD_MAX}× je geöffnetem Controllcenter.",
 }
 _SEITEN = ("gesundheit", "system", "modelle", "terminal", "favoriten", "krea", "sd", "tresor", "hub", "gesetzbuch",
-           "loras", "bild", "kennzeichnung", "nachbearbeitung", "motoren", "freigaben", "privatschutz", "ressourcen",
-           "office")
+           "loras", "bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren", "freigaben", "privatschutz", "ressourcen",
+           "office", "guthaben")
 SUCHEN_MAX = 8
 AEHNLICH_MIN = 0.75            # ab dieser Ähnlichkeit gilt ein falsch geschriebener Name als gemeint
 EINDEUTIG_ABSTAND = 0.08       # einstellen: so weit muss der beste Treffer vor dem zweiten liegen
@@ -640,13 +669,14 @@ def krea_werte_pruefen(a: dict) -> tuple[dict, str | None]:
 
 # ---------------------------------------------------------------------------
 # Einstellungsseiten: je Config-Schlüssel genau ein Feld an genau einem Ort. Arten: schalter · zahl · komma ·
-# info (nur Anzeige). „vorgabe“ None = Wert des Programms, das Feld zeigt dann „Vorgabe“.
+# text (eine Zeile, „hi“ = Höchstlänge) · auswahl („optionen“: [(Wert, Text)]) · regler (ganze Zahl zum
+# Schieben) · info (nur Anzeige) · vorschau (Live-Bild aus den Feldern der Seite). „vorgabe“ None = Wert des Programms, das Feld zeigt dann „Vorgabe“.
 # ---------------------------------------------------------------------------
 
 def _feld(schluessel: str, art: str, titel: str, hilfe: str = "", vorgabe=None, lo=0, hi=0, schritt=1,
-          einheit: str = "") -> dict:
+          einheit: str = "", optionen=()) -> dict:
     return {"schluessel": schluessel, "art": art, "titel": titel, "hilfe": hilfe, "vorgabe": vorgabe, "lo": lo,
-            "hi": hi, "schritt": schritt, "einheit": einheit}
+            "hi": hi, "schritt": schritt, "einheit": einheit, "optionen": [list(o) for o in optionen]}
 
 
 def _motor_schritte() -> list[dict]:
@@ -658,6 +688,9 @@ def _motor_schritte() -> list[dict]:
         lo, hi = modul.SCHRITTE
         raus.append(_feld(f"bild_{bauart}_schritte", "zahl", f"{modul.TITEL}: Schritte",
                           "Leer = die Vorgabe des gewählten Modells.", None, lo, hi))
+        if bauart == "zimage":
+            raus.append(_feld("bild_zimage_basis_schritte", "zahl", "Z-Image ohne Turbo: Schritte",
+                              "Das Grundmodell braucht 28 bis 50. Leer = 50.", None, lo, hi))
     return raus
 
 
@@ -673,9 +706,11 @@ def _freigabe_felder() -> list[dict]:
 
 def einstell_seiten() -> dict[str, dict]:
     """{id: {titel, satz, abschnitte: [{titel, felder}]}} der Einstellungsseiten (Bilder, Privatschutz, Ressourcen).
-    Feldarten: schalter, zahl, komma, info („@…“: Text frisch aus der Sitzung), knopf („!…“: einstell_knopf)."""
+    Feldarten: schalter, zahl, komma, text, auswahl, regler, vorschau, info („@…“: Text frisch aus der Sitzung), knopf („!…“: einstell_knopf)."""
     import krea
     import bildmotoren as BM
+    import bildstempel as BS
+    import guthaben as G
     return {
         "bild": {"titel": "⚙️ Bilder allgemein", "satz": "Was für alle Bild-Motoren gilt.", "abschnitte": [
             {"titel": "Motor", "felder": [
@@ -690,15 +725,31 @@ def einstell_seiten() -> dict[str, dict]:
                       5, 3600, 5.0, "s"),
                 _feld("bild_motor_entladen", "komma", "Andere Bild-Motoren entladen nach", "Wie oben, für Z-Image, "
                       "FLUX, Qwen-Image, Chroma und Stable Diffusion.", float(BM.ENTLADEN_NACH), 5, 3600, 5.0, "s")]}]},
-        "kennzeichnung": {"titel": "🏷 Kennzeichnung", "satz": "Wie lokal gemalte Bilder als KI-Bilder erkennbar "
-                          "sind.", "abschnitte": [
-            {"titel": "Sichtbar", "felder": [
-                _feld("bild_stempel", "schalter", "Stempel „Generated by NemiCLI“ unten rechts",
-                      "Gilt für alle lokalen Bild-Motoren. Beim LoRA-Training nimmt NemiCLI ihn selbst wieder ab.",
-                      True)]},
-            {"titel": "In der Bilddatei", "felder": [
-                _feld("", "info", "Immer dabei", "„Software: NemiCLI“ und der KI-Vermerk (trainedAlgorithmicMedia). "
-                      "Dazu Prompt, Seed und Einstellungen, damit das Bild nachgemalt werden kann.")]}]},
+        "kennzeichnung": {"titel": "🏷 Kennzeichnung", "satz": "Jedes Bild von NemiCLI ist als KI-Bild erkennbar. "
+                          "Das ist Pflicht; wie der Stempel aussieht, bestimmst du.", "abschnitte": [
+            {"titel": "Dein Stempel", "felder": [
+                _feld("@stempel_vorschau", "vorschau", "Vorschau", "Ändert sich sofort mit. Übernommen wird es erst mit "
+                      "„Speichern“.", optionen=[(k, v[0]) for k, v in BS.FORMATE.items()]),
+                _feld("bild_stempel_name", "text", "Text nach „AI-generated by“", "Dein Künstlername, deine Werbung oder Webseite. "
+                      "Der Anfang bleibt immer stehen. Leer = NemiCLI.", BS.NAME_VORGABE, 0, BS.NAME_MAX),
+                _feld("bild_stempel_design", "auswahl", "Design", "", BS.VORGABE["bild_stempel_design"],
+                      optionen=[(k, v[0]) for k, v in BS.DESIGNS.items()]),
+                _feld("bild_stempel_groesse", "regler", "Größe", "Wächst mit dem Bild mit. Passt ein langer Text "
+                      "nicht hinein, wird er kleiner.", BS.VORGABE["bild_stempel_groesse"], BS.GROESSE_MIN,
+                      BS.GROESSE_MAX, 5, "%"),
+                _feld("bild_stempel_ecke", "auswahl", "Ecke", "", BS.VORGABE["bild_stempel_ecke"],
+                      optionen=BS.ECKEN.items())]},
+            {"titel": "Warum es Pflicht ist", "felder": [
+                _feld("", "info", "EU-KI-Verordnung, Artikel 50", "Programme, die KI-Bilder erzeugen, müssen sie für "
+                      "Maschinen lesbar markieren. Wer beruflich Deepfakes zeigt, muss das offenlegen. NemiCLI geht "
+                      "weiter: Der sichtbare Stempel ist auf jedem Bild, damit niemand getäuscht wird."),
+                _feld("", "info", "Immer in der Bilddatei", "Der KI-Vermerk (trainedAlgorithmicMedia, auch als XMP). "
+                      "Dazu Prompt, Seed und Einstellungen, damit das Bild nachgemalt werden kann.")]},
+            {"titel": "Schutzabschaltung", "felder": [
+                _feld("@generator", "info", "Bildgenerator", "NemiCLI macht keine Deepfakes. Verlangt ein Prompt einen "
+                      "oder fehlt einem Bild die Kennzeichnung, schaltet sich der Bildgenerator ab."),
+                _feld("!generator_an", "knopf", "Wieder einschalten", "Das kannst nur du, die KI nicht.",
+                      "Einschalten")]}]},
         "nachbearbeitung": {"titel": "✨ Nachbearbeitung", "satz": "Was nach dem Malen noch am Bild passiert "
                             "(Krea 2).", "abschnitte": [
             {"titel": "Gesichter nachmalen", "felder": [
@@ -711,12 +762,14 @@ def einstell_seiten() -> dict[str, dict]:
                       krea.RAW_SCHRITTE_MAX),
                 _feld("bild_krea_gesicht_kante", "zahl", "Arbeitsgröße", "Längere Kante des Ausschnitts beim "
                       "Nachmalen.", krea.DEFAULTS["gesicht_kante"], 256, krea.MAX_EDGE, 64, "px")]}]},
-        "motoren": {"titel": "🧪 Weitere Motoren", "satz": "Schritte je Bauart. Was hier leer bleibt, nimmt die "
-                    "Vorgabe des Modells.", "abschnitte": [
-            {"titel": "Krea 2 Raw", "felder": [
+        "krea_raw": {"titel": "🎞 Krea 2 Raw", "satz": "Die nicht destillierte Fassung: mehr Schritte, mit CFG.",
+                     "abschnitte": [
+            {"titel": "Rechnen", "felder": [
                 _feld("bild_krea_raw_schritte", "zahl", "Schritte", "", krea.RAW_SCHRITTE, krea.RAW_SCHRITTE_MIN,
                       krea.RAW_SCHRITTE_MAX),
-                _feld("bild_krea_raw_cfg", "komma", "CFG", "", krea.RAW_CFG, 0.0, 10.0, 0.1)]},
+                _feld("bild_krea_raw_cfg", "komma", "CFG", "", krea.RAW_CFG, 0.0, 10.0, 0.1)]}]},
+        "motoren": {"titel": "🧪 Weitere Motoren", "satz": "Schritte je Bauart. Was hier leer bleibt, nimmt die "
+                    "Vorgabe des Modells.", "abschnitte": [
             {"titel": "Bild-Motoren", "felder": _motor_schritte()}]},
         "freigaben": {"titel": "✅ Freigaben", "satz": "Hier siehst du, was die KI allein darf und wo sie dich fragt. "
                       "Ein Klick auf den Schalter gilt sofort.", "abschnitte": [
@@ -769,6 +822,28 @@ def einstell_seiten() -> dict[str, dict]:
                 _feld("gguf_leerlauf_min", "zahl", "Chat-Modell entladen nach", "So lange ohne Arbeit, dann ist "
                       "die Grafikkarte wieder frei. 0 = bleibt geladen. Bild-Motoren: Bilder → Allgemein.",
                       0, 0, 1440, 5, "min")]}]},
+        "guthaben": {"titel": "🎁 Guthaben", "satz": "Wie viele Bilder die Persönlichkeit dir von sich aus malen "
+                     "darf. Jedes Bild kostet eins, bei 0 hört sie auf. Die Zahl bestimmst nur du.", "abschnitte": [
+            {"titel": "Aktuell", "felder": [
+                {**_feld("@guthaben", "info", "Guthaben"), "gross": True},
+                _feld("@guthaben_lage", "info", "Nächstes Bild")]},
+            {"titel": "Bilder von sich aus", "felder": [
+                _feld(G.AN, "schalter", "Eingeschaltet", "Sie malt dir ab und an ein Bild als Überraschung – sie "
+                      "schaut dafür in eure Chats und ihre Notizen. Das Bild erscheint an der Kugel und im Chat.",
+                      G.VORGABE[G.AN]),
+                _feld(G.BILDER, "zahl", "Guthaben", "So viele Bilder darf sie noch von sich aus malen.",
+                      G.VORGABE[G.BILDER], 0, G.BILDER_MAX, 1, "Bilder")]},
+            {"titel": "Auffüllen", "felder": [
+                _feld(G.AUTO, "schalter", "Jeden Tag automatisch auffüllen", "Aus: Du füllst das Guthaben selbst "
+                      "nach. An: Jeden Tag steht es wieder auf der Zahl darunter.", G.VORGABE[G.AUTO]),
+                _feld(G.TAEGLICH, "zahl", "Je Tag", "", G.VORGABE[G.TAEGLICH], 1, G.BILDER_MAX, 1, "Bilder")]},
+            {"titel": "Wann sie malt", "felder": [
+                _feld(G.ABSTAND, "zahl", "Frühestens alle", "Abstand zwischen zwei Überraschungen.",
+                      G.VORGABE[G.ABSTAND], 5, 1440, 5, "min"),
+                _feld(G.FREMD_GB, "komma", "Warten, wenn ein anderes Programm mehr Grafikspeicher braucht als",
+                      "Zum Beispiel ein Spiel. Windows selbst und NemiCLI zählen nicht.", G.VORGABE[G.FREMD_GB],
+                      0.1, 32.0, 0.5, "GB"),
+                _feld("@guthaben_grafik", "info", "Grafikkarte gerade")]}]},
         "office": {"titel": "🗂 Nemi Office", "satz": "Schreiben, Tabelle, Malen, Datenbank und Planer. Öffnen: /office.",
                    "abschnitte": [
             {"titel": "Desktop", "felder": [
@@ -779,8 +854,8 @@ def einstell_seiten() -> dict[str, dict]:
     }
 
 
-EINSTELL_IDS = ("bild", "kennzeichnung", "nachbearbeitung", "motoren", "freigaben", "privatschutz", "ressourcen",
-                "office")
+EINSTELL_IDS = ("bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren", "freigaben", "privatschutz",
+                "ressourcen", "office", "guthaben")
 # Schalter ohne Config-Wert: Schlüssel → Modul mit vorhanden() und setzen(an)
 EINSTELL_WIRKUNG = {"office_verknuepfung": "officelink"}
 
@@ -804,7 +879,7 @@ def _wirkung(schluessel: str):
     return None
 
 
-EINSTELL_BILDER = ("bild", "kennzeichnung", "nachbearbeitung", "motoren")      # gelten ab dem nächsten Bild
+EINSTELL_BILDER = ("bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren")      # gelten ab dem nächsten Bild
 MOTOR_NAMEN = {"krea": "Krea 2", "motor": "Bild-Motor", "webui": "Stable-Diffusion-WebUI", "comfy": "ComfyUI",
                "cloud": "Cloud"}
 
@@ -851,10 +926,32 @@ def _frei_befehle() -> str:
 
 
 # Info-Felder („@…“): ihr Text kommt beim Öffnen der Seite frisch aus der Sitzung
-_INFO_QUELLEN = {"@malt": lambda: _malt_gerade(), "@privatschutz": _privat("stand_text"),
+def stempel_vorschau(werte: dict, form: str = "hoch") -> dict:
+    """Live-Vorschau der Seite Kennzeichnung mit den Werten aus dem Fenster (geprüft, nicht gespeichert)."""
+    import bildstempel
+    geprueft, fehler = einstell_werte_pruefen("kennzeichnung", werte)
+    if fehler:
+        raise ValueError(fehler)
+    return bildstempel.vorschau(geprueft, form)
+
+
+def _generator_stand() -> str:
+    import generatorschutz
+    return generatorschutz.stand_text()
+
+
+_INFO_QUELLEN = {"@generator": _generator_stand,
+                 "@malt": lambda: _malt_gerade(), "@privatschutz": _privat("stand_text"),
                  "@vorschau": _privat("vorschau_text"), "@verbindungen": _privat("verlauf_text"),
                  "@geladen": lambda: _ressourcen().geladen_text(), "@prozesse": lambda: _ressourcen().prozesse_text(),
-                 "@frei_sitzung": _frei_sitzung, "@frei_web": _frei_web, "@frei_befehle": _frei_befehle}
+                 "@frei_sitzung": _frei_sitzung, "@frei_web": _frei_web, "@frei_befehle": _frei_befehle,
+                 "@guthaben": lambda: _guthaben().stand_text(), "@guthaben_lage": lambda: _guthaben().lage_text(),
+                 "@guthaben_grafik": lambda: _guthaben().grafik_text()}
+
+
+def _guthaben():
+    import guthaben
+    return guthaben
 
 
 def _ressourcen():
@@ -870,6 +967,10 @@ def einstell_knopf(kennung: str, schluessel: str) -> str:
         raise ValueError(f"{schluessel} gehört nicht auf diese Seite")
     if kennung == "ressourcen":
         return _ressourcen().freigeben(schluessel.lstrip("!"))
+    if schluessel == "!generator_an":
+        import generatorschutz
+        generatorschutz.einschalten()
+        return "Der Bildgenerator ist eingeschaltet."
     raise ValueError(f"{kennung} hat keine Knöpfe")
 
 
@@ -879,10 +980,15 @@ def einstell_daten(kennung: str) -> dict | None:
     if seite is None:
         return None
     import config
+    if kennung == "guthaben":                    # erst auffüllen, dann lesen: Zahl und Stand zeigen dasselbe
+        try:
+            _guthaben().auffuellen_wenn_faellig()
+        except Exception:
+            pass
     cfg = config.load()
     for abschnitt in seite["abschnitte"]:
         for f in abschnitt["felder"]:
-            if f["art"] == "knopf":
+            if f["art"] in ("knopf", "vorschau"):
                 continue
             if f["art"] == "info":
                 if (quelle := _INFO_QUELLEN.get(f["schluessel"])) is not None:
@@ -898,6 +1004,9 @@ def einstell_daten(kennung: str) -> dict | None:
             if f["art"] == "schalter":
                 f["wert"] = f["vorgabe"] if roh is None else roh is not False and str(roh).lower() not in (
                     "aus", "false", "nein", "off", "0")
+            elif f["art"] in ("text", "auswahl"):
+                f["wert"] = roh if isinstance(roh, str) and roh and (
+                    f["art"] == "text" or roh in [o[0] for o in f["optionen"]]) else f["vorgabe"]
             else:
                 f["wert"] = roh if isinstance(roh, (int, float)) and not isinstance(roh, bool) else None
             f["geaendert"] = f["wert"] is not None and f["wert"] != f["vorgabe"]
@@ -909,7 +1018,8 @@ def einstell_werte_pruefen(kennung: str, werte: dict) -> tuple[dict, str | None]
     seite = einstell_seiten().get(kennung)
     if seite is None:
         return {}, "Unbekannte Seite"
-    felder = {f["schluessel"]: f for a in seite["abschnitte"] for f in a["felder"] if f["art"] not in ("info", "knopf")}
+    felder = {f["schluessel"]: f for a in seite["abschnitte"] for f in a["felder"]
+              if f["art"] not in ("info", "knopf", "vorschau")}
     raus = {}
     for schluessel, wert in (werte or {}).items():
         f = felder.get(schluessel)
@@ -921,8 +1031,17 @@ def einstell_werte_pruefen(kennung: str, werte: dict) -> tuple[dict, str | None]
         if wert is None or wert == "":
             raus[schluessel] = None
             continue
+        if f["art"] == "auswahl":
+            if wert not in [o[0] for o in f["optionen"]]:
+                return {}, f"{f['titel']}: diese Auswahl gibt es nicht"
+            raus[schluessel] = wert
+            continue
+        if f["art"] == "text":
+            import bildstempel
+            raus[schluessel] = bildstempel.name_sauber(wert) or None
+            continue
         try:
-            zahl = int(wert) if f["art"] == "zahl" else round(float(wert), 3)
+            zahl = int(wert) if f["art"] in ("zahl", "regler") else round(float(wert), 3)
         except (TypeError, ValueError):
             return {}, f"{f['titel']}: bitte eine Zahl"
         if not f["lo"] <= zahl <= f["hi"]:
@@ -970,6 +1089,8 @@ SEITEN_STICHWORTE = (
     ("privatschutz", "🕶 Privatschutz", "Datenschutz Privatsphäre schwärzen maskieren Cloud Geheimnis Privacy "
                                        "Benutzername Rechnername Pfad"),
     ("office", "🗂 Nemi Office", "Office Desktop verknüpfen Verknüpfung Schreibtisch Symbol Icon Shortcut"),
+    ("guthaben", "🎁 Guthaben", "Guthaben Überraschung Überraschungsbilder von sich aus malen Bilder Zähler "
+                               "auffüllen täglich Kugel proaktiv Selfie"),
     ("hub", "⬇️ Hugging Face", "Hugging Face herunterladen Modell suchen laden"),
     ("modelle", "📦 Heruntergeladenes", "Modelle Ordner Größe Speicherplatz löschen"),
     ("gesundheit", "🩺 Gesundheit", "Prüfen Fehler reparieren Selbsttest Testbild"),
@@ -1190,10 +1311,13 @@ def system_prompt(name: str, kurz: str = "") -> str:
         "Behaupte nie, etwas sei geändert, nur weil du es vorgeschlagen hast.\n"
         f"- Gesperrter Bereich (nur der Nutzer schaltet ihn): {gesperrte_liste()}. Dort erklärst du und zeigst den "
         "Weg (Werkzeug zeigen), schlägst aber nichts vor.\n"
-        "- Die Leiste hat die Gruppen Einstellungen, Bilder, Daten und Info & Prüfen. Unter Bilder: ⚙️ Allgemein "
-        "(seite bild: Motor, TensorRT, eigener Prozess, Entladen), 🏷 Kennzeichnung (seite kennzeichnung: Stempel "
-        "„Generated by NemiCLI“ an/aus), ✨ Nachbearbeitung (seite nachbearbeitung: Gesichter nachmalen, Stärke, "
-        "Schritte, Arbeitsgröße) und 🧪 Weitere Motoren (seite motoren: Schritte je Bauart, Krea 2 Raw). Jede "
+        f"- Die Leiste hat die Gruppen {', '.join(GRUPPEN)}. Zusammengehörige Seiten stehen als Reiter oben unter "
+        "einem Eintrag, zum Beispiel 🎛 Krea 2: Malen, Nachbearbeitung, Raw. Unter Bilder: ⚙️ Allgemein "
+        "(seite bild: Motor, TensorRT, eigener Prozess, Entladen), 🏷 Kennzeichnung (seite kennzeichnung: Pflicht-"
+        "Stempel „AI-generated by …“ mit eigenem Text, Design, Größe und Ecke, nicht abschaltbar; dazu der abgeschaltete "
+        "Bildgenerator, den nur der Nutzer dort wieder einschaltet), ✨ Nachbearbeitung (seite nachbearbeitung: Gesichter nachmalen, Stärke, "
+        "Schritte, Arbeitsgröße), 🎞 Krea 2 Raw (seite krea_raw: Schritte, CFG) und 🧪 Weitere Motoren (seite motoren: "
+        "Schritte je Bauart). Jede "
         "Einstellung hat genau einen Ort; ändern tut der Nutzer sie dort selbst.\n"
         "- 🎛 Krea 2 (zeigen mit seite krea): dort stellt der Nutzer CFG (1 = aus, darüber rechnet jeder Schritt "
         "zweimal), einen festen Gegen-Prompt (wirkt erst ab CFG über 1), Sampler (euler / euler_ancestral), "

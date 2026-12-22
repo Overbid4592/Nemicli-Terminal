@@ -287,6 +287,16 @@ def starten(warten: float = 90.0, takt: float = 3600.0) -> None:
     _thread.start()
 
 
+def absichtlich_geleert() -> None:
+    """Das Gedächtnis wurde bewusst geleert: kein Einbruch-Alarm, die nächste Sicherung läuft normal.
+    Die beiden vorhandenen Stände enthalten die alten Notizen, bis sie überschrieben sind."""
+    d = stand()
+    if not d:
+        return
+    d.pop("angehalten", None)
+    _stand_schreiben({**d, "notizen": 0})
+
+
 def beim_start() -> str:
     """Beim Start von NemiCLI: Hintergrund-Prüfung starten. Gibt eine Warnung zurück, wenn die
     letzte automatische Sicherung angehalten wurde, sonst ""."""

@@ -18,6 +18,7 @@ import math
 import re
 import shutil
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -348,7 +349,35 @@ def laden(repo: str, datei: Datei, ordner: Path, fortschritt: Callable[[str, int
           stopp: threading.Event, session=None, revision: str = "main") -> Path:
     """Lädt `datei` nach `ordner`, prüft Größe und SHA-256 und legt sie erst dann ab.
     fortschritt(phase, erledigt, gesamt) mit phase "pruefe" (angefangene Datei) oder "lade".
-    Abbruch über `stopp`: die .part-Datei bleibt liegen und wird beim nächsten Mal fortgesetzt."""
+    Abbruch über `stopp`: die .part-Datei bleibt liegen und wird beim nächsten Mal fortgesetzt.
+    Solange er läuft, steht der Download in der Hintergrund-Liste (anhalten dort setzt `stopp`)."""
+    try:
+        import hintergrund
+        nr = hintergrund.anmelden("download", f"📦 {datei.name}", abbrechen=stopp.set)
+    except Exception:
+        return _laden(repo, datei, ordner, fortschritt, stopp, session, revision)
+    zuletzt = [0.0]
+
+    def melden(phase: str, erledigt: int, gesamt: int) -> None:
+        fortschritt(phase, erledigt, gesamt)
+        if gesamt and (jetzt := time.monotonic()) - zuletzt[0] >= 0.5:
+            zuletzt[0] = jetzt
+            hintergrund.fortschritt(nr, erledigt / gesamt,
+                                    f"{'prüft' if phase == 'pruefe' else 'lädt'} {gb(erledigt)} von {gb(gesamt)}")
+    try:
+        ziel = _laden(repo, datei, ordner, melden, stopp, session, revision)
+    except Abbruch:
+        hintergrund.abmelden(nr, None, "angehalten – geht beim nächsten Mal weiter")
+        raise
+    except BaseException as e:
+        hintergrund.abmelden(nr, False, f"{type(e).__name__}: {e}")
+        raise
+    hintergrund.abmelden(nr, True, f"{datei.name} geladen und geprüft")
+    return ziel
+
+
+def _laden(repo: str, datei: Datei, ordner: Path, fortschritt: Callable[[str, int, int], None],
+           stopp: threading.Event, session=None, revision: str = "main") -> Path:
     ordner.mkdir(parents=True, exist_ok=True)
     ziel = ordner / datei.name
     # Der Name kommt aus dem Dateibaum von Hugging Face: nie aus dem Zielordner heraus.

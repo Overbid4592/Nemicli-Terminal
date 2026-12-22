@@ -529,9 +529,9 @@ class DatenOrdnerFrei(unittest.TestCase):
 
     def test_schreiben_im_datenordner_ohne_rueckfrage(self):
         self.assertTrue(S.arbeitsbereich({"tool": "datei_schreiben", "pfad": str(self.daten / "Berichte" / "x.md"), "inhalt": "hi"}))
-        self.assertTrue(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "Notizen" / "a.md"), "alt": "a", "neu": "b"}))
+        self.assertTrue(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "Notizen" / "a.md"), "suchen": "a", "ersetzen": "b"}))
         # Gedächtnis/Protokoll (learned/) und Wache/ sind kein Stift: dort wird gefragt
-        self.assertFalse(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "learned" / "a.md"), "alt": "a", "neu": "b"}))
+        self.assertFalse(S.arbeitsbereich({"tool": "datei_bearbeiten", "pfad": str(self.daten / "learned" / "a.md"), "suchen": "a", "ersetzen": "b"}))
         # Papierkorb: /undo folgt seinem Index – Änderungen dort entscheidet der Nutzer
         papierkorb = {"tool": "datei_schreiben", "pfad": str(self.daten / "Papierkorb" / "_index.jsonl"), "inhalt": "{}"}
         self.assertFalse(S.arbeitsbereich(papierkorb))

@@ -41,6 +41,7 @@ STANDARD = {
     "endungen": None,                   # None = Standard-Liste
     "aufbewahrung_tage": 14,
     "max_ereignisse": 200_000,
+    "max_ki_prozesse": 100_000,         # eigenes Fach für Programmstarts der KIs – verdrängen nichts anderes
     "ml": True,
     "lernen": True,                     # automatisch nachtrainieren
     "min_training": 200,                # erstes Training ab so vielen Ereignissen
@@ -49,7 +50,8 @@ STANDARD = {
     "training_stunden": 6.0,            # … aber automatisch höchstens so oft (neuer Vollscan wartet nicht)
     "ml_karenz_h": 24,                  # so alt muss ein Ereignis sein, bevor der Isolation Forest daraus lernt
     "kontamination": 0.02,
-    "schwelle": 0.97,
+    "schwelle": 0.97,                   # ab hier auffällig: notiert, Alarm nur mit zweiter Stimme …
+    "ml_allein": 0.995,                 # … oder ab diesem Wert auch allein; nur der Nutzer
     "cooldown": 300,
     # Dämpfung: so oft als harmlos beurteilt (und nie als echt) → Regel + Subjekt
     # meldet nicht mehr, wird nur gezählt. 0 = aus.

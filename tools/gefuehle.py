@@ -110,7 +110,10 @@ def schleife(quelle: Path, bewegung: str, ziel: Path) -> Path:
     """Animiertes, durchsichtiges WebP in Endlosschleife schreiben."""
     import io
     from PIL import Image
+    import bildsperre
+    import bildstempel
     from atomar import bytes_schreiben
+    mehr = {"xmp": bildstempel.XMP.encode("utf-8")} if bildsperre.eigenes_gesicht(quelle) else {}
     with Image.open(quelle) as roh:
         figur = roh.convert("RGBA")
     figur.thumbnail((round(KANTE * FIGUR),) * 2, Image.Resampling.LANCZOS)
@@ -130,7 +133,8 @@ def schleife(quelle: Path, bewegung: str, ziel: Path) -> Path:
                                     Image.Resampling.BICUBIC)
         bilder.append(blatt)
     puffer = io.BytesIO()
-    bilder[0].save(puffer, "WEBP", save_all=True, append_images=bilder[1:], duration=MS, loop=0, quality=82, method=2)
+    bilder[0].save(puffer, "WEBP", save_all=True, append_images=bilder[1:], duration=MS, loop=0, quality=82, method=2,
+                   **mehr)
     ziel.parent.mkdir(parents=True, exist_ok=True)
     bytes_schreiben(ziel, puffer.getvalue())
     return ziel

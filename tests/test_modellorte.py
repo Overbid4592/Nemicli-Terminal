@@ -34,6 +34,37 @@ class Bereiche(unittest.TestCase):
         self.assertEqual([], MO.alte("chat"))
         self.assertEqual([MO.ordner("chat")], MO.orte("chat"))
 
+    def test_jede_anleitung_ist_als_ausgeliefert_bekannt(self):
+        """Sonst bliebe eine Anleitung nach der nächsten Textänderung für immer alt."""
+        texte = {art: MO.anleitung(art) for art in MO.BEREICHE} | {"uebersicht": MO.uebersicht()}
+        fehlt = {k: MO.pruefsumme(t) for k, t in texte.items() if MO.pruefsumme(t) not in MO.AUSGELIEFERT}
+        self.assertEqual({}, fehlt, "neue Prüfsummen in modellorte.AUSGELIEFERT nachtragen")
+
+    def test_lora_ablage(self):
+        import loraablage
+        self.assertEqual(MO.lora_ordner(), loraablage.wurzel())
+
+
+class WegweiserDerKi(unittest.TestCase):
+    """Die KI kennt jeden Bereich, auch in der kurzen Anleitung; der Zugriff bleibt gesperrt."""
+
+    def test_kurz_und_voll(self):
+        import loraablage
+        import persona
+        voll = persona._orte_hinweis()
+        for text in (voll, persona._orte_kurz(voll)):
+            for ort, _zweck in MO.karte():
+                self.assertIn(ort.split("<")[0], text)
+            for bauart in loraablage.BAUARTEN:
+                self.assertIn(bauart, text)
+            self.assertIn("gesperrt", text)
+
+    def test_zahl_der_wache_regeln(self):
+        import persona
+        from wache import regeln
+        zahl = sum(1 for r in regeln.BESCHREIBUNG if r[:1] == "R" and r[1:].isdigit())
+        self.assertIn(f"\n{zahl} Regeln (R001", persona.base_prompt())
+
 
 class FruehereOrte(unittest.TestCase):
     """Außerhalb der Test-Suite liest NemiCLI die früheren Orte weiter."""

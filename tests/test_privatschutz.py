@@ -74,11 +74,21 @@ class Schwaerzen(_Umgebung):
         self.assertEqual({"geheim": 0, "ordner": 3, "namen": 2}, zahl)
         self.assertEqual(text, PS.schwaerzen(text, namen=False)[0])
 
+    def test_kurzname_des_ordners(self):
+        text = r"C:\Users\TEST_U~1\AppData\Local\Temp, c:/users/test_u~2/x, cd TEST_U~1, C:\PROGRA~1\App, TEST_US~1"
+        self.assertEqual(r"%USERPROFILE%\AppData\Local\Temp, %USERPROFILE%/x, cd user, C:\PROGRA~1\App, TEST_US~1",
+                         PS.schwaerzen(text, namen=True)[0])
+        self.assertEqual(text, PS.schwaerzen(text, namen=False)[0])
+        self.assertIsNone(PS._kurzform("kurz"))
+        self.assertEqual("vornam" + r"~\d{1,3}", PS._kurzform("vor.name"))
+
     def test_zurueck_fuer_aktionen(self):
         aktion = {"tool": "read_file", "pfad": r"%USERPROFILE%\Desktop\a.txt", "dateien": ["%userprofile%/b"],
                   "zahl": 3}
         self.assertEqual({"tool": "read_file", "pfad": HEIM + r"\Desktop\a.txt", "dateien": [HEIM + "/b"],
                           "zahl": 3}, PS.zurueck(aktion))
+        for roh in (r"C:\Users\%USERPROFILE%\a", "c:/users/%userprofile%/a"):    # doppelt gemeint
+            self.assertEqual(HEIM + roh[-2:], PS.zurueck({"pfad": roh})["pfad"])
         import actions
         acts, _ = actions.parse_actions('```aktion\n{"tool": "read_file", "pfad": "%USERPROFILE%\\\\a.txt"}\n```')
         self.assertEqual(HEIM + r"\a.txt", acts[0]["pfad"])

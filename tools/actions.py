@@ -59,6 +59,7 @@ import pdfgen
 import privatschutz
 import sicherheit
 import snapshot
+import taetigkeit
 import vertrauen
 import webfetch
 
@@ -94,6 +95,15 @@ def lese_grenze() -> int:
 
 def _cut(text: str) -> str:
     return text if len(text) <= MAX_OUT else text[:MAX_OUT] + "\n… (gekürzt)"
+
+
+def _cut_enden(text: str) -> str:
+    """Ausgabe eines Befehls kürzen: Anfang und vor allem das Ende bleiben – dort stehen Fehler und Ergebnis."""
+    if len(text) <= MAX_OUT:
+        return text
+    vorn = MAX_OUT // 3
+    hinten = MAX_OUT - vorn
+    return f"{text[:vorn]}\n… ({len(text) - MAX_OUT} Zeichen ausgelassen) …\n{text[-hinten:]}"
 
 
 # --- Fortschritts-Kanal fürs Bildmalen -------------------------------------
@@ -1303,7 +1313,11 @@ _DESTRUCTIVE = re.compile(
     r"rename-item|ren|rni|set-content|sc|add-content|ac|clear-content|clc|"
     r"out-file|new-item|ni|copy-item|copy|cp|cpi|"
     r"set-itemproperty|sp|si|new-itemproperty|remove-itemproperty|rp|"
-    r"clear-itemproperty|clp|rename-itemproperty|attrib|reg)\b|>>?)"
+    r"clear-itemproperty|clp|rename-itemproperty|attrib|reg)\b|>>?"
+    # Dateien über ihre Methoden ändern: $f.Delete(), … | % Delete, … | ForEach-Object -MemberName MoveTo
+    r"|\.\s*(?:delete|moveto|copyto|encrypt|decrypt|setaccesscontrol)\s*\("
+    r"|(?:^|[|;({\r\n])\s*(?:foreach-object|foreach|%)\s+(?:-membername\s+)?[\"']?"
+    r"(?:delete|moveto|copyto|encrypt|decrypt|setaccesscontrol|replace)\b)"
 )
 
 # Diese Befehle sind IMMER gesperrt – egal welcher Pfad dahinter steht.
@@ -1770,8 +1784,22 @@ def _bild_ansehen(a: dict) -> ActionResult:
     except OSError:
         groesse = 0
     return ActionResult(f"Bild {p.name} ({groesse // 1024} KB) wird dir jetzt als Bild gezeigt – "
-                        "beschreibe oder lies, was du darauf siehst." + _bild_aus_dem_netz(p),
+                        "beschreibe oder lies, was du darauf siehst." + _bild_herkunft(p) + _bild_aus_dem_netz(p),
                         ok=True, bilder=[str(p)])
+
+
+def _bild_herkunft(p: Path) -> str:
+    """Hinweis, wenn das Bild von NemiCLI erzeugt wurde – aus den Dateiangaben oder dem unsichtbaren Wasserzeichen."""
+    try:
+        import bildstempel
+        import wasserzeichen
+        from PIL import Image
+        with Image.open(p) as im:
+            im.load()
+            ki = bildstempel.ist_ki_bild(im) or wasserzeichen.finden(im)
+    except Exception:
+        return ""
+    return "\nHerkunft: KI-Bild, erzeugt mit NemiCLI (Kennzeichnung gefunden)." if ki else ""
 
 
 def _bild_aus_dem_netz(p: Path) -> str:
@@ -2599,6 +2627,7 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
                 env.update(coding.befehl_umgebung())
     except Exception:
         pass
+    import prozessbindung
     p = subprocess.Popen(
         argv, cwd=str(ordner), env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -2607,19 +2636,31 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
         # sonst für jede PowerShell ein eigenes Fenster aufmachen.
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    bindung = prozessbindung.binden(p)
     teile: dict[str, list[str]] = {"out": [], "err": []}
-    ki_terminal.start(anzeige or " ".join(argv), str(ordner))
+    # Als Hintergrund-Aufgabe: eigene Ausgabe (Liste unter der Eingabe) und eigener Halt-Schalter – die
+    # Live-Anzeige, das KI-Terminal und Esc gehören dem Befehl im Vordergrund.
+    import hintergrund
+    nebenher = hintergrund.AKTUELL.get()
+    stopp = nebenher["halt"] if nebenher is not None else _BEFEHL_STOPP
+    beginn = time.monotonic()
+    if nebenher is None:
+        ki_terminal.start(anzeige or " ".join(argv), str(ordner))
 
     def lesen(strom, ziel: list[str]) -> None:
         groesse = 0
         try:
             for zeile in strom:
-                ki_terminal.ausgabe(zeile, fehler=ziel is teile["err"])
+                if nebenher is None:
+                    ki_terminal.ausgabe(zeile, fehler=ziel is teile["err"])
                 groesse += len(zeile)
                 ziel.append(zeile)
                 while groesse > _AUSGABE_MAX and len(ziel) > 1:
                     groesse -= len(ziel.pop(0))
                 if zeile.strip():
+                    if nebenher is not None:
+                        hintergrund.zeile_anhaengen(nebenher, zeile.rstrip()[-200:])
+                        continue
                     live = _BEFEHL_STATUS["zeilen"]
                     live.append(zeile.rstrip()[-200:])
                     del live[:-_ZEILEN_LIVE]
@@ -2628,29 +2669,35 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
 
     leser = [threading.Thread(target=lesen, args=(p.stdout, teile["out"]), daemon=True),
              threading.Thread(target=lesen, args=(p.stderr, teile["err"]), daemon=True)]
-    _BEFEHL_STOPP.clear()
-    _BEFEHL_STATUS.update(start=time.monotonic(), zeilen=[])
+    if nebenher is None:
+        _BEFEHL_STOPP.clear()
+        _BEFEHL_STATUS.update(start=beginn, zeilen=[])
     try:
         for t in leser:
             t.start()
         ende = None if timeout is None else time.monotonic() + timeout
         while p.poll() is None:
-            if _BEFEHL_STOPP.is_set() or (ende is not None and time.monotonic() > ende):
+            if stopp.is_set() or (ende is not None and time.monotonic() > ende):
                 _prozessbaum_beenden(p.pid)
+                prozessbindung.beenden(bindung)
                 p.wait(timeout=10)
                 for t in leser:
                     t.join(timeout=2)
-                ki_terminal.ende(None, time.monotonic() - _BEFEHL_STATUS["start"], abgebrochen=True)
+                if nebenher is None:
+                    ki_terminal.ende(None, time.monotonic() - beginn, abgebrochen=True)
                 raise subprocess.TimeoutExpired(argv, timeout or 0, output="".join(teile["out"]),
                                                 stderr="".join(teile["err"]))
             time.sleep(0.1)
         for t in leser:
             t.join(timeout=5)
-        ki_terminal.ende(p.returncode, time.monotonic() - _BEFEHL_STATUS["start"])
+        if nebenher is None:
+            ki_terminal.ende(p.returncode, time.monotonic() - beginn)
         return SimpleNamespace(returncode=p.returncode, stdout="".join(teile["out"]),
                                stderr="".join(teile["err"]))
     finally:
-        _BEFEHL_STATUS.update(start=None, zeilen=[])
+        prozessbindung.loesen(bindung)
+        if nebenher is None:
+            _BEFEHL_STATUS.update(start=None, zeilen=[])
         for rohr in (p.stdout, p.stderr):            # auch nach Abbruch: Leitungen nicht offen liegen lassen
             try:
                 rohr.close()
@@ -2773,16 +2820,18 @@ def _befehl_roh(a: dict, lesend: bool = False) -> ActionResult:
                         git_schutz=git_fremd)
     except subprocess.TimeoutExpired as e:
         rest = "\n".join(t.strip() for t in (e.output, e.stderr) if t and t.strip())
-        text = ("Befehl vom Nutzer abgebrochen (Esc). Nicht von selbst neu starten – frag, "
+        import hintergrund
+        wie = "in der Hintergrund-Liste angehalten" if hintergrund.AKTUELL.get() is not None else "abgebrochen (Esc)"
+        text = (f"Befehl vom Nutzer {wie}. Nicht von selbst neu starten – frag, "
                 "wie es weitergehen soll.")
         if rest:
-            text += "\nAusgabe bis dahin:\n" + fremddaten.rahmen(_cut(rest), "ausgabe", "PowerShell")
+            text += "\nAusgabe bis dahin:\n" + fremddaten.rahmen(_cut_enden(rest), "ausgabe", "PowerShell")
         return ActionResult(text, ok=False, returncode=None)
     out = "\n".join(part.strip() for part in (r.stdout, r.stderr) if part and part.strip())
     # Was PowerShell zurückgibt (Prozessnamen, Dateiinhalte, Fehlertexte), sind
     # Daten – eingerahmt und auf Befehlsmuster geprüft, wie Datei- und Web-Inhalt.
     if out:
-        out = fremddaten.rahmen(_cut(out), "ausgabe", "PowerShell")
+        out = fremddaten.rahmen(_cut_enden(out), "ausgabe", "PowerShell")
     # 250 = gelaufen, unterwegs wurden Fehler unterdrückt (z. B. Zugriff verweigert beim
     # rekursiven Suchen): die Ausgabe gilt, mit Hinweis.
     if r.returncode == 250:
@@ -2893,6 +2942,10 @@ _NICHT_LESEND = re.compile(
     r"\b(invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|certutil|bitsadmin)\b"
     r")"
 )
+# ForEach-Object mit einem Namen statt { … } ruft ein Mitglied jedes Objekts auf – auch Methoden wie Delete, Kill
+# oder CopyTo ($PROFILE). Ob Eigenschaft oder Methode, ist am Text nicht zu sehen: in einer Abfrage nur mit { $_.X }.
+_FOREACH_MITGLIED = re.compile(r"(?i)(?:^|[|;({\r\n])\s*(?:(?:foreach-object|%)\s+(?!\{|-(?:process|begin|end)\b)"
+                               r"|foreach\s+(?![({]))([^\s|;{}()]+)")
 # Eine reine Abfrage ruft nur Methoden auf, die etwas ausrechnen; .Reboot(), .Uninstall() oder .CloseMainWindow() handeln.
 _METHODE = re.compile(r"(?:\.|::)\s*([A-Za-z_]\w*)\s*\(")
 _METHODE_FREI = frozenset("""
@@ -2900,6 +2953,38 @@ round floor ceiling abs min max sqrt pow tostring trim trimstart trimend tolower
 contains startswith endswith indexof lastindexof padleft padright getfilename getextension getdirectoryname
 getfilenamewithoutextension
 """.split())
+# Ein Wert an einem Objekt, in der Umgebung oder unter einem Laufwerk ($env:X, $alias:x, ${C:\\x}) ändert etwas;
+# eigene Variablen bleiben frei. Geprüft wird der Text ohne Zeichenketten.
+_BEREICHE = ("global", "script", "local", "private")
+_KLAMMER_VAR = re.compile(r"\$\{([^{}]*)\}")
+_ANWEISUNG = re.compile(r"[;|{}\r\n]")
+_SETZT = re.compile(r"(?:[-+*/%]|\?\?)?=(?!=)|\+\+|--")
+_VORAN = re.compile(r"(?:\+\+|--)[ \t]*(?=[$(\[])")
+_MITGLIED = re.compile(r"(?<!\.)(?:\.|::)(?:[A-Za-z_]|''|\$)")
+_LAUFWERK_VAR = re.compile(r"(?i)\$(?!(?:" + "|".join(_BEREICHE) + r"):)\w+:(?!:)")
+
+
+def _setzt_wert(kern: str) -> str | None:
+    """Die Anweisung, die einen Wert außerhalb eigener Variablen setzt. `kern`: Text ohne Zeichenketten."""
+    for teil in _ANWEISUNG.split(re.sub(r"(\.|::)\s+", r"\1", kern)):
+        ziel = ""
+        for m in _SETZT.finditer(teil):
+            ziel = teil[:m.start()]                     # links vom letzten Zuweisen: $x = $y.Z = 1 setzt auch Z
+        if (m := _VORAN.search(teil)):
+            ziel += " " + teil[m.end():]
+        if not ziel:
+            continue
+        beginn = re.search(r"[$\[(')]", ziel)            # ohne das ist es ein Programmname wie x.exe --option=1
+        if (_LAUFWERK_VAR.search(ziel) or (beginn and _MITGLIED.search(ziel, beginn.start()))
+                or ziel.count("]") > ziel.count("[") or ziel.count(")") > ziel.count("(")):
+            return teil.strip()[:80]
+    return None
+
+
+# Methodenname aus Text, Variable oder Ausdruck, oder ein ` mitten im Wort: Was läuft, ist nicht zu sehen.
+_VERSTECKT = re.compile(r"(?<!\.)(?:\.|::)\s*(?:(?:''|\$\w+)\(|\$?\(|\{)|`(?=\w)")
+# Kommentare, die Anführungszeichen verschieben oder mitten im Befehl stehen, verdecken ihn vor der Prüfung.
+_KOMMENTAR = re.compile(r"<#|(?:^|[\s;|(){}])#[^\r\n]*['\"]")
 # Schlüssel und Passwörter sind keine Abfrage. Harmlose Ortsangaben ($env:TEMP …) bleiben möglich.
 _ENV_ORT = (r"userprofile|temp|tmp|appdata|localappdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|"
             r"systemdrive|homedrive|homepath|public|computername|username|os|path|processor_architecture|"
@@ -2937,9 +3022,21 @@ def _nur_lesend(cmd: str) -> str | None:
         return f"'{m.group(0).strip()}' kann Schlüssel oder Passwörter zeigen – das ist keine reine Abfrage."
     if (m := _FERN.search(_STRINGS.sub("''", roh))):
         return f"'{m.group(0).strip()}' geht auf einen anderen Rechner oder öffnet ein Fenster – das ist keine reine Abfrage."
+    if (m := _FOREACH_MITGLIED.search(_STRINGS.sub("''", roh))):
+        return (f"'ForEach-Object {m.group(1)}' ruft ein Mitglied auf – das kann eine Methode sein (Delete, Kill …). "
+                "In einer Abfrage nur mit einem Block: ForEach-Object { $_.Name } oder Select-Object -ExpandProperty.")
     for m in _METHODE.finditer(_STRINGS.sub("''", roh)):
         if m.group(1).lower() not in _METHODE_FREI:
             return f"Die Methode '{m.group(1)}' kann etwas tun – das ist keine reine Abfrage."
+    if _KOMMENTAR.search(roh):
+        return "Der Kommentar kann einen Befehl verdecken – in einer reinen Abfrage bitte weglassen."
+    kern = re.sub(r"`\r?\n", " ", _STRINGS.sub("''", roh))
+    kern = _KLAMMER_VAR.sub(lambda m: "$extern:x" if ":" in m.group(1)
+                            and m.group(1).split(":")[0].lower() not in _BEREICHE else "$x", kern)
+    if (m := _VERSTECKT.search(kern)):
+        return f"Bei '{m.group(0).strip()}' ist nicht zu sehen, was aufgerufen wird – das ist keine reine Abfrage."
+    if (stelle := _setzt_wert(kern)):
+        return f"'{stelle}' setzt einen Wert – das ist keine reine Abfrage."
     for m in _VERB_NOMEN.finditer(roh):
         verb, ganz = m.group(1).lower(), m.group(0).lower()
         if ganz in _LESE_EXTRA:
@@ -3016,7 +3113,7 @@ def _sandbox_ergebnis(e, lauf: Path, timeout: int, was: str = "Ausgeführt") -> 
         kopf = f"Exitcode {e.code}."
     teile = [p for p in (e.ausgabe.strip(), e.fehler.strip()) if p]
     text = (f"{was} in der Sandbox (Ordner {lauf}). {kopf}"
-            + ("\n" + fremddaten.rahmen(_cut("\n".join(teile)), "ausgabe", "Sandbox") if teile
+            + ("\n" + fremddaten.rahmen(_cut_enden("\n".join(teile)), "ausgabe", "Sandbox") if teile
                else " (keine Ausgabe)"))
     return ActionResult(text, ok=(e.code == 0), returncode=e.code if e.code is not None else -1)
 
@@ -3715,9 +3812,27 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
             charakter.seed(d, neues_gesicht), None, hinweis)
 
 
+KI_CFG_MAX = 4.0
+
+
+def _ki_cfg(a: dict) -> float | None:
+    """`cfg` der KI, nur bei Z-Image-Turbo: dort wirkt ihr Gegen-Prompt erst damit. Sonst gilt die Einstellung."""
+    import bildmotoren
+    import imagegen
+    if a.get("cfg") in (None, "") or imagegen.backend() != imagegen.MOTOR:
+        return None
+    m = bildmotoren.modelle().get(bildmotoren.gewaehlt() or "") or {}
+    if m.get("bauart") != "zimage" or bildmotoren.zimage.ist_basis(m["dit"]):
+        return None
+    try:
+        return min(max(float(a["cfg"]), 1.0), KI_CFG_MAX)
+    except (TypeError, ValueError):
+        return None
+
+
 def _bild_malen(a: dict) -> str | ActionResult:
     """Malt ein Bild mit dem aktiven Bild-Motor (Krea 2, WebUI oder ComfyUI) und öffnet es.
-    Felder: prompt (Pflicht); optional steps/size('1024x1024')/seed/model, bei WebUI/ComfyUI/Stable Diffusion neg;
+    Felder: prompt (Pflicht); optional steps/size('1024x1024')/seed/model, bei WebUI/ComfyUI/Stable Diffusion/Z-Image/Chroma/Qwen-Image neg, bei Z-Image-Turbo cfg;
     figur/outfit/pose/neues_gesicht für die Figur aus der Charakter-Datei; vorlage (Bildpfad) + staerke
     (0,5–0,98) zeichnen ein vorhandenes Bild um (Krea 2)."""
     import imagegen
@@ -3725,6 +3840,9 @@ def _bild_malen(a: dict) -> str | ActionResult:
               or a.get("text") or "").strip()
     if not prompt:
         return ActionResult("Fehler: kein Prompt. Feld 'prompt' mit der Bildbeschreibung füllen.", ok=False)
+    import vonsichaus
+    if vonsichaus.in_runde() and not (frei := vonsichaus.bild_erlaubt())[0]:   # mehrere Bilder in einem Zug
+        return ActionResult(f"Nicht gemalt: {frei[1]}.", ok=False)
     if (reason := imagegen.missing_reason_aktiv()):
         return ActionResult("Fehler: Der Bild-Motor kann gerade nicht malen. " + reason, ok=False)
     schmied_figur = _schmied_figur([(prompt, a)])
@@ -3747,6 +3865,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
     prompt, figur_seed, lora, lora_hinweis = fig
     seed = _int("seed") if _int("seed") is not None else figur_seed
 
+    neg, cfg = a.get("neg") or a.get("negativ"), _ki_cfg(a)
+
     vorlage = str(a.get("vorlage") or "").strip().strip('"') or None
     if vorlage:
         if (blocked := _read_guard(vorlage)):
@@ -3765,7 +3885,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
         path = imagegen.paint(
             prompt,
             model=modell,
-            neg=a.get("neg") or a.get("negativ"),
+            neg=neg,
+            cfg=cfg,
             steps=_int("steps"),
             size=_parse_size(a.get("size") or a.get("groesse")),
             seed=seed,
@@ -3782,6 +3903,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
     rest = hinweis + _auto_hinweis(auto, lora_hinweis) + lora_hinweis + _weggelassene_loras()
     if (zuviel := _ueberlang(prompt)):
         rest += _kuerzung([f"{zuviel} Token zu viel"])
+    if not vorlage and imagegen.gegen_ohne_wirkung(neg, cfg):
+        rest += "\nHinweis: `neg` hat hier nicht gewirkt – dafür braucht es `cfg` über 1 (z. B. 2)."
     try:
         besser = imagegen.gesicht_nachbessern(
             path, on_status=_bild_melden)
@@ -3797,6 +3920,9 @@ def _bild_malen(a: dict) -> str | ActionResult:
     _BILD_STATUS["msg"] = None                   # Balken beenden
     text += _schmied_hinweis([prompt_ki], schmied_figur)
 
+    if vonsichaus.in_runde():                    # Überraschung: erscheint an der Kugel und im Chat, kein eigenes Fenster
+        vonsichaus.bild_merken(path)
+        return text
     try:
         os.startfile(path)                       # fertiges Bild anzeigen (Windows)
     except Exception as e:
@@ -3855,6 +3981,9 @@ def _portraet_bewegen(a: dict) -> str | ActionResult:
         return ActionResult(blocked, ok=False)
     if not Path(bild).is_file():
         return ActionResult(f"Fehler: Bild nicht gefunden: {bild}", ok=False)
+    import bildsperre
+    if not bildsperre.eigenes_gesicht(bild):         # Deepfake-Schutz: keine Fotos bewegen
+        return ActionResult(bildsperre.MELDUNG.format(grund=bildsperre.FREMDES_PORTRAET), ok=False)
     try:
         sekunden = min(LP.MAX_SEKUNDEN, max(1.0, float(a.get("sekunden") or 4)))
     except (TypeError, ValueError):
@@ -3989,8 +4118,9 @@ def _bild_serie(a: dict) -> ActionResult:
     if not isinstance(varianten, list) or not varianten:
         return ActionResult("Fehler: 'varianten' fehlt – eine Liste, je Bild ein Text oder "
                             '{"prompt": …, "outfit": …, "pose": …}.', ok=False)
-    if len(varianten) > MAX_SERIE:
-        return ActionResult(f"Fehler: höchstens {MAX_SERIE} Bilder je Serie (hier {len(varianten)}).", ok=False)
+    import plan
+    if len(varianten) > (hoechstens := min(MAX_SERIE, plan.medien_max())):
+        return ActionResult(f"Fehler: höchstens {hoechstens} Bilder je Serie (hier {len(varianten)}).", ok=False)
     if (reason := imagegen.missing_reason_aktiv()):
         return ActionResult("Fehler: Der Bild-Motor kann gerade nicht malen. " + reason, ok=False)
 
@@ -4036,10 +4166,12 @@ def _serie_raster(fertig: list, wunsch) -> str:
         pfad = rasterbild.zusammensetzen(fertig, wunsch if isinstance(wunsch, (str, int)) else None)
     except rasterbild.RasterFehler as e:
         return f"\n🔲 Kein Raster: {e}"
-    try:
-        os.startfile(pfad)
-    except Exception:
-        pass
+    import vonsichaus
+    if not vonsichaus.in_runde():
+        try:
+            os.startfile(pfad)
+        except Exception:
+            pass
     return f"\n🔲 Raster: {pfad}"
 
 
@@ -4297,6 +4429,7 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
             return None
 
     import notstopp
+    import vonsichaus
     seed, steps = _zahl("seed"), _zahl("steps")
     modell, hinweis = imagegen.modell_aufloesen(a.get("model"))
     n, je_variante, fehler, gesicht_hinweis, auto, lora_hinweise = len(varianten), [], [], "", [], []
@@ -4327,6 +4460,7 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
         melde("starte …")
         try:
             pfad = roh = imagegen.paint(prompt, model=modell, neg=v.get("neg") or a.get("neg"), steps=steps,
+                                        cfg=_ki_cfg({"cfg": v.get("cfg") or a.get("cfg")}),
                                         size=_parse_size(v.get("size") or a.get("size")), seed=seed, on_status=melde,
                                         figur=_mit_figur(felder), lora=lora)
             if (weg := _weggelassene_loras()) and weg not in lora_hinweise:
@@ -4337,7 +4471,9 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
                 gesicht_hinweis = f"\nGesicht nachbessern übersprungen: {e}"
             _schmied_merken([roh, pfad], szene, a.get("_schmied_vorher") or "")
             je_variante.append(pfad)
-            if anzeigen:
+            if vonsichaus.in_runde():
+                vonsichaus.bild_merken(pfad)
+            elif anzeigen:
                 try:
                     os.startfile(pfad)            # jedes fertige Bild gleich anzeigen, wie bei bild_malen
                 except Exception:
@@ -4854,7 +4990,7 @@ def _profilbild(a: dict) -> str | ActionResult:
 
 def _aufgaben(a: dict) -> str:
     """Hintergrund-Aufgaben (Video, Bild-Serie): was läuft, wie weit, was fertig wurde. Feld `anhalten`
-    (Nummer oder true für die letzte): eine eigene laufende Aufgabe anhalten."""
+    (Nummer oder true für die letzte): eine eigene laufende Aufgabe anhalten. Feld `nummer`: das ganze Ergebnis."""
     import hintergrund
     import persoenlichkeiten as PS
     wer = PS.active().key                                       # Aufgaben laufen unter dem Schlüssel
@@ -4866,6 +5002,10 @@ def _aufgaben(a: dict) -> str:
         except ValueError:
             return "Fehler: anhalten erwartet die Nummer der Aufgabe (z. B. 3) oder true für die letzte."
         return hintergrund.anhalten(nr, wer)
+    if (nummer := str(a.get("nummer") or "").strip().lstrip("#")):
+        if not nummer.isdigit():
+            return "Fehler: nummer erwartet die Nummer der Aufgabe (z. B. 3)."
+        return hintergrund.ergebnis(int(nummer), wer)
     return hintergrund.uebersicht(wer)
 
 
@@ -6698,7 +6838,7 @@ async def run(action: dict) -> ActionResult:
     if tool in _PRIVAT_LESEN:
         _privat_gelesen = True
     try:
-        with _DBG.messen(f"Werkzeug {tool}"):
+        with _DBG.messen(f"Werkzeug {tool}"), taetigkeit.waehrend(tool):
             result = await asyncio.to_thread(_mit_siegel, spec["func"], action)
         if isinstance(result, ActionResult) and ersatzbank.ist_sperre(result.text, result.ok):
             ersatzbank.sperre()

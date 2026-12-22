@@ -68,6 +68,16 @@ class KugelbilderTests(unittest.TestCase):
         else:
             sys.modules.pop("rembg", None)
 
+    def test_vermerk_nur_aus_eigenen_bildern(self):
+        import bildsperre
+        import bildstempel
+        img = Image.new("RGB", (256, 256), (200, 50, 50))
+        img.save(self.roh / "eigen.png", pnginfo=bildstempel.vermerk())
+        img.save(self.roh / "fremd.png")
+        for name, eigen in (("eigen", True), ("fremd", False)):
+            ziel = KB.freistellen(self.roh / f"{name}.png", KB.ORDNER / "Nemi" / f"{name}.png")
+            self.assertEqual(eigen, bildsperre.eigenes_bild(ziel))
+
     def test_vier_bilder_gleicher_seed_freigestellt(self):
         meldungen = []
         bilder = KB.malen("Nemi", "small round robot, matte white shell, cyan eyes", seed=4711,
@@ -112,6 +122,41 @@ class KugelbilderTests(unittest.TestCase):
             KB.malen("Nemi", "small round robot", seed=4, stimmungen=[("", "neutral")])
         self.assertEqual(vorher, ziel.read_bytes())
         self.assertEqual([], list(snapshot.ORDNER.glob("*.png")))
+
+    def test_eigene_beschreibung_nimmt_den_festen_seed(self):
+        with mock.patch.object(KB, "charakter_aussehen", lambda n: ("Eine Figur.", 4242)):
+            KB.malen("Nemi", "a small robot", stimmungen=[("", "neutral")])
+            self.assertEqual((4242, 4242), (self.aufrufe[-1]["seed"], KB.figur("Nemi")["seed"]))
+            KB.malen("Nemi", "a small robot", seed=7, stimmungen=[("", "neutral")])      # ausdrücklich gewählt
+            self.assertEqual(7, self.aufrufe[-1]["seed"])
+
+    def test_ohne_festen_seed_wird_gewuerfelt(self):
+        with mock.patch.object(KB, "charakter_aussehen", lambda n: ("Eine Figur.", None)), \
+                mock.patch.object(KB.random, "randint", return_value=99):
+            KB.malen("Nemi", "a small robot", stimmungen=[("", "neutral")])
+        self.assertEqual(99, self.aufrufe[-1]["seed"])
+
+    def test_befehl_gibt_den_festen_seed_weiter_und_zeigt_ihn(self):
+        import asyncio
+
+        import charakter
+        import imagegen
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import main as D
+        gemalt, gesagt = [], []
+
+        async def lauf(_titel, arbeit):
+            return arbeit(lambda *_: None)
+        with mock.patch.object(KB, "charakter_aussehen", lambda n: ("Eine Figur.", 4242)), \
+                mock.patch.object(KB, "malen", lambda n, b, **k: gemalt.append((b, k["seed"])) or []), \
+                mock.patch.object(charakter, "kern_gesperrt", lambda n: False), \
+                mock.patch.object(imagegen, "missing_reason_aktiv", lambda: ""), \
+                mock.patch.object(D, "_run_with_status", lauf), \
+                mock.patch.object(D.ui, "info", gesagt.append), mock.patch.object(D.ui, "success"):
+            asyncio.run(D._kugel_befehl(types.SimpleNamespace(backend=None), "malen a small robot"))
+        self.assertEqual([("a small robot", 4242)], gemalt)
+        self.assertTrue(any("Seed 4242" in t for t in gesagt))
+        self.assertFalse(any("neuer Seed" in t for t in gesagt))
 
     def test_ohne_beschreibung_und_zufallsseed(self):
         with self.assertRaises(RuntimeError):
@@ -224,7 +269,7 @@ class KugelbilderTests(unittest.TestCase):
         self.assertEqual("a black cloak", KB.figur("PersonA")["kleidung"])
         self.assertEqual("", KB.figur("PersonB")["kleidung"])
         self.assertEqual("winter", KB.outfits("PersonA")["aktiv"])
-        self.assertEqual({"aktiv": "", "liste": {}}, KB.outfits("PersonB"))
+        self.assertEqual({"aktiv": "", "liste": {}, "wunsch": {"oberteil": "", "unten": "", "schuhe": ""}}, KB.outfits("PersonB"))
         self.assertEqual(KB.ORDNER / "PersonB" / "froh.png", S.bilder("PersonB")["froh"])
         self.assertEqual(("", set()), S.outfit_stand("PersonB"))
         self.assertIn("gibt es noch nicht", S.steuern({"outfit": "winter"}, wer="PersonB"))

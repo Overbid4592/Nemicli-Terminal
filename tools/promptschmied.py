@@ -167,6 +167,36 @@ def ist_deutsch(text: str) -> bool:
     return bool(woerter) and len(_DEUTSCH.findall(text)) >= max(3, len(woerter) // 8)
 
 
+# Kamera-Verneinungen („no tilt from above“): Ohne Negativ-Prompt liest Krea nur „from above“ und malt genau das.
+# Gestrichen wird nur ein verneinter Teil (bis zum nächsten Komma/Punkt), der einen Kamerawinkel nennt – „without
+# clothes“, „not smiling“ und Ähnliches bleiben, wie sie sind.
+_VERNEINTER_TEIL = re.compile(r"(?i)(?:,\s*)?(?<!\w)(?:with\s+)?(?:no|not|without|never|avoid(?:ing)?|don't|doesn't|"
+                              r"isn't|kein\w*|nicht|ohne)\b[^,.;\n]*")
+_KAMERAWINKEL = re.compile(r"(?i)\b(?:from\s+above|above|overhead|high[- ]angle\w*|top[- ]down|bird'?s[- ]eye|aerial|"
+                           r"tilt\w*|tilted|downward\w*|looking\s+down\s+(?:at|on)\s+(?:her|him|them)|"
+                           r"from\s+below|low[- ]angle|worm'?s[- ]eye|dutch\s+angle|von\s+oben|von\s+unten|"
+                           r"draufsicht|vogelperspektive|froschperspektive)\b")
+
+
+def kamera_verneinungen_streichen(prompt: str) -> tuple[str, list[str]]:
+    """(Prompt ohne verneinte Kamerawinkel, gestrichene Teile)."""
+    gestrichen: list[str] = []
+
+    def weg(m: re.Match) -> str:
+        if _KAMERAWINKEL.search(m.group(0)):
+            gestrichen.append(m.group(0).strip(" ,"))
+            return ""
+        return m.group(0)
+    neu = _VERNEINTER_TEIL.sub(weg, prompt or "")
+    if not gestrichen:
+        return prompt, []
+    neu = re.sub(r"\s+([,.;])", r"\1", neu)               # Leerzeichen vor Satzzeichen
+    neu = re.sub(r"([,;])\s*([,.;])", r"\2", neu)          # doppelte Satzzeichen
+    neu = re.sub(r"([.!?])\s*\.", r"\1", neu)               # ganzer Satz gestrichen: kein „..“
+    neu = re.sub(r"(^|[.!?]\s*)[,;]\s*", r"\1", neu)       # Komma am Satzanfang
+    return " ".join(neu.split()), gestrichen
+
+
 def pruefen(prompt: str) -> list[tuple[str, str]]:
     """Funde als (Kennung, Hinweis). Leer = nichts aufgefallen."""
     text = _ohne_zitate(prompt)

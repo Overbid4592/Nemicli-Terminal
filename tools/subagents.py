@@ -15,9 +15,11 @@ greift. Ausgeführt werden die Aktionen NICHT hier, sondern über einen von main
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Awaitable, Callable
 
 import actions
+import modes
 import persona
 
 MAX = 5            # hartes Limit: maximal fünf Helfer gleichzeitig
@@ -40,6 +42,17 @@ def stufe() -> str:
         wert = STUFE_STANDARD
     wert = _ALIAS.get(wert, wert)
     return wert if wert in STUFEN else STUFE_STANDARD
+
+
+def passt_zu(backend) -> bool:
+    """Nur Cloud-Modelle: ein Modell auf diesem Rechner hat keinen Platz für einen zweiten Kontext."""
+    if not hasattr(backend, "ask_messages"):
+        return False
+    ref = str(getattr(backend, "model", "") or "")
+    if ref.startswith("ollama:") and re.search(r"[-:]cloud\b", ref.lower()):     # rechnet bei Ollama, nicht hier
+        return True
+    import providers
+    return not ref or not providers.ist_lokal(ref)
 
 
 def set_stufe(wert: str) -> str | None:
@@ -86,6 +99,34 @@ _STOP_NOTE = (
 )
 
 
+# PC-Prüfung: Helfer dürfen dann nur lesen (modes.READ_TOOLS). Erkannt am Feld `nur_lesen` oder am Auftrag; die KI
+# kann die Sperre nur setzen, nicht aufheben.
+_RECHNER = r"(?:pc|rechner|computer|laptop|notebook|windows|betriebssystem)s?"
+_PRUEFEN = (r"(?:(?:über)?prüf|check|untersuch|durchsuch|scan|analysier|kontrollier|absuch|infiziert|befall|"
+            r"kompromittiert|gehackt|sicherheit)")
+_PC_PRUEFUNG = re.compile(
+    rf"\b{_RECHNER}\b[^.\n]{{0,80}}?{_PRUEFEN}|{_PRUEFEN}[^.\n]{{0,80}}?\b{_RECHNER}\b|"
+    r"\b(?:pc|system|rechner|computer|windows|sicherheits|malware|viren)[- ]?(?:über)?(?:prüf|check|scan)|"
+    r"\b(?:malware|schadsoftware|schadprogramm|trojaner|spyware|rootkit|keylogger|autostart)", re.I)
+
+NUR_LESEN_TEXT = ("Gesperrt: '{tool}' – das ist eine PC-Prüfung, dabei dürfen Helfer nur lesen. Nicht auf anderem Weg "
+                  "versuchen; schreib in den Bericht, was du vorschlägst oder nicht prüfen konntest.")
+
+
+def pc_pruefung(act: dict, helfer: list[dict]) -> bool:
+    """Gilt für den ganzen Aufruf, sobald ein Auftrag danach aussieht. Im Coding-Assistenten zählt nur das Feld:
+    dort handeln Aufträge oft von Programmen, die etwas prüfen."""
+    if any(_ja(x.get("nur_lesen")) for x in [act, *(act.get("helfer") or [])] if isinstance(x, dict)):
+        return True
+    if modes.bereich() == "coding":
+        return False
+    return any(_PC_PRUEFUNG.search(f"{h['rolle']}\n{h['aufgabe']}") for h in helfer)
+
+
+def _ja(wert) -> bool:
+    return wert is True or str(wert).strip().lower() in ("true", "ja", "1", "an")
+
+
 def normalize(act: dict) -> list[dict]:
     """Helfer-Liste aus der Aktion: neues Format `helfer` = [{rolle, aufgabe}, …],
     altes Format `aufgaben` = ["…", …] (Rolle dann „Helfer"). Höchstens MAX."""
@@ -102,7 +143,11 @@ def normalize(act: dict) -> list[dict]:
     for t in alt or []:
         if isinstance(t, str) and t.strip():
             out.append({"rolle": "Helfer", "aufgabe": t.strip()})
-    return out[:MAX]
+    out = out[:MAX]
+    if pc_pruefung(act, out):
+        for h in out:
+            h["nur_lesen"] = True
+    return out
 
 
 def label(idx: int, helfer: dict) -> str:
@@ -122,7 +167,8 @@ async def run_one(helfer: dict, backend, execute: Executor, idx: int = 1) -> str
 
 
 async def _run_one(helfer: dict, backend, execute: Executor, idx: int) -> str:
-    system = persona.helfer_prompt(helfer["rolle"], helfer["aufgabe"])
+    nur_lesen = bool(helfer.get("nur_lesen"))
+    system = persona.helfer_prompt(helfer["rolle"], helfer["aufgabe"], nur_lesen=nur_lesen)
     messages: list[dict] = [{"role": "user", "content": helfer["aufgabe"]}]
     lab = label(idx, helfer)
     for schritt in range(MAX_STEPS + 1):
@@ -133,6 +179,9 @@ async def _run_one(helfer: dict, backend, execute: Executor, idx: int) -> str:
             return f"(Helfer-Fehler: {e})"
         messages.append({"role": "assistant", "content": answer})
         acts, cleaned = actions.parse_actions(answer)
+        if not acts and not letzter and actions.unparsed_action_note(answer, acts):
+            messages.append({"role": "user", "content": actions.unlesbar_fuer_ki(answer)})
+            continue                                 # sonst gälte die Einleitung als Bericht
         if not acts:
             return (cleaned or answer).strip() or "(leerer Bericht)"
         if letzter:
@@ -146,6 +195,9 @@ async def _run_one(helfer: dict, backend, execute: Executor, idx: int) -> str:
                 rueck.append("Helfer dürfen keine weiteren Helfer rufen. Mach es selbst."
                              if act.get("tool") == "subagenten" else
                              "Die Todo-Liste führt nur der Haupt-Agent. Vermerk es im Bericht.")
+                continue
+            if nur_lesen and act.get("tool") not in modes.READ_TOOLS:
+                rueck.append(NUR_LESEN_TEXT.format(tool=act.get("tool")))
                 continue
             rueck.append(await execute(act, lab))
         feedback = "\n\n".join(rueck)

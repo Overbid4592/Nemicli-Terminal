@@ -219,13 +219,33 @@ class BilderCheck(_Daten):
         def finder(arr):                                  # Bild 2 zeigt zwei Gesichter, alle anderen eins
             gleich = arr.shape == zweites.shape and bool((arr == zweites).all())
             return [(0, 0, 5, 5)] * (2 if gleich else 1)
-        erg = LB.pruefung(bilder, gesichter=finder)
+        with mock.patch("bildsperre.eigenes_bild", return_value=True):
+            erg = LB.pruefung(bilder, gesichter=finder)
         nach = {Path(e["pfad"]).name: e for e in erg}
         self.assertEqual("🛑", nach["doppelt.png"]["zeichen"])
         self.assertFalse(nach["doppelt.png"]["ok"])
         self.assertEqual("⚠", nach["weich.png"]["zeichen"])
         self.assertEqual("🛑", nach[Path(zwei).name]["zeichen"])            # zwei Gesichter
         self.assertEqual("✔️", nach["scharf0.png"]["zeichen"])
+
+    def test_fremde_bilder_sind_gesperrt(self):
+        import bildsperre
+        import bildstempel
+        from PIL import Image
+        with mock.patch("config.load", return_value={"bild_stempel_name": "Studio Example"}):
+            eigen = self.daten / "eigen.png"                                  # eigener Text im Stempel zählt auch
+            bildstempel.speichern(Image.effect_noise((320, 320), 60).convert("RGB"), eigen)
+        foto = self.daten / "foto.jpg"
+        Image.effect_noise((320, 320), 70).convert("RGB").save(foto)
+        erg = LB.pruefung([eigen, foto])
+        self.assertEqual([(True, "✔️"), (False, "🛑")], [(e["ok"], e["zeichen"]) for e in erg])
+        self.assertIn("nicht von NemiCLI", erg[1]["hinweis"])
+        self.assertIsNone(bildsperre.lernbilder_grund([eigen]))
+        self.assertIn("1 von 2", bildsperre.lernbilder_grund([eigen, foto]))
+        self.assertTrue(foto.is_file())
+        code = (ROOT / "Hauptprogramm" / "main_dienste.py").read_text(encoding="utf-8")
+        teil = code[code.index("    def starten(a: dict) -> None:\n        import bildsperre"):]
+        self.assertLess(teil.index("lernbilder_grund(bilder)"), teil.index("_training, a"))    # vor dem Kopieren
 
     def test_sammeln_und_kopien(self):
         bilder = self._bilder()

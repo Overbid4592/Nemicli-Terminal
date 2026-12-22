@@ -281,7 +281,7 @@ class Sitzung(_Ordner):
 
         gemalt = []
 
-        async def malen(name, auswahl):
+        async def malen(name, auswahl, stopp=None):
             gemalt.append((name, auswahl))
 
         async def warten(n):
@@ -311,6 +311,110 @@ class Sitzung(_Ordner):
         self.assertIn("pizza", KM.auswahl(NAME)["aus"])
         self.assertIn("1 Motiv aus", next(e for e in ereignisse if e["t"] == "hinweis")["text"])
         self.assertEqual([(NAME, "gefuehle")], gemalt)
+
+
+
+class OutfitWunsch(_Ordner):
+    """👗 Oberteil, Hose/Rock, Schuhe – den Rest wählt die Persönlichkeit; gemalt als eigenes Outfit."""
+
+    def test_speichern_laesst_outfits_stehen(self):
+        KB._outfits_schreiben(NAME, {"aktiv": "abend", "liste": {"abend": "red dress"}})
+        KB.wunsch_speichern(NAME, {"oberteil": "  rotes   Shirt ", "schuhe": "x" * 300, "fremd": "egal"})
+        o = KB.outfits(NAME)
+        self.assertEqual(("abend", {"abend": "red dress"}), (o["aktiv"], o["liste"]))
+        self.assertEqual({"oberteil": "rotes Shirt", "unten": "", "schuhe": "x" * KB.WUNSCH_MAX}, o["wunsch"])
+        KB.outfit_anziehen(NAME, "")                                  # Anziehen schreibt den Wunsch mit zurück
+        self.assertEqual("rotes Shirt", KB.wunsch(NAME)["oberteil"])
+
+    def test_auftrag_nennt_feste_und_offene_teile(self):
+        text = KB.wunsch_system(NAME, "a woman", {"oberteil": "rotes Shirt", "unten": "", "schuhe": "lila High Heels"})
+        self.assertIn("- Oberteil: rotes Shirt", text)
+        self.assertIn("- Schuhe: lila High Heels", text)
+        self.assertIn("(Hose / Rock), wählst du selbst", text)
+        self.assertEqual("rotes Shirt, lila High Heels",
+                         KB.wunsch_ohne_ki({"oberteil": "rotes Shirt", "unten": "", "schuhe": "lila High Heels"}))
+
+
+class WunschReiter(Reiter):
+    def test_einkleiden_und_zurueck(self):
+        self.b.einkleiden(" red  top ", "", "heels")
+        self.assertEqual({"op": "einkleiden", "wunsch": {"oberteil": "red top", "unten": "", "schuhe": "heels"}},
+                         self.gesendet[-1])
+        self.assertTrue(self.b._stand()["malt"])
+        n = len(self.gesendet)
+        self.b.einkleiden("a", "b", "c")                                     # malt schon
+        self.assertEqual(n, len(self.gesendet))
+        self.b.ereignis({**_liste(), "wunsch": {"oberteil": "red top", "schuhe": "heels"}, "wunsch_an": True})
+        st = self.b._stand()
+        self.assertEqual(({"oberteil": "red top", "unten": "", "schuhe": "heels"}, True, False),
+                         (st["wunsch"], st["wunsch_an"], st["malt"]))
+        self.b.grundkleidung()
+        self.assertEqual({"op": "grundkleidung"}, self.gesendet[-1])
+
+    def test_felder_im_fenster(self):
+        from PySide6.QtWidgets import QApplication
+        seite, warnungen = self.MQ.bauen(mock.Mock(senden=self.gesendet.append))
+        self.addCleanup(seite.deleteLater)
+        self.assertEqual([], warnungen)
+        seite.bruecke.ereignis({**_liste(), "wunsch": {"oberteil": "red top"}})
+        QApplication.processEvents()
+        feld = seite.rootObject().findChild(__import__("PySide6.QtCore", fromlist=["QObject"]).QObject, "wunsch_oberteil")
+        self.assertIsNotNone(feld)
+        self.assertEqual("red top", feld.property("text"))
+
+
+class WunschSitzung(_Ordner):
+    def test_einkleiden_malt_eigenes_outfit(self):
+        import imagegen
+        import main
+        self.addCleanup(setattr, main, "MOTIVE_SENDER", main.MOTIVE_SENDER)
+        import actions
+        self.addCleanup(setattr, actions, "MOTIVE_GEAENDERT", actions.MOTIVE_GEAENDERT)
+        ereignisse, handler, gemalt, fragen = [], {}, [], []
+
+        class Gemeinsam:
+            def bereich(self, name, h):
+                handler.update(h)
+                return mock.Mock(senden=ereignisse.append)
+
+        async def ask_once(prompt, system):
+            fragen.append(system)
+            return "red crop top, black mini skirt, purple high heels"
+
+        def malen(name, key, kleidung, motive, on_status=None):
+            gemalt.append((name, key, kleidung, motive))
+            d = KB.outfits(name, streng=True)                        # wie das echte outfit_malen
+            d["liste"][key] = kleidung
+            KB._outfits_schreiben(name, d)
+            on_status("Bild 1/4")
+            return [Path("a.png")] * 4
+
+        async def warten():
+            for _ in range(300):
+                if any("Fertig" in str(e.get("text")) for e in ereignisse):
+                    return
+                await asyncio.sleep(0.01)
+
+        async def ablauf():
+            with mock.patch("persoenlichkeiten.active", return_value=types.SimpleNamespace(name=NAME)), \
+                    mock.patch("persoenlichkeiten.render_text", return_value=""), \
+                    mock.patch.object(KB, "figur", return_value={"beschreibung": "a woman", "seed": 5}), \
+                    mock.patch.object(KB, "outfit_malen", side_effect=malen), \
+                    mock.patch.object(imagegen, "missing_reason_aktiv", return_value=""):
+                main.start_motive(Gemeinsam(), types.SimpleNamespace(backend=types.SimpleNamespace(ask_once=ask_once)))
+                handler["einkleiden"]({"wunsch": {"oberteil": "rotes Crop-Top", "schuhe": "lila High Heels"}})
+                await warten()
+                angezogen.append(KB.outfits(NAME)["aktiv"])
+                handler["grundkleidung"]({})
+                await asyncio.sleep(0.05)
+        angezogen = []
+        asyncio.run(ablauf())
+        self.assertEqual([(NAME, KB.WUNSCH_KEY, "red crop top, black mini skirt, purple high heels",
+                           list(KB.OUTFIT_GRUND))], gemalt)
+        self.assertIn("- Oberteil: rotes Crop-Top", fragen[0])
+        self.assertEqual([KB.WUNSCH_KEY], angezogen)
+        self.assertEqual("", KB.outfits(NAME)["aktiv"])
+        self.assertEqual("lila High Heels", KB.wunsch(NAME)["schuhe"])             # der Wunsch bleibt
 
 
 if __name__ == "__main__":

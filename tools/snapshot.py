@@ -189,6 +189,41 @@ def aufraeumen(tage: int = AUFBEWAHRUNG_TAGE) -> int:
     return weg
 
 
+def entfernen_aus(ordner) -> int:
+    """Sicherungen, deren Original in einem der `ordner` lag, endgültig löschen (z. B. beim Leeren des
+    Gedächtnisses: frühere Fassungen der Details-Dateien). Gibt die Anzahl zurück."""
+    try:
+        wurzeln = [Path(o).resolve() for o in ordner]
+        zeilen = _index().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    rest, weg = [], 0
+    for z in zeilen:
+        try:
+            e = json.loads(z)
+            original = Path(e.get("original", "")).resolve()
+        except (json.JSONDecodeError, OSError, ValueError):
+            rest.append(z)
+            continue
+        if not any(original == w or w in original.parents for w in wurzeln):
+            rest.append(z)
+            continue
+        kopie = Path(e.get("kopie", ""))
+        if im_papierkorb(kopie) and kopie.name != INDEX_NAME and kopie.resolve() != ORDNER.resolve():
+            try:
+                shutil.rmtree(kopie) if kopie.is_dir() else kopie.unlink(missing_ok=True)
+                weg += 1
+            except OSError:
+                rest.append(z)
+                continue
+    if weg:
+        try:
+            _index().write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+        except OSError:
+            pass
+    return weg
+
+
 def groesse() -> int:
     """Belegter Platz in Bytes."""
     total = 0

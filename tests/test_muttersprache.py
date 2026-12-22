@@ -30,6 +30,12 @@ class Filter(unittest.TestCase):
         self.assertEqual(a, {"tool": "web_lesen", "url": URL})
         self.assertEqual(rest, "Ich lese die Doku komplett durch! 💜")
 
+    def test_mischform_mit_aktion_tag(self):
+        for ende in ("\n</aktion>", "</aktion></tool_call>", "\n</aktion>\n</tool_call>", ""):
+            a, rest = self.eine('Ich prüfe.<tool_call><aktion>\n{"tool": "abfragen", "was": "proxy"}' + ende)
+            self.assertEqual({"tool": "abfragen", "was": "proxy"}, a)
+            self.assertEqual("Ich prüfe.", rest)
+
     def test_leerer_zaun_dahinter_verschwindet(self):
         for zaun in ("\n```", "\n```\n```", "\n```text\n```\n"):
             a, rest = self.eine(f'Los! <tool_call> {{"tool": "web_lesen", "url": "{URL}", "teil": 2}}{zaun}')
@@ -50,7 +56,7 @@ class Filter(unittest.TestCase):
         self.assertEqual(acts, [])
 
     def test_windows_pfad_mit_einfachem_backslash(self):
-        pfad = r"E:\NemiCLI2\Profile\Test\Bilder\neu\bild_2026.png"
+        pfad = r"E:\Beispiel\Profile\Test\Bilder\neu\bild_2026.png"
         a, rest = self.eine('Moment, ich schau 😘<tool_call>{"tool": "bild_ansehen", "pfad": "' + pfad + '"}')
         self.assertEqual(a, {"tool": "bild_ansehen", "pfad": pfad})
         self.assertEqual(rest, "Moment, ich schau 😘")

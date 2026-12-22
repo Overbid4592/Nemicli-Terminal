@@ -158,7 +158,7 @@ class Netz(unittest.TestCase):
     # XML-Namensräume sind Kennungen, keine Abrufe
     NAMENSRAUM = re.compile(r"^http://(schemas\.openxmlformats\.org|schemas\.microsoft\.com|www\.w3\.org|purl\.org"
                             r"|ns\.adobe\.com|schemas\.xmlsoap\.org|www\.inkscape\.org|creativecommons\.org/ns"
-                            r"|xmlns\.com)/")
+                            r"|xmlns\.com|iptc\.org/std|cv\.iptc\.org/newscodes)/")
 
     def test_http_nur_lokal(self):
         funde = []

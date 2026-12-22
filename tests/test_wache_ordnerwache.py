@@ -138,6 +138,58 @@ class Ordnerwache(unittest.TestCase):
         self.assertFalse(tresor.exists())
         self.assertTrue((self.ordner / "brief.txt").exists())
 
+    def _kopien(self):
+        return [p for p in self.o.tresor.iterdir() if p.name not in ("index.bin", OW.ENTFERNT)]
+
+    def test_unlesbare_liste_leert_den_tresor_nicht(self):
+        n = len(self._kopien())
+        for inhalt in ("", "{kaputt", "{}"):
+            for name in ("liste.json", "liste.json.bak"):
+                (self.ablage / name).write_text(inhalt, encoding="utf-8")
+            self.w.takt()                                              # im Betrieb: bewacht weiter
+            self.assertIn(self.o.id, self.w.ordner)
+            OW.Ordnerwache().takt()                                    # nach einem Neustart
+            self.assertEqual(n, len(self._kopien()))
+        for name in ("liste.json", "liste.json.bak"):                  # ganz verschwunden
+            (self.ablage / name).unlink()
+        self.w.takt()
+        OW.Ordnerwache().takt()
+        self.assertEqual(n, len(self._kopien()))
+
+    def test_sicherung_der_liste_springt_ein(self):
+        (self.ablage / "liste.json").write_text("{kaputt", encoding="utf-8")
+        self.assertEqual([self.o.id], [o["id"] for o in OW.liste()])
+        neu = OW.Ordnerwache()
+        neu.takt()
+        self.assertIn(self.o.id, neu.ordner)
+
+    def test_gesperrte_liste_wird_nicht_ueberschrieben(self):
+        vorher = (self.ablage / "liste.json").read_bytes()
+        anderer = self.ordner.parent / "zweiter"
+        anderer.mkdir()
+        with mock.patch.object(OW, "_liste_lesen", side_effect=PermissionError("gesperrt")):
+            self.assertEqual((False, OW.NICHT_LESBAR), OW.ordner_hinzufuegen(str(anderer)))
+            self.assertFalse(OW.ordner_entfernen(self.o.id))
+            self.assertFalse(OW.ordner_schalten(self.o.id, False))
+        self.assertEqual(vorher, (self.ablage / "liste.json").read_bytes())
+        for name in ("liste.json", "liste.json.bak"):
+            (self.ablage / name).write_text("{kaputt", encoding="utf-8")
+        self.assertTrue(OW.ordner_hinzufuegen(str(anderer))[0])        # kaputt: neue Liste, die alte bleibt daneben
+        self.assertTrue((self.ablage / "liste.json.kaputt").exists())
+
+    def test_gesperrte_quarantaene_liste_haelt_alles_an(self):
+        (self.ordner / "a.txt").write_text("A", encoding="utf-8")
+        self._melde("a.txt")
+        w = OW.Ordnerwache()
+        (self.ordner / "b.txt").write_text("B", encoding="utf-8")
+        with mock.patch.object(OW, "_liste_zum_aendern", side_effect=PermissionError("gesperrt")):
+            w.takt()
+            w.takt()
+        self.assertTrue((self.ordner / "b.txt").exists())
+        w.takt()                                                       # lädt das Verzeichnis
+        w.takt()                                                       # prüft
+        self.assertEqual({"a.txt", "b.txt"}, {e["rel"] for e in OW.eintraege()})
+
     def test_ordner_pruefen(self):
         self.assertIsNone(OW.ordner_pruefen(str(self.ordner / "unter"))[0])          # liegt im bewachten
         self.assertIsNone(OW.ordner_pruefen(Path(self.ordner.anchor).as_posix())[0])

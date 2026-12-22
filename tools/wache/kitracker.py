@@ -239,6 +239,11 @@ _KODIERT = re.compile(r"(?i)\s-(?:e|ec|enc|" + "enc" + "oded" + r"command)\s+([A
 
 def entschluesselt(cmdline: str) -> str:
     """Base64-Befehl einer PowerShell-Befehlszeile im Klartext (gekürzt) – sonst ""."""
+    return _kurz(entschluesselt_ganz(cmdline), 600)
+
+
+def entschluesselt_ganz(cmdline: str) -> str:
+    """Wie entschluesselt(), ungekürzt – nur zum Prüfen im Speicher, nicht zum Ablegen."""
     import base64
     import binascii
     m = _KODIERT.search(cmdline or "")
@@ -246,10 +251,9 @@ def entschluesselt(cmdline: str) -> str:
         return ""
     roh = m.group(1)
     try:
-        text = base64.b64decode(roh + "=" * (-len(roh) % 4)).decode("utf-16-le", errors="replace")
+        return base64.b64decode(roh + "=" * (-len(roh) % 4)).decode("utf-16-le", errors="replace")
     except (binascii.Error, ValueError):
         return ""
-    return _kurz(text, 600)
 
 
 def merkmale(befehl: str) -> list[str]:

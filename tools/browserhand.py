@@ -29,6 +29,7 @@ MAX_TIPPEN = 2000
 MAX_SUCHE = 300
 MAX_TEXT = 5000                  # Seitentext-Ausschnitt fürs Modell
 MAX_ELEMENTE = 150
+MAX_OPTIONEN = 40                # Einträge je Auswahlliste
 BILD_ORDNER = Path(tempfile.gettempdir()) / "NemiCLI-Browser"
 
 # Knöpfe und Links, die etwas absenden, kaufen, löschen oder anmelden: immer einzeln fragen.
@@ -37,11 +38,16 @@ KRITISCH = re.compile(
     r"entfern|remove|kündig|kuendig|cancel|abonn|subscri|überweis|ueberweis|transfer|send|abschick|submit|\bpost|"
     r"veröffentlich|publish|bestätig|confirm|anmeld|login|log in|sign in|registrier|sign up|konto|account|passw)")
 
+# Knöpfe, die eine Seite weiterschalten oder etwas annehmen: Was danach passiert, steht nicht drauf – auch einzeln.
+_OFFEN = re.compile(
+    r"(?i)^\W*(ok|okay|ja|yes|weiter|fortfahren|continue|next|proceed|los|go|fertig|done|akzeptieren|annehmen|accept|"
+    r"zustimmen|agree|einverstanden|speichern|sichern|save|teilen|share|übernehmen|apply|erlauben|allow)\b")
+
 ANLEITUNG = (
     "\n\n[Browser-Hand – nur in dieser Chrome-Leiste]\n"
     "Du kannst im Tab, den der Nutzer gerade offen hat, selbst bedienen. browser_ansehen zeigt dir die Seite mit "
     "nummerierten Links, Knöpfen und Feldern (bild: ja = dazu ein Bildschirmfoto). Dann: browser_klicken (nr), "
-    "browser_tippen (nr, text; enter: ja schickt ab), browser_scrollen (richtung: runter|hoch|oben|unten), "
+    "browser_tippen (nr, text; enter: ja schickt ab; bei einer Auswahlliste text = einer der möglichen Einträge), browser_scrollen (richtung: runter|hoch|oben|unten), "
     "browser_zurueck, browser_suchen (suche – mit der Suchmaschine aus Chrome), browser_oeffnen (url, nur https). "
     "Nach jeder Aktion siehst du die Seite neu; Nummern gelten nur für die zuletzt gesehene Seite.\n"
     "Regeln: Nur, wenn der Nutzer etwas auf einer Webseite erledigt haben will. Eine Aktion nach der anderen. "
@@ -163,7 +169,7 @@ def sperr_grund(act: dict) -> str | None:
                 return "browser_tippen braucht text."
             if len(text) > MAX_TIPPEN:
                 return f"Zu viel Text (höchstens {MAX_TIPPEN} Zeichen)."
-            if el.get("art") not in ("feld",):
+            if el.get("art") != "feld" and not el.get("optionen"):
                 return f"Nr. {n} ist kein Eingabefeld – tippen geht nur in Felder."
     if tool == "browser_oeffnen" and not https_url(str(act.get("url") or "")):
         return "browser_oeffnen öffnet nur vollständige https://-Adressen."
@@ -197,22 +203,33 @@ def aktion(act: dict) -> dict:
 
 
 # --- Fragen ------------------------------------------------------------------
+def _element(act: dict) -> dict:
+    hand = _jetzt()
+    return (hand.elemente.get(_nr(act) or 0) or {}) if hand is not None else {}
+
+
 def _ziel(act: dict) -> tuple[str, str]:
     """(Beschriftung, Host) des Elements, auf das die Aktion zielt."""
     hand = _jetzt()
     if hand is None:
         return "", ""
-    el = hand.elemente.get(_nr(act) or 0) or {}
+    el = _element(act)
     return _sauber(el.get("text") or ""), _host(hand.url)
 
 
 def kritisch(act: dict) -> bool:
-    """Absenden, Kaufen, Löschen, Anmelden …: immer einzeln fragen, auch nach „Ja, auf dieser Seite“."""
+    """Absenden, Kaufen, Löschen, Anmelden …: immer einzeln fragen, auch nach „Ja, auf dieser Seite“.
+
+    Ebenso Klicks ohne lesbare Beschriftung, Formular-Knöpfe und „Weiter“, „OK“ und Ähnliches."""
     tool = act.get("tool", "")
     if tool == "browser_tippen" and _ja(act.get("enter")):
         return True
     if tool in SEITE_FREI:
         text, _host_ = _ziel(act)
+        if tool == "browser_klicken":
+            el = _element(act)
+            if el.get("sendet") or not re.search(r"\w", text) or (el.get("art") != "link" and _OFFEN.search(text)):
+                return True
         return bool(KRITISCH.search(text))
     return tool in FRAGEN
 
@@ -228,6 +245,8 @@ def beschreiben(act: dict) -> str:
         return f"🖱 Browser: Nr. {nr} „{text or '?'}“ klicken{wo}"
     if tool == "browser_tippen":
         rein = _sauber(act.get("text"), 80)
+        if _element(act).get("optionen"):
+            return f"☰ Browser: in Nr. {nr} „{text or '?'}“ „{rein}“ auswählen{wo}"
         return f"⌨ Browser: in Nr. {nr} „{text or '?'}“ tippen: „{rein}“" + (" und abschicken" if _ja(
             act.get("enter")) else "") + wo
     if tool == "browser_suchen":
@@ -250,6 +269,8 @@ def frage(act: dict) -> str:
     if tool == "browser_klicken":
         return f"🖱 Darf ich{wo} auf „{text or '?'}“ klicken?{warnung}"
     if tool == "browser_tippen":
+        if _element(act).get("optionen"):
+            return f"☰ Darf ich{wo} in „{text or '?'}“ „{_sauber(act.get('text'), 80)}“ auswählen?{warnung}"
         ab = " und abschicken" if _ja(act.get("enter")) else ""
         return f"⌨ Darf ich{wo} in „{text or '?'}“ „{_sauber(act.get('text'), 80)}“ tippen{ab}?{warnung}"
     if tool == "browser_suchen":
@@ -316,7 +337,9 @@ def _elemente(roh) -> dict[int, dict]:
             n = int(e.get("nr"))
         except (TypeError, ValueError):
             continue
+        optionen_roh = e.get("optionen") if isinstance(e.get("optionen"), list) else []
         aus[n] = {"art": str(e.get("art") or "")[:12], "text": _sauber(e.get("text"), 80),
+                  "sendet": e.get("sendet") is True, "optionen": [_sauber(o, 40) for o in optionen_roh[:MAX_OPTIONEN]],
                   "ziel": _sauber(e.get("ziel"), 80), "gesperrt": bool(e.get("gesperrt")),
                   "an": e.get("an") if isinstance(e.get("an"), bool) else None}
     return aus
@@ -348,6 +371,8 @@ def ergebnis_text(erg: dict, hand: _Hand) -> tuple[str, bool]:
                 seite.append(f"{n} · 🔒 gesperrt (Passwort/Zahlung) · {e['text']}")
                 continue
             zusatz = f" → {e['ziel']}" if e["ziel"] else ""
+            if e["optionen"]:
+                zusatz += " · möglich: " + " | ".join(e["optionen"])
             if e["an"] is not None:
                 zusatz += " [an]" if e["an"] else " [aus]"
             seite.append(f"{n} · {_ARTEN.get(e['art'], e['art'] or '?')} · {e['text'] or '(ohne Text)'}{zusatz}")

@@ -48,7 +48,8 @@ class Erkennung(unittest.TestCase):
 
     def test_ohne_ordner(self):
         with tempfile.TemporaryDirectory() as d:
-            with mock.patch.object(krea, "KREA_DIRS", [Path(d) / "nichts"]):
+            with mock.patch.object(krea, "KREA_DIRS", [Path(d) / "nichts"]), \
+                    mock.patch.object(krea, "_nachbar_modelle", list):
                 self.assertEqual(krea.discover(), {})
 
 
@@ -127,7 +128,7 @@ class Speicher(unittest.TestCase):
                 mock.patch.object(krea, "teile", return_value={"text": None, "vae": None}),
                 mock.patch.object(krea, "_entladen_nach", return_value=warte),
                 mock.patch.object(krea, "_male", side_effect=lambda *a, **k: (
-                    krea._RAM.__setitem__("dit", (Path("m"), {})), np.zeros((16, 16, 3), "uint8"))[1]))
+                    krea._RAM.__setitem__("dit", (Path("m"), {})), np.zeros((64, 64, 3), "uint8"))[1]))
 
     def test_ohne_neues_bild_wird_der_ram_geraeumt(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(krea, "OUT_DIR", Path(d)):
@@ -262,7 +263,7 @@ class Schritte(unittest.TestCase):
                 mock.patch.object(krea, "discover", return_value={"k2": Path("k2.safetensors")}), \
                 mock.patch.object(krea, "teile", return_value={"text": None, "vae": None}), \
                 mock.patch.object(krea, "_uhr_neu"), \
-                mock.patch.object(krea, "_male", return_value=np.zeros((8, 8, 3), np.uint8)) as male, \
+                mock.patch.object(krea, "_male", return_value=np.zeros((64, 64, 3), np.uint8)) as male, \
                 mock.patch("profilordner.bild_ziel", return_value=Path(d) / "b.png"), \
                 mock.patch("config.load", return_value={"bild_krea_schritte": 11}):
             krea.generate("x")
@@ -277,7 +278,7 @@ class Schritte(unittest.TestCase):
                 mock.patch.object(krea, "discover", return_value={model: Path(f"{model}.safetensors")}), \
                 mock.patch.object(krea, "teile", return_value={"text": None, "vae": None}), \
                 mock.patch.object(krea, "_uhr_neu"), \
-                mock.patch.object(krea, "_male", return_value=np.zeros((8, 8, 3), np.uint8)) as male, \
+                mock.patch.object(krea, "_male", return_value=np.zeros((64, 64, 3), np.uint8)) as male, \
                 mock.patch("profilordner.bild_ziel", return_value=Path(d) / "b.png"), \
                 mock.patch("config.load", return_value=config):
             pfad = krea.generate("x", seed=1)
@@ -359,6 +360,21 @@ class AndereModelle(unittest.TestCase):
         with mock.patch.object(krea, "KREA_DIRS", [self.d]):
             self.assertEqual(sorted(krea.discover()), ["nackt", "q", "teil"])
 
+    def test_modell_im_eigenen_ordner(self):
+        """Ein Krea-2-Modell neben „Krea2“ wird gefunden; Zubehör aus Krea2, sonst aus seinem Ordner."""
+        import bildmotoren
+        o = self.d / "BildgenKI"
+        for u in ("MeinKrea/text_encoders", "MeinKrea/vae", "Krea2/vae"):
+            (o / u).mkdir(parents=True)
+        self._save("k.safetensors", {"txtfusion.projector.weight": torch.zeros(4, 4)})
+        (self.d / "k.safetensors").rename(o / "MeinKrea" / "k.safetensors")
+        for n in ("MeinKrea/text_encoders/te", "MeinKrea/vae/v", "Krea2/vae/v2"):
+            (o / f"{n}.safetensors").write_bytes(b"x")
+        with mock.patch.object(krea, "KREA_DIRS", [o / "Krea2"]), mock.patch.object(bildmotoren, "ORDNER", [o]):
+            self.assertEqual(["k"], list(krea.discover()))
+            t = krea.teile()
+        self.assertEqual((o / "MeinKrea/text_encoders/te.safetensors", o / "Krea2/vae/v2.safetensors"), (t["text"], t["vae"]))
+
     def test_bewaehrter_lader_nur_fuer_bekannte_dateien(self):
         alt = self._save("alt.safetensors", {"model.diffusion_model.l.weight": self.w.to(torch.float8_e4m3fn),
                                              "model.diffusion_model.l.weight_scale": torch.ones(())})
@@ -429,7 +445,7 @@ class AndereModelle(unittest.TestCase):
                                                                   "turbo": Path("t.safetensors")}), \
                 mock.patch.object(krea, "teile", return_value={"text": None, "vae": None}), \
                 mock.patch.object(krea, "_uhr_neu"), \
-                mock.patch.object(krea, "_male", return_value=np.zeros((8, 8, 3), np.uint8)) as male, \
+                mock.patch.object(krea, "_male", return_value=np.zeros((64, 64, 3), np.uint8)) as male, \
                 mock.patch("profilordner.bild_ziel", return_value=Path(d) / "b.png"), \
                 mock.patch("config.load", return_value={}):
             krea.generate("x", model="krea2_raw", size=(1024, 1024))

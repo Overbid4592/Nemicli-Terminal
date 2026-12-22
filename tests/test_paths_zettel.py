@@ -73,6 +73,31 @@ class ModellZettel(unittest.TestCase):
         paths.ensure_layout()
         self.assertEqual(z.read_text(encoding="utf-8"), "eigener Text\n")
 
+    def test_veraltete_anleitung_wird_erneuert(self):
+        alt = "=== frühere Fassung ===\n"
+        for z, neu in ((modellorte.ordner("sehen") / modellorte.ANLEITUNG, modellorte.anleitung("sehen")),
+                       (self.wurzel / modellorte.ANLEITUNG, modellorte.uebersicht())):
+            with self.subTest(ort=z.parent.name), \
+                    mock.patch.object(modellorte, "AUSGELIEFERT", {modellorte.pruefsumme(alt), modellorte.pruefsumme(neu)}):
+                z.parent.mkdir(parents=True, exist_ok=True)
+                z.write_text(alt, encoding="utf-8")
+                paths.ensure_layout()
+                self.assertEqual(neu, z.read_text(encoding="utf-8"))
+                self.assertEqual([], list(z.parent.glob("*.tmp")))
+
+    def test_unlesbare_anleitung_bleibt(self):
+        z = modellorte.ordner("sehen") / modellorte.ANLEITUNG
+        z.parent.mkdir(parents=True)
+        z.write_bytes(b"\xff\xfe\x00eigen")
+        paths.ensure_layout()
+        self.assertEqual(b"\xff\xfe\x00eigen", z.read_bytes())
+
+    def test_uebersicht_nennt_die_lora_ablage(self):
+        text = modellorte.uebersicht()
+        self.assertIn("KI-Bild/LoRA/<bauart>/", text)
+        for art in modellorte.BEREICHE:
+            self.assertIn("/".join(modellorte.BEREICHE[art]) + "/", text)
+
 
 if __name__ == "__main__":
     unittest.main()

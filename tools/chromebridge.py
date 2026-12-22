@@ -30,6 +30,7 @@ Keine Dateien schreiben, keine Befehle über diesen Kanal.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -37,6 +38,7 @@ import queue
 import re
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -51,6 +53,7 @@ MAX_TEXT = 40_000             # Zeichen aus der Seite, mehr wird abgeschnitten
 MAX_KOERPER = 12 * 1024 * 1024    # Anfrage inkl. Bildschirmfoto als Data-URI
 TIMEOUT_S = 240.0             # so lange darf eine Antwort dauern
 PULS_S = 15.0                 # Lebenszeichen im Chat-Strom; merkt so auch ein geschlossenes Fenster
+MENUE_PULS_S = 10.0           # Rechtsklick: Lebenszeichen, sonst bricht Chrome eine Anfrage ohne Antwort nach 30 s ab
 BILD_TYPEN = {".gif": "image/gif", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 _DATA_URI = re.compile(r"data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+")
 
@@ -353,12 +356,37 @@ class Bridge:
                     self._json(400, {"fehler": "kein Text"})
                     return
                 auftrag, fremd = menue_auftrag(self.path, text, daten.get("titel"), daten.get("url"))
-                try:
-                    antwort = self._auf_loop(bridge.beantworten(auftrag, fremd), TIMEOUT_S)
-                except Exception as e:
-                    self._json(500, {"fehler": f"{e}"})
+                zug = asyncio.run_coroutine_threadsafe(bridge.beantworten(auftrag, fremd), bridge.loop)
+
+                def ergebnis() -> tuple[int, dict]:
+                    if not zug.done():
+                        zug.cancel()                    # sonst läuft die Anfrage auf dem Loop weiter
+                        return 500, {"fehler": "Die Antwort hat zu lange gedauert."}
+                    try:
+                        return 200, {"antwort": zug.result() or ""}
+                    except (Exception, concurrent.futures.CancelledError) as e:
+                        return 500, {"fehler": f"{e}" or "abgebrochen"}
+
+                ende = time.monotonic() + TIMEOUT_S
+                concurrent.futures.wait([zug], timeout=min(MENUE_PULS_S, TIMEOUT_S))
+                if zug.done():
+                    self._json(*ergebnis())
                     return
-                self._json(200, {"antwort": antwort or ""})
+                # Dauert es länger, gehen die Köpfe schon hinaus und danach Leerzeichen – JSON erlaubt sie am Anfang.
+                # Der Status steht damit fest: Einen Fehler erkennt die Erweiterung am Feld „fehler“.
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self._cors()
+                    self.end_headers()
+                    while not zug.done() and (rest := ende - time.monotonic()) > 0:
+                        self.wfile.write(b" ")
+                        self.wfile.flush()
+                        concurrent.futures.wait([zug], timeout=min(MENUE_PULS_S, rest))
+                    self.wfile.write(json.dumps(ergebnis()[1], ensure_ascii=False).encode("utf-8"))
+                except OSError:
+                    zug.cancel()                        # Chrome hat aufgelegt: niemand wartet mehr
 
             def _zustand(self, _daten: dict) -> None:
                 fn = bridge.neu if self.path == "/neu" else bridge.zustand
@@ -465,7 +493,11 @@ class Bridge:
                     try:
                         return await asyncio.wait_for(fut, warten)
                     except TimeoutError:
+                        strom.put({"t": "hand_stopp"})      # die Aktion soll nicht noch verspätet laufen
                         return {"ok": False, "fehler": "Die Seite hat nicht rechtzeitig geantwortet."}
+                    except asyncio.CancelledError:
+                        strom.put({"t": "hand_stopp"})
+                        raise
                     finally:
                         bridge._hand.pop(hid, None)
                         eigene_hand.discard(hid)

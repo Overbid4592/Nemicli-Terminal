@@ -234,11 +234,11 @@ class GedaechtnisTests(unittest.TestCase):
     def test_anleitung_ohne_treffer(self):
         # die Treffer stehen an der Nachricht – im Systemprompt änderten sie ihn jede Runde (Präfix-Cache verloren)
         import persona
-        with patch.object(persona, "_gedaechtnis_block", return_value="# Gedächtnis: Treffer") as block:
-            self.assertNotIn("Treffer", persona.build_system_prompt("", kompakt_fuer_lokal=True,
+        with patch.object(persona, "_gedaechtnis_block", return_value="# Probe-Treffer") as block:
+            self.assertNotIn("Probe-Treffer", persona.build_system_prompt("", kompakt_fuer_lokal=True,
                                                                      mit_gedaechtnis=False))
             block.assert_not_called()
-            self.assertIn("Treffer", persona.build_system_prompt("", kompakt_fuer_lokal=True))
+            self.assertIn("Probe-Treffer", persona.build_system_prompt("", kompakt_fuer_lokal=True))
 
     def test_nachricht_ist_markiert(self):
         self.assertTrue(G.NACHRICHT_MARKE.startswith("# "))
@@ -369,6 +369,33 @@ class EntladenTests(unittest.TestCase):
         faden.join(2)
         self.assertTrue(self.m.geleert)
         self.assertTrue(any("1 Arbeit(en) hörten nach" in e for e in self.log), self.log)
+
+    def test_nach_der_frist_geleert_wird_nicht_mehr_gerechnet(self):
+        """Wer beim Leeren noch auf die Sperre wartet, hält eine Leihe – rechnen darf er trotzdem nicht mehr."""
+        import threading
+        import time
+        for wie in (G._rechnen, G._geliehen_gesperrt):
+            with self.subTest(wie=wie.__name__):
+                self.m = self.Motor()
+                G._motor = ("x/Test.gguf", 1, self.m)
+                ergebnis = []
+
+                def arbeit():
+                    try:
+                        with wie(self.m):
+                            ergebnis.append("gerechnet")
+                    except G.MotorWeg:
+                        ergebnis.append("weg")
+                with G._lock:                              # eine andere Rechnung hält die Sperre
+                    faden = threading.Thread(target=arbeit)
+                    faden.start()
+                    ende = time.monotonic() + 2
+                    while not G._leihen and time.monotonic() < ende:
+                        time.sleep(0.01)
+                    G._motor = None                        # entladen() war nach der Frist schneller
+                    self.m.leeren()
+                faden.join(2)
+                self.assertEqual(["weg"], ergebnis)
 
     def test_neue_leihe_waehrend_des_entladens_abgelehnt(self):
         with patch.object(G, "_entladen_laeuft", True):

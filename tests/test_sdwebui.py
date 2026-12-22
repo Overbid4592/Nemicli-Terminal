@@ -18,7 +18,7 @@ import sdwebui as W   # noqa: E402
 def _png_b64() -> str:
     from PIL import Image
     buf = io.BytesIO()
-    Image.new("RGB", (8, 8), (10, 20, 30)).save(buf, format="PNG")
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode()
 
 
@@ -125,25 +125,6 @@ class SdWebUITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class PngMetadataTests(unittest.TestCase):
-    """Speichern ohne PIL: gültiges PNG + tEXt-Metadaten (reines Python)."""
-
-    def test_png_text_chunk_roundtrip(self):
-        import struct
-        png = W._PNG_SIG + struct.pack(">I", 13) + b"IHDR" + b"\x00" * 13 + struct.pack(">I", 0)
-        png += struct.pack(">I", 0) + b"IEND" + struct.pack(">I", 0)
-        out = W._png_with_text(png, {"prompt": "ein fuchs", "leer": ""})
-        self.assertTrue(out.startswith(W._PNG_SIG))
-        # tEXt nach IHDR vorhanden, leerer Wert übersprungen
-        self.assertIn(b"tEXtprompt\x00ein fuchs", out)
-        self.assertNotIn(b"tEXtleer", out)
-        # IHDR bleibt erster Chunk
-        self.assertEqual(out[12:16], b"IHDR")
-
-    def test_non_png_left_untouched(self):
-        self.assertEqual(W._png_with_text(b"notapng", {"x": "y"}), b"notapng")
 
 
 class MergePromptTests(unittest.TestCase):

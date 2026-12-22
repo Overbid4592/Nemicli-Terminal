@@ -173,6 +173,38 @@ class Leinwand(_Basis):
         self.assertLess(time.monotonic() - t0, 5.0)
         self.assertEqual(self._farbe(s, 1279, 799), "#123456")
 
+    def test_herkunft_der_leinwand(self):
+        import bildsperre
+        import bildstempel
+        from PIL import Image
+        from PySide6.QtCore import QRect
+        s = self._malseite()
+        lw = s.leinwand
+        ki, foto = self.ordner / "ki.png", self.ordner / "foto.jpg"
+        bildstempel.speichern(Image.new("RGB", (320, 320), (90, 120, 90)), ki)
+        Image.new("RGB", (320, 320), (200, 150, 120)).save(foto)
+
+        def eigen() -> bool:
+            return bildsperre.eigenes_bild(s.leinwand_exportieren())
+        self.assertTrue(eigen())                                  # nur gezeichnet
+        lw.auswahl = QRect(0, 0, 40, 40)
+        lw.kopieren()
+        self.assertTrue(lw.einfuegen())
+        self.assertTrue(eigen())                                  # eigener Ausschnitt
+        s.laden(str(ki))
+        self.assertTrue(eigen())
+        s._bild_setzen({"pfad": str(foto)}, lambda *_a: None)
+        self.assertFalse(eigen())                                 # Foto auf einem NemiCLI-Bild
+        ziel = self.ordner / "gespeichert.png"
+        s.bild_speichern(str(ziel))
+        s.laden(str(ziel))
+        self.assertFalse(eigen())                                 # bleibt auch nach Speichern und Öffnen fremd
+        lw.neu(100, 100)
+        self.assertTrue(eigen())
+        QApplication.clipboard().setImage(QImage(str(foto)))
+        self.assertTrue(lw.einfuegen())
+        self.assertFalse(eigen())
+
     def test_auswahl_zuschneiden_einfuegen(self):
         from PySide6.QtCore import QRect
         s = self._malseite()

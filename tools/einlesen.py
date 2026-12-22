@@ -8,16 +8,16 @@ dazukommt, gehört zum nächsten Block. /einlesen und das Werkzeug gedaechtnis_e
 """
 from __future__ import annotations
 
-VOLL = 100_000
-ORANGE_AB = 50_000
-ROT_AB = 80_000
-AUTO_AB = 99_000
+VOLL = 500_000
+ORANGE_AB = VOLL // 2
+ROT_AB = VOLL * 8 // 10
+AUTO_AB = VOLL * 99 // 100
 MELDEN_NACH_S = 600.0            # so lange darf ein voller Speicher warten, bevor die KI davon erfährt
 BILD_TOKEN = 800                 # wie pricing.IMG_TOKENS
-AUFSCHRIFT = "100k"
+AUFSCHRIFT = f"{VOLL // 1000}k"
 GRUEN, ORANGE, DUNKELROT = "#2e9e4f", "#e08a1e", "#8b0000"
 LEER = "#3a3a3a"
-ZELLEN = 14                      # Breite des Balkens in der Statuszeile; mit halben Zellen 28 Schritte (je ~3,6k)
+ZELLEN = 14                      # Breite des Balkens in der Statuszeile; mit halben Zellen 28 Schritte (je ~18k)
 
 _wunsch = {"an": False}
 
@@ -57,7 +57,7 @@ def zahl(token: int) -> str:
 
 
 def zeichen(token: int | None = None, zellen: int = ZELLEN) -> str:
-    """Die Aufschrift, mittig über die Zellen: der aktuelle Stand vor dem Maß („4k │ 100k“)."""
+    """Die Aufschrift, mittig über die Zellen: der aktuelle Stand vor dem Maß („4k │ 500k“)."""
     text = AUFSCHRIFT if token is None else f"{zahl(token)} │ {AUFSCHRIFT}"
     return text.center(zellen)
 

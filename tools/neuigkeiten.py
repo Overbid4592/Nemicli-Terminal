@@ -1,9 +1,9 @@
 """neuigkeiten.py – nach einem Update erfährt jede Persönlichkeit, was NemiCLI jetzt neu kann.
 
-Quelle ist die CHANGELOG.md (liegt der exe bei, paths.ASSETS): je Eintrag „- **Überschrift** …“
-nur die Überschrift; exe-Build-Zeilen zählen nicht. Was eine Persönlichkeit schon kennt, steht
-als kurze Kennung je Eintrag in der Config (`neuigkeiten_gesehen`, je Persönlichkeitskennung).
-Beim ersten Mal gibt es nur die letzten ERSTE_TAGE Tage, nicht die ganze Geschichte.
+Quelle ist die CHANGELOG.md (liegt der exe bei, paths.ASSETS): je Version die Überschrift
+„### 11.39 – Datum: Titel“ und die fetten Anfänge ihrer Punkte. Welche Versionen eine Persönlichkeit
+kennt, steht in der Config (`neuigkeiten_gesehen`, je Persönlichkeitskennung).
+Beim ersten Mal gibt es nur die letzten ERSTE_VERSIONEN Versionen, nicht die ganze Geschichte.
 Die Notiz hängt einmal an der nächsten Nutzer-Nachricht (wie lernschleife.hinweise_abholen).
 """
 from __future__ import annotations
@@ -13,9 +13,11 @@ import re
 import threading
 from pathlib import Path
 
-ERSTE_TAGE = 2                   # erster Kontakt: Einträge der letzten zwei Tage
+ERSTE_VERSIONEN = 3              # erster Kontakt: so viele Versionen
 MAX_IN_NOTIZ = 12
-_AUSLASSEN = re.compile(r"(?i)^(exe (build|\d)|changelog\b)")
+_ALT_BEKANNT = (11, 33)          # älterer Config-Stand ohne Versionsnummern: bis hier gilt alles als bekannt
+_VERSION = re.compile(r"^### (\d+\.\d+) – [\d.]+(?:: (.+))?$")
+_AUSLASSEN = re.compile(r"(?i)nachbesserung")
 _TITEL = re.compile(r"^- \*\*(.+?)\*\*")
 
 _cache: dict = {"pfad": None, "mtime": None, "eintraege": []}
@@ -31,24 +33,35 @@ def _kennung(titel: str) -> str:
     return hashlib.sha256(titel.encode("utf-8")).hexdigest()[:12]
 
 
-def zerlegen(text: str) -> list[tuple[int, str]]:
-    """CHANGELOG → [(Tag-Nummer ab 0 = neuester, Überschrift)] in der Reihenfolge der Datei."""
-    eintraege, tag = [], -1
+def zerlegen(text: str) -> list[tuple[str, str, list[str]]]:
+    """CHANGELOG → [(Version, Titel, Punkte)] in der Reihenfolge der Datei (neueste zuerst)."""
+    versionen: list[tuple[str, str, list[str]]] = []
     for zeile in text.splitlines():
-        if zeile.startswith("### "):
-            tag += 1
+        if m := _VERSION.match(zeile):
+            versionen.append((m.group(1), (m.group(2) or "").strip(), []))
             continue
-        m = _TITEL.match(zeile)
-        if not m or tag < 0:
+        if not versionen or not (m := _TITEL.match(zeile)):
             continue
-        titel = m.group(1).replace("`", "").strip().rstrip(".:").strip()
-        if titel and not _AUSLASSEN.match(titel):
-            eintraege.append((tag, titel))
-    return eintraege
+        punkt = m.group(1).replace("`", "").strip().rstrip(".:").strip()
+        if punkt and not _AUSLASSEN.search(punkt):
+            versionen[-1][2].append(punkt)
+    return versionen
 
 
-def eintraege() -> list[tuple[int, str]]:
-    """Einträge der aktuellen CHANGELOG (gelesen nur, wenn sie sich geändert hat)."""
+def _bekannt(version: tuple[str, str, list[str]], gesehen: set[str]) -> bool:
+    nummer, _titel, punkte = version
+    if nummer in gesehen:
+        return True
+    if any("." in g for g in gesehen):
+        return False
+    # Stand aus der Zeit vor den Versionsnummern: Kennungen der damaligen Überschriften
+    if tuple(map(int, nummer.split("."))) <= _ALT_BEKANNT:
+        return True
+    return any(_kennung(t) in gesehen for t in (f"✨ Version {nummer}", *punkte))
+
+
+def eintraege() -> list[tuple[str, str, list[str]]]:
+    """Versionen der aktuellen CHANGELOG (gelesen nur, wenn sie sich geändert hat)."""
     pfad = _changelog()
     try:
         mtime = pfad.stat().st_mtime
@@ -64,6 +77,11 @@ def eintraege() -> list[tuple[int, str]]:
         return list(_cache["eintraege"])
 
 
+def _zeile(version: tuple[str, str, list[str]]) -> str:
+    nummer, titel, punkte = version
+    return f"- {nummer} " + ": ".join(t for t in (titel, " · ".join(punkte)) if t)
+
+
 def hinweis(wer: str) -> str:
     """Notiz mit dem, was `wer` noch nicht kennt ('' wenn nichts) – danach gilt es als bekannt."""
     import config
@@ -72,21 +90,20 @@ def hinweis(wer: str) -> str:
         return ""
     gesehen_alle = dict(config.load().get("neuigkeiten_gesehen") or {})
     gesehen = gesehen_alle.get(wer)
-    jetzt = [_kennung(t) for _tag, t in alle]
+    jetzt = [nummer for nummer, _titel, _punkte in alle]
     if gesehen is not None and set(jetzt) <= set(gesehen):
         return ""                                      # nichts Neues – Config bleibt unberührt
     if gesehen is None:
-        neu = [t for tag, t in alle if tag < ERSTE_TAGE]
+        neu = alle[:ERSTE_VERSIONEN]
     else:
-        bekannt = set(gesehen)
-        neu = [t for _tag, t in alle if _kennung(t) not in bekannt]
+        neu = [v for v in alle if not _bekannt(v, set(gesehen))]
     gesehen_alle[wer] = jetzt
     config.update(neuigkeiten_gesehen=gesehen_alle)
     if not neu:
         return ""
     import lernschleife
-    liste = "\n".join(f"- {t}" for t in neu[:MAX_IN_NOTIZ])
-    mehr = f"\n- … und {len(neu) - MAX_IN_NOTIZ} weitere" if len(neu) > MAX_IN_NOTIZ else ""
+    liste = "\n".join(_zeile(v) for v in neu[:MAX_IN_NOTIZ])
+    mehr = f"\n- … und {len(neu) - MAX_IN_NOTIZ} weitere Versionen" if len(neu) > MAX_IN_NOTIZ else ""
     return (lernschleife.HINWEIS_MARKE + "NemiCLI wurde aktualisiert. Neu seit deinem letzten Stand:\n"
             + liste + mehr + "\nDas kannst du jetzt. Erwähne es, wenn es passt oder der Nutzer fragt; "
             "jederzeit nachlesen, was neu ist und wie es geht: anleitung_lesen mit thema \"neu\".")

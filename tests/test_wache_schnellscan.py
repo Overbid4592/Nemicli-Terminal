@@ -160,6 +160,36 @@ class ScanFensterTest(unittest.TestCase):
                           anzeige=lambda z: "Stufe 2")
         self.assertEqual((voll["anteil"], voll["unter"]), (0.25, "Stufe 2"))
 
+    def test_meldung_nach_starten_kommt_an(self):
+        """Auch wenn sich am Stand nichts ändert (Start gescheitert), darf „Startet …“ nicht stehen bleiben."""
+        import os
+        import time
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            from PySide6.QtWidgets import QApplication
+        except ImportError:
+            self.skipTest("PySide6 fehlt")
+        import scan_fenster as SF
+        from wache import scanlauf
+        app = QApplication.instance() or QApplication([])
+        modul = mock.Mock(stand_lesen=lambda: {}, laeuft=lambda: None, anzeige=None)
+        for start, erwartet in ((mock.Mock(return_value="Start fehlgeschlagen: x"), "Start fehlgeschlagen: x"),
+                                (mock.Mock(side_effect=PermissionError("gesperrt")), "gesperrt")):
+            with self.subTest(erwartet=erwartet), mock.patch.object(scanlauf, "modul", lambda art: modul), \
+                    mock.patch.object(scanlauf, "pausiert", lambda art: False), \
+                    mock.patch.object(scanlauf, "starten", start), mock.patch.object(SF, "TAKT_MS", 20):
+                b = SF._bruecke_klasse()("schnell")
+                gezeigt = []
+                b.geaendert.connect(lambda: gezeigt.append(b.stand["meldung"]))
+                b.knopf("starten")
+                self.assertIn("⏳ Startet …", gezeigt)
+                ende = time.monotonic() + 2
+                while time.monotonic() < ende and erwartet not in gezeigt[-1]:
+                    app.processEvents()
+                    time.sleep(0.01)
+                b._takt.stop()
+                self.assertIn(erwartet, gezeigt[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

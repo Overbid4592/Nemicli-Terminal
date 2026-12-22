@@ -117,6 +117,33 @@ class Waechter(_Basis):
         self.assertEqual(tresor.pruefen(), "vernichtet")
         self.assertFalse(self.inhalt().exists())
 
+    def test_siegel_kurz_gesperrt_vernichtet_nichts(self):
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("gesperrt")):
+            self.assertEqual(tresor.pruefen(), "unklar")
+        self.assertTrue(self.inhalt().exists())
+        self.assertEqual(self.gemeldet, [])
+        self.assertEqual(tresor.bereich("schluessel"), {"TEST_API_KEY": "geheim"})   # danach wieder da
+
+    def test_windows_schloss_hakt_vernichtet_nichts(self):
+        with mock.patch.object(tresor, "_dpapi", side_effect=ValueError("Windows-Schloss: nicht geöffnet")):
+            self.assertEqual(tresor.pruefen(), "unklar")
+            tresor._merk.update(sha=None, daten=None)
+            self.assertEqual(tresor.lesen(), {})                                     # lesen: vorerst nichts
+            with self.assertRaises(tresor.Unlesbar):                                 # schreiben: nie mit leerem Stand
+                tresor.setzen("schluessel", "ANDERER_KEY", "x")
+        self.assertTrue(self.inhalt().exists())
+        self.assertEqual(self.gemeldet, [])
+        self.assertEqual(tresor.bereich("schluessel"), {"TEST_API_KEY": "geheim"})
+
+    def test_oeffnen_hakt_bei_passendem_siegel_vernichtet_nichts(self):
+        tresor._merk.update(sha=None, daten=None)
+        with mock.patch.object(tresor, "_entschluesseln", side_effect=ValueError("Windows-Schloss")):
+            self.assertEqual(tresor.lesen(), {})
+            with self.assertRaises(tresor.Unlesbar):
+                tresor.setzen("schluessel", "ANDERER_KEY", "x")
+        self.assertTrue(self.inhalt().exists())
+        self.assertEqual(tresor.bereich("schluessel"), {"TEST_API_KEY": "geheim"})
+
     def test_beim_lesen_geprueft(self):
         self.inhalt().write_bytes(b"NTR1" + os.urandom(80))
         self.assertEqual(tresor.bereich("schluessel"), {})

@@ -139,8 +139,8 @@ class Schalter(_Basis):
             self.assertIn("belegt", KZ.einstell_speichern({"office_verknuepfung": True}))
 
     def test_andere_werte_gehen_in_die_config(self):
-        self.assertIsNone(KZ.einstell_speichern({"bild_stempel": False}))
-        self.assertEqual({"bild_stempel": False}, self.cfg)
+        self.assertIsNone(KZ.einstell_speichern({"bild_trt": False}))
+        self.assertEqual({"bild_trt": False}, self.cfg)
 
 
 class Sitzung(_Basis):

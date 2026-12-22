@@ -101,6 +101,17 @@ class PlanTests(unittest.TestCase):
         plan.runde_neu()
         self.assertEqual(([comic], []), plan.medien_begrenzen([comic]))
 
+    def test_kugel_hoechstens_fuenf(self):
+        import modes
+        modes.kugel_runde(True)
+        self.addCleanup(modes.kugel_runde, False)
+        fuenf, sechs = ({"tool": "bild_serie", "varianten": ["a"] * n} for n in (5, 6))
+        self.assertEqual([sechs], plan.medien_begrenzen([sechs])[1])
+        self.assertIn("höchstens 5", plan.medien_text([sechs]))
+        self.assertEqual([fuenf], plan.medien_begrenzen([fuenf])[0])
+        self.assertEqual(5, plan.medien_gesamt())
+        self.assertEqual([], plan.medien_begrenzen([{"tool": "bild_malen"}])[0])
+
     def test_fehlgeschlagenes_bild_zaehlt_nicht(self):
         plan.medien_begrenzen([{"tool": "bild_serie", "varianten": ["a"] * 10}])
         self.assertEqual([], plan.medien_begrenzen([{"tool": "bild_malen"}])[0])

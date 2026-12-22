@@ -517,6 +517,37 @@ class WeckerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(geweckt))
         self.assertEqual({f"n{i}" for i in range(5)}, set(geweckt[0][0]))
 
+    async def test_gespraech_an_der_kugel_geht_normalen_alarmen_vor(self):
+        sp, geweckt, w = self._aufbau(urteilen=True)
+        ruhe = [0.0]
+        w._chat_ruhe = lambda: ruhe[0]
+        leise = [E.Alarm(f"n{i}", "x", E.Schwere.MITTEL, "R008") for i in range(5)]
+        with mock.patch.object(WK, "VORRANG_TAKT_S", 0.05):
+            sp.alarme_schreiben(leise)
+            w.alarm(leise)
+            await asyncio.sleep(0.3)
+            self.assertEqual([], geweckt)                 # der Nutzer redet gerade
+            hoch = E.Alarm("h", "x", E.Schwere.HOCH, "R006")
+            sp.alarme_schreiben([hoch])
+            w.alarm([hoch])
+            await asyncio.sleep(0.5)
+            self.assertEqual([["h"]], [g[0] for g in geweckt])      # hoch: sofort, und nur der
+            ruhe[0] = WK.VORRANG_RUHE_S + 1
+            await asyncio.sleep(0.5)
+        self.assertEqual({f"n{i}" for i in range(5)}, set(geweckt[1][0]))
+
+    async def test_vorrang_hat_eine_grenze(self):
+        sp, geweckt, w = self._aufbau(urteilen=True)
+        w._chat_ruhe = lambda: 0.0                        # redet ohne Pause
+        leise = [E.Alarm(f"n{i}", "x", E.Schwere.MITTEL, "R008") for i in range(5)]
+        with mock.patch.object(WK, "VORRANG_TAKT_S", 0.05), mock.patch.object(WK, "VORRANG_MAX_S", 0.4):
+            sp.alarme_schreiben(leise)
+            w.alarm(leise)
+            await asyncio.sleep(0.25)
+            self.assertEqual([], geweckt)
+            await asyncio.sleep(0.7)
+        self.assertEqual(1, len(geweckt))
+
     async def test_nachhaken_einmal_dann_ruhe(self):
         sp, geweckt, w = self._aufbau(urteilen=False)
         leise = [E.Alarm(f"n{i}", "x", E.Schwere.NIEDRIG, "R008") for i in range(5)]
@@ -1416,6 +1447,67 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         self.assertEqual(300, r["ereignisse"])
         gelernt = self.sp.lern_ereignisse(jetzt - 7 * 86400, jetzt - 86400, limit=300)
         self.assertLess(gelernt[0].zeit, jetzt - 6 * 86400)              # auch die ältesten Tage
+
+    def _ki(self, ts, aktion="ki_prozess"):
+        return E.Ereignis(E.KI, aktion, "x", prozess="git.exe", zeit=ts, extra={"ki": "Test-KI"})
+
+    def test_ki_prozesse_verdraengen_nichts_anderes(self):
+        jetzt = time.time()
+        self.sp.ereignisse_schreiben([prozess("alt.exe", ts=jetzt - 5 * 86400 + i) for i in range(50)]
+                                     + [self._ki(jetzt - 5 * 86400, "ki_tat")]
+                                     + [self._ki(jetzt - 3600 + i) for i in range(500)])
+        self.sp.aufraeumen(14, 100, max_ki_prozesse=80)
+        arten = [e.aktion for e in self.sp.ereignisse(limit=1000)]
+        self.assertEqual(80, arten.count("ki_prozess"))                 # eigenes Fach, die neuesten bleiben
+        self.assertEqual(50, sum(e.prozess == "alt.exe" for e in self.sp.ereignisse(limit=1000)))
+        self.assertEqual(1, arten.count("ki_tat"))
+
+    def test_lernmenge_ohne_ki_ereignisse(self):
+        """KI-Ereignisse zählen nicht in die Höchstmenge der übrigen Modelle; ihre Schatten-Funde belasten die Kette."""
+        jetzt = time.time()
+        normal = [prozess(f"p{i % 6}.exe", ts=jetzt - 3 * 86400 + i * 10, cpu=float(i % 7)) for i in range(100)]
+        fund = self._ki(jetzt - 3 * 86400)
+        fund.pid, fund.start, fund.extra["ki_fund"] = 77, 5.0, True
+        kette = prozess("kette.exe", ts=jetzt - 3 * 86400)
+        kette.pid, kette.start = 77, 5.0
+        self.sp.ereignisse_schreiben([*normal, fund, kette]
+                                     + [self._ki(jetzt - 3 * 86400 + i) for i in range(900)])
+        gelernt = self.sp.lern_ereignisse(jetzt - 7 * 86400, jetzt - 86400, limit=100, ohne_ki=True)
+        self.assertEqual({e.id for e in normal}, {e.id for e in gelernt})
+
+    def _ml_fall(self, score, gruende=("neu",), regel=False, dl=False, trainiert=True):
+        self.e["ml"] = True
+        m = self._motor()
+        m.detektor.trainiert = trainiert
+        m.detektor.bewerten = lambda e: (score, list(gruende))
+        m.folgen.bewerten = lambda e: (0.999, "a: b (p=0)") if dl else (0.0, "")
+        m.regeln.pruefen = lambda e: [E.Alarm("t", "x", E.Schwere.MITTEL, "R003", ereignis_id=e.id)] if regel else []
+        e, alarme = prozess("x.exe"), []
+        m._bewerten_in(e, alarme)
+        self.assertTrue(e.anomalie)                                      # notiert wird immer
+        return "ML-001" in [a.regel for a in alarme], m, e
+
+    def test_ml_allein_weckt_nur_bei_sehr_hohem_wert(self):
+        ja, m, e = self._ml_fall(0.98)
+        self.assertFalse(ja)
+        self.assertEqual((1, 1), (m.anomalien, m.ml_notiert))
+        self.assertNotIn("alarm", e.extra)
+        self.assertTrue(self._ml_fall(0.996)[0])
+
+    def test_schwaches_ml_braucht_eine_zweite_stimme(self):
+        self.assertTrue(self._ml_fall(0.98, regel=True)[0])
+        self.assertTrue(self._ml_fall(0.98, dl=True)[0])                 # auch im Schattenmodus
+        self.assertTrue(self._ml_fall(0.98, gruende=("im Training nie gesehen: port",))[0])
+        self.assertTrue(self._ml_fall(0.98, trainiert=False)[0])         # Kaltstart: wie bisher
+
+    def test_schwelle_des_nutzers_ueber_ml_allein_gilt(self):
+        self.e["schwelle"], self.e["ml_allein"] = 0.9999, 0.995
+        self.e["ml"] = True
+        m = self._motor()
+        m.detektor.trainiert, m.detektor.bewerten = True, lambda e: (0.998, [])
+        alarme = []
+        m._bewerten_in(prozess("x.exe"), alarme)
+        self.assertFalse([a for a in alarme if a.regel == "ML-001"])
 
     def test_ki_kann_sich_nicht_seltener_wecken(self):
         self.e["trigger_ab"] = "hoch"

@@ -269,8 +269,8 @@ class Nachbessern(unittest.TestCase):
         self.assertEqual(a["staerke"], krea.DEFAULTS["gesicht_staerke"])
         self.assertEqual(krea.GESICHT_SATZ, a["prompt"])         # nur das Gesicht, nicht die Szene
         self.assertNotIn("garden", a["prompt"])
-        self.assertEqual(neu[130, 140].tolist(), [220, 220, 220])
-        self.assertEqual(neu[5, 5].tolist(), [100, 100, 100])
+        self.assertLessEqual(abs(neu[130, 140].astype(int) - 220).max(), 1)      # ± Wasserzeichen
+        self.assertLessEqual(abs(neu[5, 5].astype(int) - 100).max(), 1)
         self.assertIsNone(a["lora"])                             # ohne LoRA gemalt: ohne nachgemalt
 
     def test_malt_mit_der_lora_des_bildes(self):

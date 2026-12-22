@@ -800,10 +800,12 @@ def _neuer_text(act: dict, p: Path) -> str | None:
         return str(act.get("inhalt") or "")
     if tool == "datei_bearbeiten":
         try:
-            alt = p.read_text(encoding="utf-8")
+            alt = p.read_bytes().decode("utf-8").replace("\r\n", "\n")
         except OSError:
             alt = ""
-        return alt.replace(str(act.get("alt") or ""), str(act.get("neu") or ""), 1)
+        # genau wie actions._datei_bearbeiten: alle Stellen, Zeilenenden vereinheitlicht
+        suchen, ersetzen = (str(act.get(f) or "").replace("\r\n", "\n") for f in ("suchen", "ersetzen"))
+        return alt.replace(suchen, ersetzen) if suchen else alt
     return None
 
 

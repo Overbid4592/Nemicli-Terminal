@@ -176,6 +176,11 @@ class MusikKarte(unittest.TestCase):
 
 
 class Vollbild(unittest.TestCase):
+    def setUp(self):
+        import hintergrund                            # die Kopfzeile zeigt das Register: ohne Reste anderer Tests
+        hintergrund._test_reset()
+        self.addCleanup(hintergrund._test_reset)
+
     def _app(self, handler):
         import screen_tx
         from test_screen_tx import _Ctx

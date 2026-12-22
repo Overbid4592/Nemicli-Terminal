@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import types
 import time
 import unittest
 from pathlib import Path
@@ -186,6 +187,9 @@ class Sichtbarkeit(unittest.TestCase):
         with patch.object(kontextmenue, "nemicli_laeuft", return_value=True), \
                 patch.object(L, "zuschauen_an", return_value=False):
             self.assertFalse(d.kugel_sichtbar())
+            for rand, da in (("rechts", True), ("", False)):           # angeheftet bleibt sie neben dem Terminal
+                d.kugel = types.SimpleNamespace(fenster=types.SimpleNamespace(rand=rand))
+                self.assertEqual(da, d.kugel_sichtbar())
         with patch.object(kontextmenue, "nemicli_laeuft", return_value=False):
             self.assertTrue(d.kugel_sichtbar())
 
