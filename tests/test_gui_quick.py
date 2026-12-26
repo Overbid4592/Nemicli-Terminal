@@ -807,9 +807,11 @@ class Starten(unittest.TestCase):
                 mock.patch.object(GQ, "GuiQuick", return_value=kaputt), \
                 mock.patch.object(GF, "leitung_oeffnen", return_value=leitung), \
                 mock.patch.object(GF, "Fenster") as alt, mock.patch.object(GQ.quickbasis, "vermerken"), \
-                mock.patch.object(GF, "_dunkler_rahmen"), mock.patch.object(APP, "exec", return_value=0):
+                mock.patch.object(GF, "_dunkler_rahmen"), mock.patch.object(GF, "kugel_anhaengen") as kugel, \
+                mock.patch.object(APP, "exec", return_value=0):
             self.assertEqual(0, GQ.starten())
         alt.assert_called_once_with(leitung)
+        kugel.assert_called_once_with(alt.return_value)                  # Kugel-Knopf wie im Terminal
         kaputt.deleteLater.assert_called_once()
 
     def test_ohne_sitzung_kein_fenster(self):
@@ -819,7 +821,8 @@ class Starten(unittest.TestCase):
 
     def test_start_nutzt_quick(self):
         self.assertIn("_ENDE(gui_quick.starten())", (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8"))
-        self.assertIn("gui_quick.starten()", (ROOT / "ui" / "fensterstart.py").read_text(encoding="utf-8"))
+        import fensterstart
+        self.assertEqual("gui_quick", fensterstart._MODUL["gui"])
 
 
 if __name__ == "__main__":

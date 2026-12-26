@@ -3,7 +3,7 @@ Die Windows-Aufgabenplanung wird hier nie angefasst (alles gemockt)."""
 import os
 import sys
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -64,10 +64,11 @@ class Bruecke(unittest.TestCase):
         self.b.stundenUmschalten()
         self.assertEqual(self.b.eingabe(), "alle 3 minuten")
         self.b.artSetzen("einmal")
-        self.b.tagKlick("2026-12-24")
-        self.assertEqual(self.b.eingabe(), "einmal 2026-12-24 17:05")
+        ziel = max(HEUTE, date.today()) + timedelta(days=30)            # die Vorschau rechnet mit der echten Uhr
+        self.b.tagKlick(ziel.isoformat())
+        self.assertEqual(self.b.eingabe(), f"einmal {ziel.isoformat()} 17:05")
         self.b.tagKlick("2026-11-01")                                   # Vergangenheit: Datum bleibt
-        self.assertEqual(self.b.datum, date(2026, 12, 24))
+        self.assertEqual(self.b.datum, ziel)
         self.assertEqual(self.b.stand["vorschau_farbe"], "text")
 
     def test_vorschlag_speichert_nicht_von_selbst(self):

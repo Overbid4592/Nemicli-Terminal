@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+import psutil
+
 ROOT = Path(__file__).resolve().parents[1]
 for _d in ("core", "engines", "tools", "ui"):
     if str(ROOT / _d) not in sys.path:
@@ -67,9 +69,19 @@ class EigenerElternort(unittest.TestCase):
     def test_eigener_interpreter_und_ohne_pfad(self):
         e = _start("powershell.exe", self.RAHMEN, eltern="python.exe", eltern_exe=sys.executable)
         self.assertTrue(R.eigener_aufruf(e))
-        self.assertTrue(R.eigener_aufruf(_start("powershell.exe", self.RAHMEN, eltern="python.exe")))
+        self.assertFalse(R.eigener_aufruf(_start("powershell.exe", self.RAHMEN, eltern="python.exe")))
         e = _start("powershell.exe", self.RAHMEN, eltern="nemicli.exe", eltern_exe=r"D:\Programme\NemiCLI\NemiCLI.exe")
-        self.assertTrue(R.eigener_aufruf(e))                                   # andere Installation
+        self.assertFalse(R.eigener_aufruf(e))                                  # Name und Ort reichen nicht
+
+    def test_angemeldeter_prozess_an_anderem_ort(self):
+        from wache import ausweis
+        self.assertTrue(ausweis.anmelden())
+        start = psutil.Process().create_time()
+        e = _start("powershell.exe", self.RAHMEN, eltern="nemicli.exe", eltern_exe=r"D:\Programme\NemiCLI\NemiCLI.exe")
+        e.ppid, e.eltern_start = os.getpid(), start
+        self.assertTrue(R.eigener_aufruf(e))
+        e.eltern_start = start - 60                                            # PID neu vergeben
+        self.assertFalse(R.eigener_aufruf(e))
 
 
 class NachgeholteStarts(unittest.TestCase):

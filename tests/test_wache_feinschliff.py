@@ -40,6 +40,11 @@ class Wurzel(unittest.TestCase):
         exe.write_bytes(b"MZ eigen")
         summe = H.sha256_datei(str(exe))
         (exe.parent / H.SUMMEN_DATEI).write_text(f"{summe}  NemiCLI.exe\n", encoding="utf-8")
+        self.assertFalse(H.eigene_bestaetigt(str(exe)))                       # Liste neben fremder Datei belegt nichts
+        self.assertEqual(SY.ROT, SY.ampel(_eintrag(status="UntrustedRoot", pfad=str(exe)))[0])
+        p = mock.patch.object(H, "installationsordner", return_value=os.path.normcase(str(exe.parent)))
+        p.start()
+        self.addCleanup(p.stop)
         self.assertTrue(H.eigene_bestaetigt(str(exe)))
         farbe, grund = SY.ampel(_eintrag(status="UntrustedRoot", pfad=str(exe)))
         self.assertEqual(SY.GELB, farbe)

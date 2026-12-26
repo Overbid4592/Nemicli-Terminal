@@ -1,6 +1,7 @@
 """Wache: DNS-Gegenprobe, Prüfsumme der eigenen exe, Pfad und Netzziele aus VS-001-Alarmen, Werkzeug netz."""
 
 import hashlib
+import os
 import shutil
 import sys
 import tempfile
@@ -50,6 +51,15 @@ class EigeneSumme(unittest.TestCase):
         self.exe = self.ordner / "NemiCLIc.exe"
         self.exe.write_bytes(b"inhalt")
         self.sha = hashlib.sha256(b"inhalt").hexdigest()
+        p = mock.patch.object(herkunft, "installationsordner", return_value=os.path.normcase(str(self.ordner)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_ausserhalb_der_installation(self):
+        self._liste(f"{self.sha}  NemiCLIc.exe\n")
+        with mock.patch.object(herkunft, "installationsordner", return_value=os.path.normcase(r"C:\anders")):
+            self.assertIn("belegt nichts", herkunft.eigene_summe(str(self.exe)))
+            self.assertFalse(herkunft.eigene_bestaetigt(str(self.exe)))
 
     def _liste(self, text: str) -> None:
         (self.ordner / herkunft.SUMMEN_DATEI).write_text(text, encoding="utf-8")

@@ -285,6 +285,15 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.02)
 
 
+class Untertitel(unittest.TestCase):
+    def test_laedt_nichts_nach(self):
+        import buehne_quick as BQ
+        self.assertEqual(BQ.nur_text("Hallo ![Bild](https://example.com/x.png?d=1) du"), "Hallo Bild du")
+        self.assertEqual(BQ.nur_text("![a][ref]"), "a")
+        self.assertEqual(BQ.nur_text('<img src="file://example/x">'), '&lt;img src="file://example/x">')
+        self.assertEqual(BQ.nur_text("**fett** und 3 < 4"), "**fett** und 3 < 4")
+
+
 class Fenster(unittest.TestCase):
     def setUp(self):
         import buehne_quick as BQ

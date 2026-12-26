@@ -361,5 +361,34 @@ class Werkzeuge(unittest.TestCase):
         self.assertIn("oder nur EIN Werkzeug", persona.kompakt(persona.base_prompt()))
 
 
+class PaketePruefen(unittest.TestCase):
+    def test_bericht_und_grundversion(self):
+        import luecken
+        import paketinfo
+        gefragt = {}
+
+        def pruefen(p):
+            gefragt.update(p)
+            return {"b": [luecken.Luecke(id="CVE-1", schwere="hoch", text="Absturz")],
+                    "c": [luecken.Luecke(id="MAL-1", schadcode=True, text="boese")]}
+        text, ok = paketinfo.sicherheit({"a": "2.0+cu135", "b": "1.0", "c": "1"}, pruefen)
+        self.assertTrue(ok)
+        self.assertEqual("2.0", gefragt["a"])
+        self.assertLess(text.index("- c 1"), text.index("- b 1.0"))            # Schadpaket zuerst
+        self.assertIn("noch ohne Behebung", text)
+        self.assertIn("keine bekannten Lücken", paketinfo.sicherheit({"a": "1"}, lambda p: {})[0])
+
+        def ohne_netz(p):
+            raise OSError("weg")
+        self.assertFalse(paketinfo.sicherheit({"a": "1"}, ohne_netz)[1])
+
+    def test_ki_darf_es_ohne_rueckfrage(self):
+        import actions
+        import modes
+        self.assertFalse(actions.ACTIONS["pakete_pruefen"]["confirm"])
+        self.assertIn("pakete_pruefen", modes.READ_TOOLS)
+        self.assertIn("pakete_pruefen", actions._WEB_TOOLS)
+
+
 if __name__ == "__main__":
     unittest.main()

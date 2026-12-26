@@ -136,7 +136,7 @@ class StartOhneBefehlszeileTests(unittest.TestCase):
                 text = r"Schau dir bitte dieses Bild an: C:\Bilder\%USERNAME% & Co.png"
                 self.assertTrue(ECHT_STARTEN(text))
                 self.assertEqual(K.INBOX_DATEI.read_text(encoding="utf-8"), text)
-                self.assertEqual(aufrufe, [["cmd", "/c", "start", "", str(K.NEMICLI_CMD)]])
+                self.assertEqual(aufrufe, [[K._cmd(), "/c", "start", "", str(K.NEMICLI_CMD)]])
             finally:
                 K.INBOX_DATEI, K.NEMICLI_CMD, K.subprocess.Popen = alt
 

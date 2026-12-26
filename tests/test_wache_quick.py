@@ -108,7 +108,7 @@ class Ansichten(unittest.TestCase):
              "regel_text": "Text", "signatur": "signiert: Beispiel", "aufgabe": "\\Aufgabe", "aufgabe_zustand": "Bereit",
              "verlauf": [ALARME[0]], "status": "offen"}
         s = WQ.steckbrief_ansicht(a, {"id": "a2", "urteil": "harmlos", "grund": "weil"})
-        self.assertEqual(s["kacheln"], [{"titel": "Ort", "wert": "unbekannt", "farbe": "warn"}])
+        self.assertEqual(s["kacheln"], [{"titel": "Ort", "wert": "unbekannt", "farbe": "warn", "zusatz": ""}])
         self.assertEqual(s["belege"][-1], ["Regel", "R019 – Text"])
         self.assertEqual(s["signatur"]["farbe"], "ok")
         self.assertEqual([k["art"] for k in s["aufgabe"]["knoepfe"]], ["deaktivieren", "loeschen"])

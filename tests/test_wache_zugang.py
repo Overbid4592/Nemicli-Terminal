@@ -1,6 +1,7 @@
 """Wache ↔ NemiCLI: Lebenszeichen behält Start und Build, Neustart bei anderem Stand,
 Stopp binnen Sekunden, Startschalter der Kugel, Entladen des lokalen Modells."""
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -64,6 +65,28 @@ def _dienst_ohne_start(**felder):
     for k, v in felder.items():
         setattr(d, k, v)
     return d
+
+
+class StoppDatei(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.datei = Path(tmp.name) / "stopp"
+        for p in (mock.patch.object(zugang, "STOPP", self.datei), mock.patch("protokoll.schreibe")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_nur_mit_unterschrift_pid_und_frisch(self):
+        from wache import ausweis
+        gut = {"zeit": time.time(), "pid": os.getpid()}
+        ausweis.schreiben(self.datei, "stopp", gut)
+        self.assertTrue(zugang.stopp_gewuenscht())
+        self.datei.write_text(str(time.time()), encoding="utf-8")
+        self.assertFalse(zugang.stopp_gewuenscht())
+        self.assertFalse(self.datei.exists())
+        for daten in ({**gut, "zeit": time.time() - 3600}, {**gut, "pid": os.getpid() + 1}):
+            ausweis.schreiben(self.datei, "stopp", daten)
+            self.assertFalse(zugang.stopp_gewuenscht(), daten)
 
 
 class Dienst(unittest.TestCase):

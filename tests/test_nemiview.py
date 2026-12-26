@@ -350,10 +350,10 @@ class ZeichnenUndFensterTests(Basis):
         leitung.ereignis.emit({"t": "neu_fertig", "neu": ["notiz"], "app": F.NEU_APP})
         self.assertFalse(s.baut)
         self.assertEqual(4, s.raster.count())
-        with mock.patch.object(F.QMessageBox, "question", return_value=F.QMessageBox.StandardButton.No):
+        with mock.patch.object(F, "_fragen", return_value=False):
             s.entfernen("notiz")                                       # Nein: nichts geschickt
         self.assertEqual("neue_app", leitung.gesendet[-1]["op"])
-        with mock.patch.object(F.QMessageBox, "question", return_value=F.QMessageBox.StandardButton.Yes):
+        with mock.patch.object(F, "_fragen", return_value=True):
             s.entfernen("notiz")
         self.assertEqual({"op": "entfernen", "app": "notiz"}, leitung.gesendet[-1])
         shutil.rmtree(neu)

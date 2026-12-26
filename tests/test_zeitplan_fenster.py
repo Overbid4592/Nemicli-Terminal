@@ -170,13 +170,11 @@ class Fenster(_Ordner):
             encoding="utf-8")
         f = self._fenster({"aktion": "loeschen", "name": "Weg", "wer": "Alpha"})
         self.assertEqual("Weg", f.geladen)
-        with mock.patch.object(zeitplan_fenster.QMessageBox, "question",
-                               return_value=zeitplan_fenster.QMessageBox.StandardButton.No), \
+        with mock.patch("rueckfrage.fragen", return_value=False), \
                 mock.patch.object(Z, "loeschen") as weg:
             f.loeschen()
             weg.assert_not_called()
-        with mock.patch.object(zeitplan_fenster.QMessageBox, "question",
-                               return_value=zeitplan_fenster.QMessageBox.StandardButton.Yes), \
+        with mock.patch("rueckfrage.fragen", return_value=True), \
                 mock.patch.object(Z, "loeschen", return_value="Aufgabe 'Weg' gelöscht.") as weg:
             f.loeschen()
             weg.assert_called_once_with("Weg")

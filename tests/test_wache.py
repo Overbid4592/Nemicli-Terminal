@@ -58,7 +58,9 @@ class Regeln(unittest.TestCase):
     def test_eigene_powershell_auch_aus_der_konsolen_exe(self):
         cmd = R.EIGENER_RAHMEN + "; Get-Process -NoProfile -NonInteractive"
         for eltern in ("NemiCLI.exe", "NemiCLIc.exe", "python.exe"):
-            self.assertNotIn("R001", self.ids(prozess("powershell.exe", eltern, cmd=cmd)), eltern)
+            ort = str(Path(sys.executable).with_name(eltern))
+            self.assertNotIn("R001", self.ids(prozess("powershell.exe", eltern, cmd=cmd, eltern_exe=ort)), eltern)
+            self.assertIn("R001", self.ids(prozess("powershell.exe", eltern, cmd=cmd)), eltern)     # nur der Name
         self.assertIn("R001", self.ids(prozess("powershell.exe", "winword.exe", cmd=cmd)))
 
     def test_r006_r007_beaconing(self):
@@ -102,9 +104,11 @@ class Regeln(unittest.TestCase):
         cmd = "powershell -enc AAAA " + R.EIGENER_RAHMEN
         self.assertIn("R001", self.ids(prozess("powershell.exe", "python.exe", cmd=cmd)))
         self.assertTrue(R.eigener_aufruf(prozess("powershell.exe", "python.exe",
-                                                 cmd="powershell -NoProfile -Command " + R.EIGENER_RAHMEN + "; Get-Date")))
+                                                 cmd="powershell -NoProfile -Command " + R.EIGENER_RAHMEN + "; Get-Date",
+                                                 eltern_exe=sys.executable)))
         self.assertTrue(R.eigener_aufruf(prozess("powershell.exe", "python.exe",          # so baut subprocess die Zeile
-                                                 cmd='powershell -NoProfile -Command "' + R.EIGENER_RAHMEN + '; Get-Date"')))
+                                                 cmd='powershell -NoProfile -Command "' + R.EIGENER_RAHMEN + '; Get-Date"',
+                                                 eltern_exe=sys.executable)))
 
     def test_r007_auch_bei_langsamem_takt(self):
         treffer = set()
@@ -1386,6 +1390,20 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         self.assertTrue(self.sp.profil_bekannt("gut.exe"))
         self.assertEqual(1, m.neue_profile)
 
+    def test_profil_holt_auffaelliges_nach(self):
+        m = self._motor()
+        jetzt = time.time()
+        self.assertEqual(0, m._profil_nachholen(jetzt - 60))                         # erster Lauf: nur die Marke
+        e = prozess("selten.exe", exe=r"C:\P\selten.exe", ts=jetzt)
+        e.anomalie, e.score = True, 0.99
+        m._profil_lernen(e, belastet=False)
+        self.sp.ereignisse_schreiben([e])
+        self.assertEqual(0, m._profil_nachholen(jetzt + 2 * 86400))
+        self.assertFalse(self.sp.profil_bekannt("selten.exe"))
+        self.assertEqual(1, m._profil_nachholen(jetzt + 3 * 86400 + 60))
+        self.assertTrue(self.sp.profil_bekannt("selten.exe"))
+        self.assertEqual(0, m._profil_nachholen(jetzt + 4 * 86400))                  # nur einmal
+
     def test_bekannt_gilt_nicht_am_fremden_ort(self):
         m = self._motor()
         self.sp.bekannt_merken("prozess:chrome.exe", "prozess", "chrome.exe", "Google Chrome", "Browser.", "Test")
@@ -1412,6 +1430,8 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         self.assertTrue(m.stand()["ml"]["pausiert"])
         F.pause_marke(m.folgen.ordner).parent.mkdir(parents=True, exist_ok=True)
         F.pause_marke(m.folgen.ordner).write_text("1", encoding="utf-8")
+        self.assertFalse(F.pausiert(m.folgen.ordner))                               # ohne Unterschrift keine Pause
+        F.ausweis.marke_setzen(F.pause_marke(m.folgen.ordner))
         self.assertIn("zurückgedreht", m.folgen_trainieren())
         self.assertIn("zurückgedreht", self.W.folgen_zeile({**m.stand()["dl"], "trainiert": True}))
         m.trainieren("Nutzer")                                                       # der Nutzer hebt die Pause auf
@@ -1632,7 +1652,7 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         rahmen = ("powershell -NoProfile -NonInteractive -Command $ProgressPreference='SilentlyContinue'; "
                   "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
                   "$ErrorActionPreference='Stop'; try { Get-Process } catch { exit 1 }")
-        eigen = prozess(name="powershell.exe", eltern="python.exe", cmd=rahmen)
+        eigen = prozess(name="powershell.exe", eltern="python.exe", cmd=rahmen, eltern_exe=sys.executable)
         self.assertEqual([], r.pruefen(eigen))
         self.assertEqual(1, r.treffer["eigen"])
         # derselbe Rahmen unter fremdem Elternprozess: KEINE Ausnahme

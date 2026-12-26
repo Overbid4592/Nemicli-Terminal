@@ -96,8 +96,8 @@ class WacheEinstellungen(unittest.TestCase):
 
 class Fensterstart(unittest.TestCase):
     def test_gruppe_und_gefahren_ohne_terminalfenster(self):
-        for schalter in ("--gruppe", "--gefahren"):
-            self.assertIsNone(fensterstart.ziel(["x", schalter], True, True), schalter)
+        self.assertEqual("gruppe", fensterstart.ziel(["x", "--gruppe"], True, True))
+        self.assertIsNone(fensterstart.ziel(["x", "--gefahren"], True, True))
         self.assertIn("--gruppe", fensterstart.NEBENFENSTER)
         self.assertIn("--gefahren", fensterstart.HINTERGRUND)
 

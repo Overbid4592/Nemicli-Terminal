@@ -1,4 +1,4 @@
-"""Charakter-Galerie (/charaktere): Zufall, Auswahl (ab 18, bis zu 8 Eigenschaften), Aussehen, Vorschläge der KI,
+"""Charakter-Galerie (/charakter): Zufall, Auswahl (ab 18, bis zu 8 Eigenschaften), Aussehen, Vorschläge der KI,
 Porträts, ✨ Verbessern, Namen, Übernehmen ins Profil – Bausteine, Sitzungs-Brücke und Fenster, ohne Krea und ohne echtes Modell.
 
 python -m unittest tests.test_charaktergalerie

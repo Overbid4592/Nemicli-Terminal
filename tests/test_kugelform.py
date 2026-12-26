@@ -199,6 +199,18 @@ class FensterSeite(_Dateien):
         self.f.close()
         self.assertFalse(F.FORM.exists())
 
+    def test_ruhend_meldet_und_holt_nichts(self):
+        """Solange /gui die Kugel führt, schreibt das Terminal nichts und lässt sich nicht holen."""
+        F.FORM.unlink()
+        self.k.ruhen(True)
+        self.k.stand_setzen("arbeitet", True)
+        self.assertFalse(F.FORM.exists())
+        F.holen(os.getpid())
+        self.k._ticken()
+        self.assertTrue(F.HOLEN.exists())                       # der Wunsch bleibt dem gemeinten Fenster
+        self.k.ruhen(False)
+        self.assertEqual(("fenster", True), (F.fenster()["form"], F.fenster()["arbeitet"]))
+
     def test_start_aus_der_kugel_wird_immer_sichtbar(self):
         F.kugel_melden(700, 500, 64)
         self.k.erster_auftritt()                                # ohne Wunsch: nichts

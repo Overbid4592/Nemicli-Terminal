@@ -69,6 +69,18 @@ class Fenster(unittest.TestCase):
         self.f.close()
         self.f.deleteLater()
 
+    def test_meldung_beim_wechsel(self):
+        self.b.figurKlick(2)
+        self.assertIn("PersonB wird aktiv", self.b.status[0])
+        self.lt.ereignis.emit(LISTE)                                                 # noch der alte: weiter warten
+        self.assertIn("wird aktiv", self.b.status[0])
+        self.lt.ereignis.emit({**LISTE, "aktiv": {**LISTE["aktiv"], "key": "personb", "name": "PersonB"}})
+        self.assertEqual("✅ PersonB ist aktiv.", self.b.status[0])
+        self.b.figurKlick(2)
+        self.lt.ereignis.emit({"t": "fehler", "text": "geht nicht"})
+        self.lt.ereignis.emit({**LISTE, "aktiv": {**LISTE["aktiv"], "key": "personb", "name": "PersonB"}})
+        self.assertIn("geht nicht", self.b.status[0])                                # der Fehler bleibt stehen
+
     @property
     def st(self):
         return self.b.stand

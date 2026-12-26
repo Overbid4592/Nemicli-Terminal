@@ -55,14 +55,14 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(["evtlog_dienst_installiert"], [e.aktion for e in ev])
         self.assertEqual([], self.s.sammeln())
 
-    def test_eigener_powershell_rahmen_bleibt_draussen(self):
+    def test_eigener_powershell_rahmen_wird_nur_vermerkt(self):
         kanal = "Microsoft-Windows-PowerShell/Operational"
         self.s.sammeln()
         self.kanaele[kanal] = [xml(4104, 1, {"ScriptBlockText": R.EIGENER_RAHMEN + "; Get-Date"}),
                                xml(4104, 2, {"ScriptBlockText": "IEX (fremd)", "Path": r"C:\x\a.ps1"})]
         ev = self.s.sammeln()
-        self.assertEqual(1, len(ev))
-        self.assertEqual(r"C:\x\a.ps1", ev[0].datei)
+        self.assertEqual(2, len(ev))
+        self.assertEqual([r"C:\x\a.ps1"], [e.datei for e in ev if "eigene Aufrufe" not in e.text])
 
 
 class RegelTests(unittest.TestCase):

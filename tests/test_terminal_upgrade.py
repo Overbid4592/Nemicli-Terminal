@@ -28,6 +28,14 @@ def _zellen(text: str) -> list:
     return list(text)
 
 
+def setUpModule():
+    """Fenster in der vorgesehenen Größe: der unsichtbare Bildschirm ist kleiner, und keine gemerkte Lage gilt."""
+    import fensterlage
+    p = mock.patch.object(fensterlage, "anwenden")
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
 class Zeilentext(unittest.TestCase):
     def test_breite_zeichen_und_bildstellen(self):
         zellen = ["a", "😀", "", "b", TF.platzhalter(0, 0), "c"]

@@ -25,9 +25,16 @@ HALTER = textwrap.dedent("""
     sys.path.insert(0, sys.argv[2])
     import malsperre
     malsperre.ordner = lambda: Path(sys.argv[1])
+    gewichte = float(sys.argv[4])
+    malsperre._gewichte_im_ram = lambda: gewichte > 0
     with malsperre.halten():
         print("bereit", flush=True)
         time.sleep(float(sys.argv[3]))
+    print("gemalt", flush=True)
+    time.sleep(gewichte)
+    gewichte = 0
+    malsperre.stand_melden()
+    time.sleep(0.5)
 """)
 
 
@@ -40,10 +47,10 @@ class _Basis(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def fremder_halter(self, sekunden: float) -> subprocess.Popen:
+    def fremder_halter(self, sekunden: float, gewichte: float = 0.0) -> subprocess.Popen:
         self.ordner.mkdir(parents=True, exist_ok=True)
         proc = subprocess.Popen([sys.executable, "-c", HALTER, str(self.ordner), str(ROOT / "engines"),
-                                 str(sekunden)], stdout=subprocess.PIPE, text=True)
+                                 str(sekunden), str(gewichte)], stdout=subprocess.PIPE, text=True)
         self.addCleanup(self._beenden, proc)
         self.assertEqual("bereit", proc.stdout.readline().strip())
         return proc
@@ -103,6 +110,29 @@ class Sperre(_Basis):
         with mock.patch("psutil.pid_exists", return_value=False):
             self.assertEqual([], malsperre.fremde())
         self.assertFalse((self.ordner / "malt_999999").exists())
+
+    def test_wartet_bis_der_andere_entladen_hat(self):
+        """Fertig gemalt, Gewichte noch im RAM: Der Nächste lädt erst nach dem Entladen."""
+        proc = self.fremder_halter(0.1, gewichte=1.5)
+        proc.stdout.readline()                                    # Sperre frei, Marke `haelt` steht
+        self.assertEqual([], malsperre.fremde())
+        self.assertEqual(1, len(malsperre.fremde_halter()))
+        meldungen, start = [], time.monotonic()
+        with malsperre.halten(meldungen.append):
+            self.assertEqual([], malsperre.fremde_halter())
+        self.assertGreater(time.monotonic() - start, 0.8)
+        self.assertTrue(meldungen and all("Schlange" in m for m in meldungen))
+
+    def test_halter_malt_weiter_und_meldet_sich_ab(self):
+        marke = self.ordner / f"haelt_{os.getpid()}"
+        with mock.patch.object(malsperre, "_gewichte_im_ram", return_value=True):
+            for _ in range(2):                                    # zweites Bild derselben Runde: kein Warten
+                with malsperre.halten(max_warten=0.3):
+                    pass
+                self.assertTrue(marke.exists())
+        with mock.patch.object(malsperre, "_gewichte_im_ram", return_value=False):
+            malsperre.stand_melden()
+        self.assertFalse(marke.exists())
 
 
 class Einbindung(_Basis):
@@ -176,6 +206,17 @@ class Einbindung(_Basis):
             self.assertFalse(malkind.gehalten())
             kind.join(timeout=3)
             self.assertFalse(kind.is_alive())
+
+    def test_hintergrund_haelt_nicht_auf_wenn_jemand_wartet(self):
+        import hintergrund
+        import krea
+        import notstopp
+        with mock.patch.object(hintergrund, "laufend", return_value=[1]), \
+                mock.patch.object(notstopp, "runde_laeuft", return_value=False):
+            self.assertTrue(krea._beschaeftigt())
+            self.assertFalse(krea._beschaeftigt(True))
+        with mock.patch.object(notstopp, "runde_laeuft", return_value=True):
+            self.assertTrue(krea._beschaeftigt(True))             # erst die Runde fertig, dann der Nächste
 
     def test_krea_gibt_ruhende_gewichte_frei(self):
         import krea

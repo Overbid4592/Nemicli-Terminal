@@ -231,15 +231,14 @@ class Fenster(unittest.TestCase):
         self.hub = self.f.hub
 
     def test_oeffnen_nur_nach_dem_ok(self):
-        from PySide6.QtWidgets import QMessageBox
         self.f._ereignis({"t": "hub_stand", "offen": False, "hat_schluessel": False,
                           "arten": [["chat", "💬 Chat"], ["bild", "🎨 Bild"]]})
         self.assertFalse(self.hub.suchbereich.isEnabled())
         self.assertFalse(self.hub.k_schluessel.isEnabled())                          # ohne Schlüssel im Tresor
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+        with mock.patch("rueckfrage.fragen", return_value=False):
             self.hub.k_frei.click()
         self.assertNotIn("hub_oeffnen", [g.get("op") for g in self.gesendet])
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        with mock.patch("rueckfrage.fragen", return_value=True):
             self.hub.k_frei.click()
         self.assertEqual(self.gesendet[-1], {"op": "hub_oeffnen", "mit_schluessel": False})
         self.f._ereignis({"t": "hub_stand", "offen": True, "hat_schluessel": False})

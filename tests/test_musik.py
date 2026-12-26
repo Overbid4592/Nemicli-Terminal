@@ -25,7 +25,7 @@ class Wunsch(unittest.TestCase):
     def test_json_mit_text_drumherum(self):
         antwort = ('<think>überlege</think>Hier: {"titel": "Meer", "stil": "upbeat pop, female vocals", '
                    '"text": "[Verse]\\nWellen", "sprache": "DE", "bpm": "118", "tonart": "A minor", '
-                   '"sekunden": 500} Viel Spaß!')
+                   '"sekunden": 900} Viel Spaß!')
         e = wunsch.lesen(antwort)
         self.assertEqual(e["stil"], "upbeat pop, female vocals")
         self.assertEqual(e["text"], "[Verse]\nWellen")

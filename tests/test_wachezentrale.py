@@ -114,7 +114,7 @@ class Daten(unittest.TestCase):
         self.assertIn("Einordnung", d["einordnung"])
         self.assertIn("Gestartet von dienst.exe.", d["satz"])
         self.assertIn("signiert (Beispiel GmbH)", d["satz"])
-        kacheln = {t: (w, f) for t, w, f in d["kacheln"]}
+        kacheln = {t: (w, f) for t, w, f, _z in d["kacheln"]}
         self.assertEqual(("Beispiel GmbH", "ok"), kacheln["Signatur"])
         self.assertEqual(("dienst.exe", "text"), kacheln["Gestartet von"])
         self.assertEqual("kein Ziel im Alarm", kacheln["Netz"][0])
@@ -132,7 +132,7 @@ class Daten(unittest.TestCase):
         felder = dict(d["felder"])
         self.assertEqual((exe, "203.0.113.7:443", "SHA-256 stimmt"),
                          (felder["Pfad"], felder["Netzziel"], felder["Prüfsumme"]))
-        kacheln = {t: (w, f) for t, w, f in d["kacheln"]}
+        kacheln = {t: (w, f) for t, w, f, _z in d["kacheln"]}
         self.assertEqual(("Programme", "ok"), kacheln["Ort"])
         self.assertEqual(("Beispiel GmbH", "ok"), kacheln["Signatur"])
         self.assertEqual("203.0.113.7:443", kacheln["Netz"][0])
@@ -610,11 +610,11 @@ class Fenster(unittest.TestCase):
         f.vp_hinweis.geklickt.emit()
         self.assertEqual(1, f.seiten.currentIndex())
         self.assertEqual("Jetzt lernen", f.vp_knopf.text())
-        nein, ja = self.WF.QMessageBox.StandardButton.No, self.WF.QMessageBox.StandardButton.Yes
-        with mock.patch.object(self.WF.QMessageBox, "question", return_value=nein):
+        nein, ja = False, True
+        with mock.patch("rueckfrage.fragen", return_value=nein):
             f.vp_knopf.click()
         self.assertNotIn("einrichten", [g.get("op") for g in lt.gesendet])
-        with mock.patch.object(self.WF.QMessageBox, "question", return_value=ja):
+        with mock.patch("rueckfrage.fragen", return_value=ja):
             f.vp_knopf.click()
         self.assertEqual({"op": "einrichten"}, lt.gesendet[-1])
         f._ereignis({"t": "einrichtung", "phase": "lade", "text": "Grundmodell lädt", "prozent": 40})
@@ -643,11 +643,11 @@ class Fenster(unittest.TestCase):
         f._ereignis({"t": "steckbrief", "alarm": {"id": "a1", "symbol": "🟡", "titel": "Neue Aufgabe",
                                                    "regel": "R011", "status": "unpruefbar", "status_text": "unklar"}})
         knopf = next(k for k in f.findChildren(self.WF.Knopf) if "Löschen" in k.text())
-        nein, ja = self.WF.QMessageBox.StandardButton.No, self.WF.QMessageBox.StandardButton.Yes
-        with mock.patch.object(self.WF.QMessageBox, "question", return_value=nein):
+        nein, ja = False, True
+        with mock.patch("rueckfrage.fragen", return_value=nein):
             knopf.click()
         self.assertNotIn("loeschen", [g.get("op") for g in lt.gesendet])        # Nein: nichts passiert
-        with mock.patch.object(self.WF.QMessageBox, "question", return_value=ja):
+        with mock.patch("rueckfrage.fragen", return_value=ja):
             knopf.click()
         self.assertEqual({"op": "loeschen", "id": "a1"}, lt.gesendet[-1])
         f._ereignis({"t": "geloescht", "id": "a1", "ok": True, "text": "Alarm R011 gelöscht: Aufgabe"})
@@ -663,9 +663,9 @@ class Fenster(unittest.TestCase):
         def knoepfe():
             return [k.text() for k in f.findChildren(self.WF.Knopf) if "Aufgabe" in k.text() and k.isVisibleTo(f)]
         self.assertTrue(any("deaktivieren" in t for t in knoepfe()))
-        ja = self.WF.QMessageBox.StandardButton.Yes
+        ja = True
         k = next(k for k in f.findChildren(self.WF.Knopf) if "deaktivieren" in k.text())
-        with mock.patch.object(self.WF.QMessageBox, "question", return_value=ja):
+        with mock.patch("rueckfrage.fragen", return_value=ja):
             k.click()
         self.assertEqual({"op": "aufgabe", "id": "a1", "art": "deaktivieren"}, lt.gesendet[-1])
         f._ereignis({"t": "steckbrief", "alarm": {**brief, "aufgabe_zustand": "Deaktiviert"}})
@@ -780,7 +780,7 @@ class Verdrahtung(unittest.TestCase):
     def test_start_und_menue(self):
         import commands as C
         import fensterstart
-        self.assertIn("--wachefenster", fensterstart._VOR_CHARAKTERE)
+        self.assertEqual("wache_quick", fensterstart._MODUL["wachefenster"])
         self.assertNotIn("--wachefenster", fensterstart.HINTERGRUND)
         self.assertEqual("fenster", C.auswahl("/wache")[0][0])
         quelle = (ROOT / "Hauptprogramm" / "main_start.py").read_text(encoding="utf-8")

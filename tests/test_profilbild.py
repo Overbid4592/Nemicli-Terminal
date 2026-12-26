@@ -33,7 +33,7 @@ class Profilbild(unittest.TestCase):
             b.write_bytes(b"\x89PNG")
         for ziel, name, wert in ((profilordner, "wurzel", lambda: self.tmp / "Profile"),
                                  (profilordner, "aktiv", lambda: "Ada"),
-                                 (profilbild, "_kugelbilder", lambda: {"": self.neutral, "froh": self.froh})):
+                                 (profilbild, "_kugelbilder", lambda name=None: {"": self.neutral, "froh": self.froh})):
             p = patch.object(ziel, name, wert)
             p.start()
             self.addCleanup(p.stop)
@@ -98,7 +98,7 @@ class Profilbild(unittest.TestCase):
     def test_fuer_fenster(self):
         d = profilbild.fuer_fenster()
         self.assertEqual((str(self.neutral), int(self.neutral.stat().st_mtime)), (d["pfad"], d["stand"]))
-        with patch.object(profilbild, "_kugelbilder", lambda: {}):
+        with patch.object(profilbild, "_kugelbilder", lambda name=None: {}):
             self.assertEqual({"pfad": "", "stand": 0}, profilbild.fuer_fenster())
 
     def test_sitzung_meldet_dem_fenster(self):

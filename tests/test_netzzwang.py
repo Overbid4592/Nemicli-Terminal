@@ -136,6 +136,16 @@ class ImProzess(unittest.TestCase):
             # "::" zur Laufzeit gebaut: der Test prüft gerade, dass diese Bindung gesperrt wird.
             s6.bind((socket.inet_ntop(socket.AF_INET6, bytes(16)), 0))
 
+    def test_lauschen_nur_auf_dem_eigenen_rechner(self):
+        for adresse in (("192.168.0.10", 0), ("10.0.0.5", 8000), (socket.gethostname(), 0)):
+            s = socket.socket()
+            self.addCleanup(s.close)
+            with self.assertRaises(Z.NetzGesperrt):
+                s.bind(adresse)
+        s = socket.socket()
+        self.addCleanup(s.close)
+        s.bind(("127.0.0.1", 0))
+
     def test_entfernen_stellt_wieder_her(self):
         Z.entfernen()
         self.assertNotIn("bind", socket.socket.__dict__)

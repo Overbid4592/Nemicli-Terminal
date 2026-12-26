@@ -34,6 +34,14 @@ def _text(schirm) -> str:
     return "\n".join("".join(schirm.buffer[y][x].data for x in range(schirm.columns)) for y in range(schirm.lines))
 
 
+def setUpModule():
+    """Fenster in der vorgesehenen Größe: der unsichtbare Bildschirm ist kleiner, und keine gemerkte Lage gilt."""
+    import fensterlage
+    p = mock.patch.object(fensterlage, "anwenden")
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
 class Stuecke(unittest.TestCase):
     def test_feed_in_stuecken_wie_am_stueck(self):
         steuer_a, steuer_b = [], []
@@ -459,7 +467,8 @@ class Fensterstart(unittest.TestCase):
         self.assertEqual(FS.ziel(["main.py", "--charaktere"], False, False), "charaktere")
         self.assertEqual(FS.ziel(["NemiCLI.exe"], True, True), "fenster")      # Fenster-App ohne Auftrag
         self.assertIsNone(FS.ziel(["NemiCLI.exe", "--wache"], True, True))
-        self.assertIsNone(FS.ziel(["NemiCLI.exe", "--musik"], True, True))
+        self.assertEqual(FS.ziel(["NemiCLI.exe", "--musik"], True, True), "musik")
+        self.assertIsNone(FS.ziel(["NemiCLI.exe", "--nemiview"], True, True))
         self.assertIsNone(FS.ziel(["main.py", "--version", "--fenster"], False, False))
         self.assertIsNone(FS.ziel(["main.py"], False, False))
         self.assertIsNone(FS.ziel(["main.py"], True, False))                    # exe mit Konsole: normal

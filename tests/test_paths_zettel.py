@@ -94,7 +94,7 @@ class ModellZettel(unittest.TestCase):
 
     def test_uebersicht_nennt_die_lora_ablage(self):
         text = modellorte.uebersicht()
-        self.assertIn("KI-Bild/LoRA/<bauart>/", text)
+        self.assertIn("KI-Bild/BildgenKI/<Modell>/<bauart>lora/", text)
         for art in modellorte.BEREICHE:
             self.assertIn("/".join(modellorte.BEREICHE[art]) + "/", text)
 

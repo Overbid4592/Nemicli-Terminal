@@ -400,6 +400,10 @@ class SuchGrenzenTests(unittest.TestCase):
         self.assertNotIn("Host kiwi", r)
         self.assertIn("2 Datei(en) mit Zugangsdaten übersprungen", r)
 
+    def test_zugangsdaten_mit_abweichender_schreibweise(self):
+        for pfad in (r"C:\projekt\.env .", r"C:\projekt\server.key.", r"C:\projekt\.env   "):
+            self.assertTrue(A.zugangsdaten(pfad), pfad)
+
     def test_zugangsdaten_lesen_nur_mit_rueckfrage(self):
         for pfad in (r"C:\Users\user\.ssh\id_ed25519", r"C:\proj\.env", r"D:\safe\tresor.kdbx",
                      r"C:\Users\user\AppData\Local\Google\Chrome\User Data\Default\Login Data",

@@ -61,8 +61,10 @@ class Terminal(_Config):
         self.assertEqual([b for b, _ in C.vorschlaege("/")], ["/control"])
 
     def test_aliasse_und_hinweis(self):
-        C.favorit_setzen("/persönlichkeiten", True)
+        C.favorit_setzen("/charakter", True)
         self.assertTrue(C.im_terminal("/persona"))
+        self.cfg[C.FAVORITEN_SCHALTER] = ["/persönlichkeiten", "/charaktere", "/model"]     # gemerkt unter altem Namen
+        self.assertEqual(["/charakter", "/model"], C.favoriten())
         self.assertIn("/control", C.ausgeblendet_text("/theme"))
 
     def test_nur_getippte_zeilen_werden_gesperrt(self):
@@ -84,11 +86,11 @@ class Baum(_Config):
         self.assertNotIn("thema:Weitere", ids)                                        # jeder Befehl hat ein Zuhause
         bilder = ids[ids.index("gruppe:Bilder") + 1:ids.index("gruppe:Sicherheit")]
         self.assertEqual(["thema:Malen & Modell", "bild", "kennzeichnung", "krea", "nachbearbeitung", "krea_raw", "sd",
-                          "motoren", "loras"], bilder)
+                          "motoren", "loras", "passt"], bilder)
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(set(KZ._SEITEN) <= set(ids))                                  # jede Seite erreichbar
         unter = {a["id"]: a["unter"] for a in aeste if a.get("unter")}
-        self.assertEqual({"kennzeichnung": "bild", "nachbearbeitung": "krea", "krea_raw": "krea",
+        self.assertEqual({"kennzeichnung": "bild", "nachbearbeitung": "krea", "krea_raw": "krea", "passt": "loras",
                           "thema:Schutzregeln": "freigaben", "office": "thema:Apps & Werkzeuge",
                           "thema:Version & Updates": "system"}, unter)
         gruppe, zahl = "", {}
@@ -273,7 +275,7 @@ class Finden(unittest.TestCase):
     def test_namen_nachsichtig(self):
         self.assertEqual(KZ.befehl_aufloesen("/reflecktieren"), ("/reflektieren", "gemeint: /reflektieren"))
         self.assertEqual(KZ.befehl_aufloesen("office"), ("/office", ""))
-        self.assertEqual(KZ.befehl_aufloesen("persona"), ("/persönlichkeiten", ""))
+        self.assertEqual(KZ.befehl_aufloesen("persona"), ("/charakter", ""))
         self.assertEqual(KZ.befehl_aufloesen("xyzqq"), ("", ""))
         aktion, hinweis = KZ.aktion_aufloesen({"tool": "hilfe", "befehl": "reflecktieren"})
         self.assertEqual((aktion["befehl"], hinweis), ("/reflektieren", "gemeint: /reflektieren"))
@@ -497,7 +499,7 @@ class Fenster(_Config):
 class Start(unittest.TestCase):
     def test_eigener_fenster_prozess_ohne_terminal(self):
         import fensterstart
-        self.assertIsNone(fensterstart.ziel(["x", "--control"], True, True))     # kein leeres Terminal davor
+        self.assertEqual("control", fensterstart.ziel(["x", "--control"], True, True))     # kein leeres Terminal davor
         self.assertIn('"--control" in sys.argv', main_quelle.text())
 
     def test_eigene_schriftgroesse(self):

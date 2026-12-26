@@ -206,7 +206,7 @@ class Liste(unittest.TestCase):
         from wache import ereignisse as E, regeln as R
         zeile = subprocess.list2cmdline(["powershell", "-NoProfile", "-NonInteractive", "-Command", shellfrei._PARSER])
         e = E.Ereignis(E.PROZESS, "process_start", "powershell.exe", prozess="powershell.exe", eltern="python.exe",
-                       cmdline=zeile)
+                       cmdline=zeile, extra={"eltern_exe": sys.executable})
         self.assertTrue(R.eigener_aufruf(e))
 
     def test_71_befehle(self):

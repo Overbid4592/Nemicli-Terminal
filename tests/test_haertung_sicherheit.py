@@ -630,13 +630,28 @@ class Programmpfade(unittest.TestCase):
         self.assertTrue(all(c[0] == BS + "voll" + BS + "nvidia-smi.exe" for c in gerufen))
 
     @unittest.skipUnless(WIN, "nur Windows")
+    def test_programm_nie_aus_dem_aktuellen_ordner(self):
+        import prozesslauf
+        self.assertTrue(os.path.isabs(prozesslauf.system32("schtasks.exe")))
+        with tempfile.TemporaryDirectory() as tmp:
+            falsch = Path(tmp) / "nemiprobe.exe"
+            falsch.write_bytes(b"MZ")
+            alt = os.getcwd()
+            os.chdir(tmp)
+            try:
+                with self.assertRaises(FileNotFoundError):
+                    prozesslauf.programm("nemiprobe")
+            finally:
+                os.chdir(alt)
+
+    @unittest.skipUnless(WIN, "nur Windows")
     def test_powershell_mit_vollem_pfad(self):
         exe = shellfrei.powershell_exe()
         self.assertTrue(os.path.isabs(exe), exe)
         from wache import ereignisse as EV, regeln as R
         zeile = subprocess.list2cmdline([exe, "-NoProfile", "-NonInteractive", "-Command", shellfrei._PARSER])
         e = EV.Ereignis(EV.PROZESS, "process_start", "powershell.exe", prozess="powershell.exe", eltern="python.exe",
-                        cmdline=zeile)
+                        cmdline=zeile, extra={"eltern_exe": sys.executable})
         self.assertTrue(R.eigener_aufruf(e))
 
 

@@ -82,10 +82,13 @@ class FremdeSignatur(unittest.TestCase):
     def test_nemicli_zertifikat_auf_fremder_datei_warnt(self):
         from wache import herkunft
         gueltig = {"status": "Valid", "signierer": "NemiCLI", "gueltig": True}
+        eigene = r"C:\Programme\NemiCLI\NemiCLI.exe"
         with mock.patch.object(herkunft, "signatur", return_value=gueltig), \
-                mock.patch.object(herkunft, "ist_systemort", return_value=False):
+                mock.patch.object(herkunft, "ist_systemort", return_value=False), \
+                mock.patch.object(herkunft, "in_installation", side_effect=lambda exe: exe == eigene):
             self.assertIn("VORSICHT", herkunft.signatur_zeile(r"C:\Temp\werkzeug.exe"))
-            self.assertNotIn("VORSICHT", herkunft.signatur_zeile(r"C:\Programme\NemiCLI\NemiCLI.exe"))
+            self.assertIn("VORSICHT", herkunft.signatur_zeile(r"C:\Temp\NemiCLI.exe"))       # Name allein reicht nicht
+            self.assertNotIn("VORSICHT", herkunft.signatur_zeile(eigene))
 
 
 if __name__ == "__main__":

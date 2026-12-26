@@ -47,7 +47,8 @@ class Palette(unittest.TestCase):
         self.assertEqual(palette.suchen(self.liste, "stimme knopf")[0].zeile, "/voice knopf")
         self.assertEqual(palette.suchen(self.liste, "farbe")[0].zeile, "/aussehen")      # Sammelbefehl mit „Farben“
         self.assertEqual(palette.suchen(self.liste, "modell")[0].zeile, "/model")
-        self.assertEqual(palette.suchen(self.liste, "persoenlichkeit")[0].zeile, "/persönlichkeiten")
+        self.assertEqual(palette.suchen(self.liste, "persoenlichkeit")[0].zeile, "/charakter")
+        self.assertEqual(palette.suchen(self.liste, "charaktere")[0].zeile, "/charakter")
         self.assertEqual(palette.suchen(self.liste, "xyzq"), [])
 
     def test_eintraege_und_eingabe(self):
@@ -55,7 +56,7 @@ class Palette(unittest.TestCase):
         self.assertTrue(malen.braucht_eingabe)
         self.assertEqual(malen.befehl, "/kugel malen ")
         self.assertIn("/model anthropic", [e.zeile for e in self.liste])
-        self.assertIn("/persönlichkeiten personb", [e.zeile for e in self.liste])
+        self.assertIn("/charakter personb", [e.zeile for e in self.liste])
         self.assertEqual(palette.suchen(self.liste, "")[0].zeile, "/model")      # ohne Frage: das Wichtigste
 
 

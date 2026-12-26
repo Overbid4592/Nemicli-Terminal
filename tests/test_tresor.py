@@ -43,6 +43,75 @@ class _Basis(unittest.TestCase):
 
 
 @unittest.skipUnless(WINDOWS, "braucht die Windows-Kryptografie")
+class SiegelJeOrt(_Basis):
+    """Siegel in der (nachgebildeten) Registry: Eine Kopie an einem anderen Ort lässt das fremde in Ruhe."""
+
+    def setUp(self):
+        super().setUp()
+        self.werte = werte = {}
+
+        class Schluessel:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def oeffnen(*_):
+            if not werte:
+                raise FileNotFoundError
+            return Schluessel()
+
+        def lesen(_k, name):
+            if name not in werte:
+                raise FileNotFoundError
+            return werte[name], 3
+
+        def loeschen(_k, name):
+            if name not in werte:
+                raise FileNotFoundError
+            del werte[name]
+
+        self.reg = mock.Mock(OpenKey=oeffnen, CreateKey=lambda *_: Schluessel(), QueryValueEx=lesen,
+                             SetValueEx=lambda _k, n, _r, _t, w: werte.__setitem__(n, w), DeleteValue=loeschen,
+                             QueryInfoKey=lambda _k: (0, len(werte), 0), DeleteKey=lambda *_: werte.clear())
+        for p in (mock.patch.dict(sys.modules, winreg=self.reg), mock.patch.object(tresor, "_siegel_datei", lambda: None),
+                  mock.patch.object(tresor, "_rechner_kennung", lambda: b"test"),
+                  mock.patch.object(tresor, "_lokaler_ordner", lambda: str(self.tmp))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.echt = self.tmp / tresor._name() / ".tresor"
+
+    def am_ort(self, ort: Path):
+        tresor._merk.update(sha=None, daten=None)
+        return mock.patch.object(tresor, "ORDNER", ort)
+
+    def test_kopie_an_anderem_ort_laesst_das_siegel_stehen(self):
+        with self.am_ort(self.echt):
+            tresor.setzen("schluessel", "TEST_API_KEY", "geheim")
+        self.assertEqual(["s"], list(self.werte))                          # üblicher Ort: Name wie bisher
+        with self.am_ort(self.tmp / "kopie" / ".tresor"):
+            self.assertEqual("leer", tresor.pruefen())
+            tresor.setzen("schluessel", "ANDERER", "x")
+            self.assertEqual(2, len(self.werte))
+            tresor.vernichten()
+        self.assertEqual(["s"], list(self.werte))
+        with self.am_ort(self.echt):
+            self.assertEqual("ok", tresor.pruefen())
+            self.assertEqual({"TEST_API_KEY": "geheim"}, tresor.bereich("schluessel"))
+
+    def test_schutz_bleibt_streng(self):
+        with self.am_ort(self.echt):
+            tresor.setzen("schluessel", "A", "1")
+            self.inhalt().write_bytes(self.inhalt().read_bytes() + b"x")
+            self.assertEqual("vernichtet", tresor.pruefen())
+            self.assertEqual({}, self.werte)
+            tresor.setzen("schluessel", "A", "1")
+            self.werte.clear()                                             # Siegel fehlt
+            self.assertEqual("vernichtet", tresor.pruefen())
+
+
+@unittest.skipUnless(WINDOWS, "braucht die Windows-Kryptografie")
 class Schloesser(_Basis):
     def test_aes_gcm_offizieller_pruefwert(self):
         chiffre, tag = tresor._aes_gcm(b"\0" * 32, b"\0" * 12, b"\0" * 16)        # GCM-Spezifikation, Fall 14
@@ -123,6 +192,14 @@ class Waechter(_Basis):
         self.assertTrue(self.inhalt().exists())
         self.assertEqual(self.gemeldet, [])
         self.assertEqual(tresor.bereich("schluessel"), {"TEST_API_KEY": "geheim"})   # danach wieder da
+
+    def test_datei_kurz_nicht_erreichbar_behaelt_das_siegel(self):
+        siegel = (self.tmp / "siegel").read_bytes()
+        with mock.patch.object(Path, "stat", side_effect=PermissionError("gesperrt")):
+            self.assertEqual(tresor.pruefen(), "unklar")
+        self.assertEqual((self.tmp / "siegel").read_bytes(), siegel)
+        self.assertEqual(tresor.pruefen(), "ok")
+        self.assertEqual(tresor.bereich("schluessel"), {"TEST_API_KEY": "geheim"})
 
     def test_windows_schloss_hakt_vernichtet_nichts(self):
         with mock.patch.object(tresor, "_dpapi", side_effect=ValueError("Windows-Schloss: nicht geöffnet")):

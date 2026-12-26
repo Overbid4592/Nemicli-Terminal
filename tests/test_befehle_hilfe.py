@@ -33,7 +33,7 @@ class SucheTests(unittest.TestCase):
         self.assertIn("/model", [n for n, _ in C.find_commands("/modell")])
 
     def test_umlaute_egal(self):
-        self.assertIn("/persönlichkeiten", [n for n, _ in C.find_commands("/persoen")])
+        self.assertIn("/charakter", [n for n, _ in C.find_commands("/persoen")])
 
     def test_kein_treffer(self):
         self.assertEqual(C.find_commands("/xyzq"), [])

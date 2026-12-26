@@ -76,6 +76,29 @@ class VorprueferHarmlosBleibtBelastet(unittest.TestCase):
         self.assertNotIn(r"c:\programme\tool.exe", sp.offene_pfade())
 
 
+    def test_auffaelliges_lernt_erst_nach_der_wartezeit(self):
+        sp = _speicher(self)
+        alt, jung, mild, normal = (_start(n, ts=JETZT - t * 86400) for n, t in
+                                   (("alt.exe", 4), ("jung.exe", 2), ("mild.exe", 2), ("normal.exe", 2)))
+        for e, s in ((alt, 0.99), (jung, 0.995), (mild, 0.975)):
+            e.anomalie, e.score = True, s
+        sp.ereignisse_schreiben([alt, jung, mild, normal])
+
+        def namen(tage, ab):
+            dauer, ab = J.rueckhalt({"ml_anomalie_tage": tage, "ml_anomalie_ab": ab})
+            return {x.prozess for x in sp.lern_ereignisse(JETZT - 7 * 86400, JETZT, auffaellig_bis=JETZT - dauer,
+                                                          auffaellig_ab=ab)}
+        self.assertEqual({"alt.exe", "normal.exe"}, namen(3, 0))
+        self.assertEqual({"alt.exe", "normal.exe", "mild.exe"}, namen(3, 0.99))
+        self.assertEqual(4, len(namen(0, 0)))
+        self.assertEqual(6 * 86400, J.rueckhalt({"ml_anomalie_tage": 99})[0])      # sonst nie im Lernfenster
+        self.assertEqual((4, 3), tuple(sum(s) for s in list(zip(*sp.auffaellig_je_tag()))[1:]))
+        self.assertIn("erst nach 3 Tagen", W.auffaellig_zeile(sp, J.STANDARD))
+        for k in ("ml_anomalie_tage", "ml_anomalie_ab"):                           # nicht für die Persönlichkeit
+            with self.assertRaises(J.Grenzverletzung):
+                J.pruefen(k, 0)
+
+
 # ---------------------------------------------------------------------------- W-03 / W-04
 
 class VorprueferSchloss(unittest.TestCase):
@@ -162,6 +185,31 @@ class Siegel(unittest.TestCase):
         self.assertFalse(d.neu_laden_wenn_geaendert())                        # Hot-Reload: auch nicht
         self.assertTrue(d.trainiert)                                         # der eigene Stand bleibt im Speicher
         self.assertEqual(2, len(gemeldet))
+
+    def test_liste_ist_unterschrieben(self):
+        s = SG.Siegel(self.sp, "modell:x")
+        self.assertEqual("neu", s.pruefen("a"))
+        s.merken("a")
+        self.assertEqual(("ok", "fremd"), (s.pruefen("a"), s.pruefen("b")))
+        gut = self.sp.meta(s.schluessel)
+        for schlecht in ("", json.dumps(["b"]), gut.replace('\\"a\\"', '\\"b\\"'), "{"):
+            self.assertNotEqual(gut, schlecht)
+            self.sp.meta_setzen(s.schluessel, schlecht)
+            self.assertEqual("fremd", s.pruefen("b"), schlecht)               # gelöscht, alt oder verändert
+        self.sp.meta_setzen("siegel:modell:y", gut)
+        self.assertEqual("fremd", SG.Siegel(self.sp, "modell:y").pruefen("a"))   # Unterschrift gilt je Name
+        SG.vergessen(self.sp.pfad)
+        self.sp.meta_setzen(s.schluessel, "")
+        self.assertEqual("neu", s.pruefen("b"))
+
+    def test_umstieg_einmal_und_ohne_schluessel(self):
+        s = SG.Siegel(self.sp, "modell:x")
+        self.sp.meta_setzen(s.schluessel, json.dumps(["a"]))                  # Liste ohne Unterschrift von früher
+        self.assertEqual("ok", s.pruefen("a"))
+        self.sp.meta_setzen(s.schluessel, json.dumps(["b"]))
+        self.assertEqual("fremd", s.pruefen("b"))
+        with mock.patch.object(SG.ausweis, "schluessel", return_value=None):
+            self.assertEqual("ohne", s.pruefen("a"))
 
     def test_zurueckdrehen_auf_eigene_vorversion(self):
         gemeldet = []
@@ -533,9 +581,9 @@ class EigeneShell(unittest.TestCase):
         self.assertFalse(R.eigener_aufruf(self._shell([sys.executable, "-c", "pass"])))
         fremd = str(Path(tempfile.gettempdir()) / "anders.py")
         self.assertFalse(R.eigener_aufruf(self._shell([sys.executable, fremd])))
-        ohne = _start("powershell.exe", "", eltern="python.exe")              # Aufruf unbekannt: wie bisher
+        ohne = _start("powershell.exe", "", eltern="python.exe")              # Aufruf und Ort unbekannt: nicht eigen
         ohne.cmdline = self.RAHMEN
-        self.assertTrue(R.eigener_aufruf(ohne))
+        self.assertFalse(R.eigener_aufruf(ohne))
 
 
 class Netzname(unittest.TestCase):

@@ -27,6 +27,7 @@ for sub in ("core", "engines", "tools", "ui"):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import fehlertext  # noqa: E402
 import commands as C           # noqa: E402
 import lernschleife as LS      # noqa: E402
 import profilordner            # noqa: E402
@@ -142,7 +143,8 @@ class Takt(_Ort, unittest.IsolatedAsyncioTestCase):
         self.reflektiert = False
         self.protokoll = []
         self.backend = Backend()
-        self.ns = {"asyncio": asyncio, "time": time, "TURN_LOCK": asyncio.Lock(), "_LERN_AUFGABEN": set(),
+        self.ns = {"asyncio": asyncio, "time": time, "fehlertext": fehlertext,
+                   "TURN_LOCK": asyncio.Lock(), "_LERN_AUFGABEN": set(),
                    "SE_RUHE_S": 120.0, "_FREMD_MARKEN": ("EXTERNER WEB-INHALT",), "lernschleife": LS,
                    "PS": NS(active=lambda: NS(key="test", name="Test")),
                    "sicherheit": NS(vordergrund_grund=lambda: self.vordergrund),

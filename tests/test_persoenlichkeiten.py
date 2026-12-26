@@ -1,4 +1,4 @@
-"""Offline-Tests für /persönlichkeiten: Dateien, Auswahl, Prompt-Zusammenbau.
+"""Offline-Tests für Persönlichkeiten: Dateien, Auswahl, Prompt-Zusammenbau.
 
 python -m unittest discover -s tests -p test_persoenlichkeiten.py
 Arbeitet nur in einem Temp-Ordner – die echte Konfig und Persoenlichkeiten/

@@ -1,4 +1,5 @@
 """Einfachere Bedienung: Befehle nach Themen, ⚙ im Terminal, Schriftgröße je Rolle, Startart, Kacheln, Design."""
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -137,7 +138,20 @@ class Startseite(unittest.TestCase):
     def test_kacheln_klickbar(self):
         t = startseite._kacheln()
         klicks = {s.style.meta.get("@click") for s in t.spans if s.style and getattr(s.style, "meta", None)}
-        self.assertIn("app.kachel('/einstellungen')", klicks)
+        self.assertIn("app.kachel('/control')", klicks)
+
+    def test_einstellungen_fuehren_ins_controllcenter(self):
+        import main as MB
+        ziel = {titel: befehl for _z, titel, befehl in startseite.KACHELN}
+        self.assertEqual(ziel["Einstellungen"], "/control")
+        self.assertNotIn("/einstellungen", {c.name for c in C.COMMAND_LIST})
+        self.assertTrue(C.im_terminal("/einstellungen"))
+        for zeile in ("/einstellungen", "/control"):
+            with mock.patch.object(MB, "_befehl_ausfuehren", new=mock.AsyncMock(return_value=None)) as lauf, \
+                 mock.patch.object(MB.stats, "record_command"), \
+                 mock.patch.object(MB, "_untermenue", new=mock.AsyncMock(return_value="")):
+                asyncio.run(MB.handle_line(mock.Mock(), zeile))
+            self.assertEqual(lauf.await_args.args[1], "/control", zeile)
 
 
 class Themes(unittest.TestCase):

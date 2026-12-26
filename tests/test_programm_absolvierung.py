@@ -50,6 +50,14 @@ class Grundlagen(unittest.TestCase):
         self.assertFalse(AB.lernt(neu))
         self.assertEqual(["foo.exe"], neu["erlaubt"])
         self.assertIsNone(AB.stoppen("discord", ordner=self.ordner))
+        pfad = AB._datei("steam.exe", "auftrag", self.ordner)
+        d = AB.ausweis.lesen(pfad)
+        AB.ausweis.schreiben(pfad, AB.zweck("steam.exe"), {**d, "lernen_bis": d["lernen_ab"] + 9e9})
+        self.assertLessEqual(AB.auftrag("steam.exe", self.ordner)["lernen_bis"],
+                             d["lernen_ab"] + AB.LERNEN_MAX_TAGE * 86400)
+        AB._schreiben(pfad, {**d, "erlaubt": ["bar.exe"]})     # von fremder Hand geändert
+        self.assertEqual({}, AB.auftrag("steam.exe", self.ordner))
+        self.assertNotIn("bar.exe", AB.starten("steam", 0, ordner=self.ordner)["erlaubt"])
         self.assertEqual(["steam.exe"], [x["programm"] for x in AB.auftraege(self.ordner)])
 
 

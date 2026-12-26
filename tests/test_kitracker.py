@@ -1,6 +1,5 @@
 """KI-Tracker der Wache: KIs erkennen, Taten aus ihren Protokollen, Regeln R019–R023 (nur synthetische Daten)."""
 import json
-import os
 import sys
 import tempfile
 import time
@@ -60,6 +59,23 @@ class Erkennen(unittest.TestCase):
         self.assertNotIn("ki", eigen_kind.extra)                     # die Wache selbst zählt nie
         b.markieren(Ereignis(PROZESS, "process_stop", "x", pid=11, start=2.0))
         self.assertEqual(b.ki_von(11, 2.0), "")
+
+    def test_wache_unter_einer_ki_zaehlt_nicht(self):
+        b = K.KiBaum(eigen_pid=99)
+        b.wurzel(10, 1.0, "NemiCLI")
+        self.assertEqual("", b.kind(99, 2.0, 10, 1.0))
+        self.assertEqual("", b.kind(100, 3.0, 99, 2.0))               # auch ihre Kinder nicht
+        self.assertEqual("NemiCLI", b.kind(101, 4.0, 10, 1.0))
+        kinder = [mock.MagicMock(pid=p) for p in (99, 102)]
+        for c, start in zip(kinder, (2.0, 5.0)):
+            c.create_time.return_value, c.ppid.return_value = start, 10
+            c.name.return_value, c.exe.return_value, c.cmdline.return_value = "x.exe", "", []
+        sensor = K.KiProzessSensor(b)
+        sensor._gescannt, sensor._erster = float("inf"), False
+        with mock.patch.object(K.psutil, "Process") as prozess:
+            prozess.return_value.children.return_value = kinder
+            self.assertEqual([102], [e.pid for e in sensor.sammeln()])
+            self.assertEqual([], sensor.sammeln())                    # jeder nur einmal
 
     def test_ki_am_gespraech_erkannt_browser_nicht(self):
         b = K.KiBaum(eigen_pid=99)

@@ -132,6 +132,22 @@ class AutoGrenze(_Tmp):
             self.assertIsNone(S.auto_grund({"tool": "coding_start", "projekt": str(ziel)}))
         self.assertEqual(["yes", "no"], [k for k, _ in S.optionen({"tool": "coding_start", "projekt": str(ziel)})])
 
+    def test_pdf_ziel_nur_im_feld_pfad(self):
+        r = A._pdf_erstellen({"tool": "pdf_erstellen", "pfad": "", "datei": str(self.tmp / "x.pdf"), "inhalt": "Text"})
+        self.assertFalse(r.ok)
+        self.assertFalse((self.tmp / "x.pdf").exists())
+
+    def test_coding_start_nach_netz_inhalt_fragt(self):
+        ziel = self.tmp / "app"
+        act = {"tool": "coding_start", "projekt": str(ziel)}
+        with mock.patch.object(coding, "projekt", return_value=None):
+            with mock.patch.object(A, "_web_taint", False):
+                self.assertFalse(A.needs_confirm(act))
+            with mock.patch.object(A, "_web_taint", True):
+                self.assertTrue(A.needs_confirm(act))
+        with mock.patch.object(coding, "projekt", return_value=ziel), mock.patch.object(A, "_web_taint", True):
+            self.assertFalse(A.needs_confirm(act))             # dasselbe Projekt: nichts Neues freizugeben
+
 
 class Arbeitsbereich(_Tmp):
     def test_punkt_am_ordnernamen_zaehlt_wie_ohne(self):

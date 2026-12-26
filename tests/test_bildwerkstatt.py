@@ -72,7 +72,7 @@ class Sitzung(unittest.TestCase):
             finally:
                 br.stop()
         bereiche, ohne, malen, lora, galerie, motive = asyncio.run(ablauf())
-        self.assertEqual({"malen", "galerie", "motive", "lora"}, bereiche)
+        self.assertEqual({"malen", "galerie", "motive", "lora", "serie"}, bereiche)
         self.assertEqual({"start", "liste", "urteil"}, galerie)
         self.assertEqual({"start", "liste", "schalten", "malen", "einkleiden", "grundkleidung", "stopp"}, motive)
         self.assertEqual({}, ohne)                                         # ohne Etikett erreicht nichts
@@ -169,7 +169,7 @@ class Rueckfall(unittest.TestCase):
         import motive_quick as MQ
         self.assertIsInstance(f.seiten["motive"], MQ.MotiveWidget)
         self.assertEqual("malen", f.reiter())
-        self.assertEqual({"malen", "galerie", "motive", "lora"}, {a.get("bereich") for a in lt.gesendet})
+        self.assertEqual({"malen", "galerie", "motive", "lora", "serie"}, {a.get("bereich") for a in lt.gesendet})
 
     def test_ohne_sitzung_kein_fenster(self):
         with mock.patch("gui_fenster.app_vorbereiten"), mock.patch("gui_fenster.leitung_oeffnen", return_value=None), \

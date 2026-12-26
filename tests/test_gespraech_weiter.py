@@ -207,7 +207,8 @@ class KartenSitzung(unittest.TestCase):
         self.assertIn("asyncio.to_thread(karte.kacheln, z, liste)", src)
         self.assertIn("+ karte.auftrag(text)", src)                    # Anweisung nur bei Ortsfragen
         self.assertIn("stimme.sagen(karte.ohne_markierung(text))", src)
-        self.assertIn("ui.assistant_panel(karte.lesbar(fertig[\"text\"]))", main_quelle.text())
+        self.assertIn("ui.assistant_panel(karte.lesbar(antwortknoepfe.trennen(fertig[\"text\"])[0]))",
+                      main_quelle.text())                              # ohne die Zeile der Antwort-Knöpfe
 
 
 class OhneResume(unittest.TestCase):

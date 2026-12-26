@@ -146,7 +146,7 @@ class Bruecke(unittest.TestCase):
         self.b.artSetzen("unsinn")
         self.assertEqual("alle", self.b.art)
         st = self.b._stand()
-        self.assertEqual(["🖼 Bilder  5", "🔮 Kugel & Porträts  1", "Alle  6"], [a["text"] for a in st["arten"]])
+        self.assertEqual(["🖼 Bilder  5", "🔮 Kugel & Porträts  1", "🧬 LoRA-Serien  0", "Alle  6"], [a["text"] for a in st["arten"]])
 
     def test_markieren_wie_im_explorer(self):
         self.b.klick(1, False, False)
