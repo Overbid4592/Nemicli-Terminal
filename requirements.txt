@@ -21,7 +21,7 @@ pillow>=13.0.0
 # Coding-Assistent: ruff prüft Python-Code (Syntax, Namen, veralteter Stil). Ein einzelnes Programm, kein Node.
 ruff>=0.17.0,<1
 # PDF per Drag & Drop in den Chat ziehen: Text wird herausgezogen (reines Python, klein).
-pypdf>=6.21.4
+pypdf>=7.2.0
 # /kugel malen: Hintergrund freistellen (Modell isnet-general-use, 176 MB, lädt beim ersten Mal nach ~/.rembg)
 rembg[cpu]>=2.0.87
 # Porträt-Motor (engines/liveportrait): Gesichtspunkte mit landmark.onnx auf der CPU. Kam bisher nur über rembg.
@@ -39,7 +39,7 @@ watchdog>=6.0.0
 # Wache: Sigma-Regeln lesen (tools/wache/sigma.py; YAML, sicher geladen).
 PyYAML>=6.0.3
 # Wache-Vorprüfer (tools/wache/vorpruefer.py): Granite 4.0 H im Original-Format (safetensors), LoRA eingerechnet.
-transformers>=5.23.0
+transformers>=5.25.0
 PySide6-Essentials>=6.12.0
 # Eigenes Terminal-Fenster (ui/terminal_fenster.py): Terminal-Nachbau in reinem Python.
 pyte>=0.8.2

@@ -17,8 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "11.42 Alpha"
-STAND = "2026.12.22"
+VERSION = "11.63 Alpha"
+STAND = "2026.12.26"
 GEBURTSTAG = _dt.date(2026, 6, 19)
 AUTHOR = "D. Hoffmann (Vibecoder)"
 BUILT_WITH = "Claude Opus 5.5 · Anthropic"
@@ -35,7 +35,8 @@ _GIT_CACHE: dict | None = None
 def _git(*args: str) -> str:
     """Ein Git-Befehl im Projektordner, leerer String bei jedem Problem."""
     try:
-        r = subprocess.run(["git", *args], cwd=_INSTALL, capture_output=True, text=True,
+        from prozesslauf import programm           # voller Pfad; ein git im aktuellen Ordner zählt nicht
+        r = subprocess.run([programm("git"), *args], cwd=_INSTALL, capture_output=True, text=True,
                            timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return r.stdout.strip() if r.returncode == 0 else ""
     except Exception:

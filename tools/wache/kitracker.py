@@ -134,6 +134,8 @@ class KiBaum:
             if int(ppid or 0) in self._eigen:
                 self._eigen.add(int(pid or 0))
                 return ""
+            if int(pid or 0) in self._eigen:           # die Wache selbst, auch wenn eine KI sie gestartet hat
+                return ""
             ek = self.schluessel(ppid, eltern_start) if eltern_start else self._pid.get(int(ppid or 0))
             name = self.mitglieder.get(ek, "") if ek else ""
             if name:

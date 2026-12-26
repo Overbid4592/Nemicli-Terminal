@@ -124,12 +124,12 @@ def ereignis(art: str, d: dict) -> Ereignis | None:
     if art == "powershell_verdaechtig":
         skript = f.get("ScriptBlockText", "")
         from .regeln import EIGENER_RAHMEN
-        if " ".join(skript.lower().split()).startswith(EIGENER_RAHMEN):   # NemiCLIs eigener PowerShell-Rahmen
-            return None
+        # Der Rahmen ist öffentlich und das Protokoll nennt keinen Elternprozess: nur vermerken, nie übergehen.
+        rahmen = " ".join(skript.lower().split()).startswith(EIGENER_RAHMEN)
         pfad = f.get("Path", "")
         return Ereignis(SYSTEM, "evtlog_powershell_verdaechtig",
                         "PowerShell-Skript, das Windows als verdächtig markiert hat"
-                        + (f": {pfad}" if pfad else ""),
+                        + (f": {pfad}" if pfad else "") + (" · beginnt wie NemiCLIs eigene Aufrufe" if rahmen else ""),
                         zeit=d["zeit"], prozess="powershell.exe", cmdline=" ".join(skript.split())[:SKRIPT_MAX],
                         datei=pfad, extra={"skriptblock": f.get("ScriptBlockId", "")})
     wer = f.get("ModifyingApplication") or ""

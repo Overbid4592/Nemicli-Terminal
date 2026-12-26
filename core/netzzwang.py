@@ -40,6 +40,7 @@ _SITECUSTOMIZE = ("# Netz-Zwang auch in Python-Programmen, die NemiCLI startet (
 
 MELDUNG_NULL = "🔒 Netz-Zwang: 0.0.0.0 ist gesperrt – weder als Ziel noch zum Lauschen (nur 127.0.0.1)."
 MELDUNG_AUS = "🔒 Netz-Zwang: dieser Prozess arbeitet ohne Netz – nur 127.0.0.1."
+MELDUNG_LAUSCHEN = "🔒 Netz-Zwang: lauschen nur auf 127.0.0.1 – nicht auf einer Adresse im Netz."
 
 _eigene: dict[int, str] = {}
 _sperre = threading.Lock()
@@ -358,8 +359,11 @@ def _socket_patchen() -> None:
     alt_bind, alt_connect, alt_connect_ex = socket.socket.bind, socket.socket.connect, socket.socket.connect_ex
 
     def bind(self, adresse):
-        if self.family in inet and isinstance(adresse, tuple) and unbestimmt(adresse[0]):
-            raise NetzGesperrt(MELDUNG_NULL)
+        if self.family in inet and isinstance(adresse, tuple):
+            if unbestimmt(adresse[0]):
+                raise NetzGesperrt(MELDUNG_NULL)
+            if not (loopback(adresse[0]) or _rein(adresse[0]).lower() == "localhost"):
+                raise NetzGesperrt(MELDUNG_LAUSCHEN)       # Adresse oder Name des Rechners im Netz
         alt_bind(self, adresse)
         if self.family in inet and isinstance(adresse, tuple) and loopback(adresse[0]):
             try:

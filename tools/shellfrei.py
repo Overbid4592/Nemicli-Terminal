@@ -261,6 +261,11 @@ def _knoten_grund(k: dict) -> str | None:
     return None
 
 
+_MASKIERT = re.compile(r"`(?=[^\r\n])")      # ` am Zeilenende setzt nur die Zeile fort
+_GIT = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?(?![\w.-])")
+_GIT_VORN = re.compile(r"(?i)^\s*\(*\s*git\s")   # wie actions._GIT_LESEN_ANFANG
+
+
 @lru_cache(maxsize=256)
 def grund(cmd: str) -> str | None:
     """None, wenn der Befehl frei läuft; sonst warum nicht."""
@@ -269,6 +274,10 @@ def grund(cmd: str) -> str | None:
         return "leer oder zu lang"
     if not _bekannter_anfang(cmd):
         return "der Befehl steht nicht auf der Liste"
+    if _MASKIERT.search(cmd):
+        return "ein Maskierzeichen (`) mitten im Wort verdeckt, was gemeint ist"
+    if (git := _GIT.findall(cmd)) and (len(git) > 1 or not _GIT_VORN.match(cmd)):
+        return "git ist nur als einziger Aufruf am Befehlsanfang frei"       # nur dort wird es gehärtet
     baum = _baum(cmd)
     if baum is None:
         return "der Parser hat nicht geantwortet"

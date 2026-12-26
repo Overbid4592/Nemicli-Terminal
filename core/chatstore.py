@@ -34,6 +34,7 @@ _STANDARD = CHATS_DIR
 VOR_DB = "vor_db"                                              # übernommene Einzeldateien
 BILD_AB = 256                                                  # kürzere data:-URIs bleiben in der Nachricht
 _BILD_VERWEIS = "nemibild:"
+_VERWEIS = re.compile(re.escape(_BILD_VERWEIS) + r"([0-9a-f]{64})")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, titel TEXT, modell TEXT, aktualisiert TEXT,
@@ -174,16 +175,22 @@ def _gespeichert(c: sqlite3.Connection, chat_id: int) -> list[str]:
 
 
 def _schreiben(c: sqlite3.Connection, chat_id: int, messages: list, prompts: list[str], model: str,
-               zeit: str, titel: str = "", zeilen: list[str] | None = None, bilder: dict | None = None) -> None:
+               zeit: str, titel: str = "", zeilen: list[str] | None = None, bilder: dict | None = None,
+               alt: list[str] | None = None) -> None:
     """Nur die Nachrichten ab der ersten Abweichung neu – eine neue Runde hängt also nur an.
-    `zeilen`/`bilder`: schon umgewandelte Nachrichten (sonst aus `messages`)."""
+    `zeilen`/`bilder`: schon umgewandelte Nachrichten (sonst aus `messages`); `alt`: in dieser Transaktion
+    schon gelesener Stand von `chat_id`."""
     if zeilen is None:
         zeilen, bilder = _als_zeilen(messages)
-    alt = _gespeichert(c, chat_id)
+    if alt is None:
+        alt = _gespeichert(c, chat_id)
     gleich = 0
     while gleich < min(len(alt), len(zeilen)) and alt[gleich] == zeilen[gleich]:
         gleich += 1
-    c.executemany("INSERT OR IGNORE INTO bilder(hash, daten) VALUES (?, ?)", (bilder or {}).items())
+    # Bilder unveränderter Zeilen liegen schon in der Tabelle: nur die der neuen Zeilen übergeben
+    neu = {h for z in zeilen[gleich:] if _BILD_VERWEIS in z for h in _VERWEIS.findall(z)} if bilder else set()
+    c.executemany("INSERT OR IGNORE INTO bilder(hash, daten) VALUES (?, ?)",
+                  [(h, d) for h, d in (bilder or {}).items() if h in neu])
     c.execute("DELETE FROM nachrichten WHERE chat=? AND nr>=?", (chat_id, gleich))
     c.executemany("INSERT INTO nachrichten(chat, nr, inhalt) VALUES (?, ?, ?)",
                   [(chat_id, i, zeilen[i]) for i in range(gleich, len(zeilen))])
@@ -353,8 +360,9 @@ def save(chat_id: int, messages: list, prompts: list[str], model: str, stand: st
                 basis = eigen or []                 # eigener Stand: ausgelagerter Anfang bleibt dabei
                 ergebnis = zusammenfuehren(basis, _bilder_behalten(basis, zeilen))
                 chat_id = _naechste_id(c, ort)      # gleiche Datenbank: Bild-Verweise bleiben gültig
+                alt = []
             _schreiben(c, chat_id, [], prompts, model, datetime.now().strftime("%Y-%m-%d %H:%M"),
-                       zeilen=ergebnis, bilder=bilder)
+                       zeilen=ergebnis, bilder=bilder, alt=alt)
             if stand:
                 c.execute("INSERT OR REPLACE INTO stand(schluessel, wert) VALUES (?, ?)",
                           (_stand_schluessel(chat_id), stand))
@@ -513,9 +521,6 @@ def sichern(ort: Path | None = None) -> Path:
         quelle.close()
     tmp.replace(ziel)
     return ziel
-
-
-_VERWEIS = re.compile(re.escape(_BILD_VERWEIS) + r"([0-9a-f]{64})")
 
 
 def bilder_aufraeumen(ort: Path | None = None) -> int:

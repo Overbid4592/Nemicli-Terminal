@@ -44,20 +44,9 @@ def _alle() -> dict:
 
 def portraet(name: str) -> str:
     """Bild für die Sprechblase: gewähltes Profilbild der Persönlichkeit, sonst ihr Kugel-Bild – leer ohne."""
+    import profilbild
     try:
-        import profilordner
-        datei = profilordner.ordner(name=name, anlegen=False) / "profilbild.json"
-        if datei.is_file():
-            p = Path(json.loads(datei.read_text(encoding="utf-8"))["pfad"])
-            if p.is_file():
-                return str(p)
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    try:
-        from wache import steuerung
-        da = steuerung.bilder(name)
-        p = da.get("") or da.get("froh") or next(iter(da.values()), None)
-        return str(p) if p else ""
+        return str(profilbild.pfad(name) or "")
     except Exception:
         return ""
 

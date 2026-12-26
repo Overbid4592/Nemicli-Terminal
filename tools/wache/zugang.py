@@ -24,6 +24,8 @@ from .speicher import Speicher
 motor = None                       # im Hintergrund-Prozess: die laufende Motor-Instanz
 _speicher: Speicher | None = None
 _START = time.time()               # Start dieses Prozesses – das Lebenszeichen ändert ihn nicht
+STOPP_GILT_S = 120                 # älter gilt eine Stopp-Datei nicht mehr
+_stopp_vermerkt = 0.0
 STOPP_WARTEN_S = 15                # so lange wartet stoppen() auf das Ende (Dienst prüft jede Sekunde)
 
 
@@ -228,7 +230,11 @@ def stoppen() -> str:
     if not info:
         return "Die Wache läuft nicht."
     ordner_anlegen()
-    STOPP.write_text(str(time.time()), encoding="utf-8")
+    from . import ausweis
+    if ausweis.schluessel() is None:
+        return ("Der Schlüsselordner ist nicht lesbar – die Wache nimmt das Stopp-Signal nicht an. Beenden geht "
+                "über ihr Symbol in der Taskleiste.")
+    ausweis.schreiben(STOPP, "stopp", {"zeit": time.time(), "pid": int(info.get("pid") or 0)})
     for _ in range(int(STOPP_WARTEN_S / 0.2)):
         time.sleep(0.2)
         if not laeuft():
@@ -237,7 +243,32 @@ def stoppen() -> str:
 
 
 def stopp_gewuenscht() -> bool:
-    return STOPP.exists()
+    """Liegt eine gültige Stopp-Datei für diesen Prozess? Unterschrift, PID und Alter müssen passen – eine alte
+    Datei lässt sich so nicht wiederverwenden. Eine ungültige wird entfernt und vermerkt."""
+    global _stopp_vermerkt
+    if not STOPP.exists():
+        return False
+    from . import ausweis
+    d = ausweis.lesen(STOPP)
+    try:
+        if (ausweis.bestaetigt("stopp", d) and int(d.get("pid") or 0) == os.getpid()
+                and abs(time.time() - float(d.get("zeit") or 0)) <= STOPP_GILT_S):
+            return True
+    except (TypeError, ValueError):
+        pass
+    try:
+        STOPP.unlink(missing_ok=True)
+    except OSError:
+        pass
+    if time.time() - _stopp_vermerkt > 600:              # höchstens alle 10 Minuten eine Zeile
+        _stopp_vermerkt = time.time()
+        try:
+            import protokoll
+            protokoll.schreibe("wache_stopp", "Stopp-Datei ohne gültige Unterschrift – die Wache läuft weiter",
+                               "error", veraendernd=False, wer="Wache")
+        except Exception:
+            pass
+    return False
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """charaktergalerie.py – Charakter-Galerie: Charaktere von der KI erfinden lassen oder eigene erschaffen.
 
-Ablauf im Fenster (ui/charakter_fenster.py, /charaktere): 🎲 Zufall – wer (Frauen, Männer, nichtbinär, gemischt), wie
+Ablauf im Fenster (ui/charakter_fenster.py, /charakter): 🎲 Zufall – wer (Frauen, Männer, nichtbinär, gemischt), wie
 viele (3, 6, 9), Alter und Wünsche; die KI erfindet die Charaktere mit Namen, Wesen, Geschichte und Aussehen, Krea
 malt je ein Porträt. Oder eigene: Geschlecht und Alter (ab 18) → Aussehen (Haare, Augen, Körper) → bis zu 8
 Eigenschaften → die KI schreibt Vorschläge mit diesem Aussehen, Krea malt je ein Porträt → einen anklicken, mit ✨ (die
@@ -290,11 +290,11 @@ def seed_lesen(wert) -> int | None:
 
 
 # Knöpfe der Übersicht im Fenster /charakter → derselbe Befehl wie im Terminal (für den aktiven Charakter); so
-# gelten dieselben Prüfungen und Sperren. Aktivieren läuft über „/persönlichkeiten <key>“.
+# gelten dieselben Prüfungen und Sperren. Aktivieren läuft über „/charakter <key>“.
 ZENTRALE_BEFEHLE = {"kern_aendern": "/kern aendern", "kern_sperren": "/kern sperren",
                     "kern_entsperren": "/kern entsperren", "kern_zurueck": "/kern zurueck", "kopf": "/charakter kopf",
                     "datei": "/charakter oeffnen", "eigenes": "/eigenes oeffnen",
-                    "bearbeiten": "/persönlichkeiten bearbeiten"}
+                    "bearbeiten": "/charakter bearbeiten"}
 
 
 def portraet_von(name: str) -> str:

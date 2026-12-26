@@ -34,7 +34,7 @@
 | Befehl | Zweck |
 |---|---|
 | `/control` | Controllcenter: alle Einstellungen, Gesundheit, Favoriten, Tresor |
-| `/persönlichkeiten` | Persönlichkeit wählen oder anlegen |
+| `/charakter` | Persönlichkeit wählen oder anlegen |
 | `/name` | was die KI über dich wissen soll |
 | `/gui` | Desktop-Fenster |
 | `/help` · `/help <befehl>` | Befehle nach Thema · einen Befehl erklären |
@@ -63,6 +63,6 @@ Ist der Daten-Ordner beim Start nicht erreichbar, sagt NemiCLI das, statt mit le
 
 ## Persönlichkeiten
 
-Nemi ist eingebaut; eigene legst du mit `/persönlichkeiten neu` oder als `.md`-Datei an. Jede Persönlichkeit hat
+Nemi ist eingebaut; eigene legst du mit `/charakter neu` oder als `.md`-Datei an. Jede Persönlichkeit hat
 ihr eigenes Profil mit Chats, Gedächtnis und Bildern und sieht die Bereiche der anderen nicht. Das feste Aussehen
 für Bilder steht in der [Charakterdatei](Charakterdatei.md).

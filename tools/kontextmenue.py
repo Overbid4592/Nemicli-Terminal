@@ -84,6 +84,11 @@ AUFTRAG_ANTWORT = (
 # ---------------------------------------------------------------------------
 # Was die Menüeinträge tun
 # ---------------------------------------------------------------------------
+def _cmd() -> str:
+    """cmd.exe mit vollem Pfad – ein bloßer Name würde zuerst im aktuellen Ordner gesucht."""
+    return os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "cmd.exe")
+
+
 def in_zwischenablage(text: str) -> bool:
     """Text in die Windows-Zwischenablage (user32)."""
     try:
@@ -397,9 +402,9 @@ def fenster_starten() -> bool:
                                  creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         elif NEMICLI_CMD.exists():
             # `start` -> eigenes Konsolenfenster (Windows Terminal, wenn Standard)
-            subprocess.Popen(["cmd", "/c", "start", "", str(NEMICLI_CMD)], cwd=str(ROOT), close_fds=True)
+            subprocess.Popen([_cmd(), "/c", "start", "", str(NEMICLI_CMD)], cwd=str(ROOT), close_fds=True)
         else:
-            subprocess.Popen(["cmd", "/c", "start", "", "python", str(INSTALL / "main.py")],
+            subprocess.Popen([_cmd(), "/c", "start", "", "python", str(INSTALL / "main.py")],
                              cwd=str(Path.home()), close_fds=True)
         return True
     except Exception as e:

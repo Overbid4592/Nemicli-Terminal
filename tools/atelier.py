@@ -303,7 +303,7 @@ def loras() -> list[dict]:
 
 GESICHT_ORDNER = "Gesichtszuege"          # engines/krea.py GESICHTSZUEGE: nachgemalte Gesichter neben dem Original
 GESICHT_ENDE = "_gesicht.png"             # ältere Fassung: nachgemaltes Gesicht direkt daneben
-ARTEN = ("bild", "kugel")                 # kugel: Bilder für die Schwebekugel (/kugel malen) und Porträts
+ARTEN = ("bild", "kugel", "serie")        # kugel: Schwebekugel (/kugel malen) und Porträts · serie: loraserie
 _ART_CACHE: dict[tuple[str, float], str] = {}
 
 
@@ -317,9 +317,12 @@ def _kugel_saetze() -> tuple[str, ...]:
 
 def bild_art(p: Path, saetze: tuple[str, ...] | None = None) -> str:
     """„kugel“ für Porträts (portraet_*.png) und Bilder, deren Prompt den festen Rahmen von /kugel malen trägt,
-    sonst „bild“. Gelesen werden nur die Textfelder der PNG; das Ergebnis bleibt je Datei und Änderungszeit."""
+    „serie“ für Bilder zum LoRA-Training (loraserie), sonst „bild“. Gelesen werden nur die Textfelder der PNG; das Ergebnis bleibt je Datei und Änderungszeit."""
     if p.name.startswith("portraet_"):
         return "kugel"
+    import loraserie
+    if loraserie.ist_serie(p):
+        return "serie"
     try:
         schluessel = (str(p), p.stat().st_mtime)
     except OSError:

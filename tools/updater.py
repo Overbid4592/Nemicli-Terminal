@@ -65,7 +65,7 @@ def _git(*args: str, timeout: int = 120) -> tuple[int, str]:
     gehören nicht in Hashes, Dateilisten, Status oder Adressen. Bei einem Fehler beides, für die Meldung."""
     import prozesslauf
     try:
-        code, aus, fehler = prozesslauf.laufen(["git", *args], timeout, cwd=INSTALL)
+        code, aus, fehler = prozesslauf.laufen([prozesslauf.programm("git"), *args], timeout, cwd=INSTALL)
         aus_t = aus.decode("utf-8", "replace")
         if code == 0:
             return code, aus_t.strip()

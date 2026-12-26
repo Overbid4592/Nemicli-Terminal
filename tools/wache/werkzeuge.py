@@ -37,7 +37,7 @@ UNPRUEFBAR = "unpruefbar"
 _UNPRUEFBAR_WORTE = {"unpruefbar", "unprüfbar", "nicht_pruefbar", "nicht pruefbar", "nicht prüfbar",
                      "nicht_prüfbar", "nicht voll prüfbar", "nicht voll pruefbar"}
 ZU_TUN = ("offen", "gesehen", UNPRUEFBAR)      # wache_alarme ohne status: was noch ein Urteil braucht
-from .speicher import bekannt_pfad, bekannt_schluessel
+from .speicher import bekannt_pfad, bekannt_schluessel, statuswort
 
 # Prozesse, die Windows fahrplanmäßig nach einer Store-/AppX-Installation anfasst.
 # Sie erzeugen dabei neue Eltern-Kind-Beziehungen und fallen dem Modell als
@@ -212,15 +212,31 @@ def _dauer(s: float) -> str:
     return f"{s // 86400} d {(s % 86400) // 3600} h"
 
 
+def auffaellig_zeile(sp, e: dict) -> str:
+    """Anteil auffälliger Ereignisse je Tag: Steigt er auf Dauer, hält die Wache zu viel vom Lernen zurück."""
+    from .justierung import rueckhalt
+    dauer, ab = rueckhalt(e)
+    tage = [f"{t[8:10]}.{t[5:7]}. " + f"{100 * n / g:.1f} %".replace(".", ",") for t, g, n in sp.auffaellig_je_tag()]
+    return ((" · ".join(tage) or "noch keine Ereignisse")
+            + f" – davon lernt die Wache erst nach {dauer / 86400:g} Tagen" + (f" (ab Score {ab:g})" if ab else ""))
+
+
 def status(a: dict) -> str:
     sp = zugang.speicher()
     e = einstellungen()
     info = zugang.laeuft()
     zeilen = []
+    from . import ausweis
+    if ausweis.schluessel() is None:
+        zeilen.append("ACHTUNG: Schlüssel der Wache nicht lesbar – Unterschriften gelten als nicht bestätigt")
+    if offen := ausweis.unbestaetigte():
+        zeilen.append(f"Ohne gültige Unterschrift, daher nicht beachtet: {len(offen)} (Pausen oder Programm-Aufträge) – "
+                      "der Nutzer sieht und bestätigt sie mit /wache bestaetigen")
     if info:
         zeilen.append(f"Wache läuft (PID {info['pid']}, seit {_dauer(time.time() - float(info.get('start') or time.time()))})")
     else:
         zeilen.append("Wache läuft NICHT (der Nutzer startet sie mit /wache start).")
+    zeilen.append("Auffällige Ereignisse je Tag: " + auffaellig_zeile(sp, e))
     if zugang.motor is not None:
         m = zugang.motor.stand()
         zeilen.append(f"Verarbeitet: {m['verarbeitet']} Ereignisse ({m['pro_sekunde']:.2f}/s), "
@@ -305,8 +321,8 @@ def alarme(a: dict) -> str:
         al = sp.alarm(aid)
         if al is None:
             return f"Kein Alarm mit id {aid}."
-        zeilen = [al.kurz(), al.text, f"Status: {al.status}"
-                  + (f" ({al.urteil_von}: {al.begruendung})" if al.urteil_von else "")]
+        zeilen = [statuswort(al.kurz()), al.text, f"Status: {statuswort(al.status)}"
+                  + (f" ({al.urteil_von}: {statuswort(al.begruendung)})" if al.urteil_von else "")]
         from .regeln import ATTACK
         if al.regel in ATTACK:
             zeilen.append(f"ATT&CK: {ATTACK[al.regel]}")

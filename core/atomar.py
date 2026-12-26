@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -68,6 +69,42 @@ def bytes_schreiben(pfad: str | Path, daten: bytes) -> None:
                 tmp.unlink()
             except OSError:
                 pass
+
+
+def _sperren(fd: int, an: bool) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK if an else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, (fcntl.LOCK_EX | fcntl.LOCK_NB) if an else fcntl.LOCK_UN)
+        return True
+    except OSError:
+        return False
+
+
+@contextmanager
+def dateisperre(pfad: str | Path, warten_s: float):
+    """Sperre über Prozesse hinweg auf der Sperrdatei `pfad`; liefert True, wenn sie gehalten wird, sonst False
+    (nach `warten_s` noch belegt oder nicht anlegbar). Endet der Prozess, gibt das System sie frei."""
+    try:
+        fd = os.open(str(pfad), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        yield False
+        return
+    try:
+        ende = time.monotonic() + warten_s
+        while not (frei := _sperren(fd, True)) and time.monotonic() < ende:
+            time.sleep(0.02)
+        try:
+            yield frei
+        finally:
+            if frei:
+                _sperren(fd, False)
+    finally:
+        os.close(fd)
 
 
 def beiseitelegen(pfad: str | Path) -> Path:

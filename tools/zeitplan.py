@@ -282,7 +282,8 @@ def _win_arg(name: str) -> str:
 
 
 def _schtasks(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
-    return subprocess.run(["schtasks", *args], capture_output=True, text=True,
+    import prozesslauf
+    return subprocess.run([prozesslauf.system32("schtasks.exe"), *args], capture_output=True, text=True,
                           encoding="oem", errors="replace", timeout=timeout,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 

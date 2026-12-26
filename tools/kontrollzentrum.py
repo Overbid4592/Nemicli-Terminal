@@ -65,7 +65,9 @@ EXTRA_AUSWAHL = {
                     ("venv", "🐍 Python-Umgebung (venv) prüfen", None),
                     ("doku", "📚 Offline-Doku", None)],
     "/einlesen": [("", "📦 Jetzt einlesen", None), ("stand", "📊 Stand des Einlese-Speichers", None)],
-    "/charakter": [("", "🎭 Charakter-Zentrale öffnen", None), ("kopf", "🙂 Kopf-Editor: Gesicht finden", None),
+    "/charakter": [("", "🎭 Charakter-Zentrale öffnen", None), ("neu", "➕ Neue Persönlichkeit anlegen", None),
+                   ("bearbeiten", "📝 Name, Wesen und Ton der aktiven ändern", None),
+                   ("kopf", "🙂 Kopf-Editor: Gesicht finden", None),
                    ("zeigen", "📄 Charakter-Datei anzeigen", None),
                    ("oeffnen", "📝 Charakter-Datei im Editor öffnen", None)],
     "/kugel": [*_AN_AUS("impuls", "🌈 Freier Moment"), *_AN_AUS("ankommen", "👋 Begrüßung nach Pause"),
@@ -209,7 +211,7 @@ LEISTE = (
         ("🎨", "Malen & Modell", ("/bild", "/lora")),
         Reiter("⚙️ Allgemein", (("⚙️ Motor & Speicher", "bild"), ("🏷 Kennzeichnung", "kennzeichnung"))),
         Reiter("🎛 Krea 2", (("🎛 Malen", "krea"), ("✨ Nachbearbeitung", "nachbearbeitung"), ("🎞 Raw", "krea_raw"))),
-        "sd", "motoren", "loras")),
+        "sd", "motoren", Reiter("🧩 LoRAs", (("🧩 LoRAs", "loras"), ("🧬 Was passt?", "passt"))))),
     ("Sicherheit", (
         ("🛡️", "Wache & Web", ("/wache", "/wächter", "/web", "/cve")),
         Reiter("✅ Freigaben", (("✅ Was die KI darf", "freigaben"),
@@ -228,7 +230,7 @@ LEISTE = (
 )
 SEITEN_TITEL = {"gesetzbuch": "⚖️ Gesetzbuch", "gesundheit": "🩺 Gesundheit", "system": "💻 System",
                 "rangliste": "🏆 Toplist-KI", "hub": "⬇️ Hugging Face", "modelle": "📦 Heruntergeladenes",
-                "krea": "🎛 Krea 2", "loras": "🧩 LoRAs", "sd": "🟫 Stable Diffusion", "terminal": "⌨ Terminal-Befehle",
+                "krea": "🎛 Krea 2", "loras": "🧩 LoRAs", "passt": "🧬 Was passt?", "sd": "🟫 Stable Diffusion", "terminal": "⌨ Terminal-Befehle",
                 "tresor": "🔐 Tresor", "bild": "⚙️ Allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                 "nachbearbeitung": "✨ Nachbearbeitung", "krea_raw": "🎞 Krea 2 Raw",
                 "motoren": "🧪 Weitere Motoren", "freigaben": "✅ Freigaben", "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen", "office": "🗂 Nemi Office",
@@ -491,7 +493,7 @@ def modelle() -> list[dict]:
 
 WERKZEUGE = {
     "zeigen": "Felder: befehl (z. B. \"/theme\") oder seite (gesundheit · system · modelle · terminal · bild · "
-              "kennzeichnung · nachbearbeitung · krea · sd · motoren · loras · freigaben · guthaben). Der Zeiger "
+              "kennzeichnung · nachbearbeitung · krea · sd · motoren · loras · passt · freigaben · guthaben). Der Zeiger "
               "fliegt in der Leiste zum Bereich, die Karte des Befehls geht auf. Nur auf Wunsch des Nutzers oder um "
               "etwas zu erklären.",
     "hilfe": "Felder: befehl – die ausführliche Erklärung eines Befehls mit seinen Unterpunkten und dem Stand.",
@@ -505,7 +507,7 @@ WERKZEUGE = {
                 f"Nutzer ausdrücklich ein Testbild will; höchstens {TESTBILD_MAX}× je geöffnetem Controllcenter.",
 }
 _SEITEN = ("gesundheit", "system", "modelle", "terminal", "favoriten", "krea", "sd", "tresor", "hub", "gesetzbuch",
-           "loras", "bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren", "freigaben", "privatschutz", "ressourcen",
+           "loras", "passt", "bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren", "freigaben", "privatschutz", "ressourcen",
            "office", "guthaben")
 SUCHEN_MAX = 8
 AEHNLICH_MIN = 0.75            # ab dieser Ähnlichkeit gilt ein falsch geschriebener Name als gemeint
@@ -596,6 +598,12 @@ def lora_daten() -> dict:
     return {"wurzel": str(LA.ordner_anlegen()), "bauarten": LA.BAUARTEN, "malt": sorted(LA.MALT_SCHON),
             "staerke": LA.STAERKE, "slider_staerke": LA.SLIDER_STAERKE, "tempo_schritte": LA.TEMPO_SCHRITTE,
             "tempo_cfg": LA.TEMPO_CFG, "eintraege": LA.eintraege()}
+
+
+def passt_daten() -> dict:
+    """Für die Seite 🧬 Was passt?: unterstützte Bildmodelle, Formate, LoRA-Arten und ihre Ordner."""
+    import bildpass
+    return bildpass.daten()
 
 
 def krea_daten() -> dict:
@@ -1081,6 +1089,8 @@ SEITEN_STICHWORTE = (
                          "Schritte Detail-Satz Atelier"),
     ("sd", "🟫 Stable Diffusion", "SDXL Pony Illustrious Gegen-Prompt Negativ CFG Schritte Stil-Vorlagen styles"),
     ("loras", "🧩 LoRAs", "LoRA Freigabe Stärke Slider Auslösewörter Civitai Prüfsumme"),
+    ("passt", "🧬 Was passt?", "Bildmodelle Architektur Basismodell Kompatibilität unterstützt Formate Ordner "
+                               "FLUX SDXL Z-Image Qwen Chroma Civitai Hugging Face herunterladen"),
     ("terminal", "⌨ Terminal-Befehle", "Terminal Befehle sichtbar Favoriten alle"),
     ("tresor", "🔐 Tresor", "Schlüssel API-Key Konto Passwort Token"),
     ("ressourcen", "🧮 Speicher & Ressourcen", "VRAM RAM Grafikspeicher Arbeitsspeicher entladen freigeben "

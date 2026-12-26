@@ -487,6 +487,21 @@ def liste() -> list[dict]:
     return raus
 
 
+def fuer_fenster() -> list[dict]:
+    """Laufende Aufgaben fürs Desktop-Fenster: Nummer, Symbol, Titel, Anteil 0 … 1 (None: unbekannt) und Stand."""
+    raus = []
+    for e in sorted(laufend(), key=lambda e: e["nr"]):
+        stand = [t for t in (_anteil_text(e), _dauer(e)) if t]
+        raus.append({"nr": e["nr"], "symbol": ARTEN.get(art_von(e), ARTEN["aufgabe"])[0], "titel": _kurztitel(e),
+                     "anteil": _anteil(e), "stand": " · ".join(stand),
+                     "anhaltbar": e.get("halt") is not None and not _haelt(e)})
+    return raus
+
+
+def dauer_text(e: dict) -> str:
+    return _dauer(e)
+
+
 def gesehen() -> None:
     """Die Liste war offen: gescheiterte Aufgaben verschwinden aus der Kopfzeile."""
     for e in _alle():

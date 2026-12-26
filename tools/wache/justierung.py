@@ -49,6 +49,8 @@ STANDARD = {
     "training_alle": 200,               # danach alle N Ereignisse …
     "training_stunden": 6.0,            # … aber automatisch höchstens so oft (neuer Vollscan wartet nicht)
     "ml_karenz_h": 24,                  # so alt muss ein Ereignis sein, bevor der Isolation Forest daraus lernt
+    "ml_anomalie_tage": 3,              # so lange lernen Modelle und Profile nicht aus Auffälligem (0–6); nur der Nutzer
+    "ml_anomalie_ab": 0.0,              # zurückgehalten ab diesem Score, 0 = alles über der Schwelle; nur der Nutzer
     "kontamination": 0.02,
     "schwelle": 0.97,                   # ab hier auffällig: notiert, Alarm nur mit zweiter Stimme …
     "ml_allein": 0.995,                 # … oder ab diesem Wert auch allein; nur der Nutzer
@@ -283,6 +285,19 @@ def _paar_pruefen(regel: str, subjekt: str, an: bool, e: dict, g: dict) -> tuple
     if an and len(neu) > grenze:
         raise Grenzverletzung(f"Höchstens {grenze} stille Paare gleichzeitig (Grenze des Nutzers).")
     return "stumme_paare", alt, sorted(neu)
+
+
+def rueckhalt(e: dict | None = None) -> tuple[float, float]:
+    """(Sekunden, Score): so lange und ab diesem Score lernt die Wache nicht aus Auffälligem. Höchstens 6 Tage –
+    das Lernfenster umfasst 7, sonst käme es nie an die Reihe. Nicht über `wache_justieren` erreichbar."""
+    e = e or STANDARD
+    werte = []
+    for k, hoch in (("ml_anomalie_tage", 6.0), ("ml_anomalie_ab", 1.0)):
+        try:
+            werte.append(max(0.0, min(hoch, float(e.get(k, STANDARD[k])))))
+        except (TypeError, ValueError):
+            werte.append(float(STANDARD[k]))
+    return werte[0] * 86400, werte[1]
 
 
 def pruefen_ab(e: dict | None = None) -> int:

@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import TRAINING_LOG
+from . import TRAINING_LOG, ausweis
 from .ereignisse import Ereignis
 from .nachbilder import Nachbilder
 from .wald import IsolationForest, Skalierer
@@ -96,7 +96,7 @@ def zurueckdrehen(pfad: Path) -> str:
     for n in range(2, VERSIONEN + 1):
         if _version(pfad, n).exists():
             os.replace(_version(pfad, n), _version(pfad, n - 1))
-    pause_marke(pfad).write_text(str(time.time()), encoding="utf-8")
+    ausweis.marke_setzen(pause_marke(pfad))
     _log(f"{pfad.stem}: auf die vorige Version zurückgedreht, automatisches Lernen pausiert")
     return f"{pfad.stem}: vorige Version aktiv – lernt erst nach deinem nächsten Training (Tray „Modell jetzt trainieren“ oder /wache training) wieder von selbst."
 
@@ -158,7 +158,7 @@ class Detektor:
     @property
     def pausiert(self) -> bool:
         """Nach einem Zurückdrehen: kein automatisches Nachtrainieren."""
-        return pause_marke(self.pfad).exists()
+        return ausweis.marke_gilt(pause_marke(self.pfad))
 
     def pause_aufheben(self) -> None:
         pause_marke(self.pfad).unlink(missing_ok=True)
@@ -366,6 +366,9 @@ class Detektor:
         if stand == "ok":
             self._fremd = ""
             return True
+        if stand == "ohne":
+            self._fehler("Schlüssel der Wache nicht lesbar – Modelldatei nicht bestätigt und nicht geladen")
+            return False
         self._fehler("Modelldatei von außen verändert (SHA-256 unbekannt) – nicht geladen")
         if digest != self._fremd:
             self._fremd = digest

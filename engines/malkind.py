@@ -27,7 +27,7 @@ from pathlib import Path
 TAKT_S = 0.25
 RUHE_S = 120.0                     # höchstens so lange ohne Auftrag, dann endet das Kind
 RUHE_MIN_S = 30.0
-MAX_WARTEN_S = 300.0               # so lange wartet ein Auftrag höchstens auf die Mal-Sperre (LoRA-Training …)
+MAX_WARTEN_S = 1800.0              # so lange wartet ein Auftrag höchstens auf die Mal-Sperre (LoRA-Training …)
 HALTEN_MAX_S = 300.0               # so lange nach dem letzten Bild hält eine laufende Runde das Kind höchstens
 STILL_MAX_S = 900.0                # so lange ohne neue Statuszeile: das Kind hängt und wird beendet
 ENV = "NEMICLI_MALKIND"
@@ -240,8 +240,12 @@ def _ausfuehren(job: Path) -> bool:
     except (OSError, ValueError):
         return True
     status = job.with_suffix(".status")
+    zuletzt = [""]
 
     def melde(text) -> None:
+        if text == zuletzt[0]:                   # beim Warten kommt derselbe Stand mehrmals je Sekunde
+            return
+        zuletzt[0] = text
         with open(status, "a", encoding="utf-8") as f:
             f.write(" ".join(str(text).split()) + "\n")
 

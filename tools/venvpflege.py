@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -714,10 +715,38 @@ def einspielen(auswahl: list[Eintrag], on_status=None) -> dict:
             "torch": torch_erg}
 
 
+# Sitzung, ihr Terminal-Fenster und die Wache (startet mit Windows, bevor sonst etwas PyTorch lädt)
+_EINSPIEL_SCHALTER = frozenset({"--fenster", "--debug", "--warte-pid", "--sag", "--wache"})
+EINSPIELEN_WARTEN_S = 600          # so lange wartet ein zweiter Prozess auf eine laufende Installation
+
+
+def spielt_ein(argv: list[str]) -> bool:
+    """Darf dieser Prozess Zurückgestelltes einspielen? Nebenfenster und Hilfsprozesse nicht."""
+    return {a for a in argv[1:] if a.startswith("--")} <= _EINSPIEL_SCHALTER
+
+
 def ausstehende_einspielen(melden: Callable[[str], None] = print) -> None:
-    """Beim Start, bevor etwas aus dem venv geladen ist: Zurückgestelltes installieren."""
-    if not uvsetup.venv_python():
+    """Beim Start, bevor etwas aus dem venv geladen ist: Zurückgestelltes installieren. Nur ein Prozess zugleich;
+    ein zweiter wartet, statt Pakete zu laden, die gerade ersetzt werden."""
+    if not uvsetup.venv_python() or not (TORCH_AUSSTEHEND.is_file() or AUSSTEHEND.is_file()):
         return
+    ende, gemeldet = time.monotonic() + EINSPIELEN_WARTEN_S, False
+    while True:
+        try:
+            with uvsetup.install_sperre():
+                _ausstehende_einspielen(melden)
+            return
+        except RuntimeError:                                # eine Installation läuft bereits
+            if time.monotonic() >= ende:
+                melden("📦 Eine andere Installation läuft noch – die Updates kommen beim nächsten Start.")
+                return
+        if not gemeldet:
+            gemeldet = True
+            melden("📦 Eine andere Installation läuft gerade – ich warte, bis sie fertig ist …")
+        time.sleep(0.5)
+
+
+def _ausstehende_einspielen(melden: Callable[[str], None]) -> None:
     if TORCH_AUSSTEHEND.is_file():
         try:
             _torch_ausstehend_einspielen(melden)

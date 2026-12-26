@@ -37,6 +37,17 @@ except ImportError:
     def _px(px: int) -> int:
         return px
     _FAMILIE = "Segoe UI"
+
+
+def _fragen(eltern, titel: str, text: str, ja: str = "Ja", nein: str = "Abbrechen") -> bool:
+    """Rückfrage mit beschrifteten Knöpfen (ui/rueckfrage.py); ohne das Modul die Standardfrage von Qt."""
+    try:
+        import rueckfrage
+    except ImportError:
+        return QMessageBox.question(eltern, titel, text) == QMessageBox.StandardButton.Yes
+    return rueckfrage.fragen(eltern, titel, text, ja, nein)
+
+
 STIL = f"""
 QWidget {{ background: {DUNKEL}; color: #e8eaf2; font: {_px(14)}px '{_FAMILIE}'; }}
 QLabel {{ background: transparent; }}
@@ -181,7 +192,7 @@ class AppAnsicht(QWidget):
             from .nemijs import UNDEF
             return UNDEF
         if art == "confirm":
-            return QMessageBox.question(self, self.titel(), text) == QMessageBox.StandardButton.Yes
+            return _fragen(self, self.titel(), text, nein="Nein")
         wert, ok = QInputDialog.getText(self, self.titel(), text, text=vorgabe)
         return wert if ok else None
 
@@ -1041,9 +1052,8 @@ class StoreFenster(QWidget):
     def entfernen(self, name: str):
         titel = next((k.titel for k in (self.raster.itemAt(i).widget() for i in range(self.raster.count()))
                       if isinstance(k, Kachel) and getattr(k, "name", None) == name), name)
-        frage = QMessageBox.question(self, "App entfernen", f"„{titel}“ wirklich entfernen?\n\n"
-                                     "Sie kommt in den Papierkorb von NemiCLI – /undo holt sie zurück.")
-        if frage != QMessageBox.StandardButton.Yes:
+        if not _fragen(self, "App entfernen", f"„{titel}“ wirklich entfernen?\n\n"
+                       "Sie kommt in den Papierkorb von NemiCLI – /undo holt sie zurück.", "Entfernen"):
             return
         for f in [f for f in self.offen if f.name == name]:
             f.close()

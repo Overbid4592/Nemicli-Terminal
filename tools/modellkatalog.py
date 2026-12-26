@@ -127,6 +127,12 @@ def _musik_da() -> bool:
     return all(any(n.startswith(a) for n in namen) for a in ("acestep-v15-", "Qwen3-Embedding-", "vae-"))
 
 
+def _flash_da() -> bool:
+    return any((d / "lm" / "model.safetensors").is_file() and (d / "dit" / "weights.safetensors").is_file()
+               and (d / "decoder" / "weights.safetensors").is_file()
+               for o in _MUSIK if o.is_dir() for d in o.iterdir() if d.is_dir())
+
+
 _PORTRAET = [*_neu("portraet", _MO.PORTRAET if _MO else ""), _ROOT / "Models" / "LivePortrait",
              _INSTALL / "Models" / "LivePortrait"]
 _PORTRAET_TEILE = ("appearance_feature_extractor", "motion_extractor", "spade_generator", "warping_module",
@@ -187,6 +193,7 @@ _RR = ("ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF", "a02f48bb4f057028298c21fa033da2
 _VL = ("Qwen/Qwen3-VL-4B-Instruct-GGUF", "1cd86afb9a95c410a6038ab3b40d8b578c892266")
 _TTS = ("Serveurperso/Qwen3-TTS-GGUF", "b7ee2e8c7459c3bea99da23e3d178125a7d1713c")
 _ACE = ("Serveurperso/ACE-Step-1.5-GGUF", "666ac70204440867d8c01ba4b119cc79c95b370a")
+_FLASH = ("ACE-Music/ACE-Music-V1-Flash", "24af681c6be59f85cca8213a898de2e0b854ea04")
 _LP = ("KlingTeam/LivePortrait", "82a4fa6735ca58432b6ce39301b4b9ee066dea47")
 _GRANITE = ("ibm-granite/granite-4.0-h-350m", "3b17b717b8f2f5d305b0a92c1491e239aeda19c8")
 
@@ -257,6 +264,29 @@ KATALOG: tuple[Teil, ...] = (
                         "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"),
                   Datei(*_ACE, "acestep-5Hz-lm-1.7B-Q8_0.gguf", 1975837568,
                         "726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6"))),
+    Teil("musikflash", "🎵 Musik lang", "komponiert Lieder bis 10 Minuten (ACE Music V1 Flash)",
+         "ACE Music v1 Flash Community License", f"{HF}/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE",
+         ziel=lambda: _ziel("musik", _INSTALL / "Models" / "Music") / "ACE-Music-V1-Flash", da=_flash_da,
+         dateien=(Datei(*_FLASH, "decoder/config.json", 144,
+                        "f1a440488800691f618fa7a8141dab9802a286f539e0a1ab6be0c885f36fd080", "decoder"),
+                  Datei(*_FLASH, "decoder/weights.safetensors", 724341928,
+                        "e36eb8810b8eb80ab82de01996c911a3633eeb4b7ddb0c54c7ca469219790d77", "decoder"),
+                  Datei(*_FLASH, "dit/config.json", 2580,
+                        "4a99c114858753c95bc1a11f5a5abcb3b5d3373dd9adbc8c4575ba08682979b4", "dit"),
+                  Datei(*_FLASH, "dit/tokenizer/tokenizer.json", 12807982,
+                        "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42", "dit/tokenizer"),
+                  Datei(*_FLASH, "dit/weights.safetensors", 5875962576,
+                        "338b34787ac0dd4b35310de62f6025bd0a1fd4a33e89daf0aa602cc2f1252db9", "dit"),
+                  Datei(*_FLASH, "lm/config.json", 2671,
+                        "fc4de93e15cbfeda620e3bc1d9d149005fab6d785988f68235aa57f03a7c9a45", "lm"),
+                  Datei(*_FLASH, "lm/loop/config.json", 105,
+                        "f29204824559f53becbb0ac54f29e12ffcc2ea61339c6b63314dbffe9e66a4cf", "lm/loop"),
+                  Datei(*_FLASH, "lm/loop/weights.safetensors", 8397032,
+                        "c89242cc2f040dc5c845f7c200cc2eb699a5158362968727b1d09ee0beb42c75", "lm/loop"),
+                  Datei(*_FLASH, "lm/model.safetensors", 3896914424,
+                        "f0349b60748138c2fb4cfade8c14ef9bfb6cb42336664b50470fef64fd213f88", "lm"),
+                  Datei(*_FLASH, "lm/tokenizer.json", 26084173,
+                        "180dc437638af067d84fa6fc44cc14a0073785b6451684dd2a0c25115b4814e9", "lm"))),
     Teil("portraet", "🎭 Porträt", "bewegte, sprechende Porträts (LivePortrait)", *_MIT,
          ziel=lambda: (_neu("portraet", _MO.PORTRAET) if _MO else [_INSTALL / "Models" / "LivePortrait"])[0],
          da=_portraet_da,

@@ -43,7 +43,7 @@ async def hf_downloader() -> str | None:
         try:
             liste = await asyncio.to_thread(H.suchen, groesse, {"ja": True, "nein": False}.get(moe))
         except Exception as e:
-            ui.error(f"{e} – ist das Internet da?")
+            ui.error(f"{fehlertext.klar(e)} – ist das Internet da?")
             return None
     if not liste:
         ui.warn("Dazu gibt es gerade nichts Passendes. Probier eine andere Größe oder „Egal“ bei MoE.")
@@ -64,7 +64,7 @@ async def hf_downloader() -> str | None:
         try:
             sprach, bild = await asyncio.to_thread(H.dateien, repo)
         except Exception as e:
-            ui.error(f"Dateiliste nicht abrufbar: {e}")
+            ui.error(f"Dateiliste nicht abrufbar: {fehlertext.klar(e)}")
             return None
     tipp = H.empfohlen(sprach)
     if tipp is None:
@@ -107,10 +107,10 @@ async def hf_downloader() -> str | None:
             ui.info("⏸ Angehalten. Starte den Download einfach nochmal – er macht an derselben Stelle weiter.")
             return None
         except H.PruefFehler as e:
-            ui.error(f"🔐 {e}")
+            ui.error(f"🔐 {fehlertext.klar(e)}")
             return None
         except Exception as e:
-            ui.error(f"Download fehlgeschlagen: {e} – nochmal starten setzt fort.")
+            ui.error(f"Download fehlgeschlagen: {fehlertext.klar(e)} – nochmal starten setzt fort.")
             return None
     ui.success(f"✅ {ziel.name} ist da. SHA-256 geprüft: stimmt mit Hugging Face überein.")
     if not motor:
@@ -151,7 +151,7 @@ async def _cve_aktualisieren() -> None:
     try:
         erg = await _run_with_status("⚠ CVE-Liste", cveupdate.aktualisieren)
     except Exception as e:
-        ui.warn(f"⚠ CVE-Liste nicht aktualisiert: {e}")
+        ui.warn(f"⚠ CVE-Liste nicht aktualisiert: {fehlertext.klar(e)}")
         return
     ok, zeilen = cveupdate.zeilen(erg)
     (ui.success if ok and erg.get("pakete") else ui.info if ok else ui.warn)("\n".join(zeilen))
@@ -186,7 +186,7 @@ async def _update_ablauf(ctx, gruende: list[str]) -> str | None:
             zeilen = luecken.llamacpp_zeilen(erg)
             (ui.warn if erg.get("luecken") else ui.info)("\n".join(zeilen))
         except OSError as e:
-            ui.warn(f"🛡 llama.cpp nicht geprüft: {e}")
+            ui.warn(f"🛡 llama.cpp nicht geprüft: {fehlertext.klar(e)}")
 
     await _cve_aktualisieren()
 
@@ -244,7 +244,7 @@ async def _update_ablauf(ctx, gruende: list[str]) -> str | None:
     try:
         res = await _run_with_status("📦 venv aktualisieren", lambda on_status: V.einspielen(auswahl, on_status))
     except Exception as e:
-        ui.error(f"📦 Update fehlgeschlagen: {e}")
+        ui.error(f"📦 Update fehlgeschlagen: {fehlertext.klar(e)}")
         return None
     if res["jetzt"]:
         ui.success(f"📦 Aktualisiert und geprüft (lädt): {', '.join(res['jetzt'])}.")
@@ -293,7 +293,7 @@ async def torch_aktualisieren(gruende: list[str]) -> None:
         with ui.thinking("fragt den PyTorch-Index nach dem neuesten passenden Bau"):
             neu = await asyncio.to_thread(V._torch_update, inst)
     except Exception as e:
-        ui.warn(f"🔥 PyTorch-Index nicht erreichbar: {e}")
+        ui.warn(f"🔥 PyTorch-Index nicht erreichbar: {fehlertext.klar(e)}")
         return
     if neu is None:
         ui.success(f"🔥 PyTorch ist aktuell: {inst['torch']} – neuer geht es mit deinem Treiber gerade nicht.")
@@ -302,7 +302,7 @@ async def torch_aktualisieren(gruende: list[str]) -> None:
     try:
         res = await _run_with_status("🔥 PyTorch aktualisieren", lambda on_status: V.einspielen([neu], on_status))
     except Exception as e:
-        ui.error(f"🔥 PyTorch-Update fehlgeschlagen: {e}")
+        ui.error(f"🔥 PyTorch-Update fehlgeschlagen: {fehlertext.klar(e)}")
         return
     t = res.get("torch") or {}
     if t.get("text"):
@@ -463,10 +463,10 @@ async def chatgpt_anmelden() -> bool:
                 raise
             stand = task.result()
     except chatgpt_login.AnmeldungAbgebrochen as e:
-        ui.info(f"ChatGPT-Anmeldung: {e}")
+        ui.info(f"ChatGPT-Anmeldung: {fehlertext.klar(e)}")
         return False
     except Exception as e:
-        ui.error(f"ChatGPT-Anmeldung: {e}")
+        ui.error(f"ChatGPT-Anmeldung: {fehlertext.klar(e)}")
         return False
     if not stand["plan"]:
         ui.warn("Angemeldet, aber die Nutzung deines Plans wurde nicht freigegeben – ohne sie kann NemiCLI das Konto "
@@ -591,7 +591,7 @@ async def pick_model(current: str | None) -> str | None:
         with ui.thinking(f"fragt {prov.label} nach verfügbaren Modellen"):
             ids = await P.list_models(pid, limit=P.LISTE_MAX)
     except Exception as e:
-        ui.error(f"Modell-Liste von {prov.label} fehlgeschlagen: {e}")
+        ui.error(f"Modell-Liste von {prov.label} fehlgeschlagen: {fehlertext.klar(e)}")
         return None
     if not ids:
         ui.warn(f"{prov.label} hat keine passenden Chat-Modelle geliefert.")
@@ -721,7 +721,7 @@ async def llamacpp_befehl(ctx, arg: str) -> None:
         try:
             ui.success(await asyncio.to_thread(llamareserve.aktivieren, build))
         except (ValueError, OSError) as exc:
-            ui.error(f"Wechsel nicht möglich: {exc}")
+            ui.error(f"Wechsel nicht möglich: {fehlertext.klar(exc)}")
         return
     if was in ("holen", "laden"):
         art = teile[1].strip().lower() if len(teile) > 1 else "auto"
@@ -755,7 +755,7 @@ async def llamacpp_befehl(ctx, arg: str) -> None:
             with ui.thinking(f"stellt {name} dieselbe Frage im eigenen Motor und in llama.cpp"):
                 ergebnis = await asyncio.to_thread(gguflokal.motorvergleich, name, teile[1] if len(teile) > 1 else "")
         except Exception as exc:
-            ui.error(f"Motorvergleich: {exc}")
+            ui.error(f"Motorvergleich: {fehlertext.klar(exc)}")
             return
         for z in gguflokal.vergleich_zeilen(ergebnis):
             ui.info(z)
@@ -823,7 +823,7 @@ async def cve_befehl(arg: str) -> None:
         try:
             ui.info(await asyncio.to_thread(gefahren.starten, ordner, voll))
         except ValueError as e:
-            ui.warn(f"⚠ {e}")
+            ui.warn(f"⚠ {fehlertext.klar(e)}")
     elif was in ("stopp", "stop", "abbrechen"):
         ui.info(gefahren.stoppen())
     elif was in ("suchen", "suche", "finde"):
@@ -938,7 +938,7 @@ def _zip_erledigt(entpacken, profil: str, quelle: Path, wie: str) -> None:
     try:
         entpacken.als_erledigt(profil, quelle, wie)
     except (OSError, ValueError) as exc:
-        ui.warn(f"📦 Konnte nicht vermerken, dass {quelle.name} behandelt ist: {exc}")
+        ui.warn(f"📦 Konnte nicht vermerken, dass {quelle.name} behandelt ist: {fehlertext.klar(exc)}")
 
 
 async def switch_model(ref: str, backend, model, strength):
@@ -1098,7 +1098,7 @@ async def _ps_bearbeiten(p: "PS.Persoenlichkeit") -> None:
                 ui.info("Speichern genügt – gilt ab der nächsten Nachricht.")
                 return
         except Exception as e:
-            ui.error(f"Bearbeiten fehlgeschlagen: {e}")
+            ui.error(f"Bearbeiten fehlgeschlagen: {fehlertext.klar(e)}")
 
 
 async def _ps_profil(p: "PS.Persoenlichkeit") -> None:
@@ -1144,7 +1144,7 @@ async def _ps_profil(p: "PS.Persoenlichkeit") -> None:
 
 
 async def charakter_zentrale(ctx: "Ctx") -> None:
-    """/charakter (auch /charaktere, /galerie, /persönlichkeiten ohne Zusatz): das Fenster mit allen Charakteren und
+    """/charakter ohne Zusatz: das Fenster mit allen Charakteren und
     ihren Funktionen; ist es schon offen, kommt es nach vorn und frischt die Liste auf."""
     global CHARAKTER_BRUECKE  # noqa: PLW0603
     if CHARAKTER_BRUECKE is None:
@@ -1157,9 +1157,9 @@ async def charakter_zentrale(ctx: "Ctx") -> None:
         ui.success("🎭 Das Charakter-Fenster öffnet sich: oben deine Charaktere, darunter Kern, Aussehen und mehr.")
 
 
-async def persoenlichkeiten_menu(arg: str) -> None:
-    """/persönlichkeiten <name | neu | bearbeiten | liste> – direkt setzen, neue anlegen, die aktive im
-    Terminal bearbeiten oder das Menü im Terminal; ohne Zusatz öffnet der Aufrufer das Fenster /charakter."""
+async def charakter_menu(arg: str) -> None:
+    """/charakter <name | neu | bearbeiten | liste> – direkt setzen, neue anlegen, die aktive im
+    Terminal bearbeiten oder das Menü im Terminal; ohne Zusatz öffnet der Aufrufer das Fenster."""
     arg = arg.strip()
     if arg.lower() in ("neu", "new", "anlegen", "+"):
         await neue_persoenlichkeit()
@@ -1173,7 +1173,7 @@ async def persoenlichkeiten_menu(arg: str) -> None:
         return
     if arg.lower() in ("liste", "menue", "menü"):
         arg = ""
-    if arg:                                      # direkt gesetzt: /persönlichkeiten <name>
+    if arg:                                      # direkt gesetzt: /charakter <name>
         p = PS.resolve(arg)
         if p is None:
             ui.warn(f"Keine Persönlichkeit gefunden, die zu '{arg}' passt. "
@@ -1850,39 +1850,6 @@ async def schriftgroesse_befehl(arg: str) -> None:
     ui.success(f"🔠 {zeichen} {titel}: {px} px – {wann}.")
 
 
-async def einstellungen_menue(ctx: Ctx) -> None:
-    """/einstellungen: die ⚙-Seite des Desktop-Fensters im Terminal – erst der Punkt, dann der Wert. Jede Wahl
-    ist ein vorhandener Befehl; das Menü bleibt offen, bis „Zurück“ gewählt wird."""
-    import commands as C
-    import einstellseite
-    bereich = einstellseite.EINFACH
-    while True:
-        eintraege = [e for e in einstellseite.seite() if e["bereich"] == bereich]
-        optionen = []
-        for i, e in enumerate(eintraege):
-            aktiv = next((o["text"] for o in e["optionen"] if o["aktiv"]), "")
-            optionen.append((str(i), f"{e['titel']}" + (f"  ·  {aktiv} ✔️" if aktiv else "")))
-        if bereich == einstellseite.EINFACH:
-            optionen.append(("profi", "🔧 Für Profis …"))
-        optionen.append((C.ZURUECK, "↩ Zurück"))
-        titel = "⚙ Einstellungen" if bereich == einstellseite.EINFACH else "🔧 Für Profis"
-        wahl = await ask_confirm(f"{titel} – was möchtest du ändern?  (↑/↓, Enter)", optionen)
-        if wahl == "profi":
-            bereich = einstellseite.PROFI
-            continue
-        if wahl == C.ZURUECK or not str(wahl).isdigit():
-            if bereich == einstellseite.PROFI:
-                bereich = einstellseite.EINFACH
-                continue
-            return
-        e = eintraege[int(wahl)]
-        werte = [(o["wert"], o["text"] + ("  ✔️" if o["aktiv"] else "")) for o in e["optionen"]]
-        wert = await ask_confirm(f"{e['titel']} – {e['erklaerung']}", werte + [(C.ZURUECK, "↩ Zurück")])
-        if wert == C.ZURUECK or not (befehl := einstellseite.befehl_fuer(e["befehl"], str(wert))):
-            continue
-        await handle_line(ctx, befehl)
-
-
 async def nutzer_zeile(ctx: Ctx, text: str) -> str | None:
     """Eine vom Nutzer getippte Zeile: wie handle_line, zählt aber für den Befehlsverlauf (/ablauf)."""
     ablauf.markieren()
@@ -1947,7 +1914,7 @@ def _waechter(ctx: Ctx, arg: str) -> None:
         punkte = kiwertung.werten(wert, ctx.model, PS.active().name, teile[1] if len(teile) > 1 else "",
                                   themen, len(antwort) if isinstance(antwort, str) else 0)
     except Exception as e:
-        ui.warn(f"🛡 Wächter: nicht gespeichert ({e}).")
+        ui.warn(f"🛡 Wächter: nicht gespeichert ({fehlertext.klar(e)}).")
         return
     zeichen = "➕" if wert > 0 else "➖"
     ui.console.print(f"[bold red]🛡 Wächter: {zeichen} für {escape(ctx.model)} · Punkte jetzt {punkte:+d}[/bold red]")
@@ -1979,7 +1946,7 @@ async def _web_eigene(ctx: Ctx, arg: str) -> None:
                 return
         satz = einstellungen.aendern(was, domain, "von Hand", vom_nutzer=True)
     except ValueError as e:
-        ui.warn(f"🌐 {e}")
+        ui.warn(f"🌐 {fehlertext.klar(e)}")
         return
     ui.success(f"🌐 {satz}")
 
@@ -2010,6 +1977,10 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
         return None
     if cmd is not None:
         import commands as _C
+        if cmd in _C.CHARAKTER_NAMEN:
+            cmd = "/charakter"
+        elif cmd == "/einstellungen":
+            cmd = "/control"
         if von_nutzer and not gewaehlt and cmd in _C._BEKANNT and not _C.im_terminal(cmd):
             ui.info("🎛 " + _C.ausgeblendet_text(cmd))  # nur getippt: Controllcenter, Menüs und Abläufe dürfen alles
             return None
@@ -2110,7 +2081,7 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
                                   "strength": M.anzeige(ctx.strength) if ctx.strength_active() else None})
         mascot.maybe()
     except Exception as e:
-        ui.error(f"Fehler bei der Antwort: {e}")
+        ui.error(f"Fehler bei der Antwort: {fehlertext.klar(e)}")
     finally:                         # auch nach Esc (CancelledError) oder Fehler
         if GUI_BRUECKE is not None:
             GUI_BRUECKE.senden({"t": "busy", "on": False})
@@ -2195,7 +2166,7 @@ async def ablauf_befehl(ctx: "Ctx", arg: str) -> None:
         else:
             ui.warn(f"Keinen Ablauf „{arg.strip()}“ – /ablauf liste zeigt alle.")
     except ValueError as e:
-        ui.warn(f"▶ {e}")
+        ui.warn(f"▶ {fehlertext.klar(e)}")
 
 
 def lern_gguf(ctx: "Ctx") -> Path | None:
@@ -2311,7 +2282,7 @@ async def lernen_befehl(ctx: "Ctx", arg: str) -> None:
         try:
             erg = await lernen_ausfuehren(ctx, gguf, nacht=False)
         except (ValueError, RuntimeError) as e:
-            ui.warn(f"🌙 {e}")
+            ui.warn(f"🌙 {fehlertext.klar(e)}")
             return
         finally:
             aufgabe.cancel()
@@ -2358,7 +2329,7 @@ async def _ablauf_abspielen(ctx: "Ctx", name: str) -> None:
                 if await handle_line(ctx, zeile) == "exit":
                     break
             except Exception as e:
-                ui.error(f"Schritt {i + 1}: {e}")
+                ui.error(f"Schritt {i + 1}: {fehlertext.klar(e)}")
             if ui.FEHLER_ZAHL > vorher:
                 fehler.append(i)
     finally:
@@ -2400,7 +2371,7 @@ async def reflektieren_befehl(ctx: "Ctx", arg: str) -> None:
             try:
                 ui.success(SE.zurueck())
             except ValueError as e:
-                ui.warn(f"🪞 Nicht zurückgesetzt: {e}.")
+                ui.warn(f"🪞 Nicht zurückgesetzt: {fehlertext.klar(e)}.")
         else:
             for zeile in SE.stand_zeilen():
                 ui.console.print(zeile, markup=False, highlight=False)
@@ -2639,8 +2610,6 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         else:
             gui_oeffnen(GUI_BRUECKE)
             ui.success("🖥 Das GUI-Fenster öffnet sich – es ist mit dieser Sitzung verbunden.")
-    elif cmd == "/einstellungen":
-        await einstellungen_menue(ctx)
     elif cmd in ("/schriftgröße", "/schriftgroesse"):
         await schriftgroesse_befehl(arg)
     elif cmd == "/terminal":
@@ -2669,7 +2638,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         try:
             meldung = await asyncio.to_thread(officelink.befehl, arg)
         except (OSError, ValueError) as exc:
-            ui.error(f"🖇 Nicht geklappt: {exc}")
+            ui.error(f"🖇 Nicht geklappt: {fehlertext.klar(exc)}")
             return
         if meldung is not None:
             ui.info("🖇 " + meldung)
@@ -2683,7 +2652,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                     await asyncio.to_thread(officelink.anlegen)
                     ui.success("🖇 „Nemi Office“ liegt auf dem Desktop.")
                 except (OSError, ValueError) as exc:
-                    ui.error(f"🖇 Nicht geklappt: {exc}")
+                    ui.error(f"🖇 Nicht geklappt: {fehlertext.klar(exc)}")
         selbst = arg.strip().lower() == "desktop" or (OFFICE_BRUECKE is not None and OFFICE_BRUECKE.verbunden())
         if not selbst and await asyncio.to_thread(officelink.an_wache, True):
             ui.success(f"🗂 Nemi Office ist offen – {PS.active().name} hilft an der Seite, auch wenn du das Terminal "
@@ -2700,8 +2669,8 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                        f"{PS.active().name} hilft an der Seite.")
     elif cmd == "/musik":
         global MUSIK_BRUECKE  # noqa: PLW0603
-        from musik import gewichte as _musik_gewichte
-        if (grund := _musik_gewichte.fehlt()):
+        from musik import auswahl as _musik_auswahl
+        if (grund := _musik_auswahl.fehlt()):
             ui.warn("🎵 " + grund)
             return
         if MUSIK_BRUECKE is None:
@@ -2736,8 +2705,6 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         await kern_befehl(arg, ctx)
     elif cmd == "/lora":
         await bildwerkstatt_oeffnen(ctx, "lora")
-    elif cmd in ("/charaktere", "/galerie"):
-        await charakter_zentrale(ctx)
     elif cmd == "/web":
         import webfetch
         if arg.strip().lower() == "key":      # /web key -> Ollama-API-Key: nur im Controllcenter (🔐 Tresor)
@@ -2785,7 +2752,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 try:
                     await asyncio.to_thread(schutzliste.aktualisieren)
                 except Exception as e:
-                    ui.error(f"Schutzliste nicht aktualisiert: {e}")
+                    ui.error(f"Schutzliste nicht aktualisiert: {fehlertext.klar(e)}")
             ui.info(schutzliste.status_text())
         else:
             status = ("🔎 Web-Suche (Ollama): aktiv" if webfetch.search_available()
@@ -2828,13 +2795,13 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                     ui.success(f"👁 {name} neu geladen in {sek:.1f} s – wartet im RAM, ganz entladen nach "
                                f"{BB.NACHLAUF_S // 60} Min. ohne Bild.")
                 except Exception as e:
-                    ui.error(f"Neu laden fehlgeschlagen: {e} – /vision debug schreibt einen Bericht.")
+                    ui.error(f"Neu laden fehlgeschlagen: {fehlertext.klar(e)} – /vision debug schreibt einen Bericht.")
         elif wort == "debug":
             try:
                 pfad = BB.bericht_schreiben(ctx.model, _modell_sieht(ctx.model))
                 ui.success(f"🐞 Vision-Bericht geschrieben: {pfad}")
             except Exception as e:
-                ui.error(f"Vision-Bericht nicht geschrieben: {e}")
+                ui.error(f"Vision-Bericht nicht geschrieben: {fehlertext.klar(e)}")
         elif wort == "protokoll":
             import sehprotokoll as SP
             eintraege = SP.lesen()
@@ -2849,12 +2816,12 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 BB.ORDNER.mkdir(parents=True, exist_ok=True)
                 os.startfile(str(BB.ORDNER))
             except Exception as e:
-                ui.warn(f"Konnte den Vision-Ordner nicht öffnen: {e}")
+                ui.warn(f"Konnte den Vision-Ordner nicht öffnen: {fehlertext.klar(e)}")
         elif sub:
             try:
                 name = BB.waehlen(sub)
             except OSError as e:
-                ui.warn(f"Nicht gespeichert: {e}")
+                ui.warn(f"Nicht gespeichert: {fehlertext.klar(e)}")
             else:
                 if name:
                     ui.success(f"👁 Bildbeschreiber: {name} – dauerhaft gespeichert. Er hilft jedem Modell, "
@@ -3017,7 +2984,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                         "  Pakete:        " + (", ".join(pakete) or "keine") + "\n"
                         "  /sandbox freigeben <Ordner> [schreiben] · /sandbox entziehen <Ordner>")
         except sandbox.SandboxFehler as exc:
-            ui.warn(f"🧪 {exc}")
+            ui.warn(f"🧪 {fehlertext.klar(exc)}")
     elif cmd == "/embeddings":
         wahl = arg.strip()
         if wahl.lower() in ("huggingface", "hf"):
@@ -3097,7 +3064,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 async with TURN_LOCK:
                     ergebnis = await kompakt()
             except Exception as e:
-                ui.error(f"Zusammenfassen ging nicht: {e}")
+                ui.error(f"Zusammenfassen ging nicht: {fehlertext.klar(e)}")
             else:
                 if ergebnis:
                     ui.success(ergebnis)
@@ -3127,7 +3094,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 if an and not st.get("waechterscan"):
                     ui.info("🛡 „Wächter-Scan“ fehlt noch im Menü – /kontextmenue an trägt ihn dazu ein.")
         except Exception as e:
-            ui.warn(f"Rechtsklick-Menü: {e}")
+            ui.warn(f"Rechtsklick-Menü: {fehlertext.klar(e)}")
     elif cmd == "/subagenten":
         sub = arg.strip().lower()
         texte = {"an": "🤝 Helfer an – vor jedem Losschicken wirst du gefragt.",
@@ -3172,10 +3139,6 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             zusatz = f" · aktiv → {ctx.backend.auto_ziel}" if aktiv else ""
             ui.info(f"🧠 Auto-Stark ist {'an' if an else 'aus'}{zusatz}.  "
                     "Schwere Frage → automatisch großes Gemma.  /auto an · aus")
-    elif cmd in PERSONA_CMDS and not arg.strip():
-        await charakter_zentrale(ctx)
-    elif cmd in PERSONA_CMDS:
-        await persoenlichkeiten_menu(arg)
     elif cmd == "/modus":
         import coding as _coding
         import config as _config
@@ -3280,7 +3243,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                     f"📚 lade Doku: {teile[1]}", lambda on_status: laden(melde=on_status))
                 ui.success(ergebnis)
             except Exception as e:
-                ui.error(f"Doku laden fehlgeschlagen: {e}")
+                ui.error(f"Doku laden fehlgeschlagen: {fehlertext.klar(e)}")
         elif teile[:1] == ["loeschen"] and len(teile) > 1:
             ui.info(doku.loeschen(teile[1]))
         elif teile:
@@ -3291,6 +3254,8 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         await kopf_oeffnen(ctx)
     elif cmd == "/charakter" and not arg.strip():
         await charakter_zentrale(ctx)
+    elif cmd == "/charakter" and arg.strip().lower() not in ("oeffnen", "öffnen", "edit", "zeigen"):
+        await charakter_menu(arg)
     elif cmd == "/charakter":
         import charakter
         pfad = charakter.datei()
@@ -3303,7 +3268,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 try:
                     os.startfile(str(pfad))
                 except Exception as e:
-                    ui.warn(f"Öffnen fehlgeschlagen: {e}")
+                    ui.warn(f"Öffnen fehlgeschlagen: {fehlertext.klar(e)}")
         else:
             ui.info(charakter.zeigen(charakter.laden()))
             ui.info(f"📄 {pfad}")

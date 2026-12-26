@@ -13,6 +13,90 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("11.63", "💬 Verständliche Fehler, schnellere Fenster",
+     "Fehlermeldungen beginnen mit einem deutschen Satz, das technische Original steht in Klammern dahinter: Fragt der "
+     "Nutzer danach, erkläre beides. Die Fenster merken sich Größe und Lage. Die Wache zählt sich nicht mehr selbst als "
+     "KI-Prozess, ältere solche Einträge fallen von selbst heraus."),
+    ("11.62", "🔒 Weitere Sperren geschlossen",
+     "datei_lesen fragt bei Zugangsdaten auch bei Schreibweisen wie „.env .“ nach. git läuft nur als einzelner Aufruf am "
+     "Anfang von befehl ohne Rückfrage. pdf_erstellen nimmt das Ziel nur aus dem Feld pfad. Ein Programm darf nur auf "
+     "127.0.0.1 lauschen."),
+    ("11.61", "🔒 Dichtere Sperren, einheitliche Rückfragen",
+     "Im Feld befehl wird ein Maskierzeichen (`) mitgeprüft: Pfade und Befehlsnamen stehen im Klartext. coding_start mit "
+     "neuem Projekt fragt nach Inhalt aus dem Netz nach. Die Fenster fragen mit beschrifteten Knöpfen, die eingestellte "
+     "Schriftgröße gilt in allen Fenstern."),
+    ("11.60", "🎨 Warteschlange beim Malen",
+     "Malt schon ein NemiCLI-Prozess (Chat, Kugel, Musik oder LoRA-Training), wartet der nächste, bis der erste fertig ist "
+     "und sein Modell aus dem Arbeitsspeicher geräumt hat. „wartet in der Schlange“ ist also kein Fehler."),
+    ("11.59", "📸 Eigener Reiter LoRA-Bilder",
+     "In der Bild-Werkstatt (/pic) beschreibt der Nutzer im Reiter LoRA-Bilder frei, was eine LoRA lernen soll. Du planst "
+     "dazu wechselnde Ansichten; er sucht die guten Bilder aus und trainiert damit."),
+    ("11.58", "📦 LoRA-Paket mit Bildangaben",
+     "Das Paket zum Hochladen einer eigenen LoRA nennt jetzt das Modell der Trainingsbilder und jedes Beispielbilds samt "
+     "Seed, Schritten und Prompt."),
+    ("11.57", "🧬 Eigene LoRAs ohne Charakter",
+     "In der Bild-Werkstatt (/pic) malt der Nutzer Bilder zu einem Bereich (Kopf, Hände, Tattoos oder frei), wählt in der "
+     "Galerie die guten aus und trainiert daraus eine LoRA. Danach läuft eine Testwoche; am Ende lässt sie sich fürs "
+     "Hochladen packen."),
+    ("11.56", "🎵 Neues Musikmodell: ACE Music V1 Flash",
+     "Songs bis 10 Minuten mit Gesang in 30 Sprachen; im Musik-Fenster oben wählbar, ACE-Step 1.5 bleibt daneben "
+     "(auch für Cover). Mit pakete_pruefen prüfst du alle Python-Pakete von NemiCLI auf Lücken und Schadpakete."),
+    ("11.55", "🧬 Aufgeräumte Bildmodelle und „Was passt?“",
+     "Jede unterstützte Bildmodell-Familie hat einen eigenen Ordner mit Zubehör und LoRAs (z. B. Krea2/krea2lora). "
+     "Lose Dateien sortiert NemiCLI einmal je Version ein, ohne etwas zu überschreiben oder zu löschen. Das "
+     "Controllcenter zeigt unter LoRAs › Was passt?, welche Modelle, Dateiformate und LoRA-Arten laufen."),
+    ("11.54", "🌈 Farben aus dem Bild der Persönlichkeit",
+     "Das Desktop-Fenster nimmt die zwei kräftigsten Farben aus dem Profilbild der aktiven Persönlichkeit für "
+     "Leuchtring, Knöpfe, Balken und Verläufe – jede Figur hat ihre eigene Farbwelt. Neue Einträge im Chat "
+     "blenden weich ein."),
+    ("11.53", "📊 Desktop-Fenster zeigt, was das Terminal zeigt",
+     "Die Kopfzeile zeigt den Kontext-Füllstand mit Ampelfarbe, ein Klick auf den Status wählt den Arbeitsmodus. "
+     "Todo-Listen laufen als Karte im Chat mit, Hintergrund-Aufgaben lassen sich anhalten, und fällige "
+     "Erinnerungen erscheinen als Karte."),
+    ("11.52", "✍ Markieren und nachfragen im Desktop-Fenster",
+     "Markierter Text in einer Antwort zeigt eine Leiste: „Frag <Name>“ setzt das Zitat ins Eingabefeld, „Erklären "
+     "lassen“ und „Drüber sprechen“ senden es gleich. Das Eingabefeld nennt die aktive Persönlichkeit und wächst bei "
+     "langen Nachrichten nach oben."),
+    ("11.51", "⌨ /-Befehle im Desktop-Fenster",
+     "Im Desktop-Fenster laufen /-Befehle wie im Terminal: /control, /pic oder /musik öffnen ihr Fenster, Rückfragen "
+     "erscheinen als Karte und Antworten wie bei /version als Karte im Chat. Beim Tippen von / zeigt eine Liste "
+     "passende Befehle zum Anklicken."),
+    ("11.50", "👍 Bilder bewerten im Desktop-Fenster",
+     "In der großen Bildansicht des Desktop-Fensters gibt es jetzt 👍 und 👎 wie im Atelier: Gründe zum Anklicken "
+     "und eine eigene Beschreibung. Gemerkt wird an derselben Stelle wie in /pic, die KI sieht es vor dem nächsten "
+     "Malen."),
+    ("11.49", "💬 Antworten zum Anklicken, immer alle Werkzeuge",
+     "Im Desktop-Fenster kann die Persönlichkeit unter ihre Frage bis zu drei Antworten setzen, die sie selbst "
+     "formuliert. Ein Klick schickt sie wie getippt, Tippen bleibt immer möglich. Chat und Work sind eins: Das Fenster "
+     "hat alle Werkzeuge wie das Terminal, Rückfragen erscheinen als Karte. Die Karten der Persönlichkeiten zeigen "
+     "ihr Bild."),
+    ("11.48", "🎨 Hintergrund-Aufgaben im Desktop-Fenster",
+     "Läuft etwas im Hintergrund, steht im Chat eine Karte mit Balken und Stand. Ist es fertig, wird sie grün, und "
+     "alle Bilder einer Serie erscheinen als Raster. Ein Klick zeigt ein Bild groß."),
+    ("11.47", "🔮 Kugel-Knopf auch im Desktop-Fenster",
+     "Neben den Fenster-Knöpfen sitzt jetzt auch im Desktop-Fenster der Knopf „Zur Kugel werden“. Solange es offen "
+     "ist, holt die Kugel dieses Fenster statt des Terminals. Das Eingabefeld wächst mit jeder Zeile sofort mit, und "
+     "die Werkzeugleiste liegt nie mehr über dem Text."),
+    ("11.46", "🔐 Tresor vor anderen NemiCLI-Kopien geschützt",
+     "Startete eine zweite NemiCLI-Kopie mit umgelenktem Datenort, löschte sie das Siegel des Tresors, und das laufende "
+     "NemiCLI vernichtete daraufhin alle Schlüssel. Jetzt gehört jedes Siegel zu seinem Ort. Veränderte oder ersetzte "
+     "Tresore werden weiter sofort vernichtet."),
+    ("11.45", "🛡 Wache zeigt Alarme klarer",
+     "Im Wache-Fenster steht beim Elternprozess jetzt der volle Pfad, in den Belegen und in der Kachel „Gestartet von“. "
+     "Urteilstexte enden nicht mehr mitten im Satz. Grün „signiert“ steht nur bei gültig geprüfter Signatur; ist nur der "
+     "Name lesbar, heißt es „Signierer laut Datei: …, nicht geprüft“ – das ist kein Beleg für eine echte Signatur. Die Wache erkennt eigene "
+     "Prozesse an einer Anmeldung statt am Namen; Modelle, Pausen, Programm-Aufträge und Stopp-Signal gelten nur mit "
+     "Unterschrift. Nicht unterschriebene Pausen und Aufträge sieht und übernimmt nur der Nutzer mit /wache bestaetigen. "
+     "Aus Auffälligem lernt sie erst nach drei Tagen; /wache status zeigt den Anteil je Tag."),
+    ("11.44", "🎛 „Einstellungen“ öffnet das Controllcenter",
+     "Der Knopf ⚙ Einstellungen auf der Startseite und der Befehl /einstellungen öffnen jetzt das Nemi Controllcenter "
+     "(/control). Die frühere Auswahlliste im Terminal gibt es nicht mehr. Fragt der Nutzer, wo er etwas einstellt, "
+     "nenne ihm /control."),
+    ("11.43", "🎭 Alle Charaktere mit Bild, /charakter ist der eine Befehl",
+     "Für Charaktere gibt es nur noch /charakter: ohne Zusatz das Fenster, mit Namen direkt wechseln, dazu neu, "
+     "bearbeiten, liste, kopf, oeffnen und zeigen. Nenne dem Nutzer nur diesen Befehl; frühere Namen wie "
+     "/persönlichkeiten und /charaktere führen dorthin. Im Fenster zeigt jeder Charakter sein Profilbild, nicht nur "
+     "der aktive. Wer noch keins hat, bekommt es über das Werkzeug profilbild oder ein Kugel-Gesicht."),
     ("11.42", "🔮 Als Kugel ist das Terminal ganz weg, die Ordnerwache verliert keine Kopien",
      "Macht der Nutzer das Terminal zur Kugel, steht es auch nicht mehr in der Taskleiste. Doppelklick auf die Kugel "
      "holt es zurück; fehlt die Kugel, erscheint es von selbst wieder in der Taskleiste. Die Sitzung läuft dabei weiter. "

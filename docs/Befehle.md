@@ -40,8 +40,8 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `/pic` · `/atelier` | Bild-Werkstatt, Reiter Malen |
 | `/musik` | Musik-Fenster |
 | `/lora` | Bild-Werkstatt, Reiter LoRA |
-| `<lora:name:0.8>` im Bild-Prompt | LoRA aus der Ablage `KI-Modelle/KI-Bild/LoRA/<bauart>/` – freigeben im Controllcenter (🧩 LoRAs) |
-| `/charakter` | Charakter-Fenster: Galerie, Kern (der Körper, ohne Kleidung), Kopf-Editor, Aussehen |
+| `<lora:name:0.8>` im Bild-Prompt | LoRA aus der Ablage `KI-Modelle/KI-Bild/BildgenKI/<Modell>/<bauart>lora/` – freigeben im Controllcenter (🧩 LoRAs) |
+| `/charakter [name\|neu\|bearbeiten\|kopf]` | Charakter-Fenster, mit Name direkt aktiv machen: Galerie, Kern (der Körper, ohne Kleidung), Kopf-Editor, Aussehen |
 | `/gruppe` | Gruppenrunde: 2–4 Persönlichkeiten im Gruppenchat, mit Rollen, Passen und Bildern |
 | `/office [verknüpfung an\|aus]` | Nemi Office · Verknüpfung auf dem Desktop |
 | `/kugel` | Schwebekugel |

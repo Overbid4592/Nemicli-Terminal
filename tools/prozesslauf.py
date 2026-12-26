@@ -14,8 +14,32 @@ import tempfile
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def system32(name: str) -> str:
+    """Systemprogramm mit vollem Pfad – ein bloßer Name würde zuerst im aktuellen Ordner gesucht."""
+    return os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", name)
+
+
+def programm(name: str) -> str:
+    """Voller Pfad eines Programms aus dem PATH (git, winget). Ein Treffer im aktuellen Ordner zählt nicht:
+    dort könnte eine gleichnamige Datei eines fremden Projekts liegen. FileNotFoundError, wenn es fehlt."""
+    import shutil
+    hier = os.path.normcase(os.path.abspath(os.getcwd()))
+
+    def fremd(pfad: str | None) -> str | None:
+        if pfad and os.path.normcase(os.path.dirname(os.path.abspath(pfad))) != hier:
+            return os.path.abspath(pfad)
+        return None
+
+    if (treffer := fremd(shutil.which(name))):
+        return treffer
+    for ordner in (os.environ.get("PATH") or "").split(os.pathsep):
+        if ordner and (treffer := fremd(shutil.which(name, path=ordner))):
+            return treffer
+    raise FileNotFoundError(name)
+
+
 def _taskkill() -> str:
-    return os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "taskkill.exe")
+    return system32("taskkill.exe")
 
 
 def baum_beenden(p: subprocess.Popen) -> None:

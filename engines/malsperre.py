@@ -9,12 +9,17 @@ Die Sperre ist ein Byte-Lock auf einer Datei im Temp-Ordner; Windows gibt ihn fr
 endet. Wer wartet oder malt, legt eine Marke `<art>_<pid>` an (Inhalt: Startzeit des Prozesses, damit eine
 neu vergebene PID nicht als derselbe gilt). Daran sehen andere Prozesse, dass sie ihre ruhenden Gewichte
 freigeben sollen (`fremd_will_malen`).
+
+Nach dem Malen bleiben die Gewichte für das nächste Bild im RAM. Solange gilt die Marke `haelt_<pid>`, und
+kein anderer Prozess lädt: Er wartet, bis der Halter fertig ist und entladen hat (`stand_melden`). Der Halter
+selbst darf in seiner Runde weitermalen.
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -113,13 +118,13 @@ def _marken_start(p: Path) -> float | None:
 
 def marken_weg(pid: int) -> None:
     """Marken eines Prozesses entfernen, der hart beendet wurde (sein finally lief nicht mehr)."""
-    for art in ("malt", "wartet"):
+    for art in ("malt", "wartet", "haelt"):
         with contextlib.suppress(OSError):
             (ordner() / f"{art}_{pid}").unlink(missing_ok=True)
 
 
-def fremde() -> list[tuple[str, int]]:
-    """Andere Prozesse, die gerade malen oder darauf warten: [(art, pid)]. Marken toter Prozesse fallen weg."""
+def _fremde_marken(arten: tuple[str, ...]) -> list[tuple[str, int]]:
+    """Marken anderer Prozesse: [(art, pid)]. Marken toter Prozesse fallen weg."""
     raus = []
     try:
         marken = list(ordner().glob("*_*"))
@@ -127,7 +132,7 @@ def fremde() -> list[tuple[str, int]]:
         return raus
     for p in marken:
         art, _, pid = p.name.rpartition("_")
-        if art not in ("malt", "wartet") or not pid.isdigit() or int(pid) == os.getpid():
+        if art not in arten or not pid.isdigit() or int(pid) == os.getpid():
             continue
         if lebt(int(pid), _marken_start(p)):
             raus.append((art, int(pid)))
@@ -137,8 +142,34 @@ def fremde() -> list[tuple[str, int]]:
     return raus
 
 
+def fremde() -> list[tuple[str, int]]:
+    """Andere Prozesse, die gerade malen oder darauf warten: [(art, pid)]."""
+    return _fremde_marken(("malt", "wartet"))
+
+
 def fremd_will_malen() -> bool:
     return bool(fremde())
+
+
+def fremde_halter() -> list[int]:
+    """PIDs anderer Prozesse, deren Bildmodell noch im Arbeitsspeicher liegt."""
+    return [pid for _, pid in _fremde_marken(("haelt",))]
+
+
+def _gewichte_im_ram() -> bool:
+    for name in ("krea", "bildmotoren"):
+        mod = sys.modules.get(name)
+        try:
+            if mod is not None and mod.im_ram():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def stand_melden() -> None:
+    """Marke `haelt` an den Stand angleichen: nach dem Malen und nach jedem Entladen aufrufen."""
+    _marke("haelt", _gewichte_im_ram())
 
 
 class Belegt(RuntimeError):
@@ -176,8 +207,8 @@ def _lokal_erwerben(on_status, was: str, max_warten: float | None, start: float)
 
 @contextlib.contextmanager
 def halten(on_status=None, was: str = "Bild", max_warten: float | None = None):
-    """Malen nur, wenn kein anderer NemiCLI-Prozess malt – sonst warten (höchstens `max_warten` s, dann
-    `Belegt`). In einem Prozess verschachtelbar."""
+    """Malen nur, wenn kein anderer NemiCLI-Prozess malt oder sein Bildmodell noch hält – sonst
+    warten (höchstens `max_warten` s, dann `Belegt`). In einem Prozess verschachtelbar."""
     global _tiefe, _datei
     start = time.monotonic()
     _lokal_erwerben(on_status, was, max_warten, start)
@@ -193,13 +224,19 @@ def halten(on_status=None, was: str = "Bild", max_warten: float | None = None):
         f = open(ordner() / "sperre", "a+b")
         gemeldet = False
         try:
-            while not _sperren(f):
+            while True:
+                halter = fremde_halter()
+                if not halter and _sperren(f):
+                    halter = fremde_halter()       # zwischen Prüfen und Sperren fertig geworden
+                    if not halter:
+                        break
+                    _entsperren(f)
                 if not gemeldet:
                     gemeldet = True
                     _marke("wartet", True)
-                    wer = ", ".join(f"PID {pid}" for _, pid in fremde()) or "?"
+                    wer = ", ".join(f"PID {pid}" for pid in sorted({p for _, p in fremde()} | set(halter))) or "?"
                     _melden(f"Mal-Sperre: {was} wartet auf einen anderen Prozess ({wer})")
-                _warten_melden(on_status, "🎨 wartet – ein anderer NemiCLI-Prozess malt gerade …", start)
+                _warten_melden(on_status, "🎨 wartet in der Schlange – ein anderer NemiCLI-Prozess ist noch dran …", start)
                 if max_warten is not None and time.monotonic() - start > max_warten:
                     _melden(f"Mal-Sperre: {was} gibt nach {max_warten:g} s auf")
                     raise Belegt(BELEGT_TEXT)
@@ -217,6 +254,7 @@ def halten(on_status=None, was: str = "Bild", max_warten: float | None = None):
             yield
         finally:
             _tiefe = 0
+            stand_melden()                         # vor dem Freigeben: sonst lädt der Nächste daneben
             _marke("malt", False)
             _entsperren(f)
             f.close()

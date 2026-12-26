@@ -60,8 +60,41 @@ def datei(name: str) -> Path:
 
 
 def ausloeser(name: str) -> str:
-    """Der Satz, mit dem die LoRA lernt und mit dem sie beim Malen wieder geweckt wird."""
+    """Der Satz, mit dem die LoRA lernt und mit dem sie beim Malen wieder geweckt wird. Lernt sie nur einen Bereich
+    (loraserie), nennt er ihn."""
+    b = bereich(name)
+    if b:
+        return f"A photo of {name_sauber(name)}, {b['rahmen']}, an adult."
     return f"A photo of {name_sauber(name)}, an adult."
+
+
+BEREICH_DATEI = "bereich.json"
+
+
+def bereich(name: str) -> dict | None:
+    """{bereich, rahmen, gesicht} einer LoRA, die nur einen Teil lernt – None bei einer ganzen Figur."""
+    import json
+    try:
+        d = json.loads((ordner(name) / BEREICH_DATEI).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get("rahmen") else None
+
+
+def bereich_setzen(name: str, angaben: dict | None) -> None:
+    """Bereich festhalten (vor dem Training); None: die LoRA lernt eine ganze Figur."""
+    import json
+    f = ordner(name, anlegen=True) / BEREICH_DATEI
+    if angaben:
+        f.write_text(json.dumps(angaben, ensure_ascii=False, indent=1), encoding="utf-8")
+    else:
+        f.unlink(missing_ok=True)
+
+
+def probe_szene(name: str) -> str:
+    """Szene der Test- und Probebilder."""
+    return ("soft natural light, plain background" if bereich(name)
+            else "a portrait, looking at the camera, soft natural light")
 
 
 def pov_ausloeser(name: str) -> str:
@@ -73,6 +106,10 @@ def pov_ausloeser(name: str) -> str:
 BILDTEXT_FRAGE = ("Write one English sentence that describes this photo for an image-model caption. Mention only "
                   "what can change from photo to photo: clothing, pose, expression, setting, lighting and framing. "
                   "Do not describe the person's face, eyes, hair, skin or body, and do not guess who it is.")
+# LoRA für einen Bereich: der Bereich selbst bleibt ungenannt, damit ihn der Auslöser lernt
+BILDTEXT_FRAGE_BEREICH = ("Write one English sentence that describes this photo for an image-model caption. Mention only "
+                          "camera angle, lighting and background. Do not describe the main subject itself ({rahmen}), "
+                          "and do not guess who it is.")
 BILDTEXT_MAX = 300
 
 
@@ -92,6 +129,8 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
     schreibt das Seh-Modell. None, wenn Texte fehlen und kein Seh-Modell da ist – dann lernt jedes Bild mit dem
     Auslöser allein."""
     dateien = [_bildtext_datei(name, p) for p in daten]
+    b = bereich(name)
+    frage = BILDTEXT_FRAGE_BEREICH.format(rahmen=b["rahmen"]) if b else BILDTEXT_FRAGE
     fehlen = [i for i, f in enumerate(dateien) if not f.is_file()]
     if fehlen:
         import bildbeschreiber
@@ -107,7 +146,7 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
                 try:
                     with Image.open(daten[i]) as bild:
                         text = _bildtext_sauber(bildbeschreiber.fragen_roh(vision.aufrecht(bildstempel.sauber(bild)),
-                                                                           BILDTEXT_FRAGE, 90))
+                                                                           frage, 90))
                 except Exception:
                     text = ""
                 from atomar import text_schreiben

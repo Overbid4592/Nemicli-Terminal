@@ -22,6 +22,7 @@ Bibliotheken gelesen (wintrust.dll, wevtapi.dll) – ohne Hilfsprozesse.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -633,10 +634,23 @@ EIGENE_EXE = ("nemicli.exe", "nemiclic.exe")
 SUMMEN_DATEI = "SHA256SUMS.txt"            # legt das Setup neben die exe (installer/aufspielen.py)
 
 
+def installationsordner() -> str:
+    """Ordner des laufenden Programms: bei der exe ihr Ordner, sonst der Quelltext-Ordner."""
+    ordner = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+    return os.path.normcase(os.path.abspath(str(ordner)))
+
+
+def in_installation(pfad: str) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(str(pfad or ""))).startswith(installationsordner() + os.sep)
+    except (ValueError, OSError):
+        return False
+
+
 def eigene_summe(pfad: str) -> str:
     """Abgleich einer NemiCLI-exe mit der SHA256SUMS.txt neben ihr. Leer bei anderen Dateien oder ohne Liste.
     Liste und exe kommen aus demselben Setup: Der Abgleich belegt die installierte Fassung, die Echtheit belegt
-    die Signatur."""
+    die Signatur. Außerhalb dieser Installation belegt eine Liste nichts – sie kann mit der Datei gekommen sein."""
     p = Path(str(pfad or ""))
     if p.name.lower() not in EIGENE_EXE:
         return ""
@@ -644,6 +658,8 @@ def eigene_summe(pfad: str) -> str:
         text = (p.parent / SUMMEN_DATEI).read_text("utf-8", errors="replace")[:20_000]
     except OSError:
         return ""
+    if not in_installation(pfad):
+        return f"{p.name} liegt nicht in dieser Installation – die {SUMMEN_DATEI} daneben belegt nichts"
     soll = ""
     for zeile in text.splitlines():
         teile = zeile.strip().split(None, 1)
@@ -665,6 +681,9 @@ def eigene_bestaetigt(pfad: str) -> bool:
     return eigene_summe(pfad).startswith("SHA-256 stimmt")
 
 
+LAUT_DATEI = "Signierer laut Datei:"
+
+
 def signatur_zeile(exe: str) -> str:
     """Eine Zeile für den Alarm – das, was die Persönlichkeit lesen soll."""
     if not exe:
@@ -677,22 +696,28 @@ def signatur_zeile(exe: str) -> str:
     if s["gueltig"]:
         if (s["signierer"] or "").strip().lower() == "nemicli":
             # selbst erstelltes Zertifikat auf diesem PC: beglaubigt nur NemiCLIs eigene Dateien
-            eigen = Path(str(exe)).name.lower() in ("nemicli.exe", "nemiclic.exe", "nemicli-setup.exe") or \
-                Path(str(exe)).name.lower().startswith("nemicli-setup-")
+            from .ausweis import angemeldete_exe
+            name = Path(str(exe)).name.lower()
+            eigen = (name == "nemicli-setup.exe" or name.startswith("nemicli-setup-")
+                     or name in EIGENE_EXE and (in_installation(exe) or angemeldete_exe(exe)))
             return ("signiert: NemiCLI (selbst erstellt) · " + ort if eigen else
                     "VORSICHT: fremde Datei mit dem selbst erstellten NemiCLI-Zertifikat signiert – "
                     f"das darf nur NemiCLI selbst tragen · {ort}")
         return f"signiert: {s['signierer'] or 'gültig, Aussteller unbekannt'} · {ort}"
     if s["status"] == "NotSigned":
         return f"NICHT signiert · {ort}"
+    # Name lesbar, Kette nicht gültig: nie „signiert:“ – darauf verlassen sich Vorprüfer und Freigabe.
+    name = " ".join(str(s["signierer"] or "").split())
+    laut_datei = f"{LAUT_DATEI} {name}, nicht geprüft · " if name else ""
     if s["status"] == "UntrustedRoot":
-        return (f"signiert von {s['signierer'] or 'unbekannt'}, Stammzertifikat Windows unbekannt "
-                f"(selbst erstellt) – zählt wie unsigniert · {ort}")
+        return f"{laut_datei}Stammzertifikat Windows unbekannt (selbst erstellt), zählt wie unsigniert · {ort}"
     if s["status"] == "fehlt":
         return "Datei nicht mehr vorhanden (Prozess bereits beendet?)"
     if s["status"] == "unbekannt":
         return f"Signatur nicht prüfbar · {ort}"
-    return f"Signatur {s['status']} · {ort}"
+    if s["status"] in ("HashMismatch", "NotTrusted"):          # verändert, gesperrt oder abgelaufen: Warnung
+        return f"Signatur {s['status']} · {ort}"
+    return laut_datei + ort if laut_datei else f"Signatur {s['status']} · {ort}"
 
 
 # ---------------------------------------------------------------------------

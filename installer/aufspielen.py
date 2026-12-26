@@ -78,7 +78,9 @@ def _signatur(datei: Path) -> tuple[str, str]:
     umgebung = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     umgebung["NEMICLI_PRUEFDATEI"] = str(datei)
     try:
-        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", befehl],
+        powershell = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "WindowsPowerShell",
+                                  "v1.0", "powershell.exe")       # voller Pfad: nicht aus dem Ordner des Setups
+        r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", befehl],
                            capture_output=True, text=True, timeout=30, env=umgebung,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):

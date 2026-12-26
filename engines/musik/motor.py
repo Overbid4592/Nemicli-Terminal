@@ -21,9 +21,10 @@ import numpy as np
 import torch
 
 from . import gewichte, netze, planer, tondatei
-from .wunsch import INSTRUMENTAL, MAX_SEKUNDEN, MIN_SEKUNDEN, titel_vorschlag
+from .wunsch import INSTRUMENTAL, MIN_SEKUNDEN, titel_vorschlag
 
 ABTASTRATE = 48000
+MAX_SEKUNDEN, VORGABE_SEKUNDEN = 240, 30
 LATENT_HZ = 25
 SCHRITTE, SHIFT = 8, 3.0
 ENDE = "<|endoftext|>"

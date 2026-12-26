@@ -79,6 +79,11 @@ _URL = re.compile(r"https://[^\s<>\"')\]]+")
 # Daten fürs Fenster
 # ---------------------------------------------------------------------------
 
+def urteilstext(text: str) -> str:
+    from wache import speicher
+    return speicher.urteilstext(text)
+
+
 def _speicher():
     from wache import zugang
     return zugang.speicher()
@@ -230,6 +235,12 @@ def _signatur_kurz(zeile: str) -> tuple[str, str]:
         return "nicht signiert", "fehler"
     if z.startswith("VORSICHT"):
         return "fremdes NemiCLI-Zertifikat", "fehler"
+    if z.startswith("Signierer laut Datei:"):
+        return z[len("Signierer laut Datei:"):].split(" · ")[0].strip(), "text"
+    if z.startswith("Signatur HashMismatch"):
+        return "passt nicht zur Datei", "warn"
+    if z.startswith("Signatur NotTrusted"):
+        return "Zertifikat nicht vertraut", "warn"
     if z.startswith("Datei nicht mehr"):
         return "Datei nicht mehr da", "warn"
     return ("nicht prüfbar", "warn") if z else ("keine Datei", "dim")
@@ -276,19 +287,23 @@ def steckbrief(aid: str) -> dict | None:
     from wache import herkunft, systemstand
     from wache import werkzeuge as W
     from wache.regeln import BESCHREIBUNG
+    from wache.speicher import statuswort
     sp = _speicher()
     al = sp.alarm(str(aid or "").strip().lstrip("#"))
     if al is None:
         return None
     d = _zeile(al)
-    d.update(text=al.text, urteil_von=al.urteil_von, begruendung=al.begruendung, erstmals=_zeit(al.zeit),
+    d.update(text=al.text, urteil_von=al.urteil_von, begruendung=statuswort(al.begruendung), erstmals=_zeit(al.zeit),
              regel_text=str(BESCHREIBUNG.get(al.regel, "")), felder=[], signatur="", bekannt=[], einordnung="")
     ev = sp.ereignis(al.ereignis_id) if al.ereignis_id else None
+    eltern_pfad = str((ev.extra or {}).get("eltern_exe") or "") if ev is not None else ""
     if ev is not None:
         for feld, titel in (("prozess", "Prozess"), ("exe", "Pfad"), ("eltern", "Elternprozess"),
                             ("cmdline", "Kommandozeile"), ("nutzer", "Nutzer"), ("ziel", "Netzziel"),
                             ("zielport", "Port"), ("datei", "Datei")):
             wert = getattr(ev, feld, "")
+            if feld == "eltern":
+                wert = eltern_pfad or wert
             if wert:
                 d["felder"].append([titel, str(wert)[:600]])
         if ev.exe:
@@ -340,10 +355,12 @@ def steckbrief(aid: str) -> dict | None:
     sig, sig_farbe = _signatur_kurz(d["signatur"]) if pfad else ("keine Datei", "dim")
     ziel = str(getattr(ev, "ziel", "") or "") if ev is not None else ziel_vs
     port = int(getattr(ev, "zielport", 0) or 0) if ev is not None else 0
-    d["kacheln"] = [["Gestartet von", str(getattr(ev, "eltern", "") or "–") if ev is not None else "–", "text"],
-                    ["Ort", ort, ort_farbe], ["Signatur", sig, sig_farbe],
+    eltern = str(getattr(ev, "eltern", "") or "") if ev is not None else ""
+    # Titel, Wert, Farbe, Zusatz (zweite, kleine Zeile; leer = keine)
+    d["kacheln"] = [["Gestartet von", eltern or re.split(r"[\\/]", eltern_pfad)[-1] or "–", "text", eltern_pfad[:600]],
+                    ["Ort", ort, ort_farbe, ""], ["Signatur", sig, sig_farbe, ""],
                     ["Netz", f"{ziel}:{port}" if ziel and port else ziel or "kein Ziel im Alarm",
-                     "text" if ziel else "dim"]]
+                     "text" if ziel else "dim", ""]]
     d["verlauf"] = _kurzzeilen(x for x in sp.programm_alarme(al.subjekt) if x.id != al.id)
     d["aehnlich"] = _kurzzeilen(sp.regel_alarme(al.regel, al.subjekt))
     d["ki_text"] = W.alarme({"id": al.id})[:ERGEBNIS_MAX]
@@ -464,7 +481,7 @@ def ordner_zeigen(aid: str) -> bool:
     p = Path(pfad)
     if not p.is_absolute() or not p.is_file():
         return False
-    subprocess.Popen(["explorer.exe", f"/select,{p}"])
+    subprocess.Popen([os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "explorer.exe"), f"/select,{p}"])
     return True
 
 

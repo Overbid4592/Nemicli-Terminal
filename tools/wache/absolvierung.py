@@ -23,6 +23,7 @@ from pathlib import Path
 import psutil
 
 from . import ORDNER as _WACHE
+from . import ausweis
 from .ereignisse import PROZESS, Alarm, Ereignis, Schwere
 
 ORDNER = _WACHE / "programme"
@@ -69,8 +70,29 @@ def _schreiben(pfad: Path, daten: dict) -> None:
     os.replace(tmp, pfad)
 
 
+def zweck(key: str) -> str:
+    return f"auftrag:{key.lower()}"
+
+
+def _auftrag_lesen(pfad: Path) -> dict:
+    """Nur mit gültiger Unterschrift (ausweis.py), sonst leer. Die Lernphase endet spätestens LERNEN_MAX_TAGE
+    nach ihrem Beginn."""
+    a, key = _lesen(pfad), pfad.name.removesuffix(".auftrag.json")
+    if not a or a.get("programm") != key or not ausweis.bestaetigt(zweck(key), a):
+        return {}
+    ab = float(a.get("lernen_ab") or a.get("seit") or 0)
+    a["lernen_bis"] = min(float(a.get("lernen_bis") or 0), ab + LERNEN_MAX_TAGE * 86400)
+    return a
+
+
+def _auftrag_schreiben(key: str, a: dict, ordner: Path | None) -> None:
+    if ausweis.schluessel() is None:
+        raise ValueError("Der Schlüsselordner ist nicht lesbar – die Wache würde den Auftrag nicht annehmen.")
+    ausweis.schreiben(_datei(key, "auftrag", ordner), zweck(key), a)
+
+
 def auftrag(key: str, ordner: Path | None = None) -> dict:
-    return _lesen(_datei(key, "auftrag", ordner))
+    return _auftrag_lesen(_datei(key, "auftrag", ordner))
 
 
 def bild(key: str, ordner: Path | None = None) -> dict:
@@ -81,7 +103,7 @@ def auftraege(ordner: Path | None = None) -> list[dict]:
     o = ordner or ORDNER
     if not o.is_dir():
         return []
-    return [a for p in sorted(o.glob("*.auftrag.json")) if (a := _lesen(p)).get("programm")]
+    return [a for p in sorted(o.glob("*.auftrag.json")) if (a := _auftrag_lesen(p)).get("programm")]
 
 
 def lernt(a: dict, jetzt: float | None = None) -> bool:
@@ -99,9 +121,9 @@ def starten(programm: str, tage: float = LERNEN_TAGE, von: str = "", anzeige: st
     alt = auftrag(key, ordner)
     neu = {"programm": key, "anzeige": (anzeige or alt.get("anzeige") or str(programm)).strip()[:60],
            "seit": alt.get("seit") if alt and not alt.get("aus") else jetzt,
-           "lernen_bis": jetzt + tage * 86400, "aus": False, "erlaubt": list(alt.get("erlaubt") or []),
+           "lernen_ab": jetzt, "lernen_bis": jetzt + tage * 86400, "aus": False, "erlaubt": list(alt.get("erlaubt") or []),
            "von": von or alt.get("von") or ""}
-    _schreiben(_datei(key, "auftrag", ordner), neu)
+    _auftrag_schreiben(key, neu, ordner)
     return neu
 
 
@@ -111,7 +133,7 @@ def stoppen(programm: str, ordner: Path | None = None) -> dict | None:
     if not a:
         return None
     a["aus"] = True
-    _schreiben(_datei(key, "auftrag", ordner), a)
+    _auftrag_schreiben(key, a, ordner)
     return a
 
 
@@ -126,7 +148,7 @@ def erlauben(programm: str, prozess: str, ordner: Path | None = None) -> dict | 
         raise ValueError("Welcher Prozess? (Name oder Pfad)")
     if p not in a.setdefault("erlaubt", []):
         a["erlaubt"].append(p)
-    _schreiben(_datei(key, "auftrag", ordner), a)
+    _auftrag_schreiben(key, a, ordner)
     return a
 
 
@@ -190,7 +212,7 @@ class Absolvierung:
             if self._stempel.get(key) == stempel:
                 continue
             self._stempel[key] = stempel
-            a = _lesen(pfad)
+            a = _auftrag_lesen(pfad)
             if not a.get("programm") or a.get("aus"):
                 self._weg(key)
                 continue

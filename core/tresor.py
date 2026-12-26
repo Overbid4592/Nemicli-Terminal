@@ -13,6 +13,7 @@ Siegel (Wächter): Jedes Schreiben über dieses Modul legt den SHA-256 der Treso
 HKCU ab – an einem anderen Ort als die Datei. `pruefen()` (bei jedem Öffnen und im Takt der Sitzung) vergleicht:
 passt die Datei nicht zum Siegel – von außen verändert, ersetzt oder ein alter Stand zurückgelegt –, wird der Tresor
 sofort vernichtet. Alle Schlüssel sind dann weg und werden im Controllcenter neu eingetragen.
+Das Siegel gehört zum Ort: Eine Kopie mit umgelenktem LOCALAPPDATA hat ihr eigenes und rührt das hier nicht an.
 
 Inhalt: {"schluessel": {NAME: wert}, "chatgpt": {…Konto…}, …} – Bereiche nach Zweck.
 Ohne Windows-Kryptografie (anderes System) bleibt nichts auf der Platte: Werte leben dann nur im Speicher.
@@ -201,6 +202,27 @@ def _reg_pfad() -> str:
     return "Software\\" + _name()
 
 
+def _lokaler_ordner() -> str:
+    """Der echte lokale Datenordner des Windows-Kontos, unabhängig von der Umgebungsvariable. "" = nicht ermittelbar."""
+    try:
+        wert = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x1C, None, 0, wert) == 0:       # CSIDL_LOCAL_APPDATA
+            return wert.value
+    except (AttributeError, OSError):
+        pass
+    return ""
+
+
+def _siegel_name() -> str:
+    """Name des Registry-Werts: "s" für den Tresor am üblichen Ort, sonst mit Kennung des Ortes – ein Tresor
+    anderswo darf das Siegel des üblichen weder lesen noch löschen."""
+    ort = os.path.normcase(os.path.realpath(ordner()))
+    basis = _lokaler_ordner()
+    if not basis or ort == os.path.normcase(os.path.realpath(Path(basis) / _name() / ".tresor")):
+        return "s"
+    return "s-" + hashlib.sha256(ort.encode("utf-8")).hexdigest()[:16]
+
+
 def _siegel_datei() -> Path | None:
     if SIEGEL_DATEI is not None:
         return SIEGEL_DATEI
@@ -236,7 +258,7 @@ def _siegel_lesen() -> list[str]:
         else:
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _reg_pfad()) as k:
-                roh = bytes(winreg.QueryValueEx(k, "s")[0])
+                roh = bytes(winreg.QueryValueEx(k, _siegel_name())[0])
     except FileNotFoundError:
         return []
     except OSError as e:
@@ -256,7 +278,11 @@ def _siegel_schreiben(werte: list[str]) -> None:
                 datei.unlink(missing_ok=True)
             else:
                 import winreg
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _reg_pfad())
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _reg_pfad(), 0, winreg.KEY_ALL_ACCESS) as k:
+                    winreg.DeleteValue(k, _siegel_name())
+                    leer = not any(winreg.QueryInfoKey(k)[:2])
+                if leer:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _reg_pfad())
         except OSError:
             pass
         return
@@ -267,7 +293,7 @@ def _siegel_schreiben(werte: list[str]) -> None:
         return
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _reg_pfad()) as k:
-        winreg.SetValueEx(k, "s", 0, winreg.REG_BINARY, roh)
+        winreg.SetValueEx(k, _siegel_name(), 0, winreg.REG_BINARY, roh)
 
 
 @contextlib.contextmanager
@@ -364,7 +390,9 @@ def _pruefen_ohne_sperre() -> str:
     datei = _datei()
     try:
         siegel = _siegel_lesen()
-        if not datei.is_file():
+        try:
+            datei.stat()                                # nicht is_file(): ein Zugriffsfehler ist kein „weg“
+        except FileNotFoundError:
             if siegel:
                 _siegel_schreiben([])                   # Datei weg (z. B. von Hand gelöscht): nichts zu schützen
             return "leer"

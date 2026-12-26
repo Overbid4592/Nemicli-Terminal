@@ -2,10 +2,10 @@
 modellorte.py - Wo liegen die KI-Modelle?  (Ein Ort, alle Motoren fragen hier.)
 
 Ein Bereich je Art, darin ein Ordner je Modell (Ordnername = Modellname). Zubehör wie VAE,
-Text-Encoder oder mmproj liegt im selben Modellordner, LoRAs für Bilder je Bauart:
+Text-Encoder oder mmproj liegt im selben Modellordner, ebenso die LoRAs für Bilder (Ordnung: bildordner.py):
 
     <BASIS>/KI-Modelle/KI-Chat/Chatmodell/<Modell>/<modell>.gguf
-    <BASIS>/KI-Modelle/KI-Bild/LoRA/<bauart>/<name>.safetensors
+    <BASIS>/KI-Modelle/KI-Bild/BildgenKI/<Modell>/<bauart>lora/<name>.safetensors
 
 BASIS ist der Programmordner (als exe: der Ordner der exe) oder Config `modelle_ordner`.
 Die früheren Orte (ModelGGUF/, Vision/, Models/...) werden weiter gelesen (`alte`), damit
@@ -38,7 +38,7 @@ BEREICHE: dict[str, tuple[str, str]] = {
     "wache":     ("KI-Wache", "Vorpruefer"),
 }
 
-#: Ablage für LoRAs von außen (tools/loraablage.py), darin ein Ordner je Bauart
+#: Früherer Ort der LoRAs von außen (je Bauart ein Ordner); heute liegen sie beim Modell (bildordner.py)
 LORA = ("KI-Bild", "LoRA")
 
 # Modellordner mit festem Namen
@@ -82,6 +82,11 @@ def anzeige(art: str) -> str:
 
 
 def lora_ordner() -> Path:
+    """Darunter hat jede Modellfamilie ihren LoRA-Ordner (<Modell>/<bauart>lora/)."""
+    return ordner("bild")
+
+
+def lora_alt() -> Path:
     return WURZEL.joinpath(*LORA)
 
 
@@ -164,8 +169,10 @@ Ein Krea-2-Modell in einem eigenen Ordner wird auch gefunden; das Zubehoer nimmt
 
 Waehlen und pruefen: /bildmodel.
 
-LoRAs gehoeren nicht in den Modellordner, sondern nach KI-Bild/LoRA/<bauart>/ (z. B. LoRA/krea2/).
-Die Ordner legt das Controllcenter an (LoRAs), dort gibst du jede LoRA auch frei.
+Fuer jede unterstuetzte Modellfamilie legt NemiCLI einen Ordner an (Krea2, Z-Image, FLUX.1, SDXL ...),
+mit Plaetzen fuer das Zubehoer und einer LIES-MICH.txt. LoRAs liegen beim Modell, im Ordner mit "lora" am
+Ende (z. B. Krea2/krea2lora/); freigeben kannst du sie im Controllcenter (LoRAs).
+Welche Modelle und LoRAs passen: Controllcenter -> Was passt?
 """,
     "stimme": """=== Stimmmodelle (/voice) ===
 
@@ -184,6 +191,13 @@ Ein Ordner je Modell, Ordnername = Modellname. Fuer ACE-Step 1.5 alle Teile in e
   Musikmodell/ACE-Step-1.5/Qwen3-Embedding-0.6B-Q8_0.gguf
   Musikmodell/ACE-Step-1.5/vae-BF16.gguf
   ...
+
+ACE Music V1 Flash (bis 10 Minuten): die Ordner lm, dit und decoder von
+huggingface.co/ACE-Music/ACE-Music-V1-Flash, nicht die Fassungen lm-mlx (nur Apple):
+  Musikmodell/ACE-Music-V1-Flash/lm/model.safetensors      (dazu lm/loop/ und die kleinen Dateien)
+  Musikmodell/ACE-Music-V1-Flash/dit/weights.safetensors   (dazu dit/tokenizer/)
+  Musikmodell/ACE-Music-V1-Flash/decoder/weights.safetensors
+Waehlen: oben im Musik-Fenster. Laden: /einrichten modelle.
 """,
     "suche": """=== Suchmodelle fuers Gedaechtnis (Embedding, /embeddings) ===
 
@@ -242,7 +256,7 @@ _UEBERSICHT = """=== KI-Modelle ===
 
 Ein Bereich je Art, darin ein Ordner je Modell (Ordnername = Modellname).
 Zubehoer (VAE, Text-Encoder, mmproj ...) gehoert in denselben Modellordner,
-LoRAs fuer Bilder in den Ordner ihrer Bauart (krea2, sdxl ...).
+LoRAs fuer Bilder in den lora-Ordner beim Modell (Krea2/krea2lora ...).
 
 {bereiche}
 
@@ -256,7 +270,7 @@ def karte() -> list[tuple[str, str]]:
     for art, teile in BEREICHE.items():
         raus.append(("/".join(teile) + "/", _ZWECK[art]))
         if art == "bild":
-            raus.append(("/".join(LORA) + "/<bauart>/", "LoRAs fuer Bilder"))
+            raus.append(("/".join(teile) + "/<Modell>/<bauart>lora/", "LoRAs fuer Bilder"))
     return raus
 
 
@@ -268,7 +282,7 @@ AUSGELIEFERT: frozenset[str] = frozenset("""
 1f500d8b144657d5 4af646a0f22d50ce a9d936a5882c2a90 60ba5c84eb304770 b6ebce1a467ad7f7 2b39bb8fb0db93eb
 c6d630999ecc51c9 83a7b5bad8414afc 8a5e4cdb27c9e0d9 7caa4ca669159fd9 0fd4ba2b1881814d 5480545e19a528f2
 d916c774ebf6dbf3 855fc1ab1894ccd5 e4413567171a2962 86587d21438ca5bd 5b94c34e9de4eff7 35ed5fb7646e8b74
-d6c932a2ebbd6097 ba6cbc5b9f997710 aaed98ed60d6a3fa 2006842281b6e3d1
+d6c932a2ebbd6097 ba6cbc5b9f997710 aaed98ed60d6a3fa 2006842281b6e3d1 6ca2bbfeeaf89d58 2683ddefe87e049f cb16bf5b7f77e36b
 """.split())
 
 
@@ -324,3 +338,9 @@ def anlegen() -> None:
             continue
         anleitung_schreiben(o / ANLEITUNG, anleitung(art))
     anleitung_schreiben(WURZEL / ANLEITUNG, uebersicht())
+    try:                                               # einmal je Version: Familienordner und Einsortieren
+        import bildordner
+        import version
+        bildordner.einrichten(ordner("bild"), lora_alt(), version.VERSION)
+    except Exception:
+        pass

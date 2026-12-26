@@ -22,6 +22,8 @@ import re
 import time
 from pathlib import Path
 
+from bildordner import ORDNERNAMEN, flux2_art, ist_lora_ordner
+
 from . import chroma, flux1, flux2, qwenimage, sd, zimage
 from .gewichte import FormatFehler, ist_folgeteil, namen, ohne_praefix
 
@@ -88,7 +90,8 @@ def _baum(d: Path, tiefe: int = TIEFE) -> list[Path]:
             return []
         aus, ebene = [d], [d]
         for _ in range(tiefe):
-            ebene = [x for e in ebene for x in sorted(e.iterdir()) if x.is_dir() and not x.name.startswith(".")]
+            ebene = [x for e in ebene for x in sorted(e.iterdir()) if x.is_dir() and not x.name.startswith(".")
+                     and not ist_lora_ordner(x.name)]
             aus += ebene
         return aus
     except OSError:
@@ -158,8 +161,8 @@ def _orte(m: dict, art: str) -> list[Path]:
     """Wo Zubehör liegen darf, der Reihe nach: Modellordner, geteilte Ordner, Nachbarn. `art` zuerst."""
     eigen = [m["ordner"] / art, *_baum(m["ordner"])] if m["ordner"] not in ORDNER else []
     geteilt = [o / art for o in ORDNER] + [d for o in ORDNER for n in GETEILT + GETEILT_AUCH for d in _baum(o / n)]
-    nachbarn = [d for x in [*(n["ordner"] for n in modelle().values() if n["ordner"] not in ORDNER), *_krea_ordner()]
-                for d in _baum(x)]
+    nachbarn = [d for x in [*(n["ordner"] for n in modelle().values() if n["ordner"] not in ORDNER), *_krea_ordner(),
+                            *(o / n for o in ORDNER for n in ORDNERNAMEN)] for d in _baum(x)]
     return list(dict.fromkeys([*eigen, *geteilt, *ORDNER, *nachbarn]))
 
 
@@ -274,7 +277,10 @@ def gewaehlt() -> str | None:
         g = None
     alle = modelle()
     if g and g not in alle:                             # der Ordner enthält inzwischen mehrere Modelle
-        g = next((n for n in alle if n.startswith(g + TRENNER)), None)
+        ordner_, _, datei = g.partition(TRENNER)        # … oder nur noch eines, oder die Datei wurde einsortiert
+        g = (next((n for n in alle if n.startswith(g + TRENNER)), None)
+             or next((n for n, m in alle.items() if _stamm(m["dit"]) == (datei or ordner_)), None)
+             or (ordner_ if ordner_ in alle else None))
     return g if g in alle else next(iter(alle), None)
 
 
@@ -468,10 +474,12 @@ _ECHTE_FORM = frozenset({"F16", "BF16", "F32", "F64", "F8_E4M3", "F8_E5M2", "I8"
 
 
 def lora_bauart(name: str | None = None) -> str | None:
-    """Ordner der LoRA-Ablage, der zum Modell passt (sdxl, sd15, flux1, flux2, zimage, qwenimage, chroma)."""
+    """Bauart der LoRA-Ablage, die zum Modell passt (sdxl, sd15, flux1, flux2klein4b, zimage …)."""
     m = modelle().get(_aufloesen(name) or "")
     if m is None:
         return None
+    if m["bauart"] == "flux2":
+        return flux2_art(m["dit"])
     return sd.art_von(m["dit"]) if m["bauart"] == "sd" else m["bauart"]
 
 
@@ -643,19 +651,19 @@ Z-Image-Turbo (9 Schritte, CFG 1):
   von: huggingface.co/Comfy-Org/z_image_turbo, Tokenizer: huggingface.co/Tongyi-MAI/Z-Image-Turbo
 
 FLUX.2 klein 4B oder 9B (4 Schritte; „base“ im Namen: 50 Schritte mit CFG 4):
-  Klein4B/flux-2-klein-4b.safetensors          (oder FP8, oder eine GGUF Q2…Q8)
-  Klein4B/text_encoders/qwen_3_4b.safetensors  (9B: qwen_3_8b.safetensors oder Qwen3-8B-Q8_0.gguf)
-  Klein4B/vae/flux2-vae.safetensors            (eigene VAE, nicht ae.safetensors)
-  Klein4B/tokenizer/tokenizer.json             (wie bei Z-Image)
+  FLUX.2-klein-4B/flux-2-klein-4b.safetensors          (oder FP8, oder eine GGUF Q2…Q8)
+  FLUX.2-klein-4B/text_encoders/qwen_3_4b.safetensors  (9B: qwen_3_8b.safetensors oder Qwen3-8B-Q8_0.gguf)
+  FLUX.2-klein-4B/vae/flux2-vae.safetensors            (eigene VAE, nicht ae.safetensors)
+  FLUX.2-klein-4B/tokenizer/tokenizer.json             (wie bei Z-Image)
   von: huggingface.co/Comfy-Org/Flux-2-Klein-4B · 9B nur nach Anmeldung und Zustimmung zur Lizenz
 
 FLUX.1 dev, schnell und Abwandlungen (dev 28, schnell 4 Schritte):
-  FluxDev/flux1-dev.safetensors                (oder eine GGUF Q4…Q8)
-  FluxDev/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors   (oder t5-v1_1-xxl-encoder-Q8_0.gguf)
-  FluxDev/text_encoders/clip_l.safetensors
-  FluxDev/vae/ae.safetensors                   (dieselbe wie bei Z-Image)
-  FluxDev/tokenizer_2/tokenizer.json           (T5)
-  FluxDev/tokenizer/vocab.json + merges.txt    (CLIP)
+  FLUX.1/flux1-dev.safetensors                (oder eine GGUF Q4…Q8)
+  FLUX.1/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors   (oder t5-v1_1-xxl-encoder-Q8_0.gguf)
+  FLUX.1/text_encoders/clip_l.safetensors
+  FLUX.1/vae/ae.safetensors                   (dieselbe wie bei Z-Image)
+  FLUX.1/tokenizer_t5/tokenizer.json          (T5)
+  FLUX.1/tokenizer_clip/vocab.json + merges.txt    (CLIP)
   von: huggingface.co/black-forest-labs (nur nach Anmeldung), huggingface.co/comfyanonymous/flux_text_encoders
 
 Chroma (z. B. Chroma1-HD) - wie FLUX.1, aber ohne CLIP:
@@ -666,15 +674,15 @@ Chroma (z. B. Chroma1-HD) - wie FLUX.1, aber ohne CLIP:
   von: huggingface.co/lodestones/Chroma1-HD
 
 Qwen-Image und Qwen-Image-2512 (20B, CFG 4 - bei wenig Grafikspeicher eine GGUF Q4_K_M):
-  QwenImage/qwen_image_2512_fp8_e4m3fn.safetensors   (oder NVFP4, oder eine GGUF)
-  QwenImage/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors   (oder Qwen2.5-VL-7B-Instruct-Q8_0.gguf)
-  QwenImage/vae/qwen_image_vae.safetensors     (dieselbe wie bei Krea 2)
-  QwenImage/tokenizer/vocab.json + merges.txt + tokenizer_config.json
+  Qwen-Image/qwen_image_2512_fp8_e4m3fn.safetensors   (oder NVFP4, oder eine GGUF)
+  Qwen-Image/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors   (oder Qwen2.5-VL-7B-Instruct-Q8_0.gguf)
+  Qwen-Image/vae/qwen_image_vae.safetensors     (dieselbe wie bei Krea 2)
+  Qwen-Image/tokenizer/vocab.json + merges.txt + tokenizer_config.json
   von: huggingface.co/Comfy-Org/Qwen-Image_ComfyUI, Tokenizer: huggingface.co/Qwen/Qwen-Image
 
 Stable Diffusion (SDXL und SD 1.5) - ein ganzer Checkpoint, CLIP und VAE stecken darin:
-  MeinSDXL/<checkpoint>.safetensors
-  MeinSDXL/tokenizer/vocab.json + merges.txt   (CLIP, derselbe wie bei FLUX.1)
+  SDXL/<checkpoint>.safetensors
+  SDXL/tokenizer_clip/vocab.json + merges.txt   (CLIP, derselbe wie bei FLUX.1)
   von: Tokenizer aus huggingface.co/stabilityai/stable-diffusion-xl-base-1.0
   Gegen-Prompt und CFG: Einstellungen bild_sd_negativ, bild_sd_sdxl_cfg (5) und bild_sd_sd15_cfg (7).
 

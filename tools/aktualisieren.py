@@ -32,7 +32,7 @@ def _winget(argumente: list[str], timeout: float) -> tuple[int, str]:
     """(Exitcode, Ausgabe). subprocess.TimeoutExpired nach `timeout` (winget ist dann beendet)."""
     import prozesslauf
     try:
-        code, aus, fehler = prozesslauf.laufen(["winget", *argumente, *_GRUNDFLAGS], timeout)
+        code, aus, fehler = prozesslauf.laufen([prozesslauf.programm("winget"), *argumente, *_GRUNDFLAGS], timeout)
     except FileNotFoundError as exc:
         raise WingetFehlt("winget ist nicht installiert (App-Installer aus dem Microsoft Store).") from exc
     roh = (aus or b"") + (b"\n" + fehler if fehler else b"")

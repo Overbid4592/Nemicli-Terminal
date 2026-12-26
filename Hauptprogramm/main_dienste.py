@@ -331,7 +331,7 @@ async def planer_erinnerungen(ctx: "Ctx") -> None:
         except Exception:
             continue
         for text in texte:
-            ui.info(f"🔔 Erinnerung: {text}")
+            ui.erinnerung(f"🔔 Erinnerung: {text}")
 
 
 def tresor_vernichtet_melden() -> None:
@@ -433,7 +433,7 @@ async def selbstentwurf_jetzt(ctx: "Ctx") -> None:
         try:
             angepasst, grund = await selbstentwurf_runde(ctx.backend)
         except Exception as e:
-            ui.error(f"Selbstentwurf fehlgeschlagen: {e}")
+            ui.error(f"Selbstentwurf fehlgeschlagen: {fehlertext.klar(e)}")
             return
     if angepasst:
         _selbstentwurf_melden(p.name, p.key, grund)
@@ -585,7 +585,7 @@ def start_chrome_bridge(ctx: "Ctx") -> None:
             ui.warn(f"🐈 Chrome-Empfang nicht gestartet: {CHROME_BRIDGE.letzter_fehler}")
     except Exception as e:
         CHROME_BRIDGE = None
-        ui.warn(f"🐈 Chrome-Empfang nicht gestartet: {e}")
+        ui.warn(f"🐈 Chrome-Empfang nicht gestartet: {fehlertext.klar(e)}")
 
 
 async def start_webui(ctx: "Ctx") -> "webui.WebBridge":
@@ -636,7 +636,7 @@ async def start_webui(ctx: "Ctx") -> "webui.WebBridge":
                 await bibliothekar(ctx.current_chat, erzwingen=_chat_jetzt(ctx))
                 memory.release_encoder()
             except Exception as e:
-                bridge.broadcast({"t": "error", "text": f"Fehler: {e}"})
+                bridge.broadcast({"t": "error", "text": f"Fehler: {fehlertext.klar(e)}"})
             finally:
                 bridge.broadcast({"t": "busy", "on": False})
                 bridge.broadcast({"t": "turn_end"})
@@ -714,6 +714,7 @@ async def start_webui(ctx: "Ctx") -> "webui.WebBridge":
 def _gui_verlauf(ctx: "Ctx") -> list[dict]:
     """Der aktuelle Chat fürs GUI-Fenster: Nutzer, Antwort (ohne Aktionsblöcke) und
     Werkzeug-Ergebnisse (kurz) – in der Reihenfolge des Verlaufs."""
+    import antwortknoepfe
     import chromebridge
     if ctx.backend is None:
         return []
@@ -729,12 +730,13 @@ def _gui_verlauf(ctx: "Ctx") -> list[dict]:
         rolle, text = m.get("role"), als_text(m.get("content"))
         if rolle == "user":
             if text in eigene or lernschleife.ohne_hinweise(text) in eigene:
-                raus.append({"rolle": "nutzer",
-                             "text": chromebridge.anzeige_kuerzen(lernschleife.ohne_hinweise(text))})
+                gezeigt = lernschleife.ohne_hinweise(text).replace(antwortknoepfe.HINWEIS, "")
+                raus.append({"rolle": "nutzer", "text": chromebridge.anzeige_kuerzen(gezeigt)})
             elif text.strip():
                 raus.append({"rolle": "werkzeug", "text": text[:600]})
         elif rolle == "assistant":
             acts, sauber = actions.parse_actions(text)
+            sauber = antwortknoepfe.trennen(sauber)[0]
             if sauber.strip():
                 raus.append({"rolle": "ki", "text": sauber})
             for a in acts:
@@ -788,7 +790,7 @@ async def _alte_skills() -> None:
         try:
             felder = skills.alt_zerlegen(pfad)
         except (OSError, UnicodeDecodeError) as e:
-            ui.warn(f"{pfad.name}: nicht lesbar ({e})")
+            ui.warn(f"{pfad.name}: nicht lesbar ({fehlertext.klar(e)})")
             continue
         if skills.finden(felder["name"]) is not None:
             felder["name"] += " (alt)"
@@ -884,7 +886,7 @@ async def kern_befehl(arg: str, ctx: "Ctx | None" = None) -> None:
         try:
             charakter.kern_sperren(an, name)
         except ValueError as e:
-            ui.warn(f"🧬 {e}")
+            ui.warn(f"🧬 {fehlertext.klar(e)}")
             return
         ui.success("🔒 Kern gesperrt – Selbstbilder beginnen immer damit." if an else "🔓 Kern wieder offen.")
     elif sub in ("aendern", "ändern"):
@@ -911,7 +913,7 @@ async def kern_befehl(arg: str, ctx: "Ctx | None" = None) -> None:
         try:
             frueher = charakter.kern_zurueck(name)
         except ValueError as e:
-            ui.warn(f"🧬 {e}")
+            ui.warn(f"🧬 {fehlertext.klar(e)}")
             return
         ui.success(f"⏪ Früherer Kern ist wieder da: „{frueher}“")
 
@@ -1001,7 +1003,7 @@ async def start_kopf(ctx: "Ctx | None"):
                 datei = ziel / f"gesicht_{nr}_{i}.png"
                 await asyncio.to_thread(shutil.move, pfad, datei)
             except Exception as e:
-                senden("fehler", text=f"Gesicht {i + 1}: {e}")
+                senden("fehler", text=f"Gesicht {i + 1}: {fehlertext.klar(e)}")
                 return
             besser = ""
             if korrektur and nr == runde["nr"] and runde.get("halt") != nr:
@@ -1010,7 +1012,7 @@ async def start_kopf(ctx: "Ctx | None"):
                     async with malen_lock:
                         besser = await asyncio.to_thread(imagegen.gesicht_nachbessern, str(datei), immer=True) or ""
                 except Exception as e:
-                    senden("hinweis", text=f"Gesichts-Korrektur übersprungen: {e}")
+                    senden("hinweis", text=f"Gesichts-Korrektur übersprungen: {fehlertext.klar(e)}")
             senden("bild", nr=nr, i=i, pfad=str(datei), besser=str(besser))
         if nr == runde["nr"] and runde.get("halt") != nr:
             senden("status", text="✅ Fertig – klick das Gesicht an, das dir gefällt, oder erschaffe neue.",
@@ -1026,7 +1028,7 @@ async def start_kopf(ctx: "Ctx | None"):
         try:
             erg = G.uebernehmen(v, runde["name"])
         except Exception as e:
-            senden("fehler", text=f"Nicht übernommen: {e}")
+            senden("fehler", text=f"Nicht übernommen: {fehlertext.klar(e)}")
             return
         ui.success(f"🙂 Neues Gesicht für {runde['name']}: „{v['titel']}“ · Seed {erg['seed']} "
                    "(der alte Kern ist gemerkt: /kern zurueck).")
@@ -1066,7 +1068,7 @@ async def start_kern():
         try:
             stand_senden("stand", PS.active().name)
         except Exception as e:
-            bruecke.senden({"t": "fehler", "text": f"Kern nicht lesbar: {e}"})
+            bruecke.senden({"t": "fehler", "text": f"Kern nicht lesbar: {fehlertext.klar(e)}"})
 
     def speichern(a: dict) -> None:
         name = geladen[0]
@@ -1081,7 +1083,7 @@ async def start_kern():
             bruecke.senden({"t": "fehler", "text": str(e)})
             return
         except Exception as e:
-            bruecke.senden({"t": "fehler", "text": f"Nicht gespeichert: {type(e).__name__}: {e}"})
+            bruecke.senden({"t": "fehler", "text": f"Nicht gespeichert: {fehlertext.klar(e)}"})
             return
         ui.success(f"🧬 Kern von {name} im Kern-Fenster gespeichert (der alte ist gemerkt: /kern zurueck).")
         stand_senden("gespeichert", name)
@@ -1094,10 +1096,11 @@ async def start_kern():
     return bruecke
 
 
-def _gui_bild() -> dict:
+def _gui_bild(name: str | None = None) -> dict:
+    """Profilbild fürs Fenster; ohne Namen das der aktiven Persönlichkeit."""
     try:
         import profilbild
-        return profilbild.fuer_fenster()
+        return profilbild.fuer_fenster(name)
     except Exception:
         return {"pfad": "", "stand": 0}
 
@@ -1116,7 +1119,7 @@ def _gui_zustand(ctx: "Ctx") -> dict:
             "modell_name": M.split_ref(ctx.model)[1] if ctx.model else "",
             "modus": modes.label(), "ordner": str(Path.cwd()),
             "persona": {"key": p.key, "name": p.name, "kurz": p.kurz},
-            "personas": [{"key": k, "name": v.name, "kurz": v.kurz, "aktiv": k == p.key}
+            "personas": [{"key": k, "name": v.name, "kurz": v.kurz, "aktiv": k == p.key, "bild": _gui_bild(v.name)}
                          for k, v in PS.list_all().items()],
             "skills": [{"kennung": s.kennung, "name": s.name, "beschreibung": s.beschreibung, "wann": s.wann,
                         "fuer_alle": s.fuer_alle} for s in skills.alle()],
@@ -1299,8 +1302,9 @@ async def _fenster_zug(ctx: "Ctx", text: str, senden, fragen, *, erlaubt, quelle
             ui.console.print(Text(f"{kopf}: {anzeige}", style="bold"))
             await web_converse(ctx.backend, txt, imgs, melden, fragen, erlaubt=erlaubt, fremd=fremd)
             if fertig["text"]:
+                import antwortknoepfe
                 import karte
-                ui.console.print(ui.assistant_panel(karte.lesbar(fertig["text"])))
+                ui.console.print(ui.assistant_panel(karte.lesbar(antwortknoepfe.trennen(fertig["text"])[0])))
             ctx.current_prompts.append(txt)
             await _chat_speichern(ctx)
             learn.capture_from_answer(eigen, ctx.backend.messages, ctx.current_chat)
@@ -1310,7 +1314,7 @@ async def _fenster_zug(ctx: "Ctx", text: str, senden, fragen, *, erlaubt, quelle
                           pricing.weggefallen_holen(ctx.backend))
             pflege_planen(ctx)
         except Exception as e:
-            senden({"t": "error", "text": f"Fehler: {e}"})
+            senden({"t": "error", "text": f"Fehler: {fehlertext.klar(e)}"})
         finally:
             senden({"t": "busy", "on": False})
             senden({"t": "turn_end"})
@@ -1344,7 +1348,7 @@ async def start_appstore(ctx: "Ctx"):
         try:
             neu = await asyncio.to_thread(appstore.sichern, app)
         except OSError as e:
-            senden({"t": "error", "text": f"Sicherung fehlgeschlagen, nichts geändert: {e}"})
+            senden({"t": "error", "text": f"Sicherung fehlgeschlagen, nichts geändert: {fehlertext.klar(e)}"})
             senden({"t": "debug", "geaendert": False})
             return
         vorher = await asyncio.to_thread(appstore.stand, app)
@@ -1389,7 +1393,7 @@ async def start_appstore(ctx: "Ctx"):
         try:
             (appstore.zurueckholen if zurueck else appstore.verwerfen)(name)
         except OSError as e:
-            bruecke.senden({"t": "error", "app": name, "text": f"Das ging nicht: {e}"})
+            bruecke.senden({"t": "error", "app": name, "text": f"Das ging nicht: {fehlertext.klar(e)}"})
 
     def entfernen(a: dict) -> None:
         name = str(a.get("app") or "").strip().lower()
@@ -1497,6 +1501,7 @@ async def _chat_neu(ctx: "Ctx", kopf: str) -> None:
 
 async def start_gui(ctx: "Ctx"):
     """Brücke zum GUI-Fenster aufbauen (einmal je Sitzung)."""
+    import antwortknoepfe
     import gui_bruecke
     loop = asyncio.get_running_loop()
     bruecke = None
@@ -1521,13 +1526,82 @@ async def start_gui(ctx: "Ctx"):
         dateien = await asyncio.to_thread(karte.kacheln, z, liste)
         bruecke.senden({"t": "kacheln", "z": z, "dateien": dateien})
 
-    async def zug(text: str, modus: str, bilder: int = 0) -> None:
-        await _fenster_zug(ctx, text, bruecke.senden, bruecke.fragen,
-                           erlaubt=CHAT_WERKZEUGE if modus == "chat" else None, quelle="gui",
-                           kopf=f"🖥 GUI ({'Chat' if modus == 'chat' else 'Work'})",
-                           zusatz=(_gui_bildauftrag(bilder) if bilder else "") + karte.auftrag(text),
+    async def gui_rueckfrage(art: str, frage: str, optionen: list, _passwort: bool):
+        """Rückfrage eines /-Befehls aus dem Fenster: Auswahl als Karte; Texteingaben gehen nur im Terminal."""
+        if art == "wahl" and optionen:
+            return await bruecke.fragen(str(frage)[:2000], [(str(w), str(t)) for w, t in optionen][:GUI_WAHL_MAX])
+        bruecke.senden({"t": "warn", "text": "Diese Eingabe geht nur im Terminal: " + str(frage)[:200]})
+        return ""
+
+    async def befehl(zeile: str) -> None:
+        """/-Befehl aus dem Eingabefeld wie im Terminal: Fenster gehen auf, Rückfragen kommen als Karte, die
+        Ausgabe erscheint als Karte im Chat statt im versteckten Terminal."""
+        import confirm as _CONF
+        name, _, zusatz = zeile.partition(" ")
+        bruecke.senden({"t": "nutzer", "text": zeile, "quelle": "gui"})
+        bruecke.senden({"t": "busy", "on": True})
+        ok, ausgabe = True, []
+        marken = (_CONF.UMLEITUNG.set(gui_rueckfrage), OHNE_MENUE.set(True))
+        try:
+            sperre = contextlib.nullcontext() if _holt_turn_lock(name, zusatz) else TURN_LOCK
+            async with sperre:                        # nie mitten in einem Zug
+                ui.info(f"🖥 GUI: {zeile}")
+                with ui.mitschrift() as ausgabe:
+                    ende = await handle_line(ctx, zeile)
+            if ende == "exit":                        # die Sitzung läuft im Terminal weiter
+                ausgabe = [*ausgabe, "Beenden: Symbol neben der Uhr › „NemiCLI beenden“."]
+        except Exception as e:
+            ok = False
+            ausgabe = [*ausgabe, f"✗ {type(e).__name__}: {e}"]
+        finally:
+            _CONF.UMLEITUNG.reset(marken[0])
+            OHNE_MENUE.reset(marken[1])
+            bruecke.senden({"t": "busy", "on": False})
+        if any(z.lstrip().startswith(("✗", "⚠")) for z in ausgabe):
+            ok = False
+        bruecke.senden({"t": "befehl_aus", "zeile": zeile, "ok": ok, "ausgabe": "\n".join(ausgabe)[:ui.MITSCHRIFT_MAX]})
+        bruecke.senden(_gui_zustand(ctx))
+
+    def befehle(text: str) -> None:
+        """Klick-Liste über dem Eingabefeld: passende /-Befehle zum Getippten."""
+        import commands as _C
+        text = str(text or "")[:GUI_BEFEHL_TEXT_MAX]
+        try:
+            liste = [[b, d] for b, d in _C.vorschlaege(text, GUI_BEFEHLE_MAX)
+                     if b.strip() not in GUI_OHNE_BEFEHLE] if text.startswith("/") else []
+        except Exception:
+            liste = []
+        bruecke.senden({"t": "befehle", "text": text, "liste": liste})
+
+    def arbeitsmodus(key) -> None:
+        """Arbeitsmodus aus dem Menü des Fensters – wie Shift+Tab bzw. /modus im Terminal."""
+        import modes
+        if key in {k for k, _, _ in modes.MODES} and key != modes.current():
+            modes.set_mode(key)
+            ui.info(f"🖥 GUI: Modus {modes.label()}")
+        bruecke.senden(_gui_modus_stand())
+
+    def aufgabe_anhalten(nr) -> None:
+        """⏹ an einer Aufgaben-Karte: wie Entf in der Aufgaben-Liste des Terminals."""
+        import hintergrund
+        if isinstance(nr, int) and not isinstance(nr, bool):
+            bruecke.senden({"t": "info", "text": "⏹ " + hintergrund.anhalten(nr)})
+
+    async def zug(text: str, bilder: int = 0) -> None:
+        """Ein Zug aus dem Fenster: alle Werkzeuge wie im Terminal, Bestätigungen erscheinen als Karte.
+        Beginnt der Text mit einem bekannten /-Befehl, läuft er als Befehl."""
+        if _gui_ist_befehl(text):
+            await befehl(" ".join(text.split()))
+            return
+        await _fenster_zug(ctx, text, bruecke.senden, bruecke.fragen, erlaubt=None, quelle="gui", kopf="🖥 GUI",
+                           zusatz=(_gui_bildauftrag(bilder) if bilder else "") + karte.auftrag(text) + antwortknoepfe.HINWEIS,
                            anzeige=(f"🖼 ×{bilder}  {text}" if bilder > 1 else f"🖼 {text}") if bilder else None)
         bruecke.senden(_gui_zustand(ctx))
+
+    async def bild_urteil(a: dict) -> None:
+        """👍/👎 mit Gründen aus der Bildansicht des Fensters – dieselbe Stelle wie im Atelier (/pic)."""
+        if (erg := await asyncio.to_thread(_bild_urteil, a)) is not None:
+            bruecke.senden({"t": "info" if erg[0] else "warn", "text": erg[1]})
 
     async def staerke(wert: str) -> None:
         """Denkstufe aus der Eingabeleiste: nur eine, die das Modell gerade anbietet, als Befehl wie im Terminal."""
@@ -1552,6 +1626,13 @@ async def start_gui(ctx: "Ctx"):
 
     def hell(an: bool) -> None:
         config.update(gui_hell=bool(an))
+
+    def akzent_merken(farben) -> None:
+        """Akzente aus dem Bild der Persönlichkeit, die das Fenster gerade zeigt – für den nächsten Start."""
+        import re
+        if isinstance(farben, dict):
+            config.update(gui_akzent={k: str(v) for k, v in farben.items()
+                                      if k in ("cyan", "lila") and re.fullmatch(r"#[0-9a-fA-F]{6}", str(v))})
 
     async def chat_oeffnen(nr) -> None:
         """Ein früheres Gespräch der aktiven Persönlichkeit aus der Seitenleiste weiterführen."""
@@ -1579,7 +1660,7 @@ async def start_gui(ctx: "Ctx"):
                 if (daten := KZ.einstell_daten(kennung)) is not None:
                     seiten.append(daten)
             except Exception as e:
-                ui.info(f"⚙ GUI-Einstellungen: {kennung}: {type(e).__name__}: {e}")
+                ui.info(f"⚙ GUI-Einstellungen: {kennung}: {fehlertext.klar(e)}")
         return seiten
 
     async def einstellungen_async(gemeldet: str = "") -> None:
@@ -1613,7 +1694,7 @@ async def start_gui(ctx: "Ctx"):
         try:                                     # Entladen wartet auf laufende Rechnungen
             text = "✓ " + await asyncio.to_thread(KZ.einstell_knopf, kennung, knopf)
         except Exception as e:
-            text = f"⚠ {type(e).__name__}: {e}"
+            text = f"⚠ {fehlertext.klar(e)}"
         await einstellungen_async(text)
 
     async def einstellung(befehl: str, wert: str) -> None:
@@ -1628,13 +1709,13 @@ async def start_gui(ctx: "Ctx"):
                 ui.info(f"⚙ GUI-Einstellung: {zeile}")
                 await handle_line(ctx, zeile)
         except Exception as e:
-            einstellungen(f"⚠ {zeile}: {e}")
+            einstellungen(f"⚠ {zeile}: {fehlertext.klar(e)}")
             return
         einstellungen(f"✓ {zeile}")
 
     async def fenster_oeffnen(was: str) -> None:
         """Knöpfe „Öffnen“ der Seitenleiste: nur diese festen Fenster, als Befehl wie im Terminal."""
-        zeile = {"musik": "/musik", "charaktere": "/charaktere", "apps": "/appstore oeffnen"}.get(was)
+        zeile = {"musik": "/musik", "charaktere": "/charakter", "apps": "/appstore oeffnen"}.get(was)
         if zeile is not None:
             await handle_line(ctx, zeile)
 
@@ -1675,8 +1756,7 @@ async def start_gui(ctx: "Ctx"):
         "kz_knopf": lambda a: plane(kz_knopf(a)),
         "karte_suche": lambda a: plane(karte_suche(a.get("frage"))),
         "kacheln": lambda a: plane(kacheln(a.get("z"), a.get("liste"))),
-        "senden": lambda a: plane(zug(str(a.get("text") or ""),
-                                      "work" if a.get("modus") == "work" else "chat", _gui_bildanzahl(a.get("bilder")))),
+        "senden": lambda a: plane(zug(str(a.get("text") or ""), _gui_bildanzahl(a.get("bilder")))),
         "stopp": lambda a: loop.call_soon_threadsafe(_gui_stopp),
         "staerke": lambda a: plane(staerke(str(a.get("wert") or ""))),
         "zustand": lambda a: loop.call_soon_threadsafe(_gui_spiegeln, ctx),
@@ -1685,17 +1765,135 @@ async def start_gui(ctx: "Ctx"):
         "modelle": lambda a: plane(modelle()),
         "modell": lambda a: plane(modell(str(a.get("ref") or ""))),
         "hell": lambda a: loop.call_soon_threadsafe(hell, a.get("an") is True),
+        "akzent": lambda a: loop.call_soon_threadsafe(akzent_merken, a.get("farben")),
         "persona": lambda a: plane(persona_setzen(str(a.get("key") or ""))),
         "galerie": lambda a: bruecke.senden({"t": "galerie", "bilder": _gui_bilder()}),
         "skill": lambda a: _gui_skill(bruecke, str(a.get("kennung") or "")),
         "profil": lambda a: loop.call_soon_threadsafe(_gui_profil, ctx, bruecke, a),
+        "urteil": lambda a: plane(bild_urteil(a)),
+        "befehle": lambda a: loop.call_soon_threadsafe(befehle, a.get("text")),
+        "arbeitsmodus": lambda a: loop.call_soon_threadsafe(arbeitsmodus, a.get("key")),
+        "aufgabe_anhalten": lambda a: loop.call_soon_threadsafe(aufgabe_anhalten, a.get("nr")),
     }
     bruecke = gui_bruecke.GuiBruecke(
         loop, handlers,
         bei_wechsel=lambda n: loop.call_soon_threadsafe(_fenster_steuern, "tray" if n else "zeigen"))
     import profilbild
     profilbild.GEAENDERT = _gui_profilbild_melden
+    import hintergrund
+    hintergrund.BEI_FERTIG.append(lambda e: bruecke.senden(_gui_aufgabe_fertig(e)))
+    ui.FENSTER_ERINNERUNG = lambda text: bruecke.senden({"t": "erinnerung", "text": str(text)})
+    loop.create_task(_gui_stand_melden(bruecke))
     return bruecke
+
+
+def _testwoche_urteil(pfad: str, wertung: str) -> None:
+    """👍/👎 zählt auch für eigene LoRAs in der Testwoche (lorazertifikat)."""
+    try:
+        import atelier
+        import lorazertifikat
+        for p in {pfad, atelier.urteil_ziel(pfad)}:
+            lorazertifikat.urteil(p, wertung)
+    except Exception as e:
+        import debugbericht
+        debugbericht.fehler("LoRA-Testwoche", e)
+
+
+def _bild_urteil(a: dict) -> tuple[bool, str] | None:
+    """👍/👎 des Nutzers zu einem Bild (Atelier und Desktop-Fenster): (gemerkt, Hinweis); None, wenn Bild oder
+    Wertung nicht gelten. Mit Gründen (angeklickt oder geschrieben) wird es auch eine Geschmacks-Notiz, die die KI
+    vor dem Malen sieht – wie das Werkzeug bild_bewerten."""
+    import atelier as AT
+    import promptschmied
+    pfad, wertung = str(a.get("pfad") or ""), str(a.get("wertung") or "")
+    if not AT.bild_ok(pfad) or wertung not in ("gut", "schlecht"):
+        return None
+    _testwoche_urteil(pfad, wertung)
+    daumen = "👍" if wertung == "gut" else "👎"
+    warum = AT.urteil_warum(a.get("gruende"), a.get("text"))
+    if warum:
+        import actions
+        r = actions._bild_bewerten({"warum": warum, "urteil": wertung, "bild": pfad})
+        ok = getattr(r, "ok", True) is not False
+        return ok, (daumen + " Gemerkt mit Grund – die KI sieht es vor dem nächsten Malen, der Prompt-Schmied lernt "
+                    "mit.") if ok else str(getattr(r, "text", r))
+    ziel = AT.urteil_ziel(pfad)
+    ok = promptschmied.urteil(ziel, wertung, *AT.bild_texte(ziel))
+    return ok, (daumen + " Gemerkt – der Prompt-Schmied lernt daraus.") if ok else \
+        "Dieses Bild kann der Prompt-Schmied nicht zuordnen."
+
+
+GUI_WAHL_MAX = 12                               # so viele Antworten zeigt eine Rückfrage-Karte im Fenster
+GUI_BEFEHLE_MAX = 8                             # Einträge der Klick-Liste über dem Eingabefeld
+GUI_BEFEHL_TEXT_MAX = 200
+GUI_OHNE_BEFEHLE = frozenset({"/exit", "/quit"})   # beenden über das Symbol im Infobereich, nicht aus dem Fenster
+
+
+def _gui_ist_befehl(text: str) -> bool:
+    """Beginnt der Text aus dem Fenster mit einem bekannten /-Befehl (einzeilig)? Sonst geht er an die KI."""
+    import commands as _C
+    t = str(text or "").strip()
+    return t.startswith("/") and "\n" not in t and _C.parse(t)[0] in _C._BEKANNT
+
+
+GUI_AUFGABEN_TAKT_S = 1.0                       # so oft sieht das Fenster nach laufenden Hintergrund-Aufgaben
+GUI_ERGEBNIS_MAX = 20000                        # Zeichen des Ergebnisses ans Fenster (alle Bildpfade einer Serie)
+
+
+def _gui_aufgabe_fertig(e: dict) -> dict:
+    """Fertig-Meldung einer Hintergrund-Aufgabe fürs Fenster; Bildpfade im Ergebnis zeigt es als Vorschau."""
+    import hintergrund
+    return {"t": "aufgabe_fertig", "nr": e.get("nr"), "titel": str(e.get("titel") or ""), "ok": bool(e.get("ok")),
+            "dauer": hintergrund.dauer_text(e), "ergebnis": str(e.get("ergebnis") or "")[:GUI_ERGEBNIS_MAX]}
+
+
+def _gui_modus_stand() -> dict:
+    """Arbeitsmodus fürs Fenster; im Auto-Modus mit der Restzeit bis zum Zünder."""
+    import modes
+    key, rest = modes.current(), modes.auto_remaining()
+    return {"t": "modus_stand", "key": key, "text": modes.label(key), "rest": rest,
+            "modi": [[k, f"{sym} {name}"] for k, sym, name in modes.MODES]}
+
+
+def _gui_plan() -> dict:
+    """Todo-Liste der Runde fürs Fenster (None: keine) – wie der gelbe Kasten im Terminal."""
+    import plan
+    d = plan.daten()
+    if d is None:
+        return {"t": "plan", "daten": None}
+    aktuell = plan.aktuell(d)
+    erledigt, gesamt = plan.zaehlen(d)
+    return {"t": "plan", "daten": {
+        "ziel": str(d.get("ziel") or ""), "erledigt": erledigt, "gesamt": gesamt,
+        "punkte": [{"nr": p["nr"], "text": str(p.get("text") or ""), "zeichen": plan.zeichen(p, d),
+                    "gestrichen": p["status"] == plan.GESTRICHEN,
+                    "dran": aktuell is not None and p["nr"] == aktuell["nr"]} for p in d.get("punkte", [])]}}
+
+
+async def _gui_stand_melden(bruecke) -> None:
+    """Laufender Stand ans Fenster, solange eines verbunden ist, je Art nur bei Änderung: Hintergrund-Aufgaben,
+    Kontext-Füllstand, Arbeitsmodus (mit Zünder) und die Todo-Liste."""
+    import hintergrund
+    zuletzt: dict = {}
+
+    def melden(art: str, quelle) -> None:
+        try:
+            ev = quelle()
+        except Exception:
+            return
+        if ev != zuletzt.get(art):
+            bruecke.senden(ev)
+            zuletzt[art] = ev
+    while True:
+        await asyncio.sleep(GUI_AUFGABEN_TAKT_S)
+        if not bruecke.verbunden():
+            zuletzt.clear()                      # ein neu geöffnetes Fenster bekommt den Stand wieder
+            continue
+        melden("aufgaben", lambda: {"t": "aufgaben", "liste": hintergrund.fuer_fenster()})
+        melden("kontext", lambda: {"t": "kontext", "genutzt": int(SESSION.get("ctx") or 0),
+                                   "max": int(SESSION.get("ctx_max") or 0)})
+        melden("modus", _gui_modus_stand)
+        melden("plan", _gui_plan)
 
 
 _STEUER_NR = 0
@@ -1777,13 +1975,14 @@ async def start_musik(ctx: "Ctx"):
                     wunsch.SYSTEM)
             antwort("entwurf", **wunsch.lesen(roh, gesang, sekunden))
         except Exception as e:
-            antwort("fehler", text=f"Ausarbeiten fehlgeschlagen: {e}")
+            antwort("fehler", text=f"Ausarbeiten fehlgeschlagen: {fehlertext.klar(e)}")
 
     async def komponieren(a: dict) -> None:
         import hintergrund
         import imagegen
-        from musik import motor
-        if (grund := motor.fehlt() or hintergrund.sperre("musik_machen")):
+        from musik import auswahl
+        musikmotor = auswahl.motor_fuer(a.get("modell"))
+        if (grund := musikmotor.fehlt() or hintergrund.sperre("musik_machen")):
             antwort("fehler", text=grund)
             return
 
@@ -1792,7 +1991,7 @@ async def start_musik(ctx: "Ctx"):
         halt.clear()
         try:
             async with TURN_LOCK:
-                erg = await asyncio.to_thread(imagegen._gpu_fuer_bild(motor.komponieren),
+                erg = await asyncio.to_thread(imagegen._gpu_fuer_bild(musikmotor.komponieren),
                                               str(a.get("stil") or ""), str(a.get("text") or ""),
                                               float(a.get("sekunden") or 30), bpm=a.get("bpm") or None,
                                               tonart=a.get("tonart") or None, sprache=a.get("sprache") or None,
@@ -1803,7 +2002,7 @@ async def start_musik(ctx: "Ctx"):
             if halt.is_set():
                 antwort("angehalten", text="⏹ Angehalten – es wurde nichts gespeichert.")
             else:
-                antwort("fehler", text=f"Komponieren fehlgeschlagen: {e}")
+                antwort("fehler", text=f"Komponieren fehlgeschlagen: {fehlertext.klar(e)}")
             return
         ui.info(f"🎵 Musik-Fenster: {erg['pfad']}")
         antwort("fertig", pfad=str(erg["pfad"]), titel=erg.get("titel") or "", seed=erg["seed"],
@@ -1835,7 +2034,7 @@ async def start_musik(ctx: "Ctx"):
             if halt.is_set():
                 antwort("angehalten", text="⏹ Angehalten – es wurde nichts gespeichert.")
             else:
-                antwort("fehler", text=f"Cover fehlgeschlagen: {e}")
+                antwort("fehler", text=f"Cover fehlgeschlagen: {fehlertext.klar(e)}")
             return
         ui.info(f"🎙 Musik-Fenster (Cover): {erg['pfad']}")
         antwort("fertig", pfad=str(erg["pfad"]), titel=erg.get("titel") or "", seed=erg["seed"],
@@ -1847,6 +2046,16 @@ async def start_musik(ctx: "Ctx"):
         liste = sorted(ordner.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)[:30] \
             if ordner.is_dir() else []
         antwort("songs", liste=[str(p) for p in liste], name=PS.active().name)
+        modelle_senden()
+
+    def modelle_senden() -> None:
+        from musik import auswahl
+        antwort("modelle", liste=auswahl.liste(), gewaehlt=auswahl.gewaehlt())
+
+    def modell(a: dict) -> None:
+        from musik import auswahl
+        auswahl.waehlen(str(a.get("id") or ""))
+        modelle_senden()
 
     def plane(coro):
         laufend["auftrag"] = asyncio.run_coroutine_threadsafe(coro, loop)
@@ -1874,6 +2083,7 @@ async def start_musik(ctx: "Ctx"):
         "komponieren": lambda a: plane(komponieren(a)),
         "covern": lambda a: plane(covern(a)),
         "songs": songs,
+        "modell": modell,
         "stopp": stopp,
     }
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
@@ -1937,7 +2147,7 @@ async def start_gruppe(ctx: "Ctx"):
         try:
             prompt, seed = GR.bild_prompt(name, szene)
         except ValueError as e:
-            hinweis(f"🎨 {e}")
+            hinweis(f"🎨 {fehlertext.klar(e)}")
             return
         senden("malt", name=name)
         try:
@@ -1947,7 +2157,7 @@ async def start_gruppe(ctx: "Ctx"):
             hinweis(f"🔒 Das Bild von {name} wurde nicht gemalt – die Bildsperre hat es abgewiesen.")
             return
         except Exception as e:
-            hinweis(f"🎨 Malen fehlgeschlagen ({type(e).__name__}: {e})")
+            hinweis(f"🎨 Malen fehlgeschlagen ({fehlertext.klar(e)})")
             return
         finally:
             senden("malt", name="")
@@ -1975,7 +2185,7 @@ async def start_gruppe(ctx: "Ctx"):
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            hinweis(f"{name} hat nicht geantwortet ({type(e).__name__}: {e})")
+            hinweis(f"{name} hat nicht geantwortet ({fehlertext.klar(e)})")
             return ""
         finally:
             senden("schreibt", name="")
@@ -2035,7 +2245,7 @@ async def start_gruppe(ctx: "Ctx"):
             except asyncio.CancelledError:
                 hinweis("⏹ Angehalten.")
             except Exception as e:
-                hinweis(f"Fehler in der Runde: {type(e).__name__}: {e}")
+                hinweis(f"Fehler in der Runde: {fehlertext.klar(e)}")
             finally:
                 senden("laeuft", an=False)
                 try:
@@ -2561,7 +2771,7 @@ async def start_office(ctx: "Ctx"):
         except asyncio.CancelledError:
             senden("fehler", id=nr, text="⏹ Angehalten – was schon gemacht ist, bleibt (Rückgängig holt es zurück).")
         except Exception as e:
-            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {e}")
+            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {fehlertext.klar(e)}")
         finally:
             laufend.pop(nr, None)
             for (n, s), fut in list(ergebnisse.items()):
@@ -2656,7 +2866,7 @@ async def start_wachefenster(ctx: "Ctx"):
             zahl = await asyncio.to_thread(WZ.zaehlen)
             senden("liste", alarme=alarme, zahl=zahl, filter=zustand["filter"])
         except Exception as e:
-            senden("hinweis", text=f"Alarme nicht lesbar: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Alarme nicht lesbar: {fehlertext.klar(e)}")
         await lage_senden()
 
     async def einrichten_async() -> None:
@@ -2710,9 +2920,9 @@ async def start_wachefenster(ctx: "Ctx"):
         except H.Abbruch:
             melden("hinweis", "⏸ Angehalten – nochmal „Einrichten“ setzt an derselben Stelle fort.")
         except H.PruefFehler as e:
-            melden("fehler", f"🔐 {e}")
+            melden("fehler", f"🔐 {fehlertext.klar(e)}")
         except Exception as e:
-            melden("fehler", f"Das hat nicht geklappt: {type(e).__name__}: {e} – nochmal versuchen setzt fort.")
+            melden("fehler", f"Das hat nicht geklappt: {fehlertext.klar(e)} – nochmal versuchen setzt fort.")
         finally:
             zustand["einrichtung"] = None
             await lage_senden()
@@ -2752,7 +2962,7 @@ async def start_wachefenster(ctx: "Ctx"):
         try:
             d = await asyncio.to_thread(WZ.steckbrief, aid)
         except Exception as e:
-            senden("hinweis", text=f"Steckbrief: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Steckbrief: {fehlertext.klar(e)}")
             return
         if d is None:
             senden("hinweis", text="Diesen Alarm gibt es nicht mehr.")
@@ -2859,7 +3069,7 @@ async def start_wachefenster(ctx: "Ctx"):
         try:
             backend = await backend_fuer(ref)
         except Exception as e:
-            senden("fehler", id=nr, text=f"{ref} ist nicht erreichbar: {e}")
+            senden("fehler", id=nr, text=f"{ref} ist nicht erreichbar: {fehlertext.klar(e)}")
             return
         p = PS.active()
         gewaehlt = ""
@@ -2877,7 +3087,7 @@ async def start_wachefenster(ctx: "Ctx"):
             sicher = str(aktion.get("sicherheit") or "").strip().lower()
             senden("vorschlag", frage=nr, id=str(aktion.get("id")),
                    urteil=str(aktion.get("urteil")).strip().lower(),
-                   grund=" ".join(str(aktion.get("begruendung") or "").split())[:400],
+                   grund=WZ.urteilstext(" ".join(str(aktion.get("begruendung") or "").split())),
                    bezeichnung=" ".join(str(aktion.get("bezeichnung") or "").split())[:120],
                    sicherheit=sicher if sicher in WZ.SICHERHEIT else "")
         try:
@@ -2933,7 +3143,7 @@ async def start_wachefenster(ctx: "Ctx"):
         except asyncio.CancelledError:
             senden("fehler", id=nr, text="⏹ Angehalten.")
         except Exception as e:
-            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {e}")
+            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {fehlertext.klar(e)}")
         finally:
             laufend.pop(nr, None)
 
@@ -2997,14 +3207,14 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
             bilder = AT.galerie(n)
             senden("galerie", bilder=bilder, mehr=len(bilder) >= n)
         except Exception as e:
-            senden("hinweis", text=f"Galerie: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Galerie: {fehlertext.klar(e)}")
 
     def stand(_a: dict | None = None) -> None:
         p = PS.active()
         try:
             wahl, einst, fehlt = AT.auswahl(), AT.standard(), AT.fehlt()
         except Exception as e:
-            wahl, einst, fehlt = {}, {}, f"{type(e).__name__}: {e}"
+            wahl, einst, fehlt = {}, {}, fehlertext.klar(e)
         senden("stand", name=p.name, gesichter=gesichter(), auswahl=wahl, einst=einst, vorlagen=AT.vorlagen(),
                fehlt=fehlt, modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")),
                loras=AT.loras(), seedkern=seedkern())
@@ -3019,7 +3229,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         try:
             pfad = await asyncio.to_thread(rasterbild.zusammensetzen, pfade)
         except rasterbild.RasterFehler as e:
-            senden("hinweis", text=f"🔲 {e}")
+            senden("hinweis", text=f"🔲 {fehlertext.klar(e)}")
             return
         senden("bild", pfad=pfad, seite=None, einst={})
         senden("hinweis", text=f"🔲 Raster aus {len(pfade)} Bildern fertig.")
@@ -3094,7 +3304,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         except notstopp.Abgebrochen:
             abgebrochen = True
         except Exception as e:
-            fehler = f"{type(e).__name__}: {e}" if not str(e).startswith("Krea 2") else str(e)
+            fehler = fehlertext.klar(e)
         finally:
             mal["laeuft"] = False
             senden("malt", an=False)
@@ -3126,28 +3336,12 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
             senden("fortschritt", text="⏹ wird angehalten …", schritt=0, von=0)
 
     def urteil(a: dict) -> None:
-        """👍/👎 des Nutzers; mit Gründen (angeklickt oder geschrieben) wird es auch eine Geschmacks-Notiz, die die
-        KI vor dem Malen sieht – wie das Werkzeug bild_bewerten."""
-        import promptschmied
-        pfad, wertung = str(a.get("pfad") or ""), str(a.get("wertung") or "")
-        if not AT.bild_ok(pfad) or wertung not in ("gut", "schlecht"):
+        if (erg := _bild_urteil(a)) is None:
             return
-        warum = AT.urteil_warum(a.get("gruende"), a.get("text"))
-        if warum:
-            import actions
-            r = actions._bild_bewerten({"warum": warum, "urteil": wertung, "bild": pfad})
-            ok = getattr(r, "ok", True) is not False
-            senden("hinweis", text=(("👍" if wertung == "gut" else "👎") + " Gemerkt mit Grund – die KI sieht es vor "
-                                    "dem nächsten Malen, der Prompt-Schmied lernt mit.") if ok
-                   else str(getattr(r, "text", r)))
-        else:
-            ziel = AT.urteil_ziel(pfad)
-            ok = promptschmied.urteil(ziel, wertung, *AT.bild_texte(ziel))
-            senden("hinweis", text=("👍 Gemerkt – der Prompt-Schmied lernt daraus." if wertung == "gut" else
-                                    "👎 Gemerkt – der Prompt-Schmied lernt daraus.") if ok else
-                   "Dieses Bild kann der Prompt-Schmied nicht zuordnen.")
+        ok, hinweis = erg
+        senden("hinweis", text=hinweis)
         if ok:
-            senden("bewertet", pfad=pfad, urteil=wertung)          # Zeichen auf dem Vorschaubild der Galerie
+            senden("bewertet", pfad=str(a.get("pfad")), urteil=str(a.get("wertung")))   # Zeichen in der Galerie
 
     def seedkern() -> int | None:
         """Referenz-Seed der aktiven Figur (None ohne Charakter-Datei oder Seed)."""
@@ -3169,7 +3363,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
         try:
             charakter.seed_setzen(seed, grund="atelier_seed")
         except (OSError, ValueError) as e:
-            senden("hinweis", text=f"🧬 Nicht übernommen: {e}")
+            senden("hinweis", text=f"🧬 Nicht übernommen: {fehlertext.klar(e)}")
             return
         senden("seedkern", seed=seedkern())
         senden("hinweis", text=f"🧬 Seed {seed} ist jetzt der Seedkern von {name} – „--figur“ malt damit.")
@@ -3192,7 +3386,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
             ui.info(f"🎨 Atelier: Einstellungen gespeichert – gelten für alle Bilder mit {motor}, auch für die KI im Chat.")
             senden("hinweis", text=f"💾 Gespeichert – gilt ab jetzt für alle Bilder mit {motor}.")
         except Exception as e:
-            senden("hinweis", text=f"Nicht gespeichert: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Nicht gespeichert: {fehlertext.klar(e)}")
 
     # -- KI im Atelier ----------------------------------------------------------------------
     async def fragen_ki(prompt: str, system: str) -> str:
@@ -3286,7 +3480,7 @@ async def start_atelier(ctx: "Ctx", gemeinsam=None):
             stopp_malen()
             senden("fehler", id=nr, text="⏹ Angehalten – was schon eingestellt oder gemalt ist, bleibt.")
         except Exception as e:
-            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {e}")
+            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {fehlertext.klar(e)}")
         finally:
             laufend.pop(nr, None)
             for (n, _s), fut in list(ergebnisse.items()):
@@ -3440,7 +3634,7 @@ async def start_control(ctx: "Ctx"):
                 with ui.mitschrift() as ausgabe:
                     await handle_line(ctx, zeile)
         except Exception as e:
-            ok, text = False, f"{type(e).__name__}: {e}"
+            ok, text = False, fehlertext.klar(e)
         finally:
             _CONF.UMLEITUNG.reset(marken[0])
             OHNE_MENUE.reset(marken[1])
@@ -3502,7 +3696,7 @@ async def start_control(ctx: "Ctx"):
             else:
                 senden("modelle", liste=await asyncio.to_thread(KZ.modelle))
         except Exception as e:
-            senden("hinweis", text=f"{art}: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"{art}: {fehlertext.klar(e)}")
 
     def system_seite(_a: dict) -> None:
         im_loop(seite_async("system"))
@@ -3552,7 +3746,7 @@ async def start_control(ctx: "Ctx"):
                     e = await TT.messen(ctx.backend)
                     senden("tempotest", text=TT.text(e), ok=True)
                 except Exception as exc:
-                    senden("tempotest", text=f"Tempo-Test fehlgeschlagen: {exc}", ok=False)
+                    senden("tempotest", text=f"Tempo-Test fehlgeschlagen: {fehlertext.klar(exc)}", ok=False)
         im_loop(lauf())
 
     def testbild(_a: dict) -> None:
@@ -3562,7 +3756,7 @@ async def start_control(ctx: "Ctx"):
                 if not ok:
                     senden("hinweis", text=text)
             except Exception as e:
-                senden("hinweis", text=f"Testbild fehlgeschlagen: {type(e).__name__}: {e}")
+                senden("hinweis", text=f"Testbild fehlgeschlagen: {fehlertext.klar(e)}")
         im_loop(lauf())
 
     async def fragen_ki(prompt: str, system: str) -> str:
@@ -3681,7 +3875,7 @@ async def start_control(ctx: "Ctx"):
         except asyncio.CancelledError:
             senden("fehler", id=nr, text="⏹ Angehalten.")
         except Exception as e:
-            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {e}")
+            senden("fehler", id=nr, text=f"Das hat nicht geklappt: {fehlertext.klar(e)}")
         finally:
             laufend.pop(nr, None)
             for (n, s), fut in list(ergebnisse.items()):
@@ -3706,7 +3900,7 @@ async def start_control(ctx: "Ctx"):
         try:
             senden("tresor", **KZ.tresor_eintraege())
         except Exception as e:
-            senden("hinweis", text=f"Tresor: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Tresor: {fehlertext.klar(e)}")
 
     def tresor_setzen(a: dict) -> None:
         """Eintragen oder entfernen – nur aus dem Fenster (Eingabe des Nutzers). Der Wert geht nie zurück."""
@@ -3721,7 +3915,7 @@ async def start_control(ctx: "Ctx"):
         try:
             _cfg.geheimnis_setzen(name, wert)
         except Exception as e:
-            senden("hinweis", text=f"🔐 Nicht gespeichert: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"🔐 Nicht gespeichert: {fehlertext.klar(e)}")
             return
         ui.info(f"🔐 Tresor: {name} {'eingetragen – neues Siegel' if wert else 'entfernt'}.")
         tresor_senden()
@@ -3736,7 +3930,7 @@ async def start_control(ctx: "Ctx"):
         try:
             senden("sd", **KZ.sd_daten())
         except Exception as e:
-            senden("hinweis", text=f"Stable Diffusion: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Stable Diffusion: {fehlertext.klar(e)}")
 
     def sd_setzen(a: dict) -> None:
         """Gegen-Prompt, CFG und Schritte aus dem Fenster speichern."""
@@ -3753,7 +3947,7 @@ async def start_control(ctx: "Ctx"):
         try:
             senden("krea", **KZ.krea_daten())
         except Exception as e:
-            senden("hinweis", text=f"Krea 2: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Krea 2: {fehlertext.klar(e)}")
 
     def krea_setzen(a: dict) -> None:
         """CFG, Gegen-Prompt, Sampler, Verschiebung und Schritte aus dem Fenster speichern."""
@@ -3771,7 +3965,7 @@ async def start_control(ctx: "Ctx"):
         try:
             daten = KZ.einstell_daten(kennung)
         except Exception as e:
-            senden("hinweis", text=f"Einstellungen: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Einstellungen: {fehlertext.klar(e)}")
             return
         if daten is not None:
             senden("einstellungen", **daten)
@@ -3809,7 +4003,7 @@ async def start_control(ctx: "Ctx"):
             try:                                      # Entladen wartet auf laufende Rechnungen
                 text = await asyncio.to_thread(KZ.einstell_knopf, kennung, knopf)
             except Exception as e:
-                text = f"{type(e).__name__}: {e}"
+                text = fehlertext.klar(e)
             senden("hinweis", text=f"🧮 {text}")
             einstellungen_senden({"id": kennung})
         im_loop(lauf())
@@ -3818,10 +4012,28 @@ async def start_control(ctx: "Ctx"):
         try:                                          # SHA-256 großer Dateien dauert: im Hintergrund
             senden("loras", **await asyncio.to_thread(KZ.lora_daten))
         except Exception as e:
-            senden("hinweis", text=f"🧩 LoRAs: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"🧩 LoRAs: {fehlertext.klar(e)}")
 
     def loras_senden(_a: dict | None = None) -> None:
         im_loop(loras_async())
+
+    async def passt_async() -> None:
+        try:
+            senden("passt", **await asyncio.to_thread(KZ.passt_daten))
+        except Exception as e:
+            senden("hinweis", text=f"🧬 Was passt?: {fehlertext.klar(e)}")
+
+    def bild_ordner(a: dict) -> None:
+        """📂 einer Karte: Ordner der Modellfamilie (nur bekannte) oder die ganze Ablage öffnen."""
+        import bildordner
+        import modellorte
+        basis = modellorte.ordner("bild")
+        familie = bildordner.NACH_ID.get(str(a.get("familie") or ""))
+        try:
+            bildordner.anlegen(basis)
+            os.startfile(str(basis / familie.ordner if familie else basis))
+        except OSError as e:
+            senden("hinweis", text=f"🧬 Ordner nicht geöffnet: {fehlertext.klar(e)}")
 
     def lora_setzen(a: dict) -> None:
         """Freigabe (mit Stärke, Slider, Auslösewörtern) setzen oder entziehen – nur ein Klick des Nutzers."""
@@ -3855,7 +4067,7 @@ async def start_control(ctx: "Ctx"):
         try:
             os.startfile(str(loraablage.ordner(bauart, anlegen=True) if bauart else loraablage.ordner_anlegen()))
         except (ValueError, OSError) as e:
-            senden("hinweis", text=f"🧩 Ordner nicht geöffnet: {e}")
+            senden("hinweis", text=f"🧩 Ordner nicht geöffnet: {fehlertext.klar(e)}")
 
     def sd_vorlage(a: dict) -> None:
         from bildmotoren import sd as _sd
@@ -3867,7 +4079,7 @@ async def start_control(ctx: "Ctx"):
         try:
             n = _sd.vorlagen_einlesen(Path(str(a.get("pfad") or "")))
         except Exception as e:
-            senden("hinweis", text=f"🟫 Vorlagen nicht übernommen: {e}")
+            senden("hinweis", text=f"🟫 Vorlagen nicht übernommen: {fehlertext.klar(e)}")
             return
         ui.info(f"🟫 {n} Stil-Vorlagen übernommen.")
         sd_senden()
@@ -4044,7 +4256,7 @@ async def start_control(ctx: "Ctx"):
                 antwort = await fragen_ki(GB.pruef_prompt(gesetze, vorsortiert), GB.PRUEF_SYSTEM)
                 await asyncio.to_thread(GB.gruppen_speichern, GB.gruppen_lesen(antwort, gesetze), gesetze)
             except Exception as e:
-                senden("gesetz_hinweis", text=f"Vergleichen ging gerade nicht: {type(e).__name__}: {e}")
+                senden("gesetz_hinweis", text=f"Vergleichen ging gerade nicht: {fehlertext.klar(e)}")
             finally:
                 vergleich["laeuft"] = False
                 gesetzbuch_senden()
@@ -4112,7 +4324,7 @@ async def start_control(ctx: "Ctx"):
                     senden("gesetz_vorschlaege", liste=GB.vorschlaege_lesen(await fragen_ki(material,
                                                                                             GB.VORSCHLAG_SYSTEM)))
             except Exception as e:
-                senden("gesetz_hinweis", text=f"Die KI konnte gerade nicht helfen: {type(e).__name__}: {e}")
+                senden("gesetz_hinweis", text=f"Die KI konnte gerade nicht helfen: {fehlertext.klar(e)}")
         im_loop(lauf())
 
     def rangliste(_a: dict | None = None) -> None:
@@ -4121,7 +4333,7 @@ async def start_control(ctx: "Ctx"):
         try:
             senden("rangliste", liste=kiwertung.werte(), temperatur_an=kiwertung.steuern_an())
         except Exception as e:
-            senden("hinweis", text=f"Toplist-KI: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Toplist-KI: {fehlertext.klar(e)}")
 
     def rangliste_temperatur(a: dict) -> None:
         import kiwertung
@@ -4138,6 +4350,7 @@ async def start_control(ctx: "Ctx"):
                 "krea": krea_senden, "krea_setzen": krea_setzen, "einstellungen": einstellungen_senden,
                 "einstellung_setzen": einstellung_setzen, "einstell_knopf": einstell_knopf,
                 "stempel_vorschau": stempel_vorschau,
+                "passt": lambda _a=None: im_loop(passt_async()), "bild_ordner": bild_ordner,
                 "loras": loras_senden, "lora_setzen": lora_setzen, "lora_ordner": lora_ordner,
                 "lora_civitai": lora_civitai,
                 "sd_vorlagen_einlesen": sd_vorlagen_einlesen, "hub": hub_stand, "hub_oeffnen": hub_oeffnen,
@@ -4196,9 +4409,19 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
             if b:
                 gebunden.setdefault(b["name"], []).append(n)
         import lora_training as LT
-        senden("stand", personas=namen, aktiv=PS.active().name, krea=krea_grund(), laeuft=LT.laeuft(),
-               loras=[{**e, "gebunden": gebunden.get(e["name"], [])} for e in lorabild.liste()],
-               min_bilder=lorabild.MIN_BILDER)
+        import lorazertifikat as Z
+        try:
+            import krea
+            modelle, gewaehlt = list(krea.discover()), krea.chosen_model() or ""
+        except Exception:
+            modelle, gewaehlt = [], ""
+        loras = []
+        for e in lorabild.liste():
+            t = Z.stand(e["name"])
+            loras.append({**e, "gebunden": gebunden.get(e["name"], []), "phase": t["phase"],
+                          "test": f"{t['zeichen']} {t['text']}"})
+        senden("stand", personas=namen, aktiv=PS.active().name, krea=krea_grund(), laeuft=LT.laeuft(), loras=loras,
+               min_bilder=lorabild.MIN_BILDER, modelle=modelle, modell=gewaehlt)
 
     async def pruefen(a: dict) -> None:
         bilder = lorabild.bilder_sammeln(a.get("pfade") or [])
@@ -4208,26 +4431,30 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
             finder = gesichter.finden if gesichter.verfuegbar() else None
         except Exception:
             finder = None
+        import loraserie
+        teil = loraserie.angaben(bilder)
+        if teil and not teil["gesicht"]:            # Serie ohne Gesicht im Bild: danach wird nicht gesucht
+            finder = None
         try:
             erg = await asyncio.to_thread(lorabild.pruefung, bilder, finder)
         except Exception as e:
-            senden("fehler", text=f"Prüfen fehlgeschlagen: {e}")
+            senden("fehler", text=f"Prüfen fehlgeschlagen: {fehlertext.klar(e)}")
             return
         senden("pruefung", bilder=erg, gesichter=finder is not None)
 
-    def _proben(name: str, pfad: Path, melden) -> list[dict]:
+    def _proben(name: str, pfad: Path, melden, modell: str | None = None) -> list[dict]:
         import imagegen
         import krea
         ziel = lorabild.ordner(name, anlegen=True) / "proben"
         ziel.mkdir(parents=True, exist_ok=True)
-        prompt = lorabild.prompt_bauen(name, "a portrait, looking at the camera, soft natural light")
+        prompt = lorabild.prompt_bauen(name, lorabild.probe_szene(name))
         malen = imagegen._gpu_fuer_bild(krea.generate)          # GPU frei machen wie bei jedem Bild
         raus = []
         for staerke in LORA_PROBE_STAERKEN:
             if halt.is_set():
                 break
             melden(f"Probebild Stärke {staerke:g} …")
-            roh = malen(prompt, seed=LORA_PROBE_SEED, lora=pfad, lora_staerke=staerke, on_status=melden)
+            roh = malen(prompt, model=modell, seed=LORA_PROBE_SEED, lora=pfad, lora_staerke=staerke, on_status=melden)
             fertig = ziel / f"staerke_{int(staerke * 100):03d}.png"
             shutil.move(roh, fertig)
             raus.append({"staerke": staerke, "pfad": str(fertig)})
@@ -4240,6 +4467,8 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
         import malsperre
         name = lorabild.name_sauber(a.get("name") or "")
         bilder = lorabild.bilder_sammeln(a.get("pfade") or [])
+        import loraserie
+        lorabild.bereich_setzen(name, loraserie.angaben(bilder))
         daten = lorabild.daten_kopieren(name, bilder)
         ordner = lorabild.ordner(name, anlegen=True)
 
@@ -4251,7 +4480,7 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
         def fortschritt(f: dict) -> None:
             senden("fortschritt", **f)
         vorschau = ({"alle": LORA_VORSCHAU_ALLE, "ordner": str(ordner / "vorschau"), "seed": LORA_PROBE_SEED,
-                     "text": lorabild.prompt_bauen(name, "a portrait, looking at the camera, soft natural light")}
+                     "text": lorabild.prompt_bauen(name, lorabild.probe_szene(name))}
                     if a.get("vorschau") else None)
         try:
             with malsperre.halten(melden, "LoRA-Training"):
@@ -4260,11 +4489,12 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
                     melden("Kein Sehmodell unter KI-Modelle/KI-Vision/Sehmodell/ – alle Bilder lernen mit dem Auslöser allein")
                 pfad = imagegen._gpu_fuer_bild(LT.trainieren)(
                     None, bilder=daten, schritte=int(a.get("schritte") or 0) or None, motor="bild",
+                    modell=str(a.get("modell") or "") or None,
                     ziel=lorabild.datei(name), text=lorabild.ausloeser(name), on_status=melden,
                     abbruch=halt.is_set, fortschritt=fortschritt, vorschau=vorschau, ausloeser=name,
                     texte=texte)
                 sha = lorabild.sha_schreiben(pfad)
-                proben = _proben(name, pfad, melden) if a.get("proben", True) else []
+                proben = _proben(name, pfad, melden, str(a.get("modell") or "") or None) if a.get("proben", True) else []
         finally:
             import actions
             actions._BILD_STATUS["msg"] = None
@@ -4272,6 +4502,8 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
         if a.get("binden"):
             lorabild.binden(name, str(a["binden"]))
             gebunden = str(a["binden"])
+        import lorazertifikat
+        lorazertifikat.beginnen(name)                   # ab jetzt läuft die Testwoche
         senden("fertig", name=name, datei=str(pfad), sha256=sha, proben=proben, gebunden=gebunden)
         return (f"Bild-LoRA „{name}“ fertig: {pfad} (SHA-256 {sha[:16]}…)"
                 + (f", gebunden an {gebunden}" if gebunden else "") + f". Im Prompt: [{name}] …")
@@ -4320,7 +4552,7 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
             else:
                 senden("fehler", text="Erst einen Charakter wählen.")
         except Exception as e:
-            senden("fehler", text=f"Binden fehlgeschlagen: {e}")
+            senden("fehler", text=f"Binden fehlgeschlagen: {fehlertext.klar(e)}")
         stand()
 
     def loesen(a: dict) -> None:
@@ -4328,9 +4560,77 @@ async def start_lora(ctx: "Ctx", gemeinsam=None):
             senden("status", text=f"Bindung gelöst: {a.get('charakter')}", laeuft=False)
         stand()
 
+    def testwoche(a: dict) -> None:
+        import lorazertifikat
+        try:
+            t = lorazertifikat.beginnen(str(a.get("lora") or ""))
+            senden("status", text=f"🟡 {t['text']}", laeuft=False)
+        except (ValueError, OSError) as e:
+            senden("fehler", text=str(e))
+        stand()
+
+    async def urteil(a: dict) -> None:
+        """Ende der Testwoche: der Nutzer entscheidet, die KI ordnet die Zahlen ein."""
+        import lorazertifikat as Z
+        name, bestanden = str(a.get("lora") or ""), bool(a.get("bestanden"))
+        t = Z.stand(name)
+        ki_name = ki_text = ""
+        if (t["phase"] == "bereit" or (t["phase"] == "test" and not bestanden)) and ctx.backend is not None \
+                and hasattr(ctx.backend, "ask_once"):
+            senden("status", text="🧬 die KI ordnet das Testergebnis ein …", laeuft=False)
+            try:
+                async with TURN_LOCK:
+                    ki_text = str(await ctx.backend.ask_once(Z.frage_an_ki(name), "Du ordnest Testergebnisse ehrlich ein."))
+                ki_name = PS.active().name
+            except Exception as e:
+                import debugbericht
+                debugbericht.fehler("LoRA-Zertifikat", e)
+        try:
+            t = Z.abschliessen(name, bestanden, str(a.get("notiz") or ""), ki_name, ki_text)
+            senden("status", text=f"{t['zeichen']} {t['text']}" + (f" – {ki_name}: {t['ki']['text']}" if t["ki"] else ""),
+                   laeuft=False)
+        except (ValueError, OSError) as e:
+            senden("fehler", text=str(e))
+        stand()
+
+    def in_auswahl(a: dict) -> None:
+        """Kopie in den LoRA-Ordner von Krea 2 und freigeben – dann steht sie im Atelier unter ＋ LoRA."""
+        import loraablage as LA
+        name = lorabild.name_sauber(a.get("lora") or "")
+        quelle = lorabild.finden(name)
+        if quelle is None:
+            senden("fehler", text="Erst eine fertige LoRA in der Liste wählen.")
+            return
+        try:
+            ziel, n = LA.ordner("krea2", anlegen=True) / quelle.name, 2
+            while ziel.exists() and lorabild.sha256(ziel) != lorabild.sha256(quelle):
+                ziel, n = ziel.with_name(f"{name}_{n}.safetensors"), n + 1
+            if not ziel.exists():
+                shutil.copy2(quelle, ziel)
+            grund = LA.freigeben(str(ziel), True, 0.8, False, lorabild.ausloeser(name), True)
+        except (OSError, ValueError) as e:
+            grund = str(e)
+        if grund:
+            senden("fehler", text=grund)
+        else:
+            senden("status", text=f"🧩 „{ziel.stem}“ steht jetzt beim Malen unter ＋ LoRA.", laeuft=False)
+
+    def packen(a: dict) -> None:
+        import lorapaket
+        try:
+            d = lorapaket.packen(str(a.get("lora") or ""))
+            senden("status", text=f"📦 Gepackt: {d}", laeuft=False)
+            os.startfile(str(d))
+        except (ValueError, RuntimeError, OSError) as e:
+            senden("fehler", text=str(e))
+
     plane = lambda coro: asyncio.run_coroutine_threadsafe(coro, loop)     # noqa: E731
     handlers = {
         "stand": stand,
+        "testwoche": testwoche,
+        "urteil": lambda a: plane(urteil(a)),
+        "auswahl": in_auswahl,
+        "packen": packen,
         "pruefen": lambda a: plane(pruefen(a)),
         "starten": lambda a: loop.call_soon_threadsafe(starten, a),
         "pause": pause,
@@ -4359,7 +4659,7 @@ def start_galerie(gemeinsam) -> object:
             karten = await asyncio.to_thread(AT.galerie_karten)
             urteile = await asyncio.to_thread(AT.urteile_von, karten)
         except Exception as e:
-            senden("hinweis", text=f"Galerie: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Galerie: {fehlertext.klar(e)}")
             return
         for k in karten:
             k["urteil"] = urteile.get(k["pfad"], "")
@@ -4382,6 +4682,7 @@ def start_galerie(gemeinsam) -> object:
                 fehlt += 1
                 continue
             ziel = AT.urteil_ziel(pfad)
+            _testwoche_urteil(pfad, wertung)
             if promptschmied.urteil(ziel, wertung, *AT.bild_texte(ziel)):
                 fertig.append(pfad)
             else:
@@ -4396,6 +4697,113 @@ def start_galerie(gemeinsam) -> object:
         senden("hinweis", text=text)
 
     sender = gemeinsam.bereich("galerie", {"start": liste, "liste": liste, "urteil": urteil})
+    return sender
+
+
+SERIE_FORMAT = "1:1"                            # Vorgabe im Reiter LoRA-Bilder
+
+
+def start_serie(gemeinsam, ctx: "Ctx") -> object:
+    """Bereich 📸 LoRA-Bilder der Bild-Werkstatt: Bilder zum Trainieren einer LoRA (loraserie), ohne die Figur der
+    Persönlichkeit. Die KI plant Motiv und Abwandlungen aus dem freien Text; jedes Bild geht durch Bildsperre und
+    Mal-Sperre. Stopp hält an, Fertiges bleibt."""
+    import random
+    import shutil
+    import threading
+
+    import atelier as AT
+    import debugbericht
+    import imagegen
+    import loraserie as LS
+    import notstopp
+    loop = asyncio.get_running_loop()
+    sender = None
+    lauf = {"an": False, "stopp": threading.Event(), "frage": None}
+
+    def senden(art: str, **felder) -> None:
+        if sender is not None:
+            sender.senden({"t": art, **felder})
+
+    def stand(_a: dict | None = None) -> None:
+        try:
+            wahl, modell, fehlt = AT.auswahl(), AT.standard().get("modell") or "", AT.fehlt()
+        except Exception as e:
+            wahl, modell, fehlt = {}, "", fehlertext.klar(e)
+        senden("stand", modelle=[str(m) for m in wahl.get("modelle") or []], modell=modell, fehlt=fehlt,
+               formate=[{"name": n, "breite": b, "hoehe": h} for n, b, h in AT.FORMATE], format=SERIE_FORMAT)
+
+    async def planen(was: str, aussehen: str, anzahl: int) -> dict:
+        if ctx.backend is None or not hasattr(ctx.backend, "ask_once"):
+            return LS.ohne_ki(was, aussehen)
+        senden("fortschritt", text="Die KI plant die Ansichten …", fertig=0, von=anzahl)
+
+        async def fragen() -> str:
+            async with TURN_LOCK:
+                return str(await ctx.backend.ask_once(LS.frage(was, aussehen, anzahl), LS.SYSTEM))
+        lauf["frage"] = asyncio.ensure_future(fragen())
+        try:
+            plan = LS.plan_lesen(await lauf["frage"])
+        except asyncio.CancelledError:
+            raise notstopp.Abgebrochen() from None
+        except Exception as e:
+            debugbericht.fehler("LoRA-Bilder: Planung", e)
+            plan = None
+        finally:
+            lauf["frage"] = None
+        if plan is None:
+            senden("fortschritt", text="Kein Plan von der KI – dein Text gilt unverändert.", fertig=0, von=anzahl)
+        return plan or LS.ohne_ki(was, aussehen)
+
+    async def malen_async(a: dict) -> None:
+        was, aussehen = str(a.get("was") or "").strip(), str(a.get("aussehen") or "").strip()
+        if lauf["an"] or not was:
+            return
+        anzahl = max(LS.ANZAHL_MIN, min(LS.ANZAHL_MAX, int(a.get("anzahl") or LS.ANZAHL)))
+        lauf["an"] = True
+        lauf["stopp"].clear()
+        n, fehler, abgebrochen = 0, "", False
+        try:
+            plan = await planen(was, aussehen, anzahl)
+            einst = await asyncio.to_thread(AT.standard)
+            einst = await asyncio.to_thread(AT.einst_pruefen, {**einst, "modell": str(a.get("modell") or einst["modell"])})
+            groesse = next(((b, h) for f, b, h in AT.FORMATE if f == a.get("format")), None) or (1024, 1024)
+            einst.update(figur=False, breite=groesse[0], hoehe=groesse[1])
+            if not plan["gesicht"]:                          # der Detail-Satz betont Augen und Gesicht
+                einst["detail"] = False
+            ordner = LS.anlegen(was, plan)
+            seed = random.randrange(1, AT.SEED_MAX - LS.ANZAHL_MAX)
+            for i, prompt in enumerate(LS.prompts(plan, anzahl)):
+                def status(text: str, i=i) -> None:
+                    if lauf["stopp"].is_set():
+                        raise notstopp.Abgebrochen()
+                    senden("fortschritt", text=f"Bild {i + 1} von {anzahl} · {str(text)[:120]}", fertig=i, von=anzahl)
+                status("beginnt")
+                e = {**einst, "prompt": prompt, "seed": seed + i}
+                roh = Path(await asyncio.to_thread(lambda e=e, status=status: imagegen.atelier(
+                    e["prompt"], on_status=status, von_ki=False, **AT.malen_args(e))))
+                ziel = ordner / f"{i + 1:03d}_{roh.name}"
+                shutil.move(roh, ziel)
+                n += 1
+                senden("bild", pfad=str(ziel))
+        except notstopp.Abgebrochen:
+            abgebrochen = True
+        except Exception as e:
+            fehler = str(e) or type(e).__name__
+        finally:
+            lauf["an"] = False
+        senden("fertig", ok=n > 0 and not fehler and not abgebrochen,
+               text=f"Angehalten – {n} Bilder sind fertig." if abgebrochen
+               else f"Nach {n} Bildern gestoppt: {fehler}" if fehler
+               else f"{n} Bilder fertig. Nimm die schlechten per Klick heraus, dann „Damit trainieren“.")
+
+    def stopp(_a: dict | None = None) -> None:
+        if lauf["an"]:
+            lauf["stopp"].set()
+            if (frage := lauf["frage"]) is not None:
+                loop.call_soon_threadsafe(frage.cancel)
+
+    sender = gemeinsam.bereich("serie", {
+        "stand": stand, "malen": lambda a: asyncio.run_coroutine_threadsafe(malen_async(a), loop), "stopp": stopp})
     return sender
 
 
@@ -4451,7 +4859,7 @@ def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
         try:
             daten = await asyncio.to_thread(motive_liste, PS.active().name)
         except Exception as e:
-            senden("hinweis", text=f"Motive: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"Motive: {fehlertext.klar(e)}")
             return
         try:
             import kugelbilder as KB
@@ -4548,7 +4956,7 @@ def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
                 neu = await asyncio.to_thread(KB.outfit_malen, name, KB.WUNSCH_KEY, kleidung, list(KB.OUTFIT_GRUND),
                                               on_status=status)
             except RuntimeError as e:
-                senden("hinweis", text=f"👗 {e}")
+                senden("hinweis", text=f"👗 {fehlertext.klar(e)}")
                 return
             KB.outfit_anziehen(name, KB.WUNSCH_KEY)
             _kugel_zeigt_outfit()
@@ -4557,7 +4965,7 @@ def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
         except notstopp.Abgebrochen:
             senden("hinweis", text="⏹ Angehalten – fertige Bilder und dein Wunsch bleiben, angezogen wird nichts Neues.")
         except Exception as e:
-            senden("hinweis", text=f"👗 Nicht geklappt: {type(e).__name__}: {e}")
+            senden("hinweis", text=f"👗 Nicht geklappt: {fehlertext.klar(e)}")
         finally:
             malt["an"] = False
             liste()
@@ -4575,7 +4983,7 @@ def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
         try:
             KB.outfit_anziehen(PS.active().name, "")
         except OSError as e:
-            senden("hinweis", text=f"Nicht geklappt: {e}")
+            senden("hinweis", text=f"Nicht geklappt: {fehlertext.klar(e)}")
             return
         _kugel_zeigt_outfit()
         senden("hinweis", text="↩ Wieder in Grundkleidung – dein Wunsch bleibt gespeichert.")
@@ -4591,7 +4999,7 @@ def start_motive(gemeinsam, ctx: "Ctx | None" = None) -> object:
 
 async def start_bildwerkstatt(ctx: "Ctx"):
     """Brücke zur 🎨 Bild-Werkstatt (/pic, /atelier, /lora, /kugel motive): ein Fenster, ein Prozess, eine Leitung mit
-    vier Reitern – 🎨 Malen (Atelier), 🖼 Galerie, 🔮 Motive und 🧬 LoRA. Das Etikett `bereich` hält ihre Aufträge
+    fünf Reitern – 🎨 Malen (Atelier), 🖼 Galerie, 🔮 Motive, 🧬 LoRA und 📸 LoRA-Bilder. Das Etikett `bereich` hält ihre Aufträge
     auseinander."""
     import gui_bruecke
     bruecke = gui_bruecke.GuiBruecke(asyncio.get_running_loop(), {})
@@ -4599,10 +5007,11 @@ async def start_bildwerkstatt(ctx: "Ctx"):
     start_galerie(bruecke)
     start_motive(bruecke, ctx)
     await start_lora(ctx, bruecke)
+    start_serie(bruecke, ctx)
     return bruecke
 
 
-BILD_REITER = ("malen", "galerie", "motive", "lora")
+BILD_REITER = ("malen", "galerie", "motive", "lora", "serie")
 
 
 async def bildwerkstatt_oeffnen(ctx: "Ctx", reiter: str) -> None:
@@ -4624,7 +5033,7 @@ async def bildwerkstatt_oeffnen(ctx: "Ctx", reiter: str) -> None:
 
 
 async def start_charaktere(ctx: "Ctx"):
-    """Brücke zur Charakter-Galerie (/charaktere): Zufalls-Charaktere und Vorschläge der KI, Porträts mit Krea,
+    """Brücke zur Charakter-Galerie (/charakter): Zufalls-Charaktere und Vorschläge der KI, Porträts mit Krea,
     ✨ Verbessern, Gespräch mit der KI, Namen der KI, Übernehmen (Persönlichkeit + Charakter-Datei + Profilbild) und das Bearbeiten."""
     import shutil
     import charaktergalerie as CG
@@ -4700,7 +5109,7 @@ async def start_charaktere(ctx: "Ctx"):
                                                       v.get("outfit", "")), v["seed"],
                                    CG.ordner() / "Entwuerfe" / f"{int(time.time())}_{nr}_{i}.png")
             except Exception as e:
-                senden("fehler", text=f"Porträt {v['name']}: {e}")
+                senden("fehler", text=f"Porträt {v['name']}: {fehlertext.klar(e)}")
                 continue
             senden("vorschlag_bild", index=i, pfad=pfad, nr=nr)
         if nr == auftrag[0]:
@@ -4724,7 +5133,7 @@ async def start_charaktere(ctx: "Ctx"):
             antwort = await frag("Zufall", CG.zufall_auftrag(plaetze, wahl["wuensche"], vergeben), CG.ZUFALL_SYSTEM)
             liste = CG.zufall_lesen(antwort, plaetze, vergeben)
         except Exception as e:
-            senden("fehler", text=f"Zufall: {e}")
+            senden("fehler", text=f"Zufall: {fehlertext.klar(e)}")
             return
         senden("vorschlaege", liste=liste, nr=nr)
         await portraets(liste, nr)
@@ -4753,7 +5162,7 @@ async def start_charaktere(ctx: "Ctx"):
             antwort = await frag("Varianten", frage, CG.VORSCHLAG_SYSTEM)
             liste = CG.vorschlaege_lesen(antwort, g, alter, eig, aussehen=aussehen, frei=frei)
         except Exception as e:
-            senden("fehler", text=f"Vorschläge: {e}")
+            senden("fehler", text=f"Vorschläge: {fehlertext.klar(e)}")
             return
         senden("vorschlaege", liste=liste, nr=nr)
         await portraets(liste, nr)
@@ -4766,7 +5175,7 @@ async def start_charaktere(ctx: "Ctx"):
             frage = CG.verbessern_auftrag(feld, str(entwurf.get(feld) or ""), entwurf, str(a.get("wunsch") or ""))
             text = CG.verbessert_lesen(await frag(f"Verbessern {feld}", frage, CG.VERBESSERN_SYSTEM), feld)
         except Exception as e:
-            senden("fehler", text=f"✨ {e}")
+            senden("fehler", text=f"✨ {fehlertext.klar(e)}")
             return
         senden("verbessert", feld=feld, text=text)
 
@@ -4779,7 +5188,7 @@ async def start_charaktere(ctx: "Ctx"):
             text = await frag("Namen", CG.namen_auftrag(entwurf, bisher), CG.NAMEN_SYSTEM)
             liste = CG.namen_lesen(text, bisher)
         except Exception as e:
-            senden("fehler", text=f"Namen: {e}")
+            senden("fehler", text=f"Namen: {fehlertext.klar(e)}")
             return
         senden("namen", liste=liste, nr=a.get("nr"))
         senden("status", text="✅ Such dir einen Namen aus – oder tipp einen eigenen.", laeuft=False)
@@ -4792,7 +5201,7 @@ async def start_charaktere(ctx: "Ctx"):
             frage = CG.editor_auftrag(a.get("verlauf") or [], str(a.get("text") or ""), a.get("stand") or {})
             antwort, aenderungen = CG.editor_lesen(await frag("Gespräch", frage, CG.EDITOR_SYSTEM))
         except Exception as e:
-            senden("fehler", text=f"💬 {e}")
+            senden("fehler", text=f"💬 {fehlertext.klar(e)}")
             return
         senden("editor", antwort=antwort, aenderungen=aenderungen, nr=a.get("nr"))
         senden("status", text="", laeuft=False)
@@ -4805,7 +5214,7 @@ async def start_charaktere(ctx: "Ctx"):
             frage = CG.frei_auftrag(a.get("verlauf") or [], str(a.get("text") or ""), a.get("stand") or {})
             antwort, aenderungen = CG.frei_lesen(await frag("Frei", frage, CG.FREI_SYSTEM))
         except Exception as e:
-            senden("fehler", text=f"💬 {e}")
+            senden("fehler", text=f"💬 {fehlertext.klar(e)}")
             return
         senden("frei", antwort=antwort, aenderungen=aenderungen, nr=a.get("nr"))
         senden("status", text="", laeuft=False)
@@ -4837,7 +5246,7 @@ async def start_charaktere(ctx: "Ctx"):
         try:
             pfad = await malen(prompt, seed, CG.ordner() / "Entwuerfe" / f"{int(time.time())}_neu.png")
         except Exception as e:
-            senden("fehler", text=f"Porträt: {e}")
+            senden("fehler", text=f"Porträt: {fehlertext.klar(e)}")
             return
         senden("bild", pfad=pfad, seed=seed)
         senden("status", text=f"✅ Gemalt mit Seed {seed}" + (" – gefällt es dir, dann 💾 Speichern."
@@ -4853,22 +5262,14 @@ async def start_charaktere(ctx: "Ctx"):
                 if erg["bild"]:
                     _profilbild_setzen(erg["bild"])
         except Exception as e:
-            senden("fehler", text=f"Übernehmen: {e}")
+            senden("fehler", text=f"Übernehmen: {fehlertext.klar(e)}")
             return
         ui.success(f"🎭 {erg['name']} aus der Charakter-Galerie angelegt und aktiv – Datei {erg['pfad']}")
         senden("uebernommen", **erg)
 
     def laden(a: dict) -> None:
         name = _gewaehlt(a)
-        daten = CG.bearbeiten_laden(name)
-        bild = ""
-        if name == PS.active().name:              # das Profilbild gehört der aktiven Persönlichkeit
-            try:
-                import profilbild
-                bild = str(profilbild.pfad() or "")
-            except Exception:
-                bild = ""
-        senden("bearbeiten", name=name, daten=daten, bild=bild or CG.portraet_von(name))
+        senden("bearbeiten", name=name, daten=CG.bearbeiten_laden(name), bild=_bild_von(name))
 
     async def speichern(a: dict) -> None:
         import profilordner
@@ -4884,27 +5285,26 @@ async def start_charaktere(ctx: "Ctx"):
                 if name == PS.active().name:          # das Profilbild gehört der aktiven Persönlichkeit
                     _profilbild_setzen(str(ziel))
         except Exception as e:
-            senden("fehler", text=f"Speichern: {e}")
+            senden("fehler", text=f"Speichern: {fehlertext.klar(e)}")
             return
         ui.info(f"🎭 Charakter von {name} verbessert: {p}")
         senden("gespeichert", name=name, pfad=str(p))
 
     # -- Übersicht: alle Charaktere, der aktive mit Kern-Stand; Knöpfe laufen als Befehle wie im Terminal ----------
-    def _bild_von(name: str, aktiv: bool) -> str:
-        if aktiv:
-            try:
-                import profilbild
-                if (p := profilbild.pfad()):
-                    return str(p)
-            except Exception:
-                pass
-        return CG.portraet_von(name)
+    def _bild_von(name: str) -> str:
+        """Profilbild (sonst Kugel-Bild) der Persönlichkeit, ohne beides ihr Porträt aus der Galerie."""
+        import profilbild
+        try:
+            p = profilbild.pfad(name)
+        except Exception:
+            p = None
+        return str(p) if p else CG.portraet_von(name)
 
     def liste(_a: dict | None = None) -> None:
         import charakter
         aktiv = PS.active()
         eintraege = [{"key": k, "name": p.name, "kurz": p.kurz or "", "aktiv": k == aktiv.key,
-                      "eingebaut": bool(p.eingebaut), "bild": _bild_von(p.name, k == aktiv.key)}
+                      "eingebaut": bool(p.eingebaut), "bild": _bild_von(p.name)}
                      for k, p in PS.list_all().items()]
         stand = charakter.kern_stand(aktiv.name)
         senden("liste", liste=eintraege, aktiv={
@@ -4917,7 +5317,7 @@ async def start_charaktere(ctx: "Ctx"):
         was = str(a.get("was") or "")
         if was == "aktivieren":
             key = str(a.get("key") or "")
-            zeile = f"/persönlichkeiten {key}" if key in PS.list_all() else None
+            zeile = f"/charakter {key}" if key in PS.list_all() else None
         else:
             zeile = CG.ZENTRALE_BEFEHLE.get(was)
         if zeile is None:
@@ -4928,7 +5328,7 @@ async def start_charaktere(ctx: "Ctx"):
             async with TURN_LOCK:                # nie mitten in einem Zug
                 await handle_line(ctx, zeile)
         except Exception as e:
-            senden("fehler", text=f"{zeile}: {e}")
+            senden("fehler", text=f"{zeile}: {fehlertext.klar(e)}")
         liste()
 
     async def kopie(a: dict) -> None:
@@ -4940,7 +5340,7 @@ async def start_charaktere(ctx: "Ctx"):
                 pfad = PS.duplicate(p, " ".join(str(a.get("name") or "").split())[:60])
                 neu = PS.list_all().get(pfad.stem)
         except Exception as e:
-            senden("fehler", text=f"Kopie: {e}")
+            senden("fehler", text=f"Kopie: {fehlertext.klar(e)}")
             return
         ui.success(f"🎭 Kopie angelegt: {neu.name if neu else pfad.name}")
         senden("status", text=f"📋 Kopie angelegt: {neu.name if neu else pfad.name}", laeuft=False)
@@ -4956,7 +5356,7 @@ async def start_charaktere(ctx: "Ctx"):
                 war_aktiv = p.key == PS.active().key
                 beiseite = PS.delete(p)
         except Exception as e:
-            senden("fehler", text=f"Löschen: {e}")
+            senden("fehler", text=f"Löschen: {fehlertext.klar(e)}")
             return
         ui.success(f"🎭 {p.name} gelöscht." + ("  Nemi übernimmt." if war_aktiv else ""))
         senden("status", text=f"🗑 {p.name} gelöscht" + (f" – Chats, Bilder und Eigenes liegen weiter unter {beiseite}."
@@ -5935,7 +6335,7 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
             ziel.mkdir(parents=True, exist_ok=True)
             os.startfile(str(ziel))
         except Exception as e:
-            ui.warn(f"Konnte den Ordner nicht öffnen: {e}")
+            ui.warn(f"Konnte den Ordner nicht öffnen: {fehlertext.klar(e)}")
         return
     if sub in ("weg", "entfernen", "kugel"):
         n = KB.entfernen(name)
@@ -5995,7 +6395,7 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
                     KB.SELBSTBESCHREIBUNG_PROMPT,
                     KB.selbstbeschreibung_system(name, PS.render_text(PS.active())))).strip()
             except Exception as e:
-                ui.error(f"Selbstbeschreibung fehlgeschlagen: {e}")
+                ui.error(f"Selbstbeschreibung fehlgeschlagen: {fehlertext.klar(e)}")
                 return
         beschreibung = (beschreibung.strip().strip('"„“').splitlines() or [""])[0]
         if not beschreibung:
@@ -6014,7 +6414,7 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
                 kleidung = KB.kleidung_aus(await ctx.backend.ask_once(
                     KB.KLEIDUNG_PROMPT, KB.kleidung_system(name, beschreibung, PS.render_text(PS.active()))))
             except Exception as e:
-                ui.warn(f"Keine Antwort zur Kleidung ({e}) – gemalt wird nur das Aussehen.")
+                ui.warn(f"Keine Antwort zur Kleidung ({fehlertext.klar(e)}) – gemalt wird nur das Aussehen.")
         ui.info(f"🔮 {name} trägt: „{kleidung}“" if kleidung else f"🔮 {name} lässt das Aussehen, wie es ist.")
     ui.info(f"🌱 Seed {seed} – der feste aus der Charakter-Datei." if seed is not None else
             "🌱 Kein fester Seed in der Charakter-Datei – es wird einer gewürfelt.")
@@ -6023,7 +6423,7 @@ async def _kugel_befehl(ctx: "Ctx", arg: str) -> None:
             f"🔮 {name} malt sich selbst",
             lambda on_status: KB.malen(name, beschreibung, seed=seed, on_status=on_status, kleidung=kleidung))
     except Exception as e:
-        ui.error(f"Malen fehlgeschlagen: {e}")
+        ui.error(f"Malen fehlgeschlagen: {fehlertext.klar(e)}")
         return
     ui.success(f"🔮 {len(bilder)} Bilder für {name}: " + ", ".join(p.name for p in bilder))
     for p in bilder[:2]:
@@ -6098,7 +6498,7 @@ async def _kugel_motive_malen(name: str, auswahl: str, stopp: "threading.Event |
         halt["an"] = True                    # das laufende Bild wird fertig, dann ist Schluss
         raise
     except Exception as e:
-        ui.error(f"Malen fehlgeschlagen: {e}")
+        ui.error(f"Malen fehlgeschlagen: {fehlertext.klar(e)}")
         return
     ui.success(f"🎨 {len(bilder)} Motive gemalt → {KB.motiv_ordner(name)}")
     if MOTIVE_SENDER is not None:
@@ -6153,7 +6553,7 @@ async def _kugel_figur_malen(name: str) -> None:
         halt["an"] = True
         raise
     except Exception as e:
-        ui.error(f"Malen fehlgeschlagen: {e}")
+        ui.error(f"Malen fehlgeschlagen: {fehlertext.klar(e)}")
         return
     ui.success(f"🐾 {len(bilder)} Posen gemalt → {FG.ordner(name)}")
     if halt["an"] and len(bilder) < len(offen):
@@ -6373,7 +6773,7 @@ async def _helfer_einrichten(helfer) -> list[str]:
         if a and a.art == "abbruch":
             return danach
         if a and a.wert == "neu":
-            danach.append("/persönlichkeiten neu")
+            danach.append("/charakter neu")
         elif a and a.wert != "egal" and (p := PS.resolve(a.wert)) is not None:
             if PS.active().key != p.key:
                 PS.set_active(p.key)
@@ -6405,7 +6805,7 @@ async def _helfer_einrichten(helfer) -> list[str]:
                     _einrichtung_melden(f"{s['id']} erledigt")
                     installiert = True
                 except Exception as e:
-                    ui.error(f"Hat nicht geklappt: {e}")
+                    ui.error(f"Hat nicht geklappt: {fehlertext.klar(e)}")
                     _einrichtung_melden(f"{s['id']} fehlgeschlagen: {type(e).__name__}")
     else:
         await _helfer_runde(helfer, "pruefung", **felder)
@@ -6418,7 +6818,7 @@ async def _helfer_einrichten(helfer) -> list[str]:
             try:
                 ui.info(f"🪟 venv-Fenster offen – dort eingeben:  {W.venv_fenster()}")
             except Exception as e:
-                ui.error(f"Fenster ließ sich nicht öffnen: {e}")
+                ui.error(f"Fenster ließ sich nicht öffnen: {fehlertext.klar(e)}")
 
     await _modelle_anbieten()
     await _helfer_runde(helfer, "ende", modell=modell, fehlt=fehlt)
@@ -6526,11 +6926,11 @@ async def _modell_teil_laden(t) -> bool:
         _einrichtung_melden(f"Modell {t.id} angehalten")
         return False
     except H.PruefFehler as e:
-        ui.error(f"🔐 {e}")
+        ui.error(f"🔐 {fehlertext.klar(e)}")
         _einrichtung_melden(f"Modell {t.id}: Prüfsumme falsch")
         return False
     except Exception as e:
-        ui.error(f"Download fehlgeschlagen: {e} – nochmal wählen setzt fort.")
+        ui.error(f"Download fehlgeschlagen: {fehlertext.klar(e)} – nochmal wählen setzt fort.")
         _einrichtung_melden(f"Modell {t.id} fehlgeschlagen: {type(e).__name__}")
         return False
     ui.success(f"✅ {t.titel} ist da – SHA-256 aller {len(t.dateien)} Datei(en) geprüft.")
@@ -6610,12 +7010,12 @@ async def run_wizard(nur_offene: bool = False) -> list[str]:
                 try:
                     helfer = await _run_with_status(f"✨ {G.NAME} wacht auf", lambda _s: GH.helfer_bauen(wahl))
                 except Exception as e:
-                    ui.warn(f"{G.NAME} ließ sich nicht laden ({e}) – es geht ohne KI-Helfer weiter.")
+                    ui.warn(f"{G.NAME} ließ sich nicht laden ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
                 else:
                     try:
                         return await _helfer_einrichten(helfer)
                     except Exception as e:
-                        ui.warn(f"{G.NAME} ist gestolpert ({e}) – es geht ohne KI-Helfer weiter.")
+                        ui.warn(f"{G.NAME} ist gestolpert ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
 
     ui.info("🧰 Ich schaue nach, was auf diesem PC schon da ist …")
     schritte = await asyncio.to_thread(W.check_all)
@@ -6641,7 +7041,7 @@ async def run_wizard(nur_offene: bool = False) -> list[str]:
                 lambda on_status, _id=s["id"]: W.erledige(_id, on_status))
             ui.success(f"✅ {ergebnis}")
         except Exception as e:
-            ui.error(f"Hat nicht geklappt: {e}")
+            ui.error(f"Hat nicht geklappt: {fehlertext.klar(e)}")
             ui.info("Du kannst es später mit /einrichten nochmal versuchen.")
 
     # torch installiert der Nutzer selbst im venv-Fenster (sichtbar, mit pip).
@@ -6655,7 +7055,7 @@ async def run_wizard(nur_offene: bool = False) -> list[str]:
                 ui.info(f"🪟 venv-Fenster offen – dort eingeben:  {W.venv_fenster()}")
                 ui.info("Danach /restart tippen – NemiCLI und Wache starten neu.")
             except Exception as e:
-                ui.error(f"Fenster ließ sich nicht öffnen: {e}")
+                ui.error(f"Fenster ließ sich nicht öffnen: {fehlertext.klar(e)}")
     elif torch_schritt:
         ui.info(f"torch: erst das venv anlegen lassen, dann /venv – dort {torch_schritt['befehl']}")
 
@@ -6753,7 +7153,7 @@ async def _ollama_pull_and_done(name: str) -> None:
         await _run_with_status(f"lade Ollama-Modell {name}",
                                lambda on_status: _do_ollama_pull(name, on_status))
     except Exception as e:
-        ui.error(f"Download fehlgeschlagen: {e}")
+        ui.error(f"Download fehlgeschlagen: {fehlertext.klar(e)}")
         return
     P._ollama_tags(force=True)                   # Cache auffrischen -> Modell taucht auf
     ui.success(f"🦙 {name} ist da. Wähle es jetzt über /model → Ollama.")

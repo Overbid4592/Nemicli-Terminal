@@ -68,28 +68,24 @@ def _eigene_wurzeln() -> list[str]:
     return _wurzeln
 
 
-# Ablageorte, aus denen kein installiertes NemiCLI und kein eingerichtetes Python läuft.
-_ABLAGE = re.compile(r"(?i)\\(temp|tmp|downloads|users\\public|appdata\\local\\temp|windows\\temp)\\")
-
-
 def _eigener_elternort(e: Ereignis) -> bool:
-    """Elternprozess am eigenen Ort (Programm, venv, Basis-Python) oder an einem gewöhnlichen
-    Installationsort? Ein Interpreter bzw. eine exe aus Temp/Downloads ist nie NemiCLI. Andere
-    Installationen (Test-exe, unsignierte Builds) bleiben erlaubt – sonst Fehlalarme für NemiCLI selbst.
-    Ohne Pfad (Sensor kennt ihn nicht, fehlende Rechte) zählt wie bisher nur der Name."""
-    pfad = str((e.extra or {}).get("eltern_exe") or "")
+    """Gehört der Elternprozess nachweislich zu NemiCLI? Entweder hat er sich angemeldet (ausweis.py: PID und
+    Startzeit – gilt auch für Test-Fassungen an anderen Orten), oder er führt ein Skript aus dem Programmordner
+    aus, oder seine Datei liegt in dieser Installation. Name oder Ort allein reichen nicht."""
+    from . import ausweis
+    if ausweis.angemeldet(e.ppid, e.eltern_start):
+        return True
     skript = _eigenes_skript(e)
     if skript is not None:                     # Aufruf des Elternprozesses bekannt: er entscheidet
         return skript
+    pfad = str((e.extra or {}).get("eltern_exe") or "")
     if not pfad:
-        return True
+        return False
     try:
         n = os.path.normcase(os.path.abspath(pfad))
     except (ValueError, OSError):
         return False
-    if any(n.startswith(w + os.sep) for w in _eigene_wurzeln()):
-        return True
-    return not _ABLAGE.search(n)
+    return any(n.startswith(w + os.sep) for w in _eigene_wurzeln())
 
 
 def _programm_ordner() -> str:

@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import re
 
-MIN_SEKUNDEN, MAX_SEKUNDEN = 10, 240
+MIN_SEKUNDEN, MAX_SEKUNDEN = 10, 600      # das jeweilige Modell kann weniger (MAX_SEKUNDEN im Motor)
 INSTRUMENTAL = "[Instrumental]"
 
-SYSTEM = """Du arbeitest einen Musikwunsch für einen Musik-Generator (ACE-Step) aus.
+SYSTEM = """Du arbeitest einen Musikwunsch für einen Musik-Generator aus.
 Antworte NUR mit einem JSON-Objekt, ohne Erklärung davor oder danach:
 {"titel": "kurzer Titel", "stil": "...", "text": "...", "sprache": "de", "bpm": 120, "tonart": "A minor", "sekunden": 60}
 
@@ -23,7 +23,7 @@ Antworte NUR mit einem JSON-Objekt, ohne Erklärung davor oder danach:
   Ohne Gesang: genau "[Instrumental]".
 - sprache: Sprachcode des Gesangs (de, en, es, fr, it, ja, ...).
 - bpm: passendes Tempo als Zahl. tonart: z. B. "C major", "F# minor".
-- sekunden: die gewünschte Länge (10-240)."""
+- sekunden: die gewünschte Länge (10-600)."""
 
 
 def anfrage(wunsch: str, sekunden: int | None = None, gesang: bool = True, entwurf: dict | None = None) -> str:

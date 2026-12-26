@@ -44,10 +44,11 @@ Voraussetzung: Python 3.14.
 ```powershell
 git clone https://github.com/Overbid4592/Nemicli-Terminal.git
 cd Nemicli-Terminal
-.\start.bat
+.\installer.bat
 ```
 
-`start.bat` legt das `venv` an und installiert `requirements.txt`. Von Hand:
+`installer.bat` öffnet ein Fenster, legt das `venv` an und installiert `requirements.txt` (rund 1 GB Platz). Danach
+startet dieselbe Datei NemiCLI sofort. Von Hand:
 
 ```powershell
 python -m venv venv

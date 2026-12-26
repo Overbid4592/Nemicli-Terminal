@@ -9,17 +9,159 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 
 | Thema | Versionen |
 |---|---|
-| 🔮 Kugel | 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 · 11.00 |
-| 🎨 Bilder | 11.40 · 11.39 · 11.38 · 11.37 · 11.36 · 11.31 · 11.29 · 11.28 · 11.27 · 11.26 · 11.25 · 11.18 |
-| 🛡 Wache und Scans | 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 · 11.00 |
-| 🔒 Schutz und Freigaben | 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 · 11.17 · 11.07 |
-| 🚀 Lokale Modelle | 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
+| 🔮 Kugel | 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
+| 🎨 Bilder | 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 · 11.39 · 11.38 · 11.37 · 11.36 |
+| 🛡 Wache und Scans | 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
+| 🔒 Schutz und Freigaben | 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 · 11.17 · 11.07 |
+| 🚀 Lokale Modelle | 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
 | 🧠 Gedächtnis | 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
-| 🖥 Terminal und Bedienung | 11.42 · 11.41 · 11.38 · 11.34 · 11.33 · 11.22 · 11.19 · 11.17 · 11.07 · 11.06 |
-| 🔧 Werkzeuge und Helfer | 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
+| 🎭 Charaktere | 11.54 · 11.49 · 11.43 |
+| 🖥 Terminal und Bedienung | 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
+| 🔧 Werkzeuge und Helfer | 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
 | 🖇 Office und Chrome | 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.63 – 26.12.2026: Verständliche Fehler, schnellere Fenster
+
+- **Verständliche Fehler:** Statt roher Meldungen steht da ein deutscher Satz, was los ist und was hilft. Das Original steht kurz dahinter.
+- **Fenster:** Sie merken sich Größe, Lage und Maximiert und passen beim ersten Öffnen auf den Bildschirm. Office, Musik, Bild-Werkstatt und andere öffnen schneller, weil sie nicht mehr die ganze App laden.
+- **Schneller bereit:** Muss die Wache beim Start erst neu gestartet werden, läuft das nebenher. Das hielt den Start bis zu 21 Sekunden auf.
+- **Wache:** Sie meldet sich nicht mehr selbst als KI-Prozess. Das waren rund 12.000 überflüssige Einträge je Stunde.
+- **Chat speichern:** Chats mit vielen Bildern speichern mehr als doppelt so schnell.
+- **Mehrere Prozesse:** Sitzungen und Wache überschreiben sich die Statistik nicht mehr. Zurückgestellte Updates spielt immer nur ein Prozess ein.
+
+### 11.62 – 26.12.2026: Weitere Sperren geschlossen
+
+- **Zugangsdaten:** Die Rückfrage vor dem Lesen greift auch bei Schreibweisen wie `.env .`.
+- **git ohne Rückfrage:** Nur noch als einzelner Aufruf am Anfang des Befehls, weil nur dort die Härtung greift.
+- **Programme mit vollem Pfad:** winget, git, schtasks und cmd starten nie aus dem aktuellen Ordner.
+- **Lauschen:** Ein Programm darf nur auf dem eigenen Rechner lauschen, nicht auf einer Adresse im Netz.
+- **Text in Fenstern:** Angezeigter Text lädt keine Bilder von fremden Adressen nach.
+- **PDF-Ziel:** `pdf_erstellen` nimmt das Ziel nur noch aus dem Feld `pfad`.
+
+### 11.61 – 26.12.2026: Dichtere Sperren, einheitliche Rückfragen
+
+- **Maskierzeichen:** Ein ` im Befehl versteckt keinen Pfad und keinen Befehlsnamen mehr vor den Sperren.
+- **Neues Projekt nach Netz-Inhalt:** Der Coding-Assistent fragt nach, bevor er nach Text aus dem Netz einen neuen Ordner zum Projekt macht.
+- **Tresor:** Ist die Tresor-Datei kurz nicht erreichbar, bleibt alles, wie es ist.
+- **Rückfragen:** Alle Fenster fragen mit Knöpfen, die die Aktion nennen. Enter und Esc sagen ab.
+- **Schriftgröße:** Die eingestellte Schriftgröße gilt jetzt in allen Fenstern.
+- **Tastatur:** Knöpfe in Atelier, Charakter, Office und Controllcenter gehen mit Tab, Enter und Leertaste.
+
+### 11.60 – 25.12.2026: Warteschlange beim Malen
+
+- **Einer nach dem anderen:** Solange ein NemiCLI-Prozess malt oder sein Bildmodell noch im Arbeitsspeicher hält, lädt kein zweiter. Er wartet, bis der erste fertig ist und den Speicher freigegeben hat.
+- **Anlass:** Chat und Kugel hielten Krea 2 gleichzeitig im Speicher. 64 GB RAM liefen voll, der Rechner reagierte nicht mehr.
+- **Chat geht vor:** Malt die Kugel, macht sie nur ihr aktuelles Bild fertig.
+- **Längere Geduld:** Die Kugel wartet bis zu 30 Minuten statt 5, ESC bricht auch das Warten ab.
+
+### 11.59 – 25.12.2026: Eigener Reiter LoRA-Bilder
+
+- **Eigener Reiter:** Bilder für eine LoRA entstehen jetzt in der Bild-Werkstatt neben dem Reiter LoRA statt zwischen den Mal-Reglern.
+- **Frei beschreiben:** Die feste Bereichsliste ist weg. Zwei Textfelder sagen, was die LoRA lernen und wie es aussehen soll.
+- **Ansichten nach Plan:** Die KI schlägt Blickwinkel, Licht und Umgebung passend zum Text vor. Feste Listen gibt es dafür nicht mehr.
+- **Alles an einem Ort:** Die Bilder erscheinen im Reiter, schlechte nimmt ein Klick heraus, „Damit trainieren“ übergibt den Rest.
+
+### 11.58 – 25.12.2026: Bildangaben im LoRA-Paket
+
+- **Modell je Bild:** Die Beschreibung zum Hochladen nennt, mit welchem Modell die Trainingsbilder und jedes Beispielbild gemalt wurden, dazu Seed, Schritte, CFG, Sampler, LoRA-Stärke und Prompt.
+- **Probebilder:** Sie entstehen jetzt mit dem Modell, auf dem die LoRA trainiert wurde.
+
+### 11.57 – 25.12.2026: Eigene LoRAs ohne Charakter
+
+- **Bilder für eine LoRA:** Im Reiter Malen der Bild-Werkstatt einen Bereich wählen oder selbst eintippen, das Aussehen beschreiben und bis zu 60 Bilder in wechselnder Ansicht malen lassen.
+- **Galerie → LoRA:** Die Serien haben eine eigene Gruppe. Gute Bilder markieren, „Daraus LoRA“ legt sie in den Reiter LoRA.
+- **Nur ein Bereich:** Auslöser, Bildtexte und Prüfung richten sich nach dem gewählten Bereich. Das Grundmodell zum Trainieren ist wählbar.
+- **Testwoche:** Sieben Tage zählen Bilder, 👍/👎 und Fehler mit. Danach entscheidet der Nutzer, die KI ordnet die Zahlen ein.
+- **Zum Hochladen packen:** LoRA, Lizenztext, Pflichthinweise, Beschreibung und Prüfsumme liegen fertig in einem Ordner. Hochgeladen wird nichts.
+
+### 11.56 – 25.12.2026: Neues Musikmodell ACE Music V1 Flash
+
+- **Songs bis 10 Minuten:** ACE Music V1 Flash läuft im eigenen Motor, mit Gesang in 30 Sprachen und rund 5,5 GB Grafikspeicher. Tempo, Tonart und Aufbau plant das Modell selbst.
+- **Auswahl im Musik-Fenster:** ACE-Step 1.5 bleibt daneben erhalten und spielt weiter die Cover. Die KI kann das Modell auch selbst nennen.
+- **Laden mit Prüfung:** `/einrichten modelle` holt das Modell und prüft jede Datei per SHA-256.
+- **Pakete prüfen:** Die KI prüft mit `pakete_pruefen` alle Python-Pakete von NemiCLI auf bekannte Lücken und Schadpakete, ohne etwas zu ändern.
+- **Sichere Mindestversionen:** pypdf und transformers werden ab den Fassungen ohne bekannte Lücken verlangt.
+
+### 11.55 – 25.12.2026: Aufgeräumte Bildmodelle und „Was passt?“
+
+- **Ein Ordner je Modellfamilie:** Krea 2, Z-Image, FLUX.1, FLUX.2 klein 4B und 9B, Qwen-Image, Chroma, SDXL und SD 1.5 haben jeweils einen Ordner mit Plätzen fürs Zubehör und einem kurzen Hinweis, was hineingehört.
+- **LoRAs liegen beim Modell:** zum Beispiel in `Krea2/krea2lora/`. Freigaben bleiben erhalten, der frühere Ort wird weiter gelesen.
+- **Aufräumen beim Update:** Lose Modelle, Zubehör und LoRAs werden einmal je Version einsortiert. Dateien werden dabei nie überschrieben oder gelöscht, eigene Modellordner bleiben.
+- **Neue Seite „Was passt?“:** Das Controllcenter zeigt unter LoRAs, welche Bildmodelle, Dateiformate und LoRA-Arten laufen und welche nicht. Die Angaben kommen aus den Motoren.
+
+### 11.54 – 24.12.2026: Farben aus dem Bild der Persönlichkeit
+
+- **Jede Persönlichkeit hat ihre eigene Farbwelt:** Das Desktop-Fenster nimmt die zwei kräftigsten Farben aus ihrem Profilbild für Leuchtring, Knöpfe, Balken und Verläufe. Sie werden für Hell und Dunkel lesbar gemacht.
+- **Kein Umfärben mitten in einer Antwort:** Ein neues Bild färbt das Fenster erst neu, wenn die Antwort fertig ist. Die Farben bleiben für den nächsten Start gemerkt.
+- **Sanftes Einblenden:** Neue Nachrichten und Karten blenden weich ein.
+
+### 11.53 – 24.12.2026: Desktop-Fenster zeigt, was das Terminal zeigt
+
+- **Kontext-Balken:** Die Kopfzeile zeigt, wie voll das Gedächtnis des Modells ist, etwa „124k / 200k“, grün, gelb oder rot.
+- **Arbeitsmodus per Klick:** Ein Klick auf den Status öffnet die Wahl zwischen Chatten, Nur Lesen, Normal, Auto und Auto ON, wie Shift+Tab im Terminal. Bei Auto läuft die Restzeit mit.
+- **Todo-Liste im Chat:** Plant die KI eine Aufgabe in Schritten, läuft die Liste als Karte mit, der aktuelle Schritt ist markiert.
+- **Aufgaben anhalten:** Laufende Hintergrund-Aufgaben haben einen Knopf ⏹ Anhalten. Schon Fertiges bleibt.
+- **Erinnerungen im Fenster:** Fällige Erinnerungen erscheinen als Karte im Chat, die Taskleiste blinkt.
+
+### 11.52 – 24.12.2026: Markieren und nachfragen im Desktop-Fenster
+
+- **Markier-Leiste:** Wer in einer Antwort Text markiert, sieht darüber „Frag <Name>“, „Erklären lassen“ und „Drüber sprechen“. Nachfragen setzt das Zitat ins Eingabefeld, die beiden anderen senden es gleich.
+- **Eingabefeld mit Namen:** Dort steht jetzt „Frag …“ mit dem Namen der aktiven Persönlichkeit statt „Frag NemiCLI …“.
+- **Eingabe wächst nach oben:** Lange Nachrichten ragten unten aus dem Fenster. Jetzt bleibt der untere Rand stehen, der Chat rückt nach oben.
+
+### 11.51 – 24.12.2026: /-Befehle im Desktop-Fenster
+
+- **Befehle wie im Terminal:** Was im Desktop-Fenster mit einem bekannten `/`-Befehl beginnt, läuft wie im Terminal. `/control`, `/pic` oder `/musik` öffnen ihr Fenster, Rückfragen erscheinen als Karte.
+- **Antworten als Karte:** Was ein Befehl meldet, etwa `/version`, steht als Karte im Chat statt im versteckten Terminal.
+- **Klick-Liste:** Beim Tippen von `/` erscheinen passende Befehle über dem Eingabefeld. Ein Klick führt den Befehl aus.
+
+### 11.50 – 24.12.2026: Bilder bewerten im Desktop-Fenster
+
+- **👍 und 👎 in der Galerie:** Ein Klick auf ein Bild im Desktop-Fenster zeigt es groß, darunter die Daumen wie im Atelier (`/pic`). Gründe zum Anklicken und eine eigene Beschreibung sind möglich, „Nur 👍“ geht auch ohne Grund.
+- **Dieselbe Stelle wie `/pic`:** Das Urteil landet dort, wo auch das Atelier es speichert. Die KI sieht es vor dem nächsten Malen, der Prompt-Schmied lernt mit.
+
+### 11.49 – 24.12.2026: Antworten zum Anklicken, immer alle Werkzeuge
+
+- **Antworten zum Anklicken:** Im Desktop-Fenster setzt die Persönlichkeit unter ihre Frage bis zu drei Antworten in eigenen Worten. Ein Klick schickt sie wie getippt. Tippen bleibt immer möglich.
+- **Kein Chat | Work mehr:** Das Desktop-Fenster hat alle Werkzeuge wie das Terminal. Rückfragen erscheinen weiter als Karte.
+- **Persönlichkeiten mit Bild:** Die Karten im Desktop-Fenster zeigen das Bild jeder Figur. Ohne Bild bleibt der Anfangsbuchstabe.
+
+### 11.48 – 24.12.2026: Hintergrund-Aufgaben im Desktop-Fenster
+
+- **Fortschritt im Chat:** Laufende Hintergrund-Aufgaben stehen als Karte mit Balken und Stand im Gespräch, zum Beispiel „6/10 · 4:10 min“.
+- **Fertig-Meldung mit allen Bildern:** Ist eine Aufgabe fertig, wird die Karte grün. Alle Bilder einer Serie erscheinen darunter als Raster, ein Klick zeigt ein Bild groß. Bisher waren es höchstens vier.
+
+### 11.47 – 24.12.2026: Kugel-Knopf auch im Desktop-Fenster
+
+- **Zur Kugel werden aus dem Desktop-Fenster:** Der Knopf sitzt wie im Terminal links neben den Fenster-Knöpfen. Solange das Desktop-Fenster offen ist, holt die Kugel dieses statt des Terminals. Arbeitet die KI, dreht sich der Ring der Kugel.
+- **Eingabefeld wächst sofort mit:** Bei langen Nachrichten lag die Werkzeugleiste über der letzten Zeile. Jetzt wächst das Feld mit jeder Zeile nach oben, eine feine Linie trennt Text und Leiste.
+
+### 11.46 – 23.12.2026: Tresor vor anderen NemiCLI-Kopien geschützt
+
+- **Eine zweite NemiCLI-Kopie kann die Schlüssel nicht mehr löschen:** Mit umgelenktem Datenort entfernte sie das Siegel des Tresors, und das laufende NemiCLI vernichtete ihn. Jetzt gehört jedes Siegel zu seinem Ort.
+- **Der Schutz bleibt gleich streng:** Ein veränderter oder ersetzter Tresor wird weiter sofort vernichtet. Vorhandene Tresore gelten ohne Umzug weiter.
+
+### 11.45 – 23.12.2026: Wache zeigt Alarme klarer
+
+- **Elternprozess mit vollem Pfad:** In den Belegen und in der Kachel „Gestartet von“ steht jetzt, wo das startende Programm liegt. Das gilt für beide Wache-Fenster.
+- **Urteile enden nicht mehr mitten im Satz:** Der Text darf bis zu 2000 Zeichen lang sein und wird sonst am Satz- oder Wortende gekürzt. Statt des internen Wortes „unpruefbar“ steht dort „nicht prüfbar“.
+- **Grün „signiert“ nur bei gültiger Signatur:** Ist nur der Name lesbar, steht neutral „Signierer laut Datei: …, nicht geprüft“ da. Veränderte Dateien und nicht vertraute Zertifikate bleiben eine Warnung.
+- **Signatur wird bei jedem Alarm festgehalten:** Oft fehlte sie, weil das Ereignis erst nach dem Alarm gespeichert wurde. Jetzt kommt es zuerst, und die KI urteilt seltener zu Unrecht „nicht prüfbar“.
+- **Die Wache lässt sich nicht mehr durch Namen oder Dateien täuschen:** Eigene Prozesse erkennt sie an einer Anmeldung statt am Namen. Gelernte Modelle, Pausen, Programm-Aufträge und das Stopp-Signal gelten nur mit Unterschrift. Ältere Pausen und Aufträge zeigt `/wache bestaetigen`, erst `/wache bestaetigen ok` übernimmt sie.
+- **Auffälliges wird nicht so schnell normal:** Aus auffälligen Ereignissen lernt die Wache erst nach drei Tagen. `/wache status` zeigt, wie hoch ihr Anteil je Tag ist.
+
+### 11.44 – 23.12.2026: „Einstellungen“ öffnet das Controllcenter
+
+- **„Einstellungen“ öffnet das Controllcenter:** Der Knopf auf der Startseite und der Befehl `/einstellungen` führen jetzt direkt dorthin. Die alte Auswahl im Terminal entfällt.
+
+### 11.43 – 23.12.2026: Alle Charaktere mit Bild, ein Befehl `/charakter`
+
+- **Jeder Charakter zeigt sein Bild:** Im Charakter-Fenster hatte nur der aktive sein Profilbild, bei den anderen blieb die Karte leer. Die Karten zeigen jetzt den oberen Teil des Bildes, damit das Gesicht zu sehen ist.
+- **Nur noch ein Befehl für Charaktere:** `/charakter` öffnet das Fenster, `/charakter <name>` wechselt direkt, `/charakter neu` legt an. Frühere Namen wie `/persönlichkeiten` und `/charaktere` führen dorthin.
+- **Meldung beim Wechsel stimmt:** Nach „wird aktiv …“ steht jetzt „ist aktiv“ da.
+- **`installer.bat` ersetzt `start.bat`:** Wer NemiCLI aus dem Quelltext nutzt, bekommt ein Fenster mit Begrüßung, Fortschritt und verständlicher Hilfe bei Fehlern. Ist alles eingerichtet, startet NemiCLI damit sofort.
 
 ### 11.42 – 22.12.2026: Terminal verschwindet als Kugel ganz, Ordnerwache abgesichert
 

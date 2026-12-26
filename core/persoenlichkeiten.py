@@ -629,13 +629,13 @@ def create(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker") -> 
 _README = """\
 === Hier wohnen deine eigenen Persönlichkeiten ===
 
-Eine Datei = eine Persönlichkeit. In NemiCLI: /persönlichkeiten
+Eine Datei = eine Persönlichkeit. In NemiCLI: /charakter
 
   # Name              <- erste Überschrift = so nennt sie sich
   > kurze Beschreibung <- erste Zitat-Zeile = steht im Menü
   ... freier Text: wer sie ist, wie sie redet, was sie mag ...
 
-Einfachster Weg: /persönlichkeiten -> "Neue anlegen" -> Fragen beantworten.
+Einfachster Weg: /charakter neu -> Fragen beantworten.
 Die Datei kannst du danach beliebig umschreiben. Änderungen gelten sofort
 ab der nächsten Nachricht. Löschen = Datei löschen.
 

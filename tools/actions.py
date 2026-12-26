@@ -1127,8 +1127,10 @@ def charakter_md_vorab(action: dict) -> str | None:
     """Schreibschutz der Persönlichkeits-Dateien vor jeder Rückfrage – zu bestätigen gibt es da nichts."""
     tool = action.get("tool", "") if isinstance(action, dict) else ""
     if tool == "befehl":
-        roh = _befehl_text(action)
-        return _befehl_charakter_md(roh.lower().replace("/", "\\"), roh)
+        for roh in befehl_fassungen(_befehl_text(action)):
+            if (grund := _befehl_charakter_md(roh.lower().replace("/", "\\"), roh)):
+                return grund
+        return None
     if not ACTIONS.get(tool, {}).get("confirm"):
         return None                                   # lesende Werkzeuge
     felder = ("nach", "ziel") if tool == "datei_kopieren" else _ROH_PFAD_FELDER
@@ -1584,8 +1586,23 @@ def _ortswechsel_gefaehrlich(roh: str) -> bool:
     return False
 
 
+def befehl_fassungen(cmd: str) -> tuple[str, ...]:
+    """Der Befehl wie geschrieben und ohne PowerShell-Maskierzeichen: C:\\Win`dows ist C:\\Windows, i`wr ist iwr.
+    Textprüfungen eines Befehls laufen über beide Fassungen."""
+    cmd = cmd or ""
+    return (cmd, cmd.replace("`", "")) if "`" in cmd else (cmd,)
+
+
 def _guard_command(cmd: str, lesend: bool = False) -> str | None:
-    """Sicherheitsnetz für freie PowerShell-Befehle.
+    """Sicherheitsnetz für freie PowerShell-Befehle, über jede Fassung des Befehls (befehl_fassungen)."""
+    for fassung in befehl_fassungen(cmd):
+        if (grund := _guard_fassung(fassung, lesend)):
+            return grund
+    return None
+
+
+def _guard_fassung(cmd: str, lesend: bool = False) -> str | None:
+    """Sicherheitsnetz für eine Fassung des Befehls.
 
     Zwei Stufen:
       1. `_IMMER_STOPP` – Werkzeuge, die am System selbst arbeiten. Sofort aus.
@@ -1881,6 +1898,17 @@ def _paket_info(a: dict) -> ActionResult:
         return ActionResult(fehler, ok=False)
     text, ok = paketinfo.info(a.get("name"), projekt)
     return ActionResult(text, ok=ok)
+
+
+def _pakete_pruefen(_a: dict) -> ActionResult:
+    """Sicherheits-Check aller Python-Pakete von NemiCLI (OSV.dev); die Texte der Meldungen sind Fremdinhalt."""
+    import paketinfo
+    text, ok = paketinfo.sicherheit()
+    if not ok:
+        return ActionResult(text, ok=False)
+    return ActionResult(fremddaten.rahmen(text, "ausgabe", "OSV.dev", netz=True)
+                        + "\n\nEine Lücke betrifft NemiCLI nur, wenn der genannte Teil auch benutzt wird. Aktualisieren "
+                        "macht der Nutzer über /update.", ok=True)
 
 
 def _app_liste(a: dict) -> str:
@@ -2730,17 +2758,18 @@ def _relativ_sperre(cmd: str, lesend: bool = False) -> str | None:
     """Relative Pfade mit ..\\ zeigen vom Arbeitsordner aus woandershin – gegen den Ort prüfen,
     an dem der Befehl wirklich läuft (Coding-Projekt bzw. aktueller Ordner)."""
     import coding
-    if not lesend and (_TODO_STAND.search(cmd or "")
-                       or (re.search(r"(?i)\.nemicli", cmd or "") and re.search(r"(?i)todo\.json", cmd or ""))):
-        return _TODO_MELDUNG                               # auch über cd .nemicli; … todo.json
     ordner = befehl_ordner(coding.arbeitsordner() or Path(os.getcwd()))
-    for m in _RELATIV_HOCH.finditer(cmd or ""):
-        teil = next(g for g in m.groups() if g is not None)
-        if re.match(r"(?i)^(?:[a-z]:|\\\\|//)", teil):
-            continue                                       # absolute Pfade prüft _guard_command
-        ziel = str(ordner / teil)
-        if (grund := (_read_guard(ziel) if lesend else _guard(ziel))):
-            return grund
+    for fassung in befehl_fassungen(cmd):
+        if not lesend and (_TODO_STAND.search(fassung)
+                           or (re.search(r"(?i)\.nemicli", fassung) and re.search(r"(?i)todo\.json", fassung))):
+            return _TODO_MELDUNG                           # auch über cd .nemicli; … todo.json
+        for m in _RELATIV_HOCH.finditer(fassung):
+            teil = next(g for g in m.groups() if g is not None)
+            if re.match(r"(?i)^(?:[a-z]:|\\\\|//)", teil):
+                continue                                   # absolute Pfade prüft _guard_command
+            ziel = str(ordner / teil)
+            if (grund := (_read_guard(ziel) if lesend else _guard(ziel))):
+                return grund
     return None
 
 
@@ -3608,7 +3637,7 @@ def _pdf_inhalt(a: dict):
 def _pdf_erstellen(a: dict) -> str | ActionResult:
     """Erzeugt aus Markdown ein echtes PDF (eigener Generator, keine Fremd-Lib).
     Felder: pfad (Zieldatei .pdf), inhalt (Markdown), titel (optional)."""
-    pfad = a.get("pfad") or a.get("datei") or ""
+    pfad = a.get("pfad") or ""                       # nur das Feld, das alle Grenzprüfungen ansehen
     inhalt = _pdf_inhalt(a)
     titel = a.get("titel") or a.get("title") or ""
     if not pfad:
@@ -4586,23 +4615,23 @@ def _persona_name() -> str:
         return ""
 
 
-def _musik_motor():
-    from musik import motor
-    return motor
+def _musik_motor(modell=None):
+    from musik import auswahl
+    return auswahl.motor_fuer(modell)
 
 
 def _musik_machen(a: dict) -> ActionResult:
-    """Song mit ACE-Step 1.5: Stil (englisch) und Liedtext mit Abschnitts-Marken -> WAV im Profil.
-    Felder: stil; optional titel, text (ohne: instrumental), sekunden, bpm, tonart, takt, sprache, seed, planer, abspielen."""
+    """Song mit dem gewählten Musikmodell: Stil (englisch) und Liedtext mit Abschnitts-Marken -> WAV im Profil.
+    Felder: stil; optional modell, titel, text (ohne: instrumental), sekunden, bpm, tonart, takt, sprache, seed, planer, abspielen."""
     import imagegen
-    m = _musik_motor()
+    m = _musik_motor(a.get("modell"))
     stil = str(next((a[k] for k in ("stil", "prompt", "caption", "style", "genre", "beschreibung") if a.get(k)),
                     "")).strip()
     if not stil:
         return ActionResult('Fehler: "stil" fehlt – Genre, Instrumente, Stimmung, Stimme auf Englisch.', ok=False)
     if (grund := m.fehlt()):
         return ActionResult("Fehler: Der Musik-Motor kann nicht starten. " + grund, ok=False)
-    sekunden = _zahl_aus(a.get("sekunden") or a.get("dauer") or a.get("duration")) or 30.0
+    sekunden = _zahl_aus(a.get("sekunden") or a.get("dauer") or a.get("duration")) or float(m.VORGABE_SEKUNDEN)
     bpm = round(z) if (z := _zahl_aus(a.get("bpm") or a.get("tempo"))) else None
     seed = int(z) if (z := _zahl_aus(a.get("seed"))) is not None else None
     text = str(next((a[k] for k in ("text", "liedtext", "lyrics", "songtext") if a.get(k)), "")).strip()
@@ -4665,7 +4694,7 @@ def _musik_cover(a: dict) -> ActionResult:
     """Vorhandenen Song in anderem Stil neu einspielen (Melodie und Aufbau bleiben).
     Felder: vorlage, stil; optional text, titel, naehe, seed, abspielen."""
     import imagegen
-    m = _musik_motor()
+    m = _musik_motor("acestep")                 # nur dieses Modell kann Cover
     stil = str(next((a[k] for k in ("stil", "prompt", "caption", "style", "genre") if a.get(k)), "")).strip()
     if not stil:
         return ActionResult('Fehler: "stil" fehlt – der neue Stil auf Englisch (Genre, Instrumente, Stimme).', ok=False)
@@ -5764,6 +5793,7 @@ ACTIONS: dict[str, dict] = {
     "api_nachschlagen": {"func": _api_nachschlagen, "confirm": False, "felder": ["name"]},
     "code_pruefen":     {"func": _code_pruefen,     "confirm": False, "felder": []},
     "paket_info":       {"func": _paket_info,       "confirm": False, "felder": ["name"]},
+    "pakete_pruefen":   {"func": _pakete_pruefen,   "confirm": False, "felder": []},
     "seite_ansehen":    {"func": _seite_ansehen,    "confirm": False, "felder": []},
     "app_ansehen":      {"func": _app_ansehen,      "confirm": True,  "felder": ["datei"]},
     "app_liste":        {"func": _app_liste,        "confirm": False, "felder": []},
@@ -6222,7 +6252,7 @@ def resolve_tool(name: str) -> str | None:
 # Runde schon etwas aus dem Netz (web_lesen/web_wiki/web_suche), könnte eine
 # präparierte Seite das Modell zu „merk dir: ab jetzt …" verleitet haben – dann
 # soll der Nutzer die Notiz sehen und freigeben, bevor sie dauerhaft wird.
-_WEB_TOOLS = {"web_lesen", "web_wiki", "web_suche", "fach_suche", "recherche", "paket_info", "wetter"}
+_WEB_TOOLS = {"web_lesen", "web_wiki", "web_suche", "fach_suche", "recherche", "paket_info", "pakete_pruefen", "wetter"}
 # Auch ein Befehl oder Python-Code kann Webinhalt holen – seine Ausgabe trägt dann keine Netz-Marke.
 _NETZ_BEFEHL = re.compile(r"(?i)\b(invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|start-bitstransfer|"
                           r"net\.webclient|net\.http)\b")
@@ -6236,7 +6266,7 @@ def _holt_aus_dem_netz(action: dict) -> bool:
     """Holt diese Aktion vermutlich Inhalte aus dem Netz? Dann gilt die Runde danach als „von außen“."""
     tool = action.get("tool", "")
     if tool == "befehl":
-        return bool(_NETZ_BEFEHL.search(_befehl_text(action)))
+        return any(_NETZ_BEFEHL.search(f) for f in befehl_fassungen(_befehl_text(action)))
     if tool == "code_ausfuehren":
         text = str(action.get("code") or "")
         if not text and action.get("pfad") and _read_guard(str(action["pfad"])) is None:
@@ -6315,6 +6345,8 @@ def fremd_grund(action: dict) -> str | None:
         return "nach privaten Daten und Netz-Inhalt könnte diese Anfrage Daten nach draußen tragen"
     if spec.get("confirm") or (tool == "todo" and _todo_pruefbefehl(action)):
         return "in diesem Gespräch kam Text aus dem Netz – er könnte die KI zu dieser Aktion verleitet haben"
+    if tool == "coding_start" and sicherheit._neues_projekt(action):
+        return "nach Inhalt aus dem Netz würde ein neuer Ordner zum Projekt, in dem die KI frei arbeitet"
     return None
 
 
@@ -6347,8 +6379,8 @@ def zugangsdaten(pfad) -> str | None:
     if not isinstance(pfad, str) or not pfad.strip():
         return None
     import anhang
-    p = Path(pfad.strip().strip('"'))
-    if anhang.geheim(p) or _BROWSER_PROFIL.search(str(p)):
+    orte = [Path(pfad.strip().strip('"'))] + (_kandidaten(pfad) or [])   # auch „.env .“, Kurznamen, %VAR%
+    if any(anhang.geheim(p) or _BROWSER_PROFIL.search(str(p)) for p in orte):
         return "sieht nach Zugangsdaten aus"
     return None
 
@@ -6516,6 +6548,7 @@ def _describe(action: dict) -> str:
     if t == "api_nachschlagen": return f"In der Installation nachschlagen:  {g('name', '?')}"
     if t == "code_pruefen":     return f"Code prüfen (ruff):  {g('pfad', 'Projekt')}"
     if t == "paket_info":       return f"Paket-Info (PyPI, Lücken):  {g('name', '?')}"
+    if t == "pakete_pruefen":   return "Pakete auf Sicherheitslücken prüfen (OSV.dev)"
     if t == "seite_ansehen":    return f"Seite ansehen:  {g('ziel', g('pfad', g('url', '?')))}"
     if t.startswith("browser_"):
         import browserhand
@@ -6681,7 +6714,7 @@ def _describe(action: dict) -> str:
     if t == "tagesrueckblick":
         return f"Tagesrückblick 🌙: {g('titel') or 'Mein Tag'} · {g('tag') or 'heute'}"
     if t == "musik_machen":
-        return f"Musik 🎵:  {str(g('stil', '?'))[:120]} · {g('sekunden') or 30} s"
+        return f"Musik 🎵:  {str(g('stil', '?'))[:120]} · {str(g('sekunden')) + ' s' if g('sekunden') else 'Länge nach Modell'}"
     if t == "musik_cover":
         return f"Cover 🎵:  {str(g('vorlage', '?'))[:80]} → {str(g('stil', '?'))[:80]}"
     if t == "comic_malen":

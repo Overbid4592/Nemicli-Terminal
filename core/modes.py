@@ -67,7 +67,7 @@ MEMORY_TOOLS = {"merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", 
 READ_TOOLS = {
     "datei_lesen", "bild_ansehen", "bild_fragen", "bild_protokoll", "anleitung_lesen", "ordner_auflisten", "ordner_erkennen",
     "charakter_zeigen", "cve_suchen",
-    "api_nachschlagen", "code_pruefen", "paket_info", "seite_ansehen", "doku_suchen", "app_liste", "app_pruefen",
+    "api_nachschlagen", "code_pruefen", "paket_info", "pakete_pruefen", "seite_ansehen", "doku_suchen", "app_liste", "app_pruefen",
     "dateien_suchen", "inhalt_suchen",
     "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
     "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "skill_laden", "bilder_suchen", "medien_suchen",

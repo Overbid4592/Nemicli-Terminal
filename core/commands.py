@@ -134,13 +134,6 @@ COMMAND_LIST: list[Cmd] = [
         "Modus; 🟦 Coding = frei (im Projekt durcharbeiten) oder vorsicht – solange der Coding-Assistent an ist, "
         "schaltet Shift+Tab diese Stufe, unten steht sie neben dem Projekt; 🎨 Bilder = frei (malen ohne Rückfrage, "
         "in jedem Bereich) oder fragen. Zusätze: coding frei|vorsicht · bild frei|fragen (auch unter ⚙ Einstellungen)."),
-    Cmd("/persönlichkeiten", "Persönlichkeit wählen oder eigene anlegen 🎭 – Übersicht jetzt in /charakter",
-        "[name · neu · bearbeiten · liste]",
-        "🎭 Wer spricht? Ohne Zusatz öffnet sich das Fenster /charakter (alle Charaktere, ein Klick macht einen "
-        "aktiv). '/persönlichkeiten <name>' setzt direkt, 'bearbeiten' ändert Name, Kurzbeschreibung, Geschlecht, "
-        "Ton und Zeilen der aktiven im Terminal, 'liste' zeigt das frühere Menü im Terminal. "
-        "'/persönlichkeiten neu' legt per Fragen eine neue an – als Markdown-Datei "
-        "in Persoenlichkeiten/, die du frei umschreiben kannst. Gilt sofort, bleibt gespeichert."),
     Cmd("/bild", "Bilder 🎨: malen · Krea-Atelier · Bild-Modell · Schritte · Gesichts-Korrektur",
         "<beschreibung> [--figur] | atelier | galerie | modell [name] | schritte | gesicht [an|aus]",
         "Ohne Zusatz ein Menü. `/bild atelier` öffnet die Bild-Werkstatt (Malen, Galerie und LoRA, auch /pic), "
@@ -275,15 +268,23 @@ COMMAND_LIST: list[Cmd] = [
         "JavaScript, Web-APIs; großer Download) und legt einen Volltext-Index an. Die KI sucht darin mit "
         "doku_suchen, statt aus dem Gedächtnis zu raten. Ohne Zusatz: was geladen ist."),
     Cmd("/charakter", "Charakter 🎭: deine Charaktere wählen, Kern, Aussehen, Kopf-Editor, neue erschaffen",
-        "[kopf · oeffnen · zeigen]",
-        "🎭 Ein Fenster für alles rund um die Charaktere (fasst /persönlichkeiten, /charaktere und /kern zusammen; "
-        "die alten Namen gehen weiter). Oben deine Charaktere mit Porträt – ein Klick macht einen aktiv, ➕ Neu "
-        "führt zur Galerie (🎲 von der KI erfinden lassen, ⚡ selbst zusammenklicken, 💬 frei mit der KI). Darunter "
+        "[name · neu · bearbeiten · liste · kopf · oeffnen · zeigen]",
+        "🎭 Ein Befehl für alles rund um die Charaktere (Persönlichkeiten). Ohne Zusatz öffnet sich das Fenster: oben "
+        "deine Charaktere mit Bild – ein Klick macht einen aktiv, ➕ Neu führt zur Galerie. Darunter "
         "für den aktiven: 🧬 Kern (der Körper ohne Kleidung) mit ✏️ Kern & Sprechweise ändern (Kern-Fenster), "
         "🔒 sperren und ⏪ zurückholen · 🙂 Kopf-Editor (neue Gesichts-Varianten, ein Klick übernimmt Kern und "
         "Seed) · 🎨 Aussehen, Stil und Seed mit Vorschau · 📝 Name, Wesen und Ton (im Terminal) · 🗝️ eigener "
         "Bereich · 📄 Charakter-Datei · 📋 Kopie · 🗑 Löschen (mit Rückfrage). Die Knöpfe laufen wie "
-        "getippte Befehle, mit denselben Sperren. `/charakter kopf` öffnet den Kopf-Editor direkt, "
+        "getippte Befehle, mit denselben Sperren. "
+        "Galerie: 🎲 Zufall – die KI erfindet 3, 6 oder 9 (wer, Alter ab 18 und Wünsche wählbar), Krea malt je ein "
+        "Porträt. ⚡ Schnell – Geschlecht, Alter, Aussehen und bis zu 8 Eigenschaften anklicken, daraus 6 Varianten. "
+        "💬 Frei mit der KI – einfach erzählen, sie schreibt den Steckbrief mit. Danach ansehen, mit ✨ verbessern, "
+        "neu malen, Namen wählen und übernehmen: Das legt Persönlichkeit, Charakter-Datei und Profilbild an. "
+        "`/charakter <name>` macht einen Charakter direkt aktiv (gilt sofort, bleibt gespeichert). `/charakter neu` "
+        "legt per Fragen eine neue Persönlichkeit an, als Markdown-Datei in Persoenlichkeiten/, die du frei umschreiben "
+        "kannst. `/charakter bearbeiten` ändert Name, Kurzbeschreibung, Geschlecht, Ton und Zeilen der aktiven im "
+        "Terminal, `/charakter liste` zeigt die Auswahl im Terminal. "
+        "`/charakter kopf` öffnet den Kopf-Editor direkt, "
         "`/charakter oeffnen` die Charakter-Datei (Profile/<Name>/<name>.json: Seed, Stil, Outfits, Posen, Regeln) "
         "im Editor, `/charakter zeigen` zeigt sie im Terminal. Anlegen und ändern kann auch die KI "
         "(charakter_aendern, mit Bestätigung)."),
@@ -350,7 +351,7 @@ COMMAND_LIST: list[Cmd] = [
         "Schattenmodus (nur Protokoll); scharf schaltest nur du mit /wache dl warnen. Bei Alarm "
         "wird die aktive Persönlichkeit geweckt, prüft nach, urteilt und darf in deinen "
         "Grenzen justieren – alles im Protokoll. Ohne Zusatz: Lage. Weitere: alarme [id], "
-        "ereignisse [prozess], inventar [art] (Schutzlage: schutz, firewall, zertifikat, konto, freigabe, geraet, erweiterung, udp – Alarme R025–R033), regeln, justierungen, rueckgaengig, schwelle <x>, "
+        "ereignisse [prozess], inventar [art] (Schutzlage: schutz, firewall, zertifikat, konto, freigabe, geraet, erweiterung, udp – Alarme R025–R033), regeln, justierungen, rueckgaengig, bestaetigen (Pausen und Aufträge ohne gültige Unterschrift ansehen und übernehmen), schwelle <x>, "
         "trigger <mittel|hoch|kritisch|nie>, trigger <5–20> (ab so vielen ungeprüften Alarmen jeder "
         "Stufe wird sie geweckt und muss jeden bewerten; Standard 5), stumm/laut <R00x> oder ein Paar <R00x@programm.exe> "
         "(die KI darf nur Paare stumm schalten, nie ganze Regeln; R007, R012, SIGMA, WS-001 und CVE-001 nie), "
@@ -541,10 +542,6 @@ COMMAND_LIST: list[Cmd] = [
         "🛡 Ohne Zusatz ein Menü – nur für dich, eine KI öffnet es nicht. Was die KI allein darf, steht in /control "
         "auf der Seite „Freigaben ✅“. Früher eigene Befehle, die weiter "
         "gehen: /whitelist, /limit, /schluessel, /sandbox, /protokoll."),
-    Cmd("/einstellungen", "⚙ Einstellungen: die wichtigsten Schalter auf einen Blick · Für Profis", "",
-        "⚙ Dieselbe Seite wie im Desktop-Fenster, hier im Terminal: vorne Stimme, Arbeitsweise, Nachdenken, Farben, "
-        "Schriftgröße, Startart und Kugel; unter „🔧 Für Profis“ der Rest. Erst den Punkt wählen, dann den Wert "
-        "(✔️ = so ist es gerade)."),
     Cmd("/schriftgröße", "Schrift größer oder kleiner 🔠: ganze Oberfläche · KI · du · Terminal (in px)",
         "[oberflaeche|ki|du|terminal] <px> · zurück",
         "🔠 Ohne Zusatz: erst die Rolle wählen, dann die Größe (✔️ = so ist es gerade). Rollen: 🪟 oberflaeche "
@@ -587,6 +584,10 @@ COMMAND_LIST: list[Cmd] = [
     Cmd("/lora", "LoRA-Werkstatt 🧬: aus eigenen Bildern eine Bild-LoRA (Krea 2) trainieren und an einen Charakter binden",
         "",
         "Öffnet die 🎨 Bild-Werkstatt im Reiter 🧬 LoRA (daneben der Reiter 🎨 Malen, wie /pic). "
+        "Freie LoRA ohne Charakter: im Reiter 📸 LoRA-Bilder frei beschreiben, was sie lernen soll und wie es aussieht, "
+        "Bilder malen (die KI plant wechselnde Ansichten), schlechte per Klick herausnehmen → 🧬 Damit trainieren. Nach dem Training läuft 7 Tage die Testwoche: Bilder, 👍/👎 und Fehler zählen mit, danach "
+        "🟢 Bestanden oder 🔴 Nicht bestanden mit einer Einschätzung der KI. 🧩 In die Auswahl stellt sie beim Malen unter "
+        "＋ LoRA, 📦 Für Civitai packen legt LoRA, Lizenz, Hinweise und Beispiele in einen Ordner (hochgeladen wird nichts). "
         "Bilder hineinziehen oder wählen, 🔍 prüfen (doppelt, unscharf, kein oder mehrere Gesichter – "
         "mit Seh-Modell), auswählen, Namen geben, trainieren mit Fortschritt in Prozent, Schritt und Restzeit; "
         "⏸ Pause sichert den Stand, ▶ Weiter macht dort weiter. Mit Seh-Modell bekommt jedes Bild vorher einen Satz "
@@ -633,7 +634,7 @@ COMMAND_LIST: list[Cmd] = [
         "",
         "🎵 Wunsch auf Deutsch eintippen (Länge, mit oder ohne Gesang). ✨ Ausarbeiten: die KI macht daraus einen "
         "englischen Stil und einen Liedtext mit [Verse]/[Chorus]-Marken – beides lässt sich ändern. 🎵 Komponieren: "
-        "der Musik-Motor (ACE-Step 1.5, KI-Modelle/KI-Musik/Musikmodell) rechnet den Song als WAV nach Profile/<Name>/Musik/. "
+        "der Musik-Motor (oben wählbar: ACE Music V1 Flash bis 10 Minuten, ACE-Step 1.5 bis 4 Minuten; Modelle in KI-Modelle/KI-Musik/Musikmodell) rechnet den Song als WAV nach Profile/<Name>/Musik/. "
         "🎙 Als Cover: den markierten Song (oder eine eigene Datei: WAV, MP3, M4A, FLAC) im Stil oben neu "
         "einspielen – Melodie und Aufbau bleiben, „Nähe“ hält auch den Klang näher am Original. "
         "Ohne Fenster: einfach der KI sagen, welchen Song sie machen oder covern soll."),
@@ -777,8 +778,6 @@ COMMAND_LIST: list[Cmd] = [
         "und mit 🦙 llama.cpp vor einem Bild verschlüsselt ab (AES-256-GCM, Schlüssel im Tresor) und holt den "
         "Gesprächsspeicher beim Weitermachen von dort zurück, statt alles neu zu lesen; je Chat eine Datei, je Modell "
         "höchstens 3 Gespräche und 5 GB (z. B. „ablage 4 8gb“), das älteste fällt zuerst."),
-    Cmd("/charaktere", "Charakter-Galerie 🎭: Charaktere erfinden lassen oder erschaffen – jetzt in /charakter", "",
-        "🎭 Öffnet das Fenster /charakter (dort ➕ Neu). 🎲 Zufall: wählen, wen die KI erfinden soll (Frauen, Männer, nichtbinär oder gemischt), wie viele (3, 6 oder 9), das Alter (leer = zufällig, eine Zahl oder von–bis, immer ab 18) und Wünsche, die für alle gelten; die KI erfindet jeden mit eigenem Namen, Wesen, eigener Geschichte und eigenem Aussehen, Krea malt je ein Porträt – anklicken, ändern, übernehmen. Oder eine eigene erschaffen, auf zwei Wegen. 💬 Frei mit der KI: erzählen, wie man ihn sich vorstellt, ganz in eigenen Worten ohne Auswahllisten; die KI fragt locker nach und schreibt einen Steckbrief (Aussehen, Wesen, Eigenheiten & Stil) mit, den man selbst ändern kann – daraus 6 Varianten. ⚡ Schnell: Geschlecht (weiblich, männlich, nichtbinär) und Alter (ab 18, getippt), Aussehen (Haare mit Farbwahl, Augenfarbe, Busen/Brust, Taille, Po; die Körperform wird errechnet und lässt sich ändern), bis zu 8 Eigenschaften und eigene Wünsche; die KI schreibt 6 Varianten mit genau diesem Aussehen, Krea malt je ein Porträt. Schritt-Leiste oben, rechts der Steckbrief; 💬 „Mit der KI reden“: erzählen, wie man sich den Charakter vorstellt – die KI stellt die Felder ein, alles bleibt per Klick änderbar, ↺ nimmt ihre letzte Änderung zurück. Beim Ansehen hilft ✨ die KI, ein Feld zu verbessern (Wesen, Aussehen, Kleidung, Stil), 🎨 malt neu (gleiches oder neues Gesicht), 👗 ändert die Angaben zum Aussehen. Zum Schluss schlägt die KI 6 Namen vor (🎲 neue) – oder ein eigener. Übernehmen legt die Persönlichkeit an, dazu im Profil die Charakter-Datei (Aussehen, fester Seed) und das Porträt als Profilbild – und macht sie aktiv. ✏ „Charakter bearbeiten“: Persönlichkeit wählen (Vorgabe: die aktive), Aussehen, Bildstil und Angaben zum Aussehen ändern; den Seed selbst eintippen oder 🎲 würfeln, 🎨 Vorschau malen und erst mit 💾 speichern. Auch als /galerie."),
     Cmd("/compact", "Gespräch jetzt zusammenfassen 📌 (Stand des Gesprächs) · zeigen", "[jetzt|zeigen]",
         "📌 Wie /compact bei Claude Code: die KI fasst das bisherige Gespräch im „Stand des Gesprächs“ zusammen "
         "(Ziel, Wünsche, Erledigtes, Fehler & Lösungen, Offenes, nächster Schritt, Fakten – deine Nachrichten "
@@ -863,7 +862,6 @@ SAMMEL: dict[str, dict[str, str]] = {
     "/gedaechtnis": {"einlesen": "/einlesen", "aufraeumen": "/aufraeumen", "wissen": "/wissen",
                      "embeddings": "/embeddings"},
     "/lernen": {"reflektieren": "/reflektieren", "uebung": "/uebung"},
-    "/control": {"einstellungen": "/einstellungen"},
     "/aussehen": {"farben": "/theme", "theme": "/theme", "emoji": "/emoji", "anzeige": "/anzeige",
                   "schrift": "/schriftgröße", "terminal": "/terminal", "startart": "/startart", "kompass": "/kompass"},
     "/system": {"pc": "/systemcheck", "systemcheck": "/systemcheck", "selbsttest": "/selbsttest", "version": "/version",
@@ -876,7 +874,7 @@ SAMMEL: dict[str, dict[str, str]] = {
 }
 SAMMEL_OHNE_EIGENES = frozenset({"/aussehen", "/system", "/freigaben"})     # nur Menü und Weiterleitung
 # In einem Sammelbefehl aufgegangen oder Gegenstück eines anderen: tippbar wie bisher, aber nicht im Menü.
-VERSTECKT = frozenset({"/codeend", "/schriftgroesse", "/persönlichkeiten", "/charaktere", "/kern", "/atelier", "/pic"}
+VERSTECKT = frozenset({"/codeend", "/schriftgroesse", "/kern", "/atelier", "/pic"}
                       | {ziel for ziele in SAMMEL.values() for ziel in ziele.values()})
 # Nur für den Nutzer: kommt in keine Hilfe, Befehlsliste oder Suche, die eine KI liest.
 NUR_NUTZER = frozenset({"/wächter"})
@@ -928,9 +926,9 @@ def uebersicht() -> list[tuple[str, str]]:
                      f"{z} {t} · {len(befehle)}: " + " ".join(c.name for c in befehle)))
     return raus
 
-# Schreibweisen, die alle /persönlichkeiten meinen (ohne Umlaut tippt sich's leichter).
-PERSONA_CMDS = ("/persönlichkeiten", "/persoenlichkeiten", "/persönlichkeit",
-                "/persoenlichkeit", "/persona")
+# Andere Namen für /charakter: führen immer dorthin, auch mit Zusatz.
+CHARAKTER_NAMEN = ("/persönlichkeiten", "/persoenlichkeiten", "/persönlichkeit", "/persoenlichkeit", "/persona",
+                   "/charaktere", "/galerie")
 
 
 # ---------------------------------------------------------------------------
@@ -940,8 +938,9 @@ TERMINAL_SCHALTER = "befehle_terminal"          # "favoriten" (Vorgabe) | "alle"
 FAVORITEN_SCHALTER = "befehle_favoriten"
 FAVORITEN_VORGABE = ("/einrichten", "/model", "/reset", "/exit")   # was man zum Einrichten braucht
 IMMER_DA = ("/control",)
-ALIASSE = {"/quit": "/exit", "/galerie": "/charaktere", "/schlüssel": "/schluessel", "/neustart": "/restart",
-           **{n: "/persönlichkeiten" for n in PERSONA_CMDS}}
+ALIASSE = {"/quit": "/exit", "/schlüssel": "/schluessel", "/neustart": "/restart",
+           "/einstellungen": "/control",
+           **dict.fromkeys(CHARAKTER_NAMEN, "/charakter")}
 
 
 def _cfg() -> dict:
@@ -961,7 +960,7 @@ def favoriten() -> list[str]:
     roh = _cfg().get(FAVORITEN_SCHALTER)
     liste = roh if isinstance(roh, list) else list(FAVORITEN_VORGABE)
     namen = {c.name for c in COMMAND_LIST}
-    return [n for n in dict.fromkeys(str(x) for x in liste) if n in namen and n not in IMMER_DA]
+    return [n for n in dict.fromkeys(grundname(str(x)) for x in liste) if n in namen and n not in IMMER_DA]
 
 
 def favorit_setzen(name: str, an: bool) -> list[str]:
@@ -1328,7 +1327,7 @@ def find_commands(text: str, ausfuehrlich: bool = False) -> list[tuple[str, str]
         name = _fold(c.name[1:])
         if name.startswith(q):
             anfang.append(c)
-        elif q in name:
+        elif q in name or any(ziel == c.name and _fold(alt[1:]).startswith(q) for alt, ziel in ALIASSE.items()):
             im_namen.append(c)
         elif len(q) >= 3 and q in _fold(f"{c.short} {c.long}" if ausfuehrlich else c.short):
             in_text.append(c)
@@ -1336,7 +1335,7 @@ def find_commands(text: str, ausfuehrlich: bool = False) -> list[tuple[str, str]
 
 
 _SUCH_LISTE: list | None = None
-_BEKANNT = frozenset(c.name for c in COMMAND_LIST) | frozenset(UNTERMENUES) | frozenset(PERSONA_CMDS)
+_BEKANNT = frozenset(c.name for c in COMMAND_LIST) | frozenset(UNTERMENUES) | frozenset(CHARAKTER_NAMEN) | {"/einstellungen"}
 
 
 def _such_liste() -> list:
@@ -1411,7 +1410,7 @@ allowlist_eigen.json im Programm-Ordner, die mitgelieferte Liste in allowlist.js
 Gefällt kein Farbschema: mit theme_erstellen ein eigenes entwerfen (themes_eigen.json im Programm-Ordner),
 danach /theme mit menue_oeffnen öffnen.
 Nur der Nutzer selbst – nenne ihm den Weg:
-- Im Terminal mit /einstellungen oder im Desktop-Fenster (/gui) unter ⚙ Einstellungen per Klick: Stimme,
+- Im Nemi Controllcenter (/control, /einstellungen führt dorthin) oder im Desktop-Fenster (/gui) unter ⚙ Einstellungen per Klick: Stimme,
   Arbeitsweise, Denkstufe, Farben, Schriftgröße je Rolle (/schriftgröße), Start im Terminal oder Fenster (/startart),
   Terminal-Fenster (/terminal: Leuchten, weiches Rollen, geteilte Ansicht, Farben); unter
   „Für Profis“ Kontext, Gedächtnis-Modell, Gedächtnis-Takt, Reflektieren, Skills, Übung, Helfer, Fremdseiten, Kugel,
@@ -1426,7 +1425,7 @@ Nur der Nutzer selbst – nenne ihm den Weg:
   Protokoll learned/aktionen.log
 - Modellordner: KI-Modelle/ im Programm-Ordner (Config modelle_ordner setzt einen anderen Ort), ein Bereich je Art
   (KI-Chat, KI-Vision, KI-Bild, KI-Stimme, KI-Musik, KI-Gedaechtnis, KI-Portraet, KI-Helfer,
-  KI-Wache; LoRAs für Bilder in KI-Bild/LoRA/<bauart>/),
+  KI-Wache; LoRAs für Bilder beim Modell, z. B. KI-Bild/BildgenKI/Krea2/krea2lora/),
   darin ein Ordner je Modell, je Bereich eine Anleitung.txt; frühere Orte (ModelGGUF/, Vision/, Models/…) gelten weiter
 - Lokales Modell holen: /model → „Modell von Hugging Face holen“ (oder /model huggingface) –
   Größe und MoE wählen, landet in KI-Modelle/KI-Chat/Chatmodell/<Name>/; danach /model → Lokal.
@@ -1658,8 +1657,10 @@ class SlashCompleter(Completer):
             return [("chat", "💬 Chatten"), ("lesen", "👁 Nur Lesen"),
                     ("normal", "⚙ Normal"), ("auto", "⚡ Auto (5-min-Zünder)"),
                     ("autoan", "🚀 Auto ON (dauerhaft)")]
-        if cmd in PERSONA_CMDS:
-            return ([("neu", "Neue Persönlichkeit anlegen (Fragen beantworten)")]
+        if grundname(cmd) == "/charakter":
+            return ([("neu", "Neue Persönlichkeit anlegen (Fragen beantworten)"),
+                     ("bearbeiten", "Name, Wesen und Ton der aktiven ändern"),
+                     ("kopf", "Kopf-Editor: Gesicht finden")]
                     + list(self._get_personas().items()))
         if cmd == "/bild":
             flags = [("schritte", "Krea-2-Schritte dauerhaft einstellen (8–16)"),

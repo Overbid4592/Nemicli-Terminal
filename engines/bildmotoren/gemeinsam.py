@@ -317,6 +317,7 @@ def entladen() -> None:
             _UHR.set()
             _UHR = None
         if not _RAM:
+            _stand_melden()
             return
         if _cuda_kaputt():
             _DBG.ereignis("Bildmotoren: Entladen übersprungen – CUDA-Sitzung unbrauchbar")
@@ -326,7 +327,17 @@ def entladen() -> None:
             time.sleep(0.02)
         aufraeumen()
         _host_leeren()
+    _stand_melden()
     _DBG.ereignis("Bildmotoren entladen")
+
+
+def _stand_melden() -> None:
+    """Anderen Prozessen zeigen, ob hier noch Gewichte im Arbeitsspeicher liegen."""
+    try:
+        import malsperre
+        malsperre.stand_melden()
+    except Exception:
+        pass
 
 
 _UHR: threading.Event | None = None
@@ -349,12 +360,13 @@ def uhr_neu(sekunden: float) -> None:
             import krea
             beschaeftigt, fremd = krea._beschaeftigt, krea._fremd_malt
         except Exception:
-            beschaeftigt = fremd = lambda: False  # noqa: E731
+            beschaeftigt = fremd = lambda *_: False  # noqa: E731
         ruhig_seit = time.monotonic()
-        while not halt.wait(min(5.0, sekunden)):
-            if beschaeftigt():
+        while not halt.wait(min(1.0, sekunden)):
+            wartet = fremd()
+            if beschaeftigt(wartet):
                 ruhig_seit = time.monotonic()
-            elif fremd() or time.monotonic() - ruhig_seit >= sekunden:   # ein anderer Prozess malt: frei
+            elif wartet or time.monotonic() - ruhig_seit >= sekunden:   # ein anderer Prozess wartet: frei
                 with SPERRE:
                     if not halt.is_set():
                         entladen()

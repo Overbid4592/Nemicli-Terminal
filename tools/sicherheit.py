@@ -420,7 +420,11 @@ def _auto_segment(segment: str, liste: list[str], basis: Path | None) -> bool:
 
 def auto_befehl_frei(cmd: str, basis: Path | None = None) -> bool:
     """Darf `befehl` in Auto ohne Rückfrage laufen? `basis`: Ordner, in dem er läuft (Vorgabe: der echte
-    Ausführungsordner; wird er umgeleitet, startet Auto dort keine Skripte)."""
+    Ausführungsordner; wird er umgeleitet, startet Auto dort keine Skripte). Gilt nur, wenn jede Fassung frei ist."""
+    return all(_auto_fassung_frei(f, basis) for f in _fassungen(cmd))
+
+
+def _auto_fassung_frei(cmd: str, basis: Path | None = None) -> bool:
     roh = (cmd or "").strip()
     if not roh:
         return False
@@ -546,7 +550,20 @@ def coding_grund(act: dict) -> str | None:
         return None
     if tool != "befehl":
         return None
-    cmd = _befehl_text(act)
+    for cmd in _fassungen(_befehl_text(act)):
+        if (grund := _coding_befehl_grund(cmd)):
+            return grund
+    return None
+
+
+def _fassungen(cmd: str) -> tuple[str, ...]:
+    """Befehl wie geschrieben und ohne PowerShell-Maskierzeichen (actions.befehl_fassungen)."""
+    cmd = cmd or ""
+    return (cmd, cmd.replace("`", "")) if "`" in cmd else (cmd,)
+
+
+def _coding_befehl_grund(cmd: str) -> str | None:
+    """Rote Liste der Coding-Freigabe für eine Fassung eines Befehls."""
     if ausfuehrungsordner() is None and not _nur_abfrage(cmd):
         return "der Befehl liefe in der Sandbox statt im Projekt"
     if (m := _GIT_ROT.search(cmd)):
@@ -632,7 +649,11 @@ def _segment_passt(segment: str, liste: list[str]) -> bool:
 
 def befehl_harmlos(cmd: str) -> bool:
     """True, wenn der PowerShell-Befehl nur liest oder komplett aus
-    Whitelist-Befehlen besteht (ohne Umleitung in Dateien)."""
+    Whitelist-Befehlen besteht (ohne Umleitung in Dateien) – in jeder Fassung."""
+    return all(_fassung_harmlos(f) for f in _fassungen(cmd))
+
+
+def _fassung_harmlos(cmd: str) -> bool:
     roh = (cmd or "").strip()
     if not roh:
         return False

@@ -118,12 +118,17 @@ def _weg(p: Path) -> bool:
 
 def voll_zuruecksetzen() -> list[str]:
     """Alles, was die Wache weiß, löschen (siehe Modulkopf). Liste dessen, was sich nicht löschen ließ."""
-    from . import vorpruefer_lernen
+    from . import siegel, vorpruefer_lernen
     fehler = []
     try:
         _datenbank_leeren(DB_PFAD)
     except sqlite3.Error as exc:
         fehler.append(f"wache.db: {exc}")
+    else:
+        try:
+            siegel.vergessen(DB_PFAD)
+        except OSError as exc:
+            fehler.append(f"Siegel: {exc}")
     for p in (MODELL_ORDNER, MODELL_SICHERUNG, TRAINING_LOG):
         if p.exists() and not _weg(p):
             fehler.append(p.name)

@@ -40,7 +40,8 @@ paths.ensure_layout()        # fehlende Ordner + LIES-MICH-Dateien anlegen
 # noch ist nichts aus dem venv geladen.
 try:
     import venvpflege
-    venvpflege.ausstehende_einspielen()
+    if venvpflege.spielt_ein(sys.argv):
+        venvpflege.ausstehende_einspielen()
 except Exception:
     pass
 
@@ -77,6 +78,7 @@ import memory
 import indexdb
 import persona
 import erlebnisse
+import fehlertext
 import rolle
 import emoji
 import mascot
@@ -117,7 +119,7 @@ import webanzeige
 import browserhand
 import stats
 import ablauf
-from commands import SlashCompleter, parse, PERSONA_CMDS
+from commands import SlashCompleter, parse
 from confirm import ask as ask_confirm, ask_text, ask_suche as _ask_suche
 from confirm import review_action as review_action_confirm
 
@@ -313,7 +315,7 @@ CONTROL_BRUECKE = None          # Verbindung zum Nemi Controllcenter (/control)
 WACHE_FENSTER_BRUECKE = None    # Verbindung zum Wache-Fenster (/wache fenster)
 BILD_BRUECKE = None             # Verbindung zur Bild-Werkstatt (/pic, /atelier, /lora)
 MOTIVE_SENDER = None            # schickt dem Reiter 🔮 Motive der Bild-Werkstatt die Liste neu
-CHARAKTER_BRUECKE = None        # Verbindung zur Charakter-Galerie (/charaktere)
+CHARAKTER_BRUECKE = None        # Verbindung zur Charakter-Galerie (/charakter)
 KERN_BRUECKE = None             # Verbindung zum Kern-Fenster (/kern → ändern)
 KOPF_BRUECKE = None             # Verbindung zum Kopf-Editor (/charakter kopf)
 # Im GUI-Modus „Chat“ erlaubt: nichts am PC ändern – malen, Bilder ansehen, Gedächtnis, Skills (Prüffenster).
@@ -1774,7 +1776,7 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
         except llamareserve.ReserveFrage:
             raise                                    # die Schleife fragt, ob die Reserve übernimmt
         except Exception as exc:
-            emit({"t": "error", "text": f"Fehler bei der Antwort: {exc}"})
+            emit({"t": "error", "text": f"Fehler bei der Antwort: {fehlertext.klar(exc)}"})
             return None
         tokens = usage["output"] if (have_usage and usage["output"]) else (len(answer) + len(thinking_txt)) // 4
         return {"antwort": answer, "denken": thinking_txt, "denk_s": None, "note": "", "eingabe": usage["input"],
@@ -1978,7 +1980,7 @@ async def do_reflect(ctx: "Ctx") -> list[tuple[str, str]]:
         try:
             saved = await reflexion(ctx.backend)
         except Exception as e:
-            ui.error(f"Reflexion fehlgeschlagen: {e}")
+            ui.error(f"Reflexion fehlgeschlagen: {fehlertext.klar(e)}")
             return []
     if saved:
         await bibliothekar(ctx.current_chat, sofort=True)

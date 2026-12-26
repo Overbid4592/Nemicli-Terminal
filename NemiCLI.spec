@@ -114,6 +114,7 @@ DATAS.append((str(ROOT / "engines" / "musik" / "LIZENZ.txt"), "musik"))         
 # Unpackt als rohe .py: tools/entpacken.py lädt sie nur mit passender SHA-256; dazu die MIT-Lizenz
 DATAS.append((str(ROOT / "tools" / "unpackt.py"), "tools"))
 DATAS.append((str(ROOT / "tools" / "unpackt_LICENSE.txt"), "tools"))
+DATAS.append((str(ROOT / "tools" / "krea2_LICENSE.pdf"), "tools"))      # legt lorapaket.py jedem LoRA-Paket bei
 for _vorlage in sorted((ROOT / "appstore_vorlagen").rglob("*")):                         # Beispiel-Apps des Appstores
     if _vorlage.is_file() and "__pycache__" not in _vorlage.parts:
         DATAS.append((str(_vorlage), str(_vorlage.parent.relative_to(ROOT)).replace("\\", "/")))

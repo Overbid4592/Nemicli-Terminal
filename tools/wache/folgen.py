@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import ausweis
 from .ereignisse import NETZ, PROZESS, Ereignis
 from .gru import GRU
 
@@ -268,7 +269,7 @@ def pause_marke(ordner: Path) -> Path:
 
 def pausiert(ordner: Path) -> bool:
     """Nach einem Zurückdrehen: kein automatisches Training, bis der Nutzer selbst trainiert."""
-    return pause_marke(ordner).exists()
+    return ausweis.marke_gilt(pause_marke(ordner))
 
 
 def zurueckdrehen(ordner: Path) -> str:
@@ -280,7 +281,7 @@ def zurueckdrehen(ordner: Path) -> str:
         return "Keine ältere Version vorhanden."
     vorige = alle[alle.index(jetzt) - 1]
     zeiger_setzen(ordner, vorige)
-    pause_marke(ordner).write_text(str(time.time()), encoding="utf-8")
+    ausweis.marke_setzen(pause_marke(ordner))
     return (f"Folgen-Netz: von {jetzt} auf {vorige} zurückgedreht – lernt erst nach "
             "deinem nächsten Training (Tray „Modell jetzt trainieren“ oder /wache training) wieder von selbst.")
 
@@ -523,6 +524,8 @@ class FolgenDetektor:
         if stand == "ok":
             self._fremd = ""
             return True
+        if stand == "ohne":                            # Schlüssel nicht lesbar: ausweis.py hat es gemeldet
+            return False
         if digest != self._fremd:
             self._fremd = digest
             if self.bei_fremd is not None:

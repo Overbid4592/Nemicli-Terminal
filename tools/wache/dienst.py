@@ -334,8 +334,7 @@ class Dienst:
                         zugang.STOPP.unlink(missing_ok=True)
                     except OSError:
                         pass
-                    # Jedes Programm des Nutzers kann die Stopp-Datei anlegen: das Beenden nie still –
-                    # es steht im Aktions-Protokoll, NemiCLI zeigt es beim nächsten Start.
+                    # Das Beenden geschieht nie still: es steht im Aktions-Protokoll, NemiCLI zeigt es beim nächsten Start.
                     try:
                         import protokoll
                         protokoll.schreibe("wache_stopp", "Wache über die Stopp-Datei beendet", "ok",

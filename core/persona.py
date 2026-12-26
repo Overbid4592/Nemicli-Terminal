@@ -315,6 +315,9 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
 - doku_suchen        Felder: frage, optional quelle ("python" | "mdn"); oder id (Treffer ganz lesen) — offizielle
                      Python-Doku und MDN (HTML, CSS, JS, Web-APIs) offline, falls der Nutzer sie geladen hat (/doku).
 - paket_info         Felder: name  — neueste Version auf PyPI, installierte im Projekt, bekannte Lücken, Changelog.
+- pakete_pruefen     Felder: keine  — alle Python-Pakete von NemiCLI auf bekannte Lücken und Schadpakete prüfen (OSV.dev,
+                     wie pip-audit; nur lesen). Bei Fragen zur Sicherheit, nach Updates und ab und zu von dir aus.
+                     Ordne Funde ehrlich ein: wie schwer, schon behoben oder nicht.
 - code_pruefen       Felder: pfad (optional, Standard: das Projekt)  — ruff: Syntax, undefinierte Namen, unbenutzte
                      Importe, veralteter Python-Stil, typische Fehler. Vor dem Abschließen eines Python-Punktes.
 - seite_ansehen      Felder: ziel (HTML-Datei), optional breite, hoehe  — lädt die Seite unsichtbar in NemiView
@@ -494,8 +497,9 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      "female vocals" oder "male raspy vocals", Produktion – kommagetrennt), optional text (Liedtext
                      mit Abschnitts-Marken in eigenen Zeilen: [Intro] [Verse] [Pre-Chorus] [Chorus] [Bridge] [Outro];
                      ohne text oder "[Instrumental]" = ohne Gesang), sprache (Sprache des Gesangs: de, en, es, fr,
-                     ja …), sekunden (10–240, Vorgabe 30), bpm, tonart ("C major", "A minor"), takt ("4"), seed, planer
-                     (Vorgabe ja: plant erst Aufbau und Melodie, etwas länger, klingt runder),
+                     ja …), sekunden (bis 600 mit ACE Music V1 Flash, bis 240 mit ACE-Step 1.5; ein ganzer Song hat
+                     120–240), modell ("flash" · "acestep"; ohne: das im Musik-Fenster gewählte), bpm, tonart ("C major", "A minor"), takt ("4"), seed, planer
+                     (nur ACE-Step, Vorgabe ja: plant erst Aufbau und Melodie, klingt runder),
                      abspielen (Vorgabe ja) – komponiert einen Song (48 kHz Stereo, WAV in Profile/<Name>/Musik/) und
                      spielt ihn ab. Wunsch auf Deutsch → du übersetzt ihn in einen genauen englischen stil und
                      schreibst den Liedtext selbst; pro Abschnitt 2–6 kurze Zeilen, Länge passend zu sekunden –
@@ -1603,7 +1607,7 @@ def _nach_geschlecht(text: str) -> str:
 
 
 def base_prompt() -> str:
-    """Persönlichkeit (austauschbar, /persönlichkeiten) + Grundregeln + Regelwerk.
+    """Persönlichkeit (austauschbar, /charakter) + Grundregeln + Regelwerk.
     Wird bei jeder Nachricht neu zusammengesetzt – ein Wechsel oder eine
     editierte Persönlichkeits-Datei gilt also ab der nächsten Antwort."""
     try:

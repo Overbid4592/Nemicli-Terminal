@@ -31,6 +31,9 @@ VORPRUEFER = "Vorprüfer"
 # Vorprüfer ein automatisches Urteil – zählt nirgends als neues Urteil.
 WIEDERERKANNT = "Wache · Wiedererkennung"
 AUTOMATISCH = (VORPRUEFER, WIEDERERKANNT)
+BEGRUENDUNG_MAX = 2000            # Zeichen eines Urteilstexts; längere enden am Satz- oder Wortende
+_SATZENDE = re.compile(r"(?<=[\w)\]“\"%]{3})[.!?][“\")]?(?=\s+[A-ZÄÖÜ„])")      # nicht nach „z. B.“
+_STATUSWORT = re.compile(r"\b([uU])npruefbar\b")
 _AUTO_SQL = "('" + "', '".join(AUTOMATISCH) + "')"
 _BELASTET_STATUS = "('offen', 'gesehen', 'unpruefbar', 'echt', 'erledigt')"
 _OFFEN_STATUS = "('offen', 'gesehen', 'unpruefbar')"
@@ -199,6 +202,29 @@ def bekannt_gilt(b: dict | None, pfad: str, rechnen: bool = True) -> bool:
                         rechnen=rechnen)
 
 
+def kuerzen(text: str, grenze: int = BEGRUENDUNG_MAX) -> str:
+    """Höchstens `grenze` Zeichen: bis zum letzten ganzen Satz, sonst bis zum letzten ganzen Wort mit „…“."""
+    text = str(text or "").strip()
+    if len(text) <= grenze:
+        return text
+    enden = [m.end() for m in _SATZENDE.finditer(text) if grenze // 2 <= m.end() <= grenze]
+    if enden:
+        return text[:enden[-1]]
+    teil = text[:grenze - 1]                       # Platz für „ …“
+    wort = teil.rsplit(None, 1)[0] if len(teil.split(None, 1)) > 1 else teil[:-1]
+    return wort.rstrip(" ,;:–-") + " …"
+
+
+def statuswort(text: str) -> str:
+    """Der Status-Schlüssel „unpruefbar“ in einem Text zum Lesen: „nicht prüfbar“."""
+    return _STATUSWORT.sub(lambda m: ("N" if m[1] == "U" else "n") + "icht prüfbar", str(text or ""))
+
+
+def urteilstext(text: str) -> str:
+    """Begründung eines Urteils, wie sie gespeichert und gezeigt wird."""
+    return kuerzen(statuswort(text))
+
+
 def _menge_plus(vorhanden: str, neu: str, grenze: int = 12) -> str:
     """'|'-getrennte Menge um einen Wert ergänzen, gedeckelt."""
     if not neu:
@@ -230,6 +256,7 @@ def histogramm(hist: str) -> list[int]:
 class Speicher:
     def __init__(self, pfad: str | Path):
         Path(pfad).parent.mkdir(parents=True, exist_ok=True)
+        self.pfad = Path(pfad)
         self._lock = threading.RLock()
         self._c = sqlite3.connect(str(pfad), check_same_thread=False)
         self._c.row_factory = sqlite3.Row
@@ -344,7 +371,8 @@ class Speicher:
         return [Ereignis.aus_zeile(r) for r in reversed(rows)]
 
     def lern_ereignisse(self, seit: float, bis: float, limit: int = 20_000,
-                        kategorie: str | None = None, ohne_ki: bool = False) -> list[Ereignis]:
+                        kategorie: str | None = None, ohne_ki: bool = False,
+                        auffaellig_bis: float | None = None, auffaellig_ab: float = 0.0) -> list[Ereignis]:
         """Fürs Training: Ereignisse zwischen `seit` und `bis` ohne alles, was mit einem
         offenen, unklaren oder echten Alarm zusammenhängt – höchstens `limit`, gleichmäßig über
         das ganze Zeitfenster verteilt (nicht nur die neuesten Stunden).
@@ -362,6 +390,8 @@ class Speicher:
         Ein „harmlos“ des lokalen Vorprüfers zählt weiter als belastet – lernbar macht erst die Cloud-KI
         oder der Nutzer.
 
+        `auffaellig_bis`: Auffälliges (`anomalie`, Score ab `auffaellig_ab`) nur, wenn es älter ist.
+
         `ohne_ki`: keine KI-Ereignisse – sie zählen auch nicht in `limit`, ihre Schatten-Funde belasten die
         Kette aber weiter."""
         nur = " AND kategorie = ?" if kategorie else ""
@@ -369,7 +399,7 @@ class Speicher:
             nur += f" AND (kategorie != '{KI}' OR extra LIKE '%\"alarm\"%' OR extra LIKE '%\"ki_fund\"%')"
         with self._lock:
             rows = self._c.execute(
-                "SELECT id, zeit, kategorie, aktion, pid, ppid, start, eltern_start, prozess, "
+                "SELECT id, zeit, kategorie, aktion, pid, ppid, start, eltern_start, prozess, anomalie, score, "
                 "CASE WHEN extra LIKE '%\"alarm\"%' OR extra LIKE '%\"dl_fund\"%' "
                 "OR extra LIKE '%\"netz_fund\"%' OR extra LIKE '%\"ki_fund\"%' THEN extra ELSE '' END AS extra "
                 "FROM ereignisse WHERE zeit >= ? AND zeit < ?" + nur + " ORDER BY zeit DESC LIMIT ?",
@@ -410,6 +440,9 @@ class Speicher:
         for r in reversed(rows):
             if ohne_ki and r["kategorie"] == KI:
                 continue
+            if (auffaellig_bis is not None and r["anomalie"] and r["zeit"] >= auffaellig_bis
+                    and (r["score"] or 0.0) >= auffaellig_ab):
+                continue
             if r["id"] in ids or str(r["aktion"] or "").startswith("evtlog_"):   # Protokolle: nur Regeln
                 continue
             if r["pid"] and r["start"] and (r["pid"], round(r["start"], 3)) in ketten:
@@ -431,6 +464,14 @@ class Speicher:
                     f"SELECT * FROM ereignisse WHERE id IN ({','.join('?' * len(stueck))})", stueck)]
         out.sort(key=lambda e: e.zeit)
         return out
+
+    def auffaellig_je_tag(self, tage: int = 14) -> list[tuple[str, int, int]]:
+        """(Datum, bewertete Ereignisse, davon auffällig) je Tag, ältester zuerst – ohne KI-Taten und Protokolle."""
+        with self._lock:
+            return [tuple(r) for r in self._c.execute(
+                "SELECT date(zeit, 'unixepoch', 'localtime') tag, COUNT(*), SUM(anomalie != 0) FROM ereignisse "
+                f"WHERE zeit >= ? AND kategorie != '{KI}' AND aktion NOT LIKE 'evtlog!_%' ESCAPE '!' "
+                "GROUP BY tag ORDER BY tag", (time.time() - tage * 86400,))]
 
     def anzahl_ereignisse_seit(self, seit: float) -> int:
         with self._lock:
@@ -484,9 +525,10 @@ class Speicher:
     def alarm_urteil(self, aid: str, status: str, wer: str, begruendung: str = "",
                      nur_bei: int | None = None) -> bool:
         """`nur_bei`: nur, wenn der Alarm noch offen ist und genau so oft gezählt wurde (nichts kam dazu)."""
+        begruendung = urteilstext(begruendung)
         with self._lock:
             sql, args = "UPDATE alarme SET status = ?, urteil_von = ?, begruendung = ? WHERE id = ?", \
-                [status, wer, begruendung[:500], aid]
+                [status, wer, begruendung, aid]
             if nur_bei is not None:
                 sql += " AND status = 'offen' AND anzahl = ?"
                 args.append(nur_bei)
@@ -517,7 +559,7 @@ class Speicher:
         w = self._c.execute("SELECT * FROM wiedererkennung WHERE kennung = ?", (kennung,)).fetchone()
         if status == "echt":
             self._c.execute("UPDATE wiedererkennung SET gesperrt = 1, harmlos = 0, tage = '', zuletzt = ?, "
-                            "grund = ? WHERE kennung = ?", (jetzt, begruendung[:300], kennung))
+                            "grund = ? WHERE kennung = ?", (jetzt, begruendung, kennung))
         elif status != "harmlos":
             self._c.execute("UPDATE wiedererkennung SET harmlos = 0, tage = '', zuletzt = ? WHERE kennung = ?",
                             (jetzt, kennung))
@@ -527,7 +569,7 @@ class Speicher:
                 "UPDATE wiedererkennung SET harmlos = harmlos + 1, tage = ?, letztes = ?, zuletzt = ?, "
                 "pruefer = ?, grund = ? WHERE kennung = ?",
                 (_menge_plus(w["tage"], tag), jetzt, jetzt, _menge_plus(w["pruefer"], wer[:60], 6),
-                 begruendung[:300], kennung))
+                 begruendung, kennung))
 
     def wk_stand(self, kennung: str) -> dict | None:
         with self._lock:
@@ -761,7 +803,7 @@ class Speicher:
                 "begruendung = excluded.begruendung, wer = excluded.wer, zuletzt = excluded.zuletzt, "
                 "anzahl = anzahl + 1, sha256 = excluded.sha256, signierer = excluded.signierer, "
                 "groesse = excluded.groesse, mtime = excluded.mtime",
-                (schluessel, art, name[:200], bezeichnung[:200], begruendung[:500], wer, now, now,
+                (schluessel, art, name[:200], bezeichnung[:200], urteilstext(begruendung), wer, now, now,
                  str(stand.get("sha256") or ""), str(stand.get("signierer") or "")[:200],
                  int(stand.get("groesse") or 0), float(stand.get("mtime") or 0)))
             self._c.commit()

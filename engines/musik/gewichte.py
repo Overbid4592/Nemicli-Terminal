@@ -98,9 +98,9 @@ def _teil_hash(pfad: Path, groesse: int) -> str:
     return h.hexdigest()
 
 
-def pruefen(pfad: Path, melden=None, abbruch=None) -> None:
+def pruefen(pfad: Path, melden=None, abbruch=None, soll: str | None = None) -> None:
     """SHA-256 gegen die Liste – einmal je Dateistand (Größe, Zeit, Teil-Hash). Wirft bei Abweichung."""
-    soll = SHA256.get(pfad.name)
+    soll = soll or SHA256.get(pfad.name)
     if soll is None:
         raise RuntimeError(f"{pfad.name} steht nicht auf der Liste geprüfter Musik-Modelle.")
     merker = pfad.parent / GEPRUEFT

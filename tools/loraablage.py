@@ -1,10 +1,9 @@
 """
 loraablage.py - LoRAs von außen (Civitai, Hugging Face …): Ablage je Bauart, Erkennung, Freigabe, Prompt-Syntax.
 
-Ablage:  KI-Modelle/KI-Bild/LoRA/<bauart>/<name>.safetensors
-         Ein Ordner je Bauart (krea2, sdxl, sd15, flux1, flux2, zimage, qwenimage, chroma): eine LoRA passt auf alle
-         Modelle ihrer Bauart. Am Kopf der Datei wird erkannt, wohin sie gehört; liegt sie falsch, steht ein Hinweis
-         dabei.
+Ablage:  KI-Modelle/KI-Bild/BildgenKI/<Modell>/<bauart>lora/<name>.safetensors, z. B. Krea2/krea2lora/
+         Ein Ordner je Bauart (bildordner.FAMILIEN), direkt beim Modell. Am Kopf der Datei wird erkannt, wohin sie
+         gehört; liegt sie falsch, steht ein Hinweis dabei. Der frühere Ort KI-Bild/LoRA/<bauart>/ wird weiter gelesen.
 
 Benutzt wird eine LoRA erst nach der Freigabe durch den Nutzer (Controllcenter 🧩 LoRAs). Die Freigabe gilt für genau
 diese Datei (SHA-256), ändert sich die Datei, ist sie weg – auch zwischen Anzeigen und Klick (`sha` muss stimmen).
@@ -22,8 +21,11 @@ import re
 from pathlib import Path
 
 BAUARTEN: dict[str, str] = {"krea2": "Krea 2", "sdxl": "SDXL · Pony · Illustrious", "sd15": "SD 1.5",
-                            "flux1": "FLUX.1", "flux2": "FLUX.2", "zimage": "Z-Image", "qwenimage": "Qwen-Image",
+                            "flux1": "FLUX.1", "flux2klein4b": "FLUX.2 klein 4B",
+                            "flux2klein9b": "FLUX.2 klein 9B", "zimage": "Z-Image", "qwenimage": "Qwen-Image",
                             "chroma": "Chroma"}
+FLUX2 = frozenset({"flux2klein4b", "flux2klein9b"})
+FLUX2_ALT = "flux2"                            # früher eine Bauart für alle Größen: Ordner und Freigaben gelten weiter
 MALT_SCHON = frozenset(BAUARTEN)               # Bauarten, deren Motor LoRAs aus der Ablage einsetzt
 ENDUNG = ".safetensors"
 VORGABE_STAERKE = 0.8
@@ -58,6 +60,7 @@ class AblageFehler(RuntimeError):
 
 
 def wurzel() -> Path:
+    """Darunter liegt je Modellfamilie ein Ordner mit ihren LoRAs."""
     import modellorte
     return modellorte.lora_ordner()
 
@@ -65,10 +68,27 @@ def wurzel() -> Path:
 def ordner(bauart: str, anlegen: bool = False) -> Path:
     if bauart not in BAUARTEN:
         raise ValueError(f"Bauart {bauart!r} gibt es nicht – {', '.join(BAUARTEN)}")
-    d = wurzel() / bauart
+    from bildordner import NACH_ID
+    d = wurzel() / NACH_ID[bauart].ordner / NACH_ID[bauart].lora
     if anlegen:
         d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def alle_ordner(bauart: str) -> list[Path]:
+    """Alle Orte, an denen LoRAs dieser Bauart liegen dürfen: der eigene Ordner, weitere „…lora“-Ordner im
+    Modellordner und der frühere Ort."""
+    import modellorte
+    from bildordner import ist_lora_ordner
+    haupt = ordner(bauart)
+    weitere = []
+    try:
+        weitere = [d for d in sorted(haupt.parent.iterdir()) if d.is_dir() and ist_lora_ordner(d.name)]
+    except OSError:
+        pass
+    alt = modellorte.lora_alt()
+    frueher = [alt / bauart, *([alt / FLUX2_ALT] if bauart in FLUX2 else [])]
+    return list(dict.fromkeys([haupt, *weitere, *frueher]))
 
 
 def ordner_anlegen() -> Path:
@@ -84,7 +104,7 @@ def erkennen(schluessel) -> set[str]:
     raus: set[str] = set()
     for art, muster in _MERKMALE:
         if muster.search(text):
-            raus |= {"flux": {"flux1", "flux2", "chroma"},
+            raus |= {"flux": {"flux1", "chroma", *FLUX2},
                      "sd": {"sdxl"} if re.search(r"lora_te2_|text_encoder_2|te2[._]", text) else {"sdxl", "sd15"}
                      }.get(art, {art})
             break
@@ -163,6 +183,15 @@ def sha256(pfad: Path, merken: bool = True) -> str:
     return sha
 
 
+def umgezogen(paare: list[tuple[Path, Path]]) -> None:
+    """Gemerkte Prüfsummen verschobener Dateien unter dem neuen Pfad weiterführen (Größe und Zeit bleiben gleich)."""
+    cache = _pruefsummen()
+    neu = {str(z): cache.pop(str(q)) for q, z in paare if str(q) in cache}
+    if neu:
+        from atomar import text_schreiben
+        text_schreiben(_pruefsummen_pfad(), json.dumps({**cache, **neu}, ensure_ascii=False))
+
+
 def _freigaben() -> dict:
     import config
     d = config.load().get(FREIGABEN)
@@ -235,7 +264,7 @@ def eintrag(pfad: Path, bauart: str, sha: bool = True) -> dict:
     if sha:
         e["sha"] = sha256(pfad)
         f = _freigaben().get(e["sha"])
-        if isinstance(f, dict) and f.get("bauart") == bauart:
+        if isinstance(f, dict) and (f.get("bauart") == bauart or f.get("bauart") == FLUX2_ALT and bauart in FLUX2):
             e.update(freigegeben=True, slider=bool(f.get("slider")), ausloeser=str(f.get("ausloeser") or ""),
                      ki=bool(f.get("ki", True)),                  # ältere Freigaben: die KI darf
                      schritte=_tempo_wert(f.get("schritte"), TEMPO_SCHRITTE, True),
@@ -249,9 +278,12 @@ def eintraege(sha: bool = True) -> list[dict]:
     """Alle LoRAs der Ablage, je Bauart nach Namen."""
     raus = []
     for b in BAUARTEN:
-        d = ordner(b)
-        if d.is_dir():
-            raus += [eintrag(p, b, sha) for p in sorted(d.glob("*" + ENDUNG), key=lambda p: p.name.lower())]
+        dateien: dict[str, Path] = {}                  # derselbe Name an zwei Orten: der eigene Ordner zuerst
+        for d in alle_ordner(b):
+            if d.is_dir():
+                for p in d.glob("*" + ENDUNG):
+                    dateien.setdefault(p.name.lower(), p)
+        raus += [eintrag(dateien[n], b, sha) for n in sorted(dateien)]
     return raus
 
 
@@ -273,7 +305,7 @@ def _in_ablage(pfad: Path) -> tuple[Path, str] | None:
         return None
     for b in BAUARTEN:
         try:
-            if echt.parent == ordner(b).resolve():
+            if any(echt.parent == d.resolve() for d in alle_ordner(b)):
                 return echt, b
         except OSError:
             continue
@@ -523,7 +555,8 @@ def ki_hinweis(bauart: str = "krea2") -> str:
     if not frei and not wartend and any(e["freigegeben"] for e in alle):
         return f"- LoRAs ({titel}): der Nutzer hat bisher keine für dich freigegeben.\n"
     if not frei and not wartend:
-        return (f"- LoRAs ({titel}): noch keine. Der Nutzer legt sie in KI-Modelle/KI-Bild/LoRA/{bauart}/ und gibt "
+        ort = "/".join(ordner(bauart).parts[-2:])
+        return (f"- LoRAs ({titel}): noch keine. Der Nutzer legt sie in KI-Modelle/KI-Bild/BildgenKI/{ort}/ und gibt "
                 "sie im Controllcenter (🧩 LoRAs) frei; danach stehen sie hier und du nutzt sie mit <lora:name:0.8> "
                 "im prompt.\n")
     zeilen = []

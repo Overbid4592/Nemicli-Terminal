@@ -88,6 +88,8 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
   (`/bildmodel`); optional auch über eine laufende Forge- oder ComfyUI-Instanz auf 127.0.0.1.
 - **Bild-Werkstatt** (`/pic`, auch `/atelier`): ein Fenster mit den Reitern Malen und LoRA. Malen hat alle Einstellungen in Klappgruppen, Prompt mit LoRA-Chips, Galerie mit
   Raster (mehrere Bilder zu einem), A/B-Vergleich mit gleichem Seed, Vorlagen.
+- **Eigene LoRAs** (Krea 2): Bilderserie nach freier Beschreibung malen, auswählen, trainieren, sieben Tage testen, mit Lizenz und
+  Hinweisen zum Hochladen packen.
 - **LoRAs von außen** (Civitai, Hugging Face …) für alle eigenen Bild-Motoren: Ablage je Bauart, Freigabe
   nur durch den Nutzer im Controllcenter (an die SHA-256 gebunden, 🔍 Prüfung bei Civitai), klassische LoRAs,
   LyCORIS LoHa/LoKr und LoCon, Tempo-LoRAs mit eigenen Schritten und CFG; im Prompt `<lora:name:0.8>`.
@@ -114,7 +116,7 @@ NemiCLI erzeugt keine Videos aus Text; bewegt werden Porträts und der Tagesrüc
 - **Porträt** (LivePortrait): ein Bild lächelt, zwinkert, nickt und spricht mit der eigenen Stimme. Es geht nur mit
   Bildern, die NemiCLI gemalt hat; Fotos werden abgelehnt.
 - **Stimme** (Qwen3-TTS): jede Persönlichkeit entwirft ihre Stimme aus einer Beschreibung; `/voice` liest vor.
-- **Musik** (ACE-Step 1.5): Songs mit Liedtext, 10–240 s, auch als Cover eines vorhandenen Songs (`/musik`).
+- **Musik** (ACE Music V1 Flash bis 10 Minuten, ACE-Step 1.5 bis 4 Minuten; Modelle von [ACE Music](https://acemusic.ai)): Songs mit Liedtext, mit ACE-Step auch als Cover eines vorhandenen Songs (`/musik`).
 - **Comic und Tagesrückblick:** eine Comicseite mit derselben Figur; ein Video aus den Bildern des Tages.
 
 ## Oberflächen
@@ -122,7 +124,7 @@ NemiCLI erzeugt keine Videos aus Text; bewegt werden Porträts und der Tagesrüc
 | Oberfläche | Beschreibung |
 |---|---|
 | Terminal-Fenster (`NemiCLI.exe`) | selbst gezeichnet, Reiter, Reiter „🤖 KI“ mit jedem Befehl der KI live, Suche, Cockpit (`F3`) |
-| Desktop-Fenster (`/gui`) | ruhige Chat-Oberfläche mit Galerie, Skills, Persönlichkeiten und Vorlesen |
+| Desktop-Fenster (`/gui`) | ruhige Chat-Oberfläche mit allen Werkzeugen, Galerie, Skills, Persönlichkeiten mit Bild, Vorlesen, Farben aus dem Bild der Persönlichkeit, Kontext-Balken, Arbeitsmodus per Klick, Todo-Karte, Erinnerungen, Markier-Leiste zum Nachfragen, `/`-Befehle mit Klick-Liste, Bilder bewerten wie in `/pic`, Antworten zum Anklicken, Hintergrund-Aufgaben mit Balken und Bildraster sowie Knopf „Zur Kugel werden“ |
 | Controllcenter (`/control`) | alle Befehle und Einstellungen nach Bereichen, als Karten mit Schaltern, Suche über alles, Favoriten, Gesundheit, Tresor für API-Schlüssel |
 | Nemi Office (`/office`) | Schreiben (.md .docx .odt …) mit Beschriftungen, Fußnoten, Inhaltsverzeichnis, Kopf-/Fußzeile, Rechtschreibung und Vorlesen; Tabelle (.ods .xlsx .csv …) mit Zahlenformaten, Rahmen, SVERWEIS und Diagrammen; Malen; Datenbank (eigene Felder, Liste, Formular, Import/Export); Planer (Termine mit Erinnerung, Aufgaben); hell, dunkel oder wie Windows, automatisch gesichert; die KI arbeitet sichtbar im Dokument. Auf Wunsch als eigene Verknüpfung auf dem Desktop, startet auch ohne NemiCLI |
 | Krea-Atelier (`/atelier`) | Bilder malen mit allen Einstellungen |

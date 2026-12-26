@@ -1546,7 +1546,17 @@ def entladen() -> None:
             pass
         _frei()
         _host_leeren()
+    _stand_melden()
     _DBG.ereignis("Bildmotor entladen")
+
+
+def _stand_melden() -> None:
+    """Anderen Prozessen zeigen, ob hier noch Gewichte im Arbeitsspeicher liegen."""
+    try:
+        import malsperre
+        malsperre.stand_melden()
+    except Exception:
+        pass
 
 
 def _host_leeren() -> None:
@@ -1564,11 +1574,12 @@ def _host_leeren() -> None:
 
 # Nach einer Weile Ruhe wird auch der Arbeitsspeicher geräumt. Gezählt wird nur Ruhe:
 # Solange eine Runde oder Hintergrund-Aufgabe läuft, beginnt die Uhr von vorn.
-RUHE_TAKT_S = 5.0
+RUHE_TAKT_S = 1.0
 
 
-def _beschaeftigt() -> bool:
-    """Läuft eine Runde, ein TensorRT-Bau oder eine Hintergrund-Aufgabe?"""
+def _beschaeftigt(fremd: bool = False) -> bool:
+    """Läuft eine Runde, ein TensorRT-Bau oder eine Hintergrund-Aufgabe? Wartet ein anderer Prozess (`fremd`),
+    zählen Hintergrund-Aufgaben nicht: Wer von ihnen malt, hält die Mal-Sperre selbst."""
     try:
         import notstopp
         if notstopp.runde_laeuft():
@@ -1587,6 +1598,8 @@ def _beschaeftigt() -> bool:
             return True
     except Exception:
         pass
+    if fremd:
+        return False
     try:
         import hintergrund
         return bool(hintergrund.laufend())
@@ -1604,7 +1617,7 @@ def _fremd_malt() -> bool:
 
 
 class _Ruheuhr(threading.Thread):
-    """Entlädt nach `sek` Sekunden ohne Arbeit – oder sofort in Ruhe, wenn ein anderer Prozess malt;
+    """Entlädt nach `sek` Sekunden ohne Arbeit – oder gleich nach der Runde, wenn ein anderer Prozess wartet;
     `cancel()` hält sie an."""
 
     def __init__(self, sek: float):
@@ -1618,13 +1631,14 @@ class _Ruheuhr(threading.Thread):
     def run(self) -> None:
         ruhig_seit = time.monotonic()
         while not self._halt.wait(min(RUHE_TAKT_S, self.sek)):
-            if _beschaeftigt():
+            fremd = _fremd_malt()
+            if _beschaeftigt(fremd):
                 ruhig_seit = time.monotonic()
-            elif (fremd := _fremd_malt()) or time.monotonic() - ruhig_seit >= self.sek:
+            elif fremd or time.monotonic() - ruhig_seit >= self.sek:
                 with _LOCK:
                     if self._halt.is_set():      # inzwischen kam ein neues Bild
                         return
-                    _DBG.ereignis("Bildmotor: ein anderer Prozess malt – Speicher frei" if fremd
+                    _DBG.ereignis("Bildmotor: ein anderer Prozess wartet – Speicher frei" if fremd
                                   else f"Bildmotor: {self.sek:g} s Ruhe")
                     entladen()
                 return
@@ -1964,6 +1978,7 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         if abbruch:
             raise notstopp.Abgebrochen()
         if fehler:
+            _testwoche("fehler", lora, loras, fehler)
             raise RuntimeError(f"Krea 2: {fehler}")
 
     import profilordner as _profil                   # Profile/<Persönlichkeit>/Bilder/<Name>_Datum_Uhrzeit.png
@@ -1982,7 +1997,20 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         meta.add_text("lora_datei", str(lora))       # das Gesicht-Nachmalen nimmt dieselbe LoRA
     import bildstempel
     bildstempel.speichern(arr, out, meta)
+    _testwoche("gemalt", lora, loras, str(out))
     return str(out)
+
+
+def _testwoche(was: str, lora, loras: list, wert: str) -> None:
+    """Bild oder Fehler für eigene LoRAs in der Testwoche festhalten (lorazertifikat) – nie auf Kosten des Bildes."""
+    dateien = [pf for pf, _st in loras] + ([lora] if lora else [])
+    if not dateien:
+        return
+    try:
+        import lorazertifikat
+        getattr(lorazertifikat, was)(dateien, wert)
+    except Exception as e:
+        _DBG.fehler("LoRA-Testwoche", e)
 
 
 # ===========================================================================
@@ -2031,7 +2059,7 @@ GESICHTSZUEGE = "Gesichtszuege"      # Unterordner neben dem Original für nachg
 
 def _lora_orte() -> list[Path]:
     """Ordner, aus denen eine LoRA geladen werden darf: Profile/<Name>/LoRA/, LoRA/Bild/ und die Ablage
-    KI-Modelle/KI-Bild/LoRA/."""
+    (loraablage) mit ihren LoRA-Ordnern beim Modell."""
     orte: list[Path] = []
     try:
         import profilordner
@@ -2045,7 +2073,7 @@ def _lora_orte() -> list[Path]:
         pass
     try:
         import loraablage
-        orte.append(loraablage.wurzel())
+        orte += [d for b in loraablage.BAUARTEN for d in loraablage.alle_ordner(b)]
     except Exception:
         pass
     return orte

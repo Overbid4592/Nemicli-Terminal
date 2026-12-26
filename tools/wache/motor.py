@@ -60,7 +60,7 @@ from .detektor import Detektor, NIE_GESEHEN
 from .ereignisse import DATEI, KI, NETZ, PROZESS, SYSTEM, Alarm, Ereignis, Schwere
 from .folgen import FolgenDetektor
 from .inventar import Inventar, PROZESS as INV_PROZESS, neue_als_ereignisse
-from .justierung import einstellungen
+from .justierung import einstellungen, rueckhalt
 from .kimodell import LERNBAR as KI_LERNBAR, KiMerkmale, subjekt as ki_subjekt
 from .kitracker import KiBaum, KiGegencheck, KiProtokollSensor, KiProzessSensor, tat_text
 from .merkmale import Burst, DateiMerkmale, ProzessMerkmale
@@ -227,6 +227,7 @@ class Motor:
         self.prozess_merkmale = ProzessMerkmale(self.baseline)
         # Selbst erzeugte Alarme (WS-001: Wache-Dateien verändert) – gehen beim nächsten Takt hinaus.
         self._selbst_alarme: deque[Alarm] = deque(maxlen=50)
+        self._ausweis_pruefen()
         self.detektor = Detektor(MODELL_ORDNER / "prozesse.json", self.prozess_merkmale,
                                  schwelle=self.e["schwelle"], kontamination=self.e["kontamination"], schatten=True,
                                  **self._siegel("prozesse"))
@@ -404,6 +405,18 @@ class Motor:
         self.regeln.stumm = set(self.e.get("stumme_regeln") or [])
         self.regeln.stumm_paare = stumme_paare(self.e)
         self.daempfung_aktualisieren()
+
+    def _ausweis_pruefen(self) -> None:
+        """Ohne Schlüssel gilt nichts Unterschriebenes: einmal je Start deutlich melden, die Wache läuft weiter."""
+        from . import ausweis
+        if ausweis.schluessel() is None:
+            from .siegel import REGEL
+            self._selbst_alarme.append(Alarm(
+                titel="Schlüssel der Wache nicht lesbar",
+                text=("Die Wache kann ihre Unterschriften nicht prüfen. Gelernte Modelle, Pausen, Programm-Aufträge "
+                      "und das Stopp-Signal gelten als nicht bestätigt; Regeln und Sensoren laufen weiter. Beenden "
+                      "geht über das Symbol in der Taskleiste."),
+                schwere=Schwere.HOCH, regel=REGEL, quelle="wache", subjekt="Wache-Schlüssel"))
 
     def _siegel(self, name: str) -> dict:
         """Siegel und Meldeweg für eine Modelldatei der Wache (siegel.py)."""
@@ -712,15 +725,16 @@ class Motor:
                 _log(f"Neuer Vollscan-Stand (Lauf {self.baseline.lauf}) – Training folgt")
                 self._seit_training = max(self._seit_training, self.e["training_alle"])
                 self._training_sofort = True
-        if stapel and (len(stapel) >= 50 or jetzt - zuletzt > 1.5):
+        while self._selbst_alarme:
+            alarme.append(self._selbst_alarme.popleft())
+        # Bei einem Alarm sofort: sein Schnappschuss (Signatur, Prüfsumme) liest das Ereignis aus dem Speicher.
+        if stapel and (alarme or len(stapel) >= 50 or jetzt - zuletzt > 1.5):
             zuletzt = jetzt
             if len(stapel) > MAX_STAPEL:
                 self.verworfen += len(stapel) - MAX_STAPEL
                 del stapel[:-MAX_STAPEL]
             self.speicher.ereignisse_schreiben(stapel)
             stapel.clear()
-        while self._selbst_alarme:
-            alarme.append(self._selbst_alarme.popleft())
         if alarme:
             if len(alarme) > MAX_STAPEL:                  # Datenbank länger gesperrt: nicht endlos sammeln
                 self._sensor_fehler("alarme", f"{len(alarme) - MAX_STAPEL} Alarme verworfen (nicht schreibbar)")
@@ -830,9 +844,33 @@ class Motor:
         return bool(e.exe) and (e.exe.lower() in self._offene_pfade
                                 or bool(self._gefahr_orte) and e.exe.lower().startswith(self._gefahr_orte))
 
-    def _profil_lernen(self, e: Ereignis, belastet: bool) -> None:
-        """Profil fortschreiben – nur, wenn weder das Ereignis noch seine Kette einen Alarm hat."""
+    def _rueckhalt(self, jetzt: float) -> dict:
+        """Grenzen für `lern_ereignisse`: Auffälliges erst nach der Wartezeit lernen."""
+        dauer, ab = rueckhalt(self.e)
+        return {"auffaellig_bis": jetzt - dauer, "auffaellig_ab": ab}
+
+    def _profil_nachholen(self, jetzt: float | None = None) -> int:
+        """Nach der Wartezeit ins Profil, was `_profil_lernen` als auffällig zurückgestellt hat und seither
+        unbelastet blieb."""
+        grenze = (jetzt or time.time()) - rueckhalt(self.e)[0]
+        marke, n = float(self.speicher.meta("profil_nachgeholt", "0") or 0), 0
+        if marke and marke < grenze:
+            for e in self.speicher.lern_ereignisse(marke, grenze, limit=0, ohne_ki=True):
+                if (e.extra or {}).get("profil_offen"):
+                    self._profil_lernen(e, belastet=False, nachholen=True)
+                    n += 1
+        if marke < grenze:
+            self.speicher.meta_setzen("profil_nachgeholt", str(grenze))
+        return n
+
+    def _profil_lernen(self, e: Ereignis, belastet: bool, nachholen: bool = False) -> None:
+        """Profil fortschreiben – nur, wenn weder das Ereignis noch seine Kette einen Alarm hat. Auffälliges wird
+        zurückgestellt (`_profil_nachholen`), damit es nicht nach dem ersten Mal als bekannt gilt."""
         if belastet or self._kette_belastet(e):
+            return
+        dauer, ab = rueckhalt(self.e)
+        if e.anomalie and dauer and e.score >= ab and not nachholen:
+            e.extra = {**(e.extra or {}), "profil_offen": True}
             return
         x = e.extra or {}
         stunde = datetime.fromtimestamp(e.zeit).hour
@@ -957,7 +995,7 @@ class Motor:
             jetzt = time.time()
             karenz = float(self.e.get("ml_karenz_h", 24.0)) * 3600
             alle = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=ML_LERN_MAX,
-                                                 ohne_ki=True)       # KI-Taten lernt ein eigenes Modell
+                                                 ohne_ki=True, **self._rueckhalt(jetzt))       # KI-Taten lernt ein eigenes Modell
             dateien = [x for x in alle if x.kategorie == DATEI]
             andere = [x for x in alle if x.kategorie != DATEI]
             ergebnis = self.detektor.trainieren(andere)
@@ -1021,7 +1059,8 @@ class Motor:
             return {"ok": False, "grund": "zurückgedreht – lernt erst nach einem Training durch den Nutzer"}
         tage = float(self.e.get("ki_lern_tage", 30))
         taten = [x for x in self.speicher.lern_ereignisse(jetzt - tage * 86400, jetzt - karenz,
-                                                          limit=ML_LERN_MAX, kategorie=KI)
+                                                          limit=ML_LERN_MAX, kategorie=KI,
+                                                          **self._rueckhalt(jetzt))
                  if x.aktion in KI_LERNBAR]
         mindest = int(self.e.get("min_training_ki", 200))
         if len(taten) < mindest:
@@ -1046,7 +1085,8 @@ class Motor:
             try:
                 jetzt = time.time()
                 karenz = float(self.e.get("dl_karenz_h", 24.0)) * 3600
-                ev = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000, ohne_ki=True)
+                ev = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000, ohne_ki=True,
+                                                   **self._rueckhalt(jetzt))
                 r = self.folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
                     kurz = (f"{r['version']}: {r['folgen']} Ketten aus {r['ereignisse']} Ereignissen, "
@@ -1084,7 +1124,7 @@ class Motor:
                 jetzt = time.time()
                 karenz = float(self.e.get("dl_karenz_h", 24.0)) * 3600
                 ev = [x for x in self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000,
-                                                               ohne_ki=True)
+                                                               ohne_ki=True, **self._rueckhalt(jetzt))
                       if (x.kategorie == NETZ and x.aktion == "conn_open") or x.aktion == "process_stop"]
                 r = self.netz_folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
@@ -1309,6 +1349,7 @@ class Motor:
                 self.speicher.aufraeumen(self.e["aufbewahrung_tage"], self.e["max_ereignisse"],
                                          self.e.get("max_ki_prozesse", 100_000))
                 self.speicher.verdichten()
+                self._profil_nachholen()
                 self._profile_spiegeln()
                 self.daempfung_aktualisieren()        # Urteile aus dem Hauptprogramm übernehmen
                 for d in (self.detektor, self.datei_detektor, self.netz_detektor):

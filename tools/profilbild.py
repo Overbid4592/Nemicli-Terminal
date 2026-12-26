@@ -17,8 +17,8 @@ STANDARD = {"", "standard", "normal", "neutral", "zurueck", "zurück", "standard
 GEAENDERT = None                     # Rückruf ohne Argumente nach jeder Wahl (die Sitzung meldet es dem /gui-Fenster)
 
 
-def _datei() -> Path:
-    return profilordner.ordner(anlegen=False) / "profilbild.json"
+def _datei(name: str | None = None) -> Path:
+    return profilordner.ordner(name=name, anlegen=False) / "profilbild.json"
 
 
 def _name() -> str:
@@ -29,28 +29,28 @@ def _name() -> str:
         return ""
 
 
-def _kugelbilder() -> dict[str, Path]:
+def _kugelbilder(name: str | None = None) -> dict[str, Path]:
     try:
         from wache import steuerung
-        return steuerung.bilder(_name())
+        return steuerung.bilder(name or _name())
     except Exception:
         return {}
 
 
-def standard() -> Path | None:
-    da = _kugelbilder()
+def standard(name: str | None = None) -> Path | None:
+    da = _kugelbilder(name)
     return da.get("") or da.get("froh") or next(iter(da.values()), None)
 
 
-def pfad() -> Path | None:
-    """Das gewählte Profilbild, sonst das Standard-Kugel-Bild."""
+def pfad(name: str | None = None) -> Path | None:
+    """Das gewählte Profilbild, sonst das Standard-Kugel-Bild – der genannten Persönlichkeit, ohne Namen der aktiven."""
     try:
-        gewaehlt = Path(json.loads(_datei().read_text(encoding="utf-8"))["pfad"])
+        gewaehlt = Path(json.loads(_datei(name).read_text(encoding="utf-8"))["pfad"])
         if gewaehlt.is_file():
             return gewaehlt
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return standard()
+    return standard(name)
 
 
 def _finden(wahl: str) -> tuple[Path, str]:
@@ -93,10 +93,11 @@ def _melden() -> None:
             pass
 
 
-def fuer_fenster() -> dict:
-    """Profilbild für Fenster: Pfad und Änderungszeit (neu gemalt = neue Zeit, das Fenster lädt neu); leer ohne Bild."""
+def fuer_fenster(name: str | None = None) -> dict:
+    """Profilbild für Fenster: Pfad und Änderungszeit (neu gemalt = neue Zeit, das Fenster lädt neu); leer ohne Bild.
+    Ohne Namen das der aktiven Persönlichkeit."""
     try:
-        p = pfad()
+        p = pfad(name)
         if p is not None and p.is_file():
             return {"pfad": str(p), "stand": int(p.stat().st_mtime)}
     except OSError:

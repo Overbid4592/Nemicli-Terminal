@@ -47,3 +47,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------
+ACE Music V1 Flash (flash.py, flashnetze.py)
+
+Rechenweg nach https://github.com/ACE-Music/ACE-Music-V1-Flash, Apache License 2.0
+(http://www.apache.org/licenses/LICENSE-2.0), für NemiCLI neu geschrieben und geändert. Der Klangdecoder
+folgt EAR_VAE2 (Eps-Acoustic-Revolution-Lab), ebenfalls Apache-2.0.
+
+Die Gewichte liegen nicht bei. Für sie gilt das ACE Music v1 Flash Community License Agreement
+(https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE).
+ACE Music: https://acemusic.ai

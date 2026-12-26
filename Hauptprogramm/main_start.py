@@ -156,7 +156,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             protokoll.schreibe("undo", f"Wiederhergestellt: {ziel}", "success",
                                veraendernd=True, wer="Nutzer")
         except Exception as exc:
-            ui.error(f"Wiederherstellen fehlgeschlagen: {exc}")
+            ui.error(f"Wiederherstellen fehlgeschlagen: {fehlertext.klar(exc)}")
     elif cmd == "/anzeige":
         wahl = arg.strip().lower()
         if wahl in ui.ANZEIGE_STILE:
@@ -214,7 +214,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             await _run_with_status("🔧 Selbsttest läuft …",
                                    lambda st: selftest(out=zeilen.append))
         except Exception as e:
-            ui.error(f"Selbsttest abgebrochen: {e}")
+            ui.error(f"Selbsttest abgebrochen: {fehlertext.klar(e)}")
         ui.text_panel("🔧 Selbsttest", "\n".join(zeilen))
     elif cmd == "/update":
         frage = await update_befehl(ctx, arg)
@@ -303,7 +303,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             try:
                 APPSTORE_SERVER, neu = await start_appstore(ctx)
             except Exception as e:
-                ui.error(f"Appstore-Start fehlgeschlagen: {e}")
+                ui.error(f"Appstore-Start fehlgeschlagen: {fehlertext.klar(e)}")
                 return None
             if neu:
                 ui.info(f"🛍 {neu} Beispiel-App(s) eingerichtet in {appstore.ORDNER}")
@@ -327,7 +327,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             try:
                 SPIELE_SERVER = await start_spiele(ctx)
             except Exception as e:
-                ui.error(f"Spiele-Start fehlgeschlagen: {e}")
+                ui.error(f"Spiele-Start fehlgeschlagen: {fehlertext.klar(e)}")
                 return None
             ui.success(f"🎲 Spiele offen: {SPIELE_SERVER.url}")
             ui.info("Schach · Mühle · Dame · TicTacToe – im Browser, gegen "
@@ -350,7 +350,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             try:
                 WEB_BRIDGE = await start_webui(ctx)
             except Exception as e:
-                ui.error(f"WebUI-Start fehlgeschlagen: {e}")
+                ui.error(f"WebUI-Start fehlgeschlagen: {fehlertext.klar(e)}")
             else:
                 ui.success(f"🌐 WebUI offen: {WEB_BRIDGE.url}")
                 ui.info("Im Browser bedienbar – das Terminal bleibt verbunden und macht "
@@ -606,7 +606,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                 except notstopp.Abgebrochen:
                     ui.warn("⏹ Gesicht nachbessern abgebrochen – das Bild bleibt, wie es ist.")
                 except Exception as e:
-                    ui.warn(f"Gesicht nachbessern übersprungen ({e}).")
+                    ui.warn(f"Gesicht nachbessern übersprungen ({fehlertext.klar(e)}).")
             import actions
             actions._schmied_merken([roh, path], eigener)
             _bild_vorschau(str(path))
@@ -617,7 +617,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
         except notstopp.Abgebrochen:
             ui.warn("⏹ Bild abgebrochen – gelöscht wurde nichts.")
         except Exception as e:
-            ui.error(f"Bild fehlgeschlagen: {e}")
+            ui.error(f"Bild fehlgeschlagen: {fehlertext.klar(e)}")
         finally:
             notstopp.runde_aktiv(False)
     elif cmd == "/bildmodel":
@@ -917,7 +917,7 @@ async def auftrag_lauf(name: str) -> int:
         try:
             backend = await make_backend(ref, None, cfg.get("strength", M.DEFAULT_STRENGTH))
         except Exception as e:
-            fehler = f"Modell '{ref}' ließ sich nicht laden: {e}"
+            fehler = f"Modell '{ref}' ließ sich nicht laden: {fehlertext.klar(e)}"
     else:
         fehler = "Kein Modell eingestellt (/model)."
 
@@ -944,7 +944,7 @@ async def auftrag_lauf(name: str) -> int:
         except asyncio.TimeoutError:
             fehler = "Abgebrochen: der Auftrag lief länger als 25 Minuten."
         except Exception as e:
-            fehler = f"Abgebrochen mit Fehler: {e}"
+            fehler = f"Abgebrochen mit Fehler: {fehlertext.klar(e)}"
         antwort = mitschrift.letzte_antwort()
     stats.end_session()
 
@@ -1001,6 +1001,7 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
             ("Training", f"erstes ab {e['min_training']} Ereignissen, dann alle {e['training_alle']}, "
                          f"höchstens alle {e.get('training_stunden', 6)} h; aus der ganzen Woche, "
                          f"nur aus Ereignissen älter als {e.get('ml_karenz_h', 24)} h"),
+            ("Auffällig je Tag", W.auffaellig_zeile(sp, e)),
             ("Wecken ab", f"{e['trigger_ab']}" + (" + ML-Anomalien" if e.get("trigger_ml") else "")),
             ("Prüfen ab", f"{J.pruefen_ab(e)} ungeprüften Alarmen (jede Stufe; {J.PRUEFEN_MIN}–{J.PRUEFEN_MAX})"),
             ("Stumme Regeln", ", ".join(e.get("stumme_regeln") or []) or "keine"),
@@ -1183,6 +1184,23 @@ async def _wache_befehl(ctx: "Ctx", arg: str) -> None:
     elif sub == "anleitung":
         ui.info("/wache anleitung ok – eine selbst geänderte wache_alarm.md bzw. Agenten/systemwache.md als deinen "
                 "Stand übernehmen. Bis dahin zeigt der Weckruf sie mit Warnung als fremde Daten.")
+    elif sub in ("bestaetigen", "bestätigen"):
+        from wache import ausweis as AW
+        if AW.schluessel() is None:
+            ui.warn("Der Schlüssel der Wache ist nicht lesbar – Bestätigen geht gerade nicht.")
+        elif rest.lower() != "ok":
+            offen = AW.unbestaetigte()
+            if offen:
+                ui.kv_panel("Ohne gültige Unterschrift", [(str(i), x) for i, x in enumerate(offen, 1)])
+                ui.info("Die Wache beachtet das nicht. Alles davon übernehmen: /wache bestaetigen ok")
+            else:
+                ui.info("Alle Pausen und Programm-Aufträge sind bestätigt.")
+        elif namen := AW.bestaetigen():
+            ui.success("Unterschrieben: " + " · ".join(namen))
+            protokoll.schreibe("wache", f"{len(namen)} Pausen/Aufträge bestätigt (Nutzer)", "success", veraendernd=True,
+                               wer="Nutzer")
+        else:
+            ui.info("Nichts zu bestätigen.")
     elif sub == "ml" and rest.lower() in ("zurueck", "zurück"):
         if Z.motor is not None:
             ui.info(Z.motor.ml_zurueckdrehen())
@@ -1441,6 +1459,48 @@ def wache_karte_beobachten() -> None:
         _WACHE_KARTE["task"] = asyncio.create_task(_wache_karte_takt())
 
 
+def _wache_sicherstellen() -> tuple[list[str], dict | None, dict, bool]:
+    """Wache starten, wenn gewünscht und nicht da; eine mit altem Programmstand neu starten. Wartet dabei bis zu
+    STOPP_WARTEN_S und länger – gehört in einen Faden. (Meldungen, laufende Wache, Lage, eingeschaltet)"""
+    from wache import zugang as Z, justierung as J
+    meldungen, an = [], bool(J.einstellungen().get("aktiv", True))
+    if an and Z.veraltet(Z.laeuft()):
+        meldungen.append("🛡 Wache lief noch mit altem Programmstand – neu gestartet.")
+        Z.stoppen()
+    if Z.autostart_auffrischen(paths.INSTALL):
+        meldungen.append("🛡 Windows-Autostart der Wache zeigt jetzt auf die fensterlose NemiCLI.exe.")
+    if an and not Z.laeuft():
+        meldungen.append(Z.starten(paths.INSTALL))
+    return meldungen, Z.laeuft(), Z.speicher().lage(), an
+
+
+async def _wache_beim_start(mit_karte: bool) -> None:
+    """Wache sicherstellen und melden. `mit_karte`: Vollbild – der Stand kommt auf die Startseite."""
+    import startseite
+    try:
+        meldungen, laeuft, lage, an = await asyncio.to_thread(_wache_sicherstellen)
+        for m in meldungen:
+            ui.info(m)
+        if laeuft:
+            from wache import zugang as Z
+            if (still := Z.still_hinweis(laeuft)):
+                ui.warn("🛡 Wache:" + still)
+        if mit_karte:
+            if laeuft or not an:
+                wache_karte_setzen(startseite.wache_text(bool(laeuft), lage if laeuft else {}))
+            if an:                             # auch wenn sie sich noch nicht gemeldet hat: der Takt findet sie
+                wache_karte_beobachten()
+        elif laeuft:
+            text = (f"⚠ {lage['echt']} ECHT · " if lage.get("echt") else "") + f"{lage.get('offen', 0)} offen"
+            ui.info(f"🛡 Wache läuft (PID {laeuft['pid']}) · Alarme: {text} · /wache zeigt mehr")
+        elif not an:
+            ui.info("🛡 Wache ist aus (/wache start · /wache an schaltet den Autostart wieder ein)")
+    except Exception as e:
+        ui.warn(f"🛡 Wache beim Start: {fehlertext.klar(e)}")
+        import debugbericht as _DBG
+        _DBG.fehler("Start: Wache", e)
+
+
 KUGEL_MODELL_HALTEN_S = 300      # lokales Modell nach dem letzten Kugel-Gespräch so lange halten
 KEIN_CLOUD_WECKRUF = ("❌ Kein Cloud-Modell für die Wache: Alarme beurteilt nur ein Cloud-Modell, lokale Modelle "
                       "verwechseln dabei zu leicht Programme. Die Alarme bleiben offen und stehen im Tray. Ein "
@@ -1586,7 +1646,7 @@ def wache_lauf() -> int:
             try:
                 ref, backend = await _backend_neu(wahl)
             except Exception as e:
-                return raus_hinweis + f"❌ Die Wache kann niemanden wecken: {e}"
+                return raus_hinweis + f"❌ Die Wache kann niemanden wecken: {fehlertext.klar(e)}"
             mitschrift.leeren()
             mitschrift.setze_quelle(lambda: {"chat": "Wache", "model": ref, "persona": name,
                                              "modus": modes.label(), "ordner": str(Path.cwd())})
@@ -1597,7 +1657,7 @@ def wache_lauf() -> int:
             except asyncio.TimeoutError:
                 fehler = "Abgebrochen: der Weckruf lief länger als 15 Minuten."
             except Exception as e:
-                fehler = f"Abgebrochen mit Fehler: {e}"
+                fehler = f"Abgebrochen mit Fehler: {fehlertext.klar(e)}"
             if (raus := ersatzbank.abholen()) is None:
                 break
             raus_hinweis += f"⚠️ {ersatzbank.meldung(_weck_ref())} ({raus['alt']})\n\n"
@@ -1682,7 +1742,7 @@ def wache_lauf() -> int:
             try:
                 ref, backend = await _backend_neu()
             except Exception as e:
-                return f"Ich kann gerade nicht antworten: {e}", [], ""
+                return f"Ich kann gerade nicht antworten: {fehlertext.klar(e)}", [], ""
             backend.messages = _gespraech_laden()
             if hasattr(backend, "chat_kennung"):        # Kontext-Ordner: eigenes Gespräch, nie der Terminal-Chat
                 backend.chat_kennung = lambda k=PS.active().key: f"kugel|{k}"
@@ -1705,7 +1765,7 @@ def wache_lauf() -> int:
         try:
             await asyncio.wait_for(converse(backend, text, images=uris or None), timeout=20 * 60)   # Zeit für fünf Bilder
         except Exception as e:
-            return f"(abgebrochen: {e})", [], plan.text_fuer_modell()
+            return f"(abgebrochen: {fehlertext.klar(e)})", [], plan.text_fuer_modell()
         finally:
             abgelehnt = modes.kugel_abgelehnt()
             modes.kugel_runde(False)
@@ -1861,7 +1921,7 @@ class _Start:
                     debugbericht.fehler(f"Start: {name}", exc)
                 except Exception:
                     pass
-                ui.warn(f"⚠ Beim Start ging „{name}“ schief ({exc}) – NemiCLI startet trotzdem.")
+                ui.warn(f"⚠ Beim Start ging „{name}“ schief ({fehlertext.klar(exc)}) – NemiCLI startet trotzdem.")
             finally:
                 self.zeiten.append((name, time.monotonic() - t))
         return uhr()
@@ -1930,7 +1990,7 @@ async def main():
         except Exception as e:
             tui = None
             ui.TUI = None
-            ui.error(f"Vollbild-TUI konnte nicht starten ({e}) – nutze klassischen Modus.")
+            ui.error(f"Vollbild-TUI konnte nicht starten ({fehlertext.klar(e)}) – nutze klassischen Modus.")
 
     import startseite
     startseite.STEUERN = _fenster_steuern          # eigenes Fenster: echte Bilder statt Zeichen-Blöcke
@@ -1955,7 +2015,7 @@ async def main():
                 backend = await make_backend(gemerkt, None, strength)
                 model = gemerkt
             except Exception as e:
-                ui.error(f"Gemerktes Modell '{gemerkt}' ließ sich nicht laden: {e}")
+                ui.error(f"Gemerktes Modell '{gemerkt}' ließ sich nicht laden: {fehlertext.klar(e)}")
     # Sonst kein Modell: der Nutzer wählt mit /model (kein festes, womöglich kostenpflichtiges Modell).
 
     ctx = Ctx(backend=backend, model=model, strength=strength,
@@ -2000,36 +2060,12 @@ async def main():
                 ui.info(f"📋 Bericht „{_p.stem}“: {_ZP.bericht_kopfzeile(_p) or '(leer)'}  →  {_p}")
             else:
                 startseite.offen_dazu(f"📋 Bericht „{_p.stem}“")
-    # Systemwache: läuft sie? Wenn gewünscht und nicht da → im Hintergrund starten.
+    # Systemwache: im Vollbild nebenher – Stoppen und Neustarten einer alten Wache dauert bis zu 21 Sekunden.
     with start.schritt("Wache"):
-        from wache import zugang as _WZ, justierung as _WJ
-        _we = _WJ.einstellungen()
-        _alt = _WZ.laeuft()
-        if _we.get("aktiv", True) and _WZ.veraltet(_alt):
-            ui.info("🛡 Wache läuft noch mit altem Programmstand – starte sie neu …")
-            _WZ.stoppen()
-        if _WZ.autostart_auffrischen(paths.INSTALL):
-            ui.info("🛡 Windows-Autostart der Wache zeigt jetzt auf die fensterlose NemiCLI.exe.")
-        if not _WZ.laeuft() and _we.get("aktiv", True):
-            ui.info(_WZ.starten(paths.INSTALL))
-        _wi = _WZ.laeuft()
-        _st = _WZ.speicher().lage()
-        if _wi:
-            _lage = f"{_st.get('offen', 0)} offen"
-            if _st.get("echt"):
-                _lage = f"⚠ {_st['echt']} ECHT · " + _lage
-            if (_still := _WZ.still_hinweis(_wi)):
-                ui.warn("🛡 Wache:" + _still)
-            if tui is None:
-                ui.info(f"🛡 Wache läuft (PID {_wi['pid']}) · Alarme: {_lage} · /wache zeigt mehr")
-            else:
-                startseite.setzen(wache=startseite.wache_text(True, _st))
-                wache_karte_beobachten()
-        elif not _we.get("aktiv", True):
-            if tui is None:
-                ui.info("🛡 Wache ist aus (/wache start · /wache an schaltet den Autostart wieder ein)")
-            else:
-                startseite.setzen(wache=startseite.wache_text(False, {}))
+        if tui is None:
+            await _wache_beim_start(False)
+        else:
+            _WACHE_KARTE["start"] = asyncio.create_task(_wache_beim_start(True))
     with start.schritt("Chats prüfen"):
         if (meldung := chatstore.beim_start()):
             ui.warn("🛟 " + meldung)
@@ -2071,7 +2107,7 @@ async def main():
         if not _R.schon_gefragt():
             await run_reich(erststart=True)
     except Exception as e:
-        ui.warn(f"Konnte das Ordner-Fenster nicht zeigen ({e}). "
+        ui.warn(f"Konnte das Ordner-Fenster nicht zeigen ({fehlertext.klar(e)}). "
                 "Mit /start kannst du es jederzeit nachholen.")
 
     # Erster Start auf diesem PC? Dann auf den Assistenten hinweisen.
@@ -2131,7 +2167,7 @@ async def main():
                 # Vollbild im echten Terminal gescheitert -> sauber zurückfallen
                 tui.uninstall()
                 tui = None
-                ui.error(f"Vollbild-TUI abgestürzt: {e} – wechsle in den klassischen Modus.")
+                ui.error(f"Vollbild-TUI abgestürzt: {fehlertext.klar(e)} – wechsle in den klassischen Modus.")
                 await run_classic(ctx)
         else:
             await run_classic(ctx)
@@ -2243,7 +2279,7 @@ def selftest(out=print) -> int:
         # loeschen verschiebt in den Papierkorb – die Probe muss dort nicht liegen bleiben.
         import shutil as _sh
         for e in snapshot.letzte(3):
-            if e.get("werkzeug") == "loeschen" and Path(e["original"]) == box:
+            if e.get("werkzeug") == "loeschen" and Path(e["original"]).resolve() == box.resolve():
                 _sh.rmtree(e["kopie"], ignore_errors=True)
                 print(f"  ok   Papierkorb         Probe gesichert und wieder entfernt ({snapshot.ORDNER.name}/)")
                 break
@@ -2275,6 +2311,11 @@ if __name__ == "__main__":
     try:                                 # eigene Namensauflösungen mitschreiben (Netz-Auskunft der Wache)
         from wache import netzspur as _NS
         _NS.installieren()
+    except Exception:
+        pass
+    try:                                 # Prozess bei der Wache anmelden: eigene Aufrufe am Ausweis, nicht am Namen
+        from wache import ausweis as _AW
+        _AW.anmelden()
     except Exception:
         pass
     # Eigenes Terminal-Fenster: mit --fenster, oder NemiCLI.exe (Fenster-App) ohne Hintergrund-Auftrag.
@@ -2332,7 +2373,7 @@ if __name__ == "__main__":
     if "--office" in sys.argv:           # Nemi Office (/office): Schreiben und Tabelle, Nemi über die Sitzung
         import office_quick          # Qt Quick; bei Fehlern das bisherige Fenster
         _ENDE(office_quick.starten(sys.argv[sys.argv.index("--office") + 1:]))
-    if "--charaktere" in sys.argv:       # Charakter-Galerie (/charaktere, verbindet sich mit einer laufenden Sitzung)
+    if "--charaktere" in sys.argv:       # Charakter-Galerie (/charakter, verbindet sich mit einer laufenden Sitzung)
         import charakter_quick       # Qt Quick; bei Fehlern das bisherige Fenster
         _ENDE(charakter_quick.starten())
     if "--scanfenster" in sys.argv:      # Scan-Fenster der Wache (Schnell- oder Vollscan)
