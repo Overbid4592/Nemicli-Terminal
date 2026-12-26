@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QFileDialog, QHBoxLayout,
                                QHeaderView, QInputDialog, QLineEdit, QMenu, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget)
 
+from fehlertext import klar
 from buero import ablage, formel as F
 from buero.tabelle import ZAHLFORMATE, Mappe, aus_markdown, format_sauber, ist_formel
 from design import FARBE, schrift
@@ -844,7 +845,7 @@ class TabellenSeite(QWidget):
         try:
             ablage.tabelle_speichern(pfad, self.modell.mappe, self.modell.blatt_nr)
         except Exception as e:
-            self.status.zeigen(f"Nicht gespeichert: {e}", "fehler")
+            self.status.zeigen(f"Nicht gespeichert: {klar(e)}", "fehler")
             return False
         if end in (".ods", ".xlsx", ".csv", ".tsv", ".md"):
             self.pfad = pfad
@@ -867,7 +868,7 @@ class TabellenSeite(QWidget):
                                         self.raster.verticalHeader().defaultSectionSize())
             atomar.bytes_schreiben(pfad, daten)
         except Exception as e:
-            self.status.zeigen(f"PDF nicht geschrieben: {e}", "fehler")
+            self.status.zeigen(f"PDF nicht geschrieben: {klar(e)}", "fehler")
             return False
         self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}", "ok")
         self.gespeichert.emit(pfad)

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, Q
                                QPlainTextEdit,
                                QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
+from fehlertext import klar
 from buero import ablage
 import office_markdown as MD
 import office_seiten as S
@@ -1686,7 +1687,7 @@ class SchreibSeite(QWidget):
                 self.status.zeigen(f"Als {end} kann Schreiben nicht speichern.", "warn")
                 return False
         except Exception as e:
-            self.status.zeigen(f"Nicht gespeichert: {e}", "fehler")
+            self.status.zeigen(f"Nicht gespeichert: {klar(e)}", "fehler")
             return False
         self.pfad = pfad
         self.vereinfacht = None                     # die Kopie oder das gesicherte Original: jetzt Nemis eigene
@@ -1733,7 +1734,7 @@ class SchreibSeite(QWidget):
         try:
             pdf_schreiben(self.feld.document(), pfad)
         except Exception as e:
-            self.status.zeigen(f"PDF nicht geschrieben: {e}", "fehler")
+            self.status.zeigen(f"PDF nicht geschrieben: {klar(e)}", "fehler")
             return False
         self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}", "ok")
         self.gespeichert.emit(pfad)

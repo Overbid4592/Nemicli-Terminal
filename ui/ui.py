@@ -535,7 +535,7 @@ def _hilfe_uebersicht() -> None:
                   style="muted")
     console.print('  💡 Am einfachsten: sag der KI, was du möchtest („mal mir einen Fuchs“, „was kann ich hier machen?“).',
                   style="muted")
-    console.print('  ⚙ /einstellungen zeigt die wichtigsten Schalter · Tippe "/" für die Themen, weitertippen sucht.',
+    console.print('  ⚙ /control öffnet alle Einstellungen · Tippe "/" für die Themen, weitertippen sucht.',
                   style="muted")
 
 
@@ -1850,6 +1850,19 @@ def _esc(msg) -> str:
 
 def info(msg: str) -> None:
     console.print(f"[muted]ℹ {_esc(msg)}[/muted]")
+
+
+FENSTER_ERINNERUNG = None    # Rückruf(text): Erinnerung auch im Desktop-Fenster (/gui) zeigen; setzt die Sitzung
+
+
+def erinnerung(msg: str) -> None:
+    """Erinnerung im Terminal und, wenn offen, als Karte im Desktop-Fenster."""
+    info(msg)
+    if FENSTER_ERINNERUNG is not None:
+        try:
+            FENSTER_ERINNERUNG(msg)
+        except Exception:
+            pass
 
 
 def helfer_zeile(name: str, text: str) -> Text:

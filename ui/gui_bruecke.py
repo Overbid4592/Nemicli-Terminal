@@ -25,6 +25,7 @@ import secrets
 import threading
 import time
 from multiprocessing.connection import Listener, answer_challenge, deliver_challenge
+from fehlertext import klar
 
 MAX_NACHRICHT = 4 * 1024 * 1024           # Aufträge sind Text; Anhänge gehen als Pfad
 ABGELEHNT = "no"                          # gilt in jeder Freigabe als Nein
@@ -200,7 +201,7 @@ class GuiBruecke:
         try:
             fn(auftrag)
         except Exception as exc:
-            self.senden({"t": "error", "text": f"{op}: {exc}", **({"bereich": etikett} if etikett else {})})
+            self.senden({"t": "error", "text": f"{op}: {klar(exc)}", **({"bereich": etikett} if etikett else {})})
 
     def bereich(self, name: str, handlers: dict) -> Bereich:
         """Handler eines Bereichs eintragen; zurück kommt sein Sender."""

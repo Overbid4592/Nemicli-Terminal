@@ -19,7 +19,7 @@ Item {
         spacing: 10
         Item {
             width: parent.width; height: 42
-            T { anchors.verticalCenter: parent.verticalCenter; text: fenster.st.kopf; font.pixelSize: 26; font.bold: true }
+            T { anchors.verticalCenter: parent.verticalCenter; text: fenster.st.kopf; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
             Rectangle {
                 visible: fenster.st.gesperrt !== null && fenster.st.gesperrt !== undefined
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
@@ -31,7 +31,7 @@ Item {
                     text: fenster.st.gesperrt ? "🔒 gesperrt" : "🔓 offen" }
             }
         }
-        T { width: parent.width; visible: text !== ""; text: fenster.st.sperre; color: farbe.dim; font.pixelSize: 13 }
+        T { width: parent.width; visible: text !== ""; text: fenster.st.sperre; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
         Karte {
             id: hilfe
             hebtSich: false
@@ -41,9 +41,9 @@ Item {
             clip: true
             Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
             T { id: hilfeKopf; x: 16; y: 8; height: 24; verticalAlignment: Text.AlignVCenter
-                text: (hilfe.offen ? "▾" : "▸") + "  Was steht wo?"; color: farbe.dim; font.pixelSize: 13 }
+                text: (hilfe.offen ? "▾" : "▸") + "  Was steht wo?"; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
             T { id: hilfeText; x: 16; y: 40; width: parent.width - 32; wrapMode: Text.WordWrap
-                text: fenster.st.hilfe; color: farbe.dim; font.pixelSize: 13 }
+                text: fenster.st.hilfe; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hilfe.offen = !hilfe.offen }
         }
     }
@@ -62,7 +62,7 @@ Item {
             TextArea {
                 id: editor
                 font.family: "Cascadia Mono"
-                font.pixelSize: 14
+                font.pixelSize: Math.round(14 * schrift.faktor)
                 color: farbe.text
                 selectionColor: Qt.alpha(farbe.lila, 0.5)
                 selectedTextColor: farbe.text
@@ -87,7 +87,7 @@ Item {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 22 }
         height: 48
         T { anchors { left: parent.left; right: knoepfe.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
-            text: fenster.st.status; color: fenster.f(fenster.st.status_farbe); wrapMode: Text.WordWrap; font.pixelSize: 13 }
+            text: fenster.st.status; color: fenster.f(fenster.st.status_farbe); wrapMode: Text.WordWrap; font.pixelSize: Math.round(13 * schrift.faktor) }
         Row {
             id: knoepfe
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }

@@ -52,6 +52,7 @@ from textual.widgets import Button, Input, Static, TextArea
 from prompt_toolkit.document import Document
 from prompt_toolkit.completion import CompleteEvent
 
+from fehlertext import klar
 import ui
 import mascot
 import cockpit
@@ -1900,7 +1901,7 @@ class _NemiApp(App):
                 self.nemi._input.move_cursor(self.nemi._input.document.end)
                 self.nemi._input.focus()
         except OSError as e:
-            ui.warn(f"Ging nicht: {e}")
+            ui.warn(f"Ging nicht: {klar(e)}")
 
     def action_mitschnitt(self) -> None:
         """F12: das ganze laufende Gespraech als Markdown sichern.
@@ -1911,10 +1912,10 @@ class _NemiApp(App):
         try:
             ziel = mitschrift.speichern()
         except ValueError as e:
-            ui.warn(f"F12: {e}")
+            ui.warn(f"F12: {klar(e)}")
             return
         except OSError as e:
-            ui.error(f"F12: konnte nicht schreiben - {e}")
+            ui.error(f"F12: konnte nicht schreiben - {klar(e)}")
             return
         ui.success(f"F12 - Gespraech gesichert: {ziel.name} "
                    f"({mitschrift.anzahl()} Eintraege, mit Denktext)")
@@ -3060,7 +3061,7 @@ class Screen:
             try:
                 result = await self.handler(self.ctx, text)
             except Exception as e:
-                ui.error(f"Fehler: {e}")
+                ui.error(f"Fehler: {klar(e)}")
             finally:
                 _taetig(None)
                 _figur(lambda F: F.fertig())
@@ -3074,7 +3075,7 @@ class Screen:
             try:
                 self._nachgereichtes_weiter()
             except Exception as e:
-                ui.error(f"Nachgereichte Nachricht: {e}")
+                ui.error(f"Nachgereichte Nachricht: {klar(e)}")
 
         asyncio.get_running_loop().create_task(_runner())
 
@@ -3111,7 +3112,7 @@ class Screen:
             if d.get("fuer") == ER.FUER_KI:
                 self._wecker.append(d)
             else:
-                ui.info(ER.meldung(d))
+                ui.erinnerung(ER.meldung(d))
         self._wecker_abarbeiten()
 
     def _wecker_abarbeiten(self) -> None:
@@ -3126,8 +3127,8 @@ class Screen:
             auf_buehne = buehne.an_buehne(d)
         except Exception:
             auf_buehne = False
-        ui.info(f"⏰ {d.get('wer') or ui.persona_name()} wird erinnert{' (auf der Bühne)' if auf_buehne else ''}: "
-                f"{d['text']}")
+        ui.erinnerung(f"⏰ {d.get('wer') or ui.persona_name()} wird erinnert{' (auf der Bühne)' if auf_buehne else ''}: "
+                      f"{d['text']}")
         if not auf_buehne:
             self._zug_starten(ER.auftrag(d))
 
@@ -3351,7 +3352,7 @@ class Screen:
             except asyncio.CancelledError:
                 return "abgebrochen"
             except Exception as e:
-                ui.error(f"Übungsmodus-Fehler: {e}")
+                ui.error(f"Übungsmodus-Fehler: {klar(e)}")
                 return "fehler"
             finally:
                 release()

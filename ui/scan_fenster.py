@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from fehlertext import klar
 
 QML_DATEI = "ScanFenster.qml"
 TAKT_MS = 700
@@ -139,7 +140,7 @@ def _bruecke_klasse():
                     try:
                         self._meldung = scanlauf.starten(self.art)
                     except Exception as exc:
-                        self._meldung = f"⚠ Start fehlgeschlagen: {exc}"
+                        self._meldung = f"⚠ Start fehlgeschlagen: {klar(exc)}"
                 threading.Thread(target=los, daemon=True, name=f"scan-{self.art}").start()
             elif was in ("pause", "weiter"):
                 self._melden(scanlauf.pausieren(self.art, was == "pause"))
@@ -201,6 +202,8 @@ def starten(art: str) -> int:
     if server is None:
         return 0
     fenster._einzeln = server
+    import fensterlage
+    fensterlage.anwenden(fenster, f"NemiCLI.Scan.{art}")
     _dunkler_rahmen(fenster)
     fenster.show()
     return app.exec()

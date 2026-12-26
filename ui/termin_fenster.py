@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+from fehlertext import klar
 from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label, schrift
 from PySide6.QtCore import QTime, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QTimeEdit, QVBoxLayout, QWidget
@@ -156,7 +157,7 @@ class TerminFenster(QWidget):
         try:
             T.plan_speichern(a["tage"], a["uhrzeit"], a["systemstart"])
         except OSError as e:
-            self._melden(f"⚠ Nicht gespeichert: {e}", "fehler")
+            self._melden(f"⚠ Nicht gespeichert: {klar(e)}", "fehler")
             return
         self._melden("✅ Gespeichert – die laufende Wache übernimmt den Plan in spätestens einer Minute.", "ok")
         QTimer.singleShot(1800, self.close)

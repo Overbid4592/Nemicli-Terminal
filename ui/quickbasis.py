@@ -225,6 +225,8 @@ def starten(app_name: str, neu, alt, schalter: str, vorher=None) -> int:
             vermerken(f"{app_name}: Qt-Quick-Fenster Fehler, bisheriges: {e}")
     if fenster is None:
         fenster = alt()
+    import fensterlage
+    fensterlage.anwenden(fenster, app_name)
     _dunkler_rahmen(fenster)
     fenster.show()
     return app.exec()

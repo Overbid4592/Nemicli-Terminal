@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 
+import rueckfrage
 from design import FARBE, farbe, schrift
 from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label, rollbereich
 from office_kugel import OfficeAI
@@ -30,7 +31,6 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QProgressBar,
     QStackedWidget,
     QToolTip,
@@ -113,6 +113,15 @@ def umbrechbar(text) -> str:
     die rechte Seite sonst breiter als das Fenster."""
     return _LANGES_WORT.sub(lambda m: UMBRUCH.join(m.group(0)[i:i + UMBRUCH_ALLE]
                                                    for i in range(0, len(m.group(0)), UMBRUCH_ALLE)), str(text))
+
+
+def signatur_farbe(sig: str) -> str:
+    """Grün nur bei gültig geprüfter Kette („signiert:“), neutral bei einem nur gelesenen Namen."""
+    if sig.startswith("signiert:"):
+        return "ok"
+    if sig.startswith("Signierer laut Datei:"):
+        return "text"
+    return "fehler" if sig.startswith(("VORSICHT", "NICHT")) else "warn"
 
 
 class Wert(QLabel):
@@ -964,7 +973,7 @@ class WacheFenster(QWidget):
             frage = "Den Vorprüfer einschalten? Er gilt ab dem nächsten Weckruf der Wache."
         else:
             return
-        if QMessageBox.question(self, "🧠 Vorprüfer", frage) != QMessageBox.StandardButton.Yes:
+        if not rueckfrage.fragen(self, "🧠 Vorprüfer", frage, nein="Nein"):
             return
         self.vp_knopf.setEnabled(False)
         self.vp_meldung.setText("⏳ Los geht's …")
@@ -1107,7 +1116,7 @@ class WacheFenster(QWidget):
         if a.get("kacheln"):
             belege = QHBoxLayout()
             belege.setSpacing(8)
-            for titel, wert, fb in a["kacheln"][:4]:
+            for titel, wert, fb, *zusatz in a["kacheln"][:4]:
                 k = _karte("kachel", grund="flaeche_hell", radius=10)
                 kv = QVBoxLayout(k)
                 kv.setContentsMargins(12, 8, 12, 8)
@@ -1116,6 +1125,10 @@ class WacheFenster(QWidget):
                 w = Wert(wert, 10, fb, fett=True, waehlbar=False)
                 w.setToolTip(str(wert))
                 kv.addWidget(w)
+                if zusatz and zusatz[0]:
+                    z = Wert(zusatz[0], 8, "blass", waehlbar=False)
+                    z.setToolTip(str(zusatz[0]))
+                    kv.addWidget(z)
                 belege.addWidget(k, 1)
             self.rv.addLayout(belege)
         if a.get("aufgabe"):
@@ -1204,8 +1217,7 @@ class WacheFenster(QWidget):
             v.addLayout(z)
         if a.get("signatur"):
             sig = str(a["signatur"])
-            fb = "ok" if sig.startswith("signiert:") else "fehler" if sig.startswith(("VORSICHT", "NICHT")) else "warn"
-            v.addWidget(Wert(f"🔐 {sig}", 9.5, fb))
+            v.addWidget(Wert(f"🔐 {sig}", 9.5, signatur_farbe(sig)))
         for b in a.get("bekannt") or []:
             v.addWidget(Wert(f"✅ bekannt: {b}", 9.5, "ok"))
         if a.get("einordnung"):
@@ -1336,7 +1348,7 @@ class WacheFenster(QWidget):
         else:
             frage = (f"Diese geplante Aufgabe in Windows LÖSCHEN?\n\n{name}\n\nDas lässt sich nicht rückgängig "
                      "machen. Deaktivieren wäre die vorsichtigere Wahl.")
-        if QMessageBox.question(self, "📅 Geplante Aufgabe", frage) != QMessageBox.StandardButton.Yes:
+        if not rueckfrage.fragen(self, "📅 Geplante Aufgabe", frage, nein="Nein"):
             return
         if hasattr(self, "meldung"):
             self.meldung.setText("⏳ Windows wird gefragt – vielleicht musst du die Adminrechte bestätigen …")
@@ -1349,7 +1361,7 @@ class WacheFenster(QWidget):
         frage = (f"Diesen Eintrag aus der Wache löschen?\n\n{self.alarm.get('titel', '')}\n"
                  f"{self.alarm.get('regel', '')} · {self.alarm.get('status_text', '')}\n\n"
                  "Das lässt sich nicht rückgängig machen.")
-        if QMessageBox.question(self, "🗑 Eintrag löschen", frage) == QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "🗑 Eintrag löschen", frage, "Löschen"):
             self.vorschlag = {}
             self.senden({"op": "loeschen", "id": aid})
 

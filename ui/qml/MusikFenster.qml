@@ -34,7 +34,7 @@ Item {
         color: farbe.text
         placeholderTextColor: farbe.blass
         font.family: schrift.familie
-        font.pixelSize: 14
+        font.pixelSize: Math.round(14 * schrift.faktor)
         selectByMouse: true
         background: Rectangle {
             radius: rund.klein
@@ -63,7 +63,7 @@ Item {
                 color: farbe.text
                 placeholderTextColor: farbe.blass
                 font.family: kasten.mono ? "Cascadia Mono" : schrift.familie
-                font.pixelSize: 14
+                font.pixelSize: Math.round(14 * schrift.faktor)
                 selectByMouse: true
                 background: null
                 padding: 10
@@ -88,7 +88,7 @@ Item {
                 width: 34; height: 40; radius: rund.klein
                 color: zMaus.pressed ? farbe.flaeche_hoch : (zMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
                 border.color: farbe.rand
-                T { anchors.centerIn: parent; text: modelData; font.pixelSize: 18; color: farbe.dim }
+                T { anchors.centerIn: parent; text: modelData; font.pixelSize: Math.round(18 * schrift.faktor); color: farbe.dim }
                 MouseArea {
                     id: zMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: zahl.wert = Math.max(zahl.von, Math.min(zahl.bis, zahl.wert + (index ? zahl.schritt : -zahl.schritt)))
@@ -102,7 +102,7 @@ Item {
         }
     }
 
-    component Beschriftung: T { color: farbe.dim; font.pixelSize: 13 }
+    component Beschriftung: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
 
     Flickable {
         id: blatt
@@ -117,9 +117,34 @@ Item {
             width: blatt.width
             spacing: 8
 
-            T { text: fenster.st.kopf; font.pixelSize: 26; font.bold: true }
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
+            T { text: fenster.st.kopf; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                 text: "Beschreib, was du hören möchtest. Die KI macht daraus Stil und Liedtext – beides kannst du danach ändern." }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: fenster.st.modelle
+                    delegate: Rectangle {
+                        id: pille
+                        required property var modelData
+                        readonly property bool an: fenster.st.modell === modelData.id
+                        implicitWidth: pillenText.implicitWidth + 28; implicitHeight: 34; radius: 17
+                        color: an ? farbe.flaeche_hell : (pillenMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
+                        border.width: an ? 2 : 1
+                        border.color: an ? farbe.cyan : farbe.rand
+                        opacity: fenster.st.laeuft && !an ? 0.5 : 1
+                        T { id: pillenText; anchors.centerIn: parent; font.bold: pille.an; color: pille.an ? farbe.text : farbe.dim
+                            text: pille.modelData.name + "  ·  bis " + Math.round(pille.modelData.max / 60) + " min" }
+                        MouseArea { id: pillenMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: musik.modellWaehlen(pille.modelData.id) }
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                T { text: "Musikmodelle von <u>" + fenster.st.hinweis_text + "</u>"; textFormat: Text.StyledText; color: farbe.cyan; font.pixelSize: Math.round(13 * schrift.faktor)
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: musik.hinweisOeffnen() } }
+            }
 
             Beschriftung { text: "Dein Wunsch"; topPadding: 4 }
             TextKasten { id: wunsch; Layout.fillWidth: true; Layout.preferredHeight: 84
@@ -128,9 +153,10 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
                 Beschriftung { text: "Länge" }
-                Zahl { id: laenge; wert: 60; von: 10; bis: 240; schritt: 10; einheit: " s" }
+                Zahl { id: laenge; wert: 60; von: 10; bis: fenster.st.laenge_max; schritt: 10; einheit: " s"
+                       onBisChanged: wert = Math.min(wert, bis) }
                 Schalter { id: gesang; implicitWidth: 150; text: "mit Gesang"; an: true }
-                Schalter { id: planer; implicitWidth: 160; text: "Song-Planer"; an: true
+                Schalter { id: planer; visible: fenster.st.planer_da; implicitWidth: 160; text: "Song-Planer"; an: true
                            ToolTip.visible: planerMaus.hovered; ToolTip.delay: 500
                            ToolTip.text: "Plant zuerst Aufbau und Melodie (dauert etwas länger, klingt runder)"
                            HoverHandler { id: planerMaus } }

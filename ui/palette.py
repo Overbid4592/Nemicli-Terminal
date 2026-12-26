@@ -42,7 +42,8 @@ def eintraege(auswahl: Callable[[str], list] | None = None, modelle: dict | None
         if c.name in gesehen:
             continue
         gesehen.add(c.name)
-        aus.append(Eintrag(c.name, c.short, c.name, braucht_eingabe=False))
+        andere = " ".join(alt[1:] for alt, ziel in commands.ALIASSE.items() if ziel == c.name)
+        aus.append(Eintrag(c.name, c.short, c.name, braucht_eingabe=False, suche=andere))
         try:
             punkte = auswahl(c.name)
         except Exception:
@@ -63,7 +64,7 @@ def eintraege(auswahl: Callable[[str], list] | None = None, modelle: dict | None
     for ref, name in (modelle or {}).items():
         aus.append(Eintrag(f"/model {ref}", f"Modell wechseln: {name or ref}", f"/model {ref}"))
     for key, name in personas or []:
-        aus.append(Eintrag(f"/persönlichkeiten {key}", f"Persönlichkeit: {name}", f"/persönlichkeiten {key}"))
+        aus.append(Eintrag(f"/charakter {key}", f"Persönlichkeit: {name}", f"/charakter {key}"))
     return aus
 
 
@@ -92,7 +93,8 @@ def bewerten(e: Eintrag, frage: str) -> float:
     name, besch = _falten(e.zeile.lstrip("/")), _falten(f"{e.beschreibung} {e.suche}")
     teile = f.split()
     kopf = name.split()[0] if name else ""
-    if len(teile) == 1 and " " not in name and (kopf == f or _aehnlich(f, kopf) >= 0.83):
+    koepfe = (kopf, *_falten(e.suche).split())              # beim Befehl selbst: auch seine anderen Namen
+    if len(teile) == 1 and " " not in name and any(k == f or _aehnlich(f, k) >= 0.83 for k in koepfe):
         return 11.0 - len(name) / 100                       # der Befehl selbst, auch vertippt
     if all(t in name for t in teile):
         return 10.0 - (0 if name.startswith(teile[0]) else 2) - len(name) / 100

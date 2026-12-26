@@ -16,7 +16,7 @@ Item {
     Shortcut { sequence: "Escape"; onActivated: gruppe.stoppen() }
 
     // ------------------------------------------------------------------ Bausteine
-    component Klein: T { color: farbe.blass; font.pixelSize: 12 }
+    component Klein: T { color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
 
     component KleinKnopf: Rectangle {
         id: kk
@@ -33,7 +33,7 @@ Item {
         scale: kkMaus.pressed ? 0.95 : 1
         Behavior on color { ColorAnimation { duration: 140 } }
         Behavior on scale { NumberAnimation { duration: 110 } }
-        T { id: kkText; anchors.centerIn: parent; text: kk.text; font.pixelSize: 13 }
+        T { id: kkText; anchors.centerIn: parent; text: kk.text; font.pixelSize: Math.round(13 * schrift.faktor) }
         ToolTip.visible: kkMaus.containsMouse && kk.tipp !== ""; ToolTip.delay: 500; ToolTip.text: kk.tipp
         MouseArea { id: kkMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: kk.geklickt() }
@@ -127,10 +127,10 @@ Item {
             anchors { fill: parent; margins: 28 }
             spacing: 14
 
-            T { text: "👥 Gruppenrunde"; font.pixelSize: 30; font.bold: true }
+            T { text: "👥 Gruppenrunde"; font.pixelSize: Math.round(30 * schrift.faktor); font.bold: true }
             Klein { text: "Wähle " + 2 + " bis " + fenster.st.max + " Persönlichkeiten – sie reden mit dir und miteinander. "
                           + "Einfach quatschen, zusammen planen oder ein Bild malen lassen."
-                    font.pixelSize: 14; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                    font.pixelSize: Math.round(14 * schrift.faktor); Layout.fillWidth: true; wrapMode: Text.WordWrap }
 
             GridView {
                 id: karten
@@ -164,7 +164,7 @@ Item {
                                      ring: kz.gewaehlt ? farbe.lila : farbe.rand
                                      zeichen: kz.gewaehlt ? farbe.lila : farbe.blass }
                             T { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                                text: kz.modelData.name; font.bold: true; font.pixelSize: 16 }
+                                text: kz.modelData.name; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
                             Klein { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                                     maximumLineCount: 2; elide: Text.ElideRight; text: kz.modelData.kurz }
                         }
@@ -172,7 +172,7 @@ Item {
                             visible: kz.gewaehlt
                             anchors { right: parent.right; top: parent.top; margins: 10 }
                             width: 28; height: 28; radius: 14; color: farbe.lila
-                            T { anchors.centerIn: parent; text: kz.modelData.platz; font.bold: true; font.pixelSize: 14 }
+                            T { anchors.centerIn: parent; text: kz.modelData.platz; font.bold: true; font.pixelSize: Math.round(14 * schrift.faktor) }
                         }
                         MouseArea { anchors.fill: parent; cursorShape: kz.voll ? Qt.ArrowCursor : Qt.PointingHandCursor
                                     onClicked: if (!kz.voll) gruppe.waehlen(kz.modelData.key) }
@@ -190,7 +190,7 @@ Item {
                     anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
                     background: null
                     color: farbe.text; placeholderTextColor: farbe.blass
-                    font.family: schrift.familie; font.pixelSize: 15
+                    font.family: schrift.familie; font.pixelSize: Math.round(15 * schrift.faktor)
                     placeholderText: "Worüber redet ihr? (leer lassen: Sie begrüßen sich erst mal)"
                     maximumLength: 300
                     onAccepted: gruppe.beginnen(text)
@@ -200,7 +200,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 14
-                Klein { Layout.fillWidth: true; font.pixelSize: 13
+                Klein { Layout.fillWidth: true; font.pixelSize: Math.round(13 * schrift.faktor)
                         color: fenster.st.status ? farbe.warn : farbe.blass
                         text: fenster.st.status || (fenster.st.anzahl < 2 ? "Noch " + (2 - fenster.st.anzahl) + " wählen …"
                                                     : fenster.st.anzahl + " in der Runde – bereit!") }
@@ -251,12 +251,12 @@ Item {
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
-                            T { text: tn.modelData.name; font.bold: true; font.pixelSize: 15; color: tn.modelData.farbe }
+                            T { text: tn.modelData.name; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor); color: tn.modelData.farbe }
                             Rectangle {
                                 width: rolleText.implicitWidth + 16; height: 22; radius: 11
                                 color: rolleMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche
                                 border.color: tn.modelData.rolle ? tn.modelData.farbe : farbe.rand
-                                T { id: rolleText; anchors.centerIn: parent; font.pixelSize: 11
+                                T { id: rolleText; anchors.centerIn: parent; font.pixelSize: Math.round(11 * schrift.faktor)
                                     text: tn.modelData.rolle || "＋ Rolle"; color: tn.modelData.rolle ? farbe.text : farbe.blass }
                                 MouseArea { id: rolleMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                             onClicked: rollenWahl.oeffnen(tn.modelData.name, parent) }
@@ -292,7 +292,7 @@ Item {
             Klein {
                 anchors.centerIn: parent
                 visible: verlauf.count === 0
-                font.pixelSize: 15
+                font.pixelSize: Math.round(15 * schrift.faktor)
                 text: fenster.st.laeuft ? "Die Runde wärmt sich auf …" : "Noch ist es still."
             }
 
@@ -344,7 +344,7 @@ Item {
                     Row {
                         visible: !zeile.nutzer && !zeile.gleicherSprecher
                         x: 56; spacing: 8
-                        T { text: zeile.wer; font.bold: true; font.pixelSize: 14; color: zeile.namensfarbe || farbe.lila }
+                        T { text: zeile.wer; font.bold: true; font.pixelSize: Math.round(14 * schrift.faktor); color: zeile.namensfarbe || farbe.lila }
                         Klein { text: zeile.zeit; topPadding: 2 }
                     }
 
@@ -371,7 +371,7 @@ Item {
                                 text: zeile.text
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                font.pixelSize: 15
+                                font.pixelSize: Math.round(15 * schrift.faktor)
                                 lineHeight: 1.15
                             }
                             Item {
@@ -416,7 +416,7 @@ Item {
                 visible: fenster.st.schreibt !== "" || fenster.st.malt !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10
-                T { font.pixelSize: 13; color: farbe.blass
+                T { font.pixelSize: Math.round(13 * schrift.faktor); color: farbe.blass
                     text: fenster.st.malt ? "🎨 " + fenster.st.malt + " malt …" : fenster.st.schreibt + " schreibt" }
                 Punkte { anchors.verticalCenter: parent.verticalCenter; visible: fenster.st.malt === "" }
             }
@@ -448,7 +448,7 @@ Item {
                         wrapMode: TextArea.Wrap
                         color: farbe.text; placeholderTextColor: farbe.blass
                         placeholderText: fenster.st.laeuft ? "Die Runde redet gerade …" : "Schreib in die Runde – @Name spricht jemanden direkt an"
-                        font.family: schrift.familie; font.pixelSize: 15
+                        font.family: schrift.familie; font.pixelSize: Math.round(15 * schrift.faktor)
                         background: null
                         Keys.onReturnPressed: (e) => {
                             if (e.modifiers & Qt.ShiftModifier) { e.accepted = false; return }
@@ -508,7 +508,7 @@ Item {
                     width: 180; height: 32; radius: 8
                     color: rwMaus.containsMouse ? farbe.flaeche_hell : "transparent"
                     T { anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                        text: rw.modelData.text; font.pixelSize: 14 }
+                        text: rw.modelData.text; font.pixelSize: Math.round(14 * schrift.faktor) }
                     MouseArea { id: rwMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: { gruppe.rolle(rollenWahl.name, rw.modelData.key); rollenWahl.close() } }
                 }

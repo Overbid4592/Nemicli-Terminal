@@ -14,14 +14,14 @@ Item {
 
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
-    component Beschriftung: T { color: farbe.dim; font.pixelSize: 13 }
+    component Beschriftung: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
 
     component KleinKnopf: WellenKnopf { grundfarbe: farbe.flaeche_hoch; implicitHeight: 38 }
 
     component Auswahl: ComboBox {
         id: box
         implicitHeight: 38
-        contentItem: T { leftPadding: 12; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: 14 }
+        contentItem: T { leftPadding: 12; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: Math.round(14 * schrift.faktor) }
         background: Rectangle { radius: rund.klein; color: farbe.flaeche; border.color: box.hovered ? farbe.cyan : farbe.rand }
     }
 
@@ -30,7 +30,7 @@ Item {
         property string titel
         property var bild: ({ url: "", text: "" })
         spacing: 4
-        Beschriftung { text: bf.titel; font.pixelSize: 12 }
+        Beschriftung { text: bf.titel; font.pixelSize: Math.round(12 * schrift.faktor) }
         Rectangle {
             width: 150; height: 210; radius: 10
             color: farbe.flaeche
@@ -45,7 +45,7 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: 450 } }
             }
         }
-        T { text: bf.bild.text || ""; color: farbe.blass; font.pixelSize: 12 }
+        T { text: bf.bild.text || ""; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
     }
 
     Flickable {
@@ -61,9 +61,9 @@ Item {
             width: blatt.width
             spacing: 8
 
-            T { text: "🧬 LoRA-Werkstatt"; font.pixelSize: 26; font.bold: true }
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
-                text: "Eigene Bilder hineinziehen, prüfen und auswählen – daraus lernt Krea 2 eine Figur. Im Prompt holst du sie mit [name] dazu." }
+            T { text: "🧬 LoRA-Werkstatt"; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
+                text: "Bilder aus „LoRA-Bilder“, aus der Galerie (🧬 Daraus LoRA) oder hier hineinziehen, prüfen, trainieren – eine Figur oder nur ein Bereich, mit oder ohne Charakter." }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -75,15 +75,15 @@ Item {
                     implicitWidth: 200
                     implicitHeight: 40
                     color: farbe.text; placeholderTextColor: farbe.blass
-                    font.family: schrift.familie; font.pixelSize: 14
+                    font.family: schrift.familie; font.pixelSize: Math.round(14 * schrift.faktor)
                     placeholderText: "z. B. beispiel  →  im Prompt: [beispiel] sitzt im Café"
                     selectByMouse: true
                     onTextChanged: lora.nameGeaendert(text)
                     background: Rectangle { radius: rund.klein; color: farbe.flaeche; border.width: name.activeFocus ? 2 : 1
                                             border.color: name.activeFocus ? farbe.cyan : farbe.rand }
                 }
-                T { text: fenster.st.name_hinweis; color: farbe.blass; font.pixelSize: 13 }
-                T { text: "🎨 Bild (Krea 2)"; color: farbe.cyan; font.pixelSize: 13 }
+                T { text: fenster.st.name_hinweis; color: farbe.blass; font.pixelSize: Math.round(13 * schrift.faktor) }
+                T { text: "🎨 Bild (Krea 2)"; color: farbe.cyan; font.pixelSize: Math.round(13 * schrift.faktor) }
             }
 
             Beschriftung { text: "Bilder  ⬇ hier hineinziehen (Dateien oder Ordner)" }
@@ -107,7 +107,7 @@ Item {
                         }
                     }
                 }
-                T { anchors.centerIn: parent; visible: raster.count === 0; color: farbe.blass; font.pixelSize: 15
+                T { anchors.centerIn: parent; visible: raster.count === 0; color: farbe.blass; font.pixelSize: Math.round(15 * schrift.faktor)
                     text: zieher.containsDrag ? "Loslassen – die Bilder kommen dazu" : "⬇  Bilder oder Ordner hier hineinziehen" }
 
                 GridView {
@@ -153,7 +153,7 @@ Item {
                                 Behavior on scale { SpringAnimation { spring: 5; damping: 0.3 } }
                                 T { anchors.centerIn: parent; text: kachel.an ? "✓" : ""; color: farbe.grund; font.bold: true }
                             }
-                            T { x: 8; y: 122; width: parent.width - 16; elide: Text.ElideRight; font.pixelSize: 12
+                            T { x: 8; y: 122; width: parent.width - 16; elide: Text.ElideRight; font.pixelSize: Math.round(12 * schrift.faktor)
                                 text: (kachel.zeichen ? kachel.zeichen + " " : "") + kachel.name
                                 color: kachel.an ? farbe.text : farbe.dim }
                         }
@@ -173,8 +173,8 @@ Item {
                 KleinKnopf { text: "🛑  Alle aus"; onGeklickt: lora.alleSetzen(false) }
                 KleinKnopf { text: "🧹  Leeren"; onGeklickt: lora.leeren() }
             }
-            T { Layout.fillWidth: true; text: fenster.st.zaehler; color: fenster.f(fenster.st.zaehler_farbe); font.pixelSize: 13 }
-            T { Layout.fillWidth: true; visible: text !== ""; wrapMode: Text.WordWrap; text: fenster.st.pruef; color: farbe.blass; font.pixelSize: 12 }
+            T { Layout.fillWidth: true; text: fenster.st.zaehler; color: fenster.f(fenster.st.zaehler_farbe); font.pixelSize: Math.round(13 * schrift.faktor) }
+            T { Layout.fillWidth: true; visible: text !== ""; wrapMode: Text.WordWrap; text: fenster.st.pruef; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
 
             Rectangle { Layout.fillWidth: true; Layout.topMargin: 6; Layout.bottomMargin: 4; height: 1; color: farbe.rand }
 
@@ -192,7 +192,7 @@ Item {
                             width: 34; height: 38; radius: rund.klein
                             color: sMaus.pressed ? farbe.flaeche_hoch : (sMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
                             border.color: farbe.rand
-                            T { anchors.centerIn: parent; text: modelData; font.pixelSize: 18; color: farbe.dim }
+                            T { anchors.centerIn: parent; text: modelData; font.pixelSize: Math.round(18 * schrift.faktor); color: farbe.dim }
                             MouseArea { id: sMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: lora.schritteSetzen(fenster.st.schritte + (index ? 100 : -100)) }
                         }
@@ -215,10 +215,20 @@ Item {
                 Item { Layout.fillWidth: true }
             }
             RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Beschriftung { text: "Trainieren auf 🧠" }
+                Auswahl { id: grundmodell; Layout.preferredWidth: 380; model: fenster.st.modelle
+                          currentIndex: fenster.st.modelle.indexOf(fenster.st.modell)
+                          onActivated: (i) => lora.modellSetzen(fenster.st.modelle[i]) }
+                T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor)
+                    text: "Zum Weitergeben am besten das offizielle Krea 2: Mischungen können eigene Regeln haben." }
+            }
+            RowLayout {
                 spacing: 10
                 Beschriftung { text: "Binden an 👤" }
                 Auswahl { id: binden; Layout.preferredWidth: 240; model: fenster.st.binden }
-                T { text: "🔒 mit SHA-256"; color: farbe.blass; font.pixelSize: 12 }
+                T { text: "🔒 mit SHA-256"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
             }
             RowLayout {
                 spacing: 10
@@ -253,9 +263,9 @@ Item {
                         NumberAnimation on x { from: -80; to: fuellung.width; duration: 1300; loops: Animation.Infinite; running: fenster.st.laeuft }
                     }
                 }
-                T { anchors.centerIn: parent; text: Math.round(fenster.st.prozent) + " %"; font.bold: true; font.pixelSize: 12 }
+                T { anchors.centerIn: parent; text: Math.round(fenster.st.prozent) + " %"; font.bold: true; font.pixelSize: Math.round(12 * schrift.faktor) }
             }
-            T { Layout.fillWidth: true; visible: text !== ""; text: fenster.st.schritt; color: farbe.dim; font.pixelSize: 13 }
+            T { Layout.fillWidth: true; visible: text !== ""; text: fenster.st.schritt; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
             T { Layout.fillWidth: true; visible: text !== ""; wrapMode: Text.WordWrap; text: fenster.st.status; color: fenster.f(fenster.st.status_farbe) }
 
             Row {
@@ -290,7 +300,7 @@ Item {
                         color: fenster.st.bib === index ? farbe.flaeche_hell : (lzMaus.containsMouse ? farbe.flaeche_hell : "transparent")
                         border.color: fenster.st.bib === index ? farbe.cyan : "transparent"
                         T { x: 10; width: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
-                            text: lz.modelData.text; font.pixelSize: 13 }
+                            text: lz.modelData.text; font.pixelSize: Math.round(13 * schrift.faktor) }
                         MouseArea { id: lzMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: lora.bibWaehlen(lz.index) }
                     }
@@ -306,6 +316,31 @@ Item {
                 KleinKnopf { text: "✂  Bindung lösen"; onGeklickt: lora.loesen(ziel.currentIndex) }
                 Item { Layout.fillWidth: true }
                 KleinKnopf { text: "📂  Ordner"; onGeklickt: lora.ordner() }
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                KleinKnopf { text: "🧩  In die Auswahl"; onGeklickt: lora.bibAktion("auswahl")
+                             ToolTip.visible: auswahlMaus.hovered; ToolTip.delay: 500
+                             ToolTip.text: "Steht dann beim Malen unter ＋ LoRA"; HoverHandler { id: auswahlMaus } }
+                KleinKnopf { text: "🟡  Testwoche starten"; visible: fenster.st.phase !== "test" && fenster.st.phase !== "bereit"
+                             enabled: fenster.st.phase !== ""; onGeklickt: lora.bibAktion("testwoche") }
+                KleinKnopf { text: "🟢  Bestanden"; enabled: fenster.st.phase === "bereit"; onGeklickt: lora.bibUrteil(true, notiz.text) }
+                KleinKnopf { text: "🔴  Nicht bestanden"; enabled: fenster.st.phase === "test" || fenster.st.phase === "bereit"
+                             onGeklickt: lora.bibUrteil(false, notiz.text) }
+                KleinKnopf { text: "📦  Für Civitai packen"; onGeklickt: lora.bibAktion("packen")
+                             ToolTip.visible: packMaus.hovered; ToolTip.delay: 500
+                             ToolTip.text: "Legt LoRA, Lizenz, Hinweise und Beispielbilder in einen Ordner – hochgeladen wird nichts"
+                             HoverHandler { id: packMaus } }
+            }
+            TextField {
+                id: notiz
+                Layout.fillWidth: true
+                visible: fenster.st.phase === "test" || fenster.st.phase === "bereit"
+                implicitHeight: 38
+                placeholderText: "Notiz zum Test (freiwillig), z. B. bei Seitenansicht etwas unscharf"
+                color: farbe.text; placeholderTextColor: farbe.blass; font.family: schrift.familie; font.pixelSize: Math.round(14 * schrift.faktor); selectByMouse: true
+                background: Rectangle { radius: rund.klein; color: farbe.flaeche; border.color: notiz.activeFocus ? farbe.cyan : farbe.rand }
             }
         }
     }

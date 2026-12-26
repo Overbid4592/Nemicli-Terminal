@@ -16,6 +16,8 @@ from PySide6.QtGui import QDesktopServices
 
 QML_DATEI = "MusikFenster.qml"
 TITEL = "NemiCLI – Musik"
+# Pflicht-Hinweis der Lizenz von ACE Music V1 Flash (musik.auswahl; das Fenster lädt die Motoren nicht)
+HINWEIS_TEXT, HINWEIS_LINK = "ACE Music", "https://acemusic.ai"
 
 
 def _zahl(text) -> int | None:
@@ -37,11 +39,19 @@ class Bruecke(QObject):
         self._kopf = "🎵 Musik"
         self.songs: list[str] = []
         self.gewaehlt = -1
+        self.modelle: list[dict] = []
+        self.modell = ""
 
     def _stand(self) -> dict:
         return {"kopf": self._kopf, "status": "⏹ halte an …" if self._haelt else self._status,
                 "status_farbe": self._farbe, "laeuft": self.laeuft, "stopp_an": self.laeuft and not self._haelt,
-                "songs": [{"name": Path(p).stem, "pfad": p} for p in self.songs], "gewaehlt": self.gewaehlt}
+                "songs": [{"name": Path(p).stem, "pfad": p} for p in self.songs], "gewaehlt": self.gewaehlt,
+                "modelle": self.modelle, "modell": self.modell, "laenge_max": int(self._modell().get("max", 240)),
+                "planer_da": bool(self._modell().get("planer", True)), "hinweis_text": HINWEIS_TEXT,
+                "hinweis_link": HINWEIS_LINK}
+
+    def _modell(self) -> dict:
+        return next((m for m in self.modelle if m.get("id") == self.modell), {})
 
     stand = Property("QVariant", _stand, notify=geaendert)
 
@@ -83,7 +93,17 @@ class Bruecke(QObject):
         self._melden("🎵 starte …", "dim", True)
         self.leitung.senden({"op": "komponieren", "titel": e["titel"], "stil": e["stil"], "text": text,
                              "sekunden": int(f.get("sekunden") or 60), "bpm": bpm, "tonart": e["tonart"],
-                             "sprache": e["sprache"], "seed": seed, "planen": bool(f.get("planer"))})
+                             "sprache": e["sprache"], "seed": seed, "planen": bool(f.get("planer")),
+                             "modell": self.modell})
+
+    @Slot(str)
+    def modellWaehlen(self, kennung: str) -> None:  # noqa: N802 – Name in QML
+        if kennung != self.modell and not self.laeuft:
+            self.leitung.senden({"op": "modell", "id": kennung})
+
+    @Slot()
+    def hinweisOeffnen(self) -> None:  # noqa: N802 – Name in QML
+        QDesktopServices.openUrl(QUrl(HINWEIS_LINK))
 
     @Slot("QVariantMap", str)
     def covern(self, f: dict, vorlage: str) -> None:
@@ -171,6 +191,10 @@ class Bruecke(QObject):
             self._melden(f"✅ fertig: {ev.get('sekunden')} s Musik in {ev.get('rechnen')} s gerechnet "
                          f"(Seed {ev.get('seed')})", "ok", False)
             MusikFenster._oeffnen(pfad)
+        elif t == "modelle":
+            self.modelle = [m for m in ev.get("liste") or [] if isinstance(m, dict) and m.get("id")]
+            self.modell = str(ev.get("gewaehlt") or "")
+            self.geaendert.emit()
         elif t == "songs":
             if ev.get("name"):
                 self._kopf = f"🎵 Musik mit {ev['name']}"

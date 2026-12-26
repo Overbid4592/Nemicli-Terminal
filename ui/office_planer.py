@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QFormLa
                                QListWidget, QListWidgetItem, QPlainTextEdit, QStackedWidget, QTimeEdit, QVBoxLayout,
                                QWidget)
 
+from fehlertext import klar
 from buero import planer as PL
 from buero.datenbank import WertFehler
 from design import FARBE, schrift
@@ -575,7 +576,7 @@ class PlanerSeite(QWidget):
 
     # -- Termine ---------------------------------------------------------------------------
     def _fehler(self, e: Exception) -> None:
-        self.status.zeigen(f"⚠ {e}", "warn", 8)
+        self.status.zeigen(f"⚠ {klar(e)}", "warn", 8)
 
     def termin_neu(self) -> None:
         if self.planer is None:

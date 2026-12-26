@@ -1,4 +1,4 @@
-"""kugelknopf.py – Knopf „zur Kugel“ in der Titelleiste des Terminal-Fensters und die Verwandlung hin und zurück.
+"""kugelknopf.py – Knopf „zur Kugel“ in der Titelleiste (Terminal und /gui) und die Verwandlung hin und zurück.
 
 Die Titelleiste zeichnet Windows. Der Knopf ist deshalb ein eigenes kleines Fenster links neben den
 Fenster-Knöpfen, das dem Terminal gehört und mitwandert. Beim Verwandeln bewegt sich nur ein Abbild; das Fenster
@@ -126,6 +126,8 @@ class Knopf(QWidget):
 
     def _hell(self) -> bool:
         """Helle Striche auf dunkler Leiste."""
+        if (dunkel := getattr(self.parentWidget(), "leiste_dunkel", None)) is not None:
+            return bool(dunkel)                     # Fenster mit eigener Farbe der Titelleiste (/gui)
         if getattr(self.parentWidget(), "durchsichtig", False):
             return True                             # acrylic() stellt die Leiste dunkel
         return QGuiApplication.styleHints().colorScheme() != Qt.ColorScheme.Light
@@ -259,7 +261,8 @@ class Verwandlung(QWidget):
 
 
 class Kugelform(QObject):
-    """Steuert Knopf und Verwandlung eines Terminal-Fensters. Hängt sich über einen Ereignisfilter an."""
+    """Steuert Knopf und Verwandlung eines NemiCLI-Fensters (Terminal oder /gui). Hängt sich über einen
+    Ereignisfilter an."""
 
     def __init__(self, fenster: QWidget, grund: str, akzent: str, akzent2: str) -> None:
         super().__init__(fenster)
@@ -267,6 +270,7 @@ class Kugelform(QObject):
         self._farben = (QColor(grund), QColor(akzent), QColor(akzent2))
         self.form = "fenster"
         self.arbeitet = self.frage = False
+        self.ruht = False                           # ein anderes Fenster (/gui) steht gerade für die Sitzung
         self._platz: QRect | None = None            # Lage des Fensters, bevor es zur Kugel wurde
         self._abbild: QPixmap | None = None
         self._lauf: Verwandlung | None = None
@@ -281,12 +285,27 @@ class Kugelform(QObject):
 
     # --- Meldungen
     def _melden(self) -> None:
-        kugelform.fenster_melden(self.form, self.arbeitet, self.frage)
+        if not self.ruht:
+            kugelform.fenster_melden(self.form, self.arbeitet, self.frage)
+
+    def melden(self) -> None:
+        """Erneut bei der Kugel melden, z. B. nachdem ein Vorgänger im selben Prozess sich abgemeldet hat."""
+        self._melden()
 
     def stand_setzen(self, name: str, an: bool) -> None:
         """arbeitet · frage: Die Kugel dreht ihren Ring und sagt Bescheid."""
         if getattr(self, name) != an:
             setattr(self, name, an)
+            self._melden()
+
+    def ruhen(self, an: bool) -> None:
+        """Solange ein anderes Fenster der Sitzung (/gui) die Kugel führt: weder melden noch holen lassen.
+        Danach meldet sich dieses Fenster wieder als Fenster."""
+        if self.ruht == an:
+            return
+        self.ruht = an
+        if not an:
+            self.form = "fenster"
             self._melden()
 
     def eventFilter(self, obj, ev) -> bool:
@@ -338,7 +357,7 @@ class Kugelform(QObject):
         return f is not None and f.get("pid") != os.getpid()
 
     def _ticken(self) -> None:
-        if self._lauf is not None:
+        if self._lauf is not None or self.ruht:
             return
         self.knopf.platzieren()                     # Skalierung, Bildschirmwechsel, Vollbild
         if kugelform.geholt():

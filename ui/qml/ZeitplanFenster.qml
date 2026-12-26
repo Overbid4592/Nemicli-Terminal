@@ -26,7 +26,7 @@ Item {
 
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
-    component Beschriftung: T { color: farbe.dim; font.pixelSize: 13 }
+    component Beschriftung: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
 
     component Chip: Rectangle {
         id: chip
@@ -39,7 +39,7 @@ Item {
         color: an ? Qt.alpha(farbe.cyan, 0.2) : (chipMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
         border.color: an ? farbe.cyan : farbe.rand
         Behavior on color { ColorAnimation { duration: 160 } }
-        T { id: chipText; anchors.centerIn: parent; text: chip.text; font.bold: chip.an; color: chip.an ? farbe.text : farbe.dim; font.pixelSize: 14 }
+        T { id: chipText; anchors.centerIn: parent; text: chip.text; font.bold: chip.an; color: chip.an ? farbe.text : farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor) }
         MouseArea { id: chipMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chip.geklickt() }
     }
 
@@ -56,7 +56,7 @@ Item {
             text: (index < 10 ? "0" : "") + index
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            font.pixelSize: 22
+            font.pixelSize: Math.round(22 * schrift.faktor)
             font.bold: Math.abs(Tumbler.displacement) < 0.5
             color: Math.abs(Tumbler.displacement) < 0.5 ? farbe.text : farbe.blass
             opacity: 1.0 - Math.abs(Tumbler.displacement) / (rad.visibleItemCount / 2)
@@ -74,8 +74,8 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            T { text: "📅 Zeitplan"; font.pixelSize: 26; font.bold: true }
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
+            T { text: "📅 Zeitplan"; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                 text: "Aufträge, die NemiCLI zu festen Zeiten von selbst erledigt. Der Bericht landet danach im Ordner Berichte." }
 
             Karte {
@@ -94,12 +94,12 @@ Item {
                             x: index ? monatKopf.width - width : 0
                             width: 34; height: 34; radius: 17
                             color: pfeilMaus.containsMouse ? farbe.flaeche_hell : "transparent"
-                            T { anchors.centerIn: parent; text: modelData[0]; font.pixelSize: 20; color: farbe.dim }
+                            T { anchors.centerIn: parent; text: modelData[0]; font.pixelSize: Math.round(20 * schrift.faktor); color: farbe.dim }
                             MouseArea { id: pfeilMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: zeitplan.monatWechseln(modelData[1]) }
                         }
                     }
-                    T { anchors.centerIn: parent; text: fenster.st.monat.titel; font.bold: true; font.pixelSize: 16 }
+                    T { anchors.centerIn: parent; text: fenster.st.monat.titel; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
                 }
                 Grid {
                     id: wochentage
@@ -108,7 +108,7 @@ Item {
                     Repeater {
                         model: fenster.st.tage_namen
                         delegate: T { required property string modelData; width: wochentage.width / 7
-                            horizontalAlignment: Text.AlignHCenter; text: modelData; color: farbe.blass; font.pixelSize: 12 }
+                            horizontalAlignment: Text.AlignHCenter; text: modelData; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                     }
                 }
                 Grid {
@@ -135,7 +135,7 @@ Item {
                                 T {
                                     anchors.centerIn: parent
                                     text: zelle.modelData.tag
-                                    font.pixelSize: 13
+                                    font.pixelSize: Math.round(13 * schrift.faktor)
                                     font.bold: zelle.modelData.markiert || zelle.modelData.gewaehlt
                                     color: zelle.modelData.gewaehlt ? farbe.grund : (zelle.modelData.im_monat ? farbe.text : farbe.blass)
                                     opacity: zelle.modelData.im_monat ? 1 : 0.45
@@ -147,7 +147,7 @@ Item {
                     }
                 }
             }
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.tag_text; font.pixelSize: 13 }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.tag_text; font.pixelSize: Math.round(13 * schrift.faktor) }
 
             Beschriftung { text: "Aufträge" }
             Rectangle {
@@ -176,7 +176,7 @@ Item {
                             id: eintragSpalte
                             x: 10; y: 7; width: parent.width - 20
                             T { width: parent.width; text: eintrag.modelData.name; font.bold: true; elide: Text.ElideRight }
-                            T { width: parent.width; text: eintrag.modelData.zeile; color: farbe.dim; font.pixelSize: 12; wrapMode: Text.WordWrap }
+                            T { width: parent.width; text: eintrag.modelData.zeile; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor); wrapMode: Text.WordWrap }
                         }
                         MouseArea { id: eintragMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: zeitplan.waehlen(eintrag.modelData.name) }
@@ -216,7 +216,7 @@ Item {
                 maximumLength: 60
                 placeholderText: "z. B. Morgenbericht"
                 color: farbe.text; placeholderTextColor: farbe.blass
-                font.family: schrift.familie; font.pixelSize: 16
+                font.family: schrift.familie; font.pixelSize: Math.round(16 * schrift.faktor)
                 selectByMouse: true
                 background: Rectangle { radius: rund.mittel; color: farbe.flaeche; border.width: name.activeFocus ? 2 : 1
                                         border.color: name.activeFocus ? farbe.cyan : farbe.rand }
@@ -237,7 +237,7 @@ Item {
                         id: auftrag
                         wrapMode: TextArea.Wrap
                         color: farbe.text; placeholderTextColor: farbe.blass
-                        font.family: schrift.familie; font.pixelSize: 15
+                        font.family: schrift.familie; font.pixelSize: Math.round(15 * schrift.faktor)
                         placeholderText: "z. B. Schau dir das System an und schreib mir einen kurzen Bericht."
                         background: null; padding: 12; selectByMouse: true
                     }
@@ -276,7 +276,7 @@ Item {
                         anchors.centerIn: parent
                         spacing: 2
                         Rad { id: stunde; anzahl: 24; onCurrentIndexChanged: if (fenster.radBereit) zeitplan.zeitSetzen(currentIndex, minute.currentIndex) }
-                        T { text: ":"; font.pixelSize: 22; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                        T { text: ":"; font.pixelSize: Math.round(22 * schrift.faktor); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
                         Rad { id: minute; anzahl: 60; onCurrentIndexChanged: if (fenster.radBereit) zeitplan.zeitSetzen(stunde.currentIndex, currentIndex) }
                     }
                 }
@@ -284,8 +284,8 @@ Item {
                     visible: fenster.st.art === "einmal"
                     spacing: 4
                     Beschriftung { text: "Datum" }
-                    T { text: "📌 " + fenster.st.datum; font.bold: true; font.pixelSize: 18 }
-                    T { text: "Tag im Kalender anklicken"; color: farbe.blass; font.pixelSize: 12 }
+                    T { text: "📌 " + fenster.st.datum; font.bold: true; font.pixelSize: Math.round(18 * schrift.faktor) }
+                    T { text: "Tag im Kalender anklicken"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                 }
                 Row {
                     visible: fenster.st.art === "intervall"
@@ -298,22 +298,22 @@ Item {
                             width: 38; height: 42; radius: rund.klein
                             color: abMaus.pressed ? farbe.flaeche_hoch : (abMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
                             border.color: farbe.rand
-                            T { anchors.centerIn: parent; text: modelData; font.pixelSize: 18; color: farbe.dim }
+                            T { anchors.centerIn: parent; text: modelData; font.pixelSize: Math.round(18 * schrift.faktor); color: farbe.dim }
                             MouseArea { id: abMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: zeitplan.abstandSetzen(fenster.st.abstand + (index ? 1 : -1)) }
                         }
                     }
                     Rectangle { width: 70; height: 42; radius: rund.klein; color: farbe.flaeche; border.color: farbe.rand
-                        T { anchors.centerIn: parent; text: fenster.st.abstand; font.bold: true; font.pixelSize: 16 } }
+                        T { anchors.centerIn: parent; text: fenster.st.abstand; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) } }
                     Chip { text: fenster.st.in_stunden ? "Stunden" : "Minuten"; an: true; onGeklickt: zeitplan.stundenUmschalten() }
                 }
             }
 
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.vorschau; color: fenster.f(fenster.st.vorschau_farbe); font.pixelSize: 15 }
-            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.stand_text; color: farbe.dim; font.pixelSize: 13 }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.vorschau; color: fenster.f(fenster.st.vorschau_farbe); font.pixelSize: Math.round(15 * schrift.faktor) }
+            T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.stand_text; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
             RowLayout {
                 Layout.fillWidth: true
-                T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.bericht; color: farbe.dim; font.pixelSize: 13 }
+                T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.bericht; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                 WellenKnopf { visible: fenster.st.bericht_da; text: "📄  Letzten Bericht öffnen"; grundfarbe: farbe.flaeche_hoch
                               onGeklickt: zeitplan.berichtOeffnen() }
             }

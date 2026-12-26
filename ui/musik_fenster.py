@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QFont
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget)
 
 from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label, leitung_oeffnen
@@ -79,6 +79,11 @@ class MusikFenster(QWidget):
         v.addWidget(label("Beschreib, was du hören möchtest. Die KI macht daraus Stil und Liedtext – "
                           "beides kannst du danach ändern.", 9.5, "dim"))
 
+        self.modell = QComboBox()
+        self.modell.activated.connect(lambda _i: self.leitung.senden({"op": "modell", "id": self.modell.currentData()}))
+        hinweis = label('<a href="https://acemusic.ai" style="color:%s">ACE Music</a>' % FARBE["cyan"], 9.5, "dim", umbruch=False)
+        hinweis.setOpenExternalLinks(True)
+        v.addLayout(_zeile("Modell", self.modell, None, "Musikmodelle von", hinweis))
         v.addWidget(label("Dein Wunsch", 10, "dim"))
         self.wunsch = _text("z. B. ein fröhlicher Sommer-Song über einen Roadtrip ans Meer, mit Frauenstimme", 84)
         v.addWidget(self.wunsch)
@@ -187,7 +192,8 @@ class MusikFenster(QWidget):
         self._melden("🎵 starte …", "dim", True)
         self.leitung.senden({"op": "komponieren", "titel": e["titel"], "stil": e["stil"], "text": text,
                              "sekunden": self.laenge.value(), "bpm": bpm, "tonart": e["tonart"],
-                             "sprache": e["sprache"], "seed": seed, "planen": self.planer.isChecked()})
+                             "sprache": e["sprache"], "seed": seed, "planen": self.planer.isChecked(),
+                             "modell": self.modell.currentData()})
 
     def covern(self, vorlage: str | None):
         if self.laeuft:
@@ -255,6 +261,14 @@ class MusikFenster(QWidget):
             self._melden(f"✅ fertig: {ev.get('sekunden')} s Musik in {ev.get('rechnen')} s gerechnet "
                          f"(Seed {ev.get('seed')})", "ok", False)
             self._oeffnen(pfad)
+        elif t == "modelle":
+            self.modell.clear()
+            for m in ev.get("liste") or []:
+                self.modell.addItem(m["name"], m["id"])
+                if m["id"] == ev.get("gewaehlt"):
+                    self.modell.setCurrentIndex(self.modell.count() - 1)
+                    self.laenge.setMaximum(int(m["max"]))
+                    self.planer.setVisible(bool(m.get("planer")))
         elif t == "songs":
             if ev.get("name"):
                 self.kopf.setText(f"🎵 Musik mit {ev['name']}")

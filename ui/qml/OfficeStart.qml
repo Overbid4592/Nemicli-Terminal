@@ -18,6 +18,15 @@ Item {
         property string titel
         property string tipp
         signal geklickt()
+        activeFocusOnTab: true
+        Keys.onReturnPressed: if (enabled) geklickt()
+        Keys.onEnterPressed: if (enabled) geklickt()
+        Keys.onSpacePressed: if (enabled) geklickt()
+        Rectangle {                                    // Tastatur-Fokus sichtbar
+            anchors.fill: parent; radius: parent.radius; z: 1
+            color: "transparent"; border.width: 2; border.color: farbe.text
+            visible: parent.activeFocus
+        }
         implicitWidth: knText.implicitWidth + 22
         implicitHeight: 34
         radius: 8
@@ -26,7 +35,7 @@ Item {
         scale: knMaus.pressed ? 0.95 : 1
         Behavior on color { ColorAnimation { duration: 140 } }
         Behavior on scale { NumberAnimation { duration: 110 } }
-        T { id: knText; anchors.centerIn: parent; text: kn.titel; font.pixelSize: 14 }
+        T { id: knText; anchors.centerIn: parent; text: kn.titel; font.pixelSize: Math.round(14 * schrift.faktor) }
         ToolTip.visible: knMaus.containsMouse && kn.tipp !== ""; ToolTip.delay: 500; ToolTip.text: kn.tipp
         MouseArea { id: knMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: kn.geklickt() }
@@ -35,7 +44,7 @@ Item {
     component Eintrag: MenuItem {
         id: me
         implicitWidth: 260
-        contentItem: T { text: me.text; font.pixelSize: 13; leftPadding: 6 }
+        contentItem: T { text: me.text; font.pixelSize: Math.round(13 * schrift.faktor); leftPadding: 6 }
         background: Rectangle { radius: 6; color: me.highlighted ? farbe.flaeche_hell : "transparent" }
     }
 
@@ -70,13 +79,13 @@ Item {
                 Behavior on shadowOpacity { NumberAnimation { duration: 220 } }
             }
             Text { x: 18; y: 12; height: 56; verticalAlignment: Text.AlignVCenter; visible: ka.modelData.bild === ""
-                   text: ka.modelData.zeichen; font.pixelSize: 38; color: "white" }
+                   text: ka.modelData.zeichen; font.pixelSize: Math.round(38 * schrift.faktor); color: "white" }
             Image { x: 16; y: 12; width: 54; height: 54; visible: ka.modelData.bild !== ""; source: ka.modelData.bild
                     smooth: true; mipmap: true }
             Text { x: 20; y: 72; text: ka.modelData.titel; color: "white"; font.family: schrift.familie
-                   font.pixelSize: 20; font.bold: true }
+                   font.pixelSize: Math.round(20 * schrift.faktor); font.bold: true }
             Text { x: 20; y: 102; width: parent.width - 30; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
-                   text: ka.modelData.unter; color: Qt.rgba(1, 1, 1, 0.85); font.family: schrift.familie; font.pixelSize: 12 }
+                   text: ka.modelData.unter; color: Qt.rgba(1, 1, 1, 0.85); font.family: schrift.familie; font.pixelSize: Math.round(12 * schrift.faktor) }
         }
         ToolTip.visible: kaMaus.containsMouse; ToolTip.delay: 600; ToolTip.text: ka.modelData.titel + " – " + ka.modelData.unter
         MouseArea { id: kaMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -98,8 +107,8 @@ Item {
         anchors { fill: parent; leftMargin: 40; rightMargin: 40; topMargin: 30; bottomMargin: 16 }
         spacing: 14
 
-        T { Layout.fillWidth: true; text: seite.st.gruss; font.pixelSize: 26; font.bold: true; elide: Text.ElideRight }
-        T { Layout.fillWidth: true; color: farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap
+        T { Layout.fillWidth: true; text: seite.st.gruss; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true; elide: Text.ElideRight }
+        T { Layout.fillWidth: true; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap
             text: "Neues Dokument anlegen, eins öffnen – oder einfach eine Datei hier hineinziehen." }
 
         Flow {
@@ -112,7 +121,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 8
             spacing: 10
-            T { text: "Zuletzt benutzt"; font.pixelSize: 17; font.bold: true }
+            T { text: "Zuletzt benutzt"; font.pixelSize: Math.round(17 * schrift.faktor); font.bold: true }
             Item { Layout.fillWidth: true }
             TextField {
                 id: suche
@@ -122,7 +131,7 @@ Item {
                 color: farbe.text
                 placeholderTextColor: farbe.blass
                 font.family: schrift.familie
-                font.pixelSize: 14
+                font.pixelSize: Math.round(14 * schrift.faktor)
                 selectByMouse: true
                 leftPadding: 12
                 background: Rectangle { radius: 9; color: farbe.flaeche
@@ -143,7 +152,7 @@ Item {
                 id: rettungZeile
                 anchors { fill: parent; leftMargin: 14; rightMargin: 10; topMargin: 8; bottomMargin: 8 }
                 spacing: 8
-                T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: seite.st.rettung; font.pixelSize: 14 }
+                T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: seite.st.rettung; font.pixelSize: Math.round(14 * schrift.faktor) }
                 Knopf { titel: "🛟 Wiederherstellen"; tipp: "Die gesicherten Fassungen als neue Reiter öffnen"
                         onGeklickt: office.wiederherstellen() }
                 Knopf { titel: "Verwerfen"; tipp: "Die Sicherungen löschen (die Originale bleiben, wie sie sind)"
@@ -205,7 +214,7 @@ Item {
                         clip: true
                         color: "#6b6b78"
                         font.family: schrift.familie
-                        font.pixelSize: 7
+                        font.pixelSize: Math.round(7 * schrift.faktor)
                     }
                     Column {
                         x: 6; y: 8
@@ -226,7 +235,7 @@ Item {
                                         border.width: 1
                                         Text { anchors { fill: parent; leftMargin: 2 } verticalAlignment: Text.AlignVCenter
                                                elide: Text.ElideRight; text: parent.modelData; color: "#4a4a55"
-                                               font.family: schrift.familie; font.pixelSize: 7 }
+                                               font.family: schrift.familie; font.pixelSize: Math.round(7 * schrift.faktor) }
                                     }
                                 }
                             }
@@ -248,12 +257,12 @@ Item {
                     width: 46; height: 20; radius: 6
                     color: kk.modelData.abzeichen
                     Text { anchors.centerIn: parent; text: kk.modelData.endung; color: "white"; font.bold: true
-                           font.family: schrift.familie; font.pixelSize: 10 }
+                           font.family: schrift.familie; font.pixelSize: Math.round(10 * schrift.faktor) }
                 }
                 T { x: 12; y: 176; width: 156; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideMiddle
-                    text: kk.modelData.name; font.bold: true; font.pixelSize: 13 }
+                    text: kk.modelData.name; font.bold: true; font.pixelSize: Math.round(13 * schrift.faktor) }
                 T { x: 12; y: 198; width: 156; horizontalAlignment: Text.AlignHCenter; text: kk.modelData.wann
-                    color: farbe.blass; font.pixelSize: 11 }
+                    color: farbe.blass; font.pixelSize: Math.round(11 * schrift.faktor) }
                 ToolTip.visible: kkMaus.containsMouse; ToolTip.delay: 700; ToolTip.text: kk.modelData.pfad
                 MouseArea {
                     id: kkMaus
@@ -275,7 +284,7 @@ Item {
                 }
             }
         }
-        T { visible: seite.st.leer; color: farbe.blass; font.pixelSize: 14
+        T { visible: seite.st.leer; color: farbe.blass; font.pixelSize: Math.round(14 * schrift.faktor)
             text: "Hier erscheinen deine Dokumente, sobald du eins öffnest oder speicherst." }
     }
 
@@ -289,6 +298,6 @@ Item {
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: 180 } }
         Rectangle { anchors.fill: parent; radius: parent.radius; color: farbe.cyan; opacity: 0.07 }
-        T { anchors.centerIn: parent; text: "⬇  Loslassen – die Datei wird geöffnet"; font.pixelSize: 20; color: farbe.cyan }
+        T { anchors.centerIn: parent; text: "⬇  Loslassen – die Datei wird geöffnet"; font.pixelSize: Math.round(20 * schrift.faktor); color: farbe.cyan }
     }
 }

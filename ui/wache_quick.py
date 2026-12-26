@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import quickbasis
+import rueckfrage
 import wache_fenster as WF
 from gui_fenster import _dunkler_rahmen, app_vorbereiten
 import threading
@@ -19,7 +20,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QVBoxLayout, QWidget
 
 from design import FARBE
 
@@ -390,10 +391,6 @@ def gruppen_ansicht(alarme: list[dict], offene: set[str], gewaehlt: str) -> list
     return raus
 
 
-def _signatur_farbe(sig: str) -> str:
-    return "ok" if sig.startswith("signiert:") else "fehler" if sig.startswith(("VORSICHT", "NICHT")) else "warn"
-
-
 def steckbrief_ansicht(a: dict, vorschlag: dict | None = None) -> dict:
     """Alles für die rechte Seite eines Alarms – Texte fertig, Farben als Namen."""
     name = str(a.get("programm") or a.get("subjekt") or a.get("titel") or "–")
@@ -432,14 +429,15 @@ def steckbrief_ansicht(a: dict, vorschlag: dict | None = None) -> dict:
         "pfad_zeile": f"Alarme  ›  {name}  ›  {a.get('zeit', '')}",
         "pille": f"{a.get('symbol', '')} {a.get('status_text', '')}".strip(), "pille_farbe": WF.ART_FARBE.get(art, "dim"),
         "satz": str(a.get("satz") or ""),
-        "kacheln": [{"titel": str(t), "wert": str(w), "farbe": str(fb)} for t, w, fb in (a.get("kacheln") or [])[:4]],
+        "kacheln": [{"titel": str(t), "wert": str(w), "farbe": str(fb), "zusatz": str(z[0]) if z else ""}
+                    for t, w, fb, *z in (a.get("kacheln") or [])[:4]],
         "aufgabe": aufgabe, "vorschlag": vs,
         "urteile": [{"wert": w, "zeichen": z, "text": t, "farbe": fb} for w, z, t, fb in WF.URTEIL_KNOEPFE
                     if w != "erledigt" or a.get("status") == "echt"],
         "exe": bool(a.get("exe")),
         "reiter": [f"{t} ({zahlen[i]})" if zahlen.get(i) else t for i, t in enumerate(WF.REITER)],
         "belege": zeilen,
-        "signatur": {"text": f"🔐 {sig}", "farbe": _signatur_farbe(sig)} if sig else None,
+        "signatur": {"text": f"🔐 {sig}", "farbe": WF.signatur_farbe(sig)} if sig else None,
         "bekannt": [f"✅ bekannt: {b}" for b in a.get("bekannt") or []],
         "einordnung": f"📊 {a['einordnung']}" if a.get("einordnung") else "",
         "urteil_von": f"Urteil von {a['urteil_von']}: {a.get('begruendung') or '–'}" if a.get("urteil_von") else "",
@@ -1030,7 +1028,7 @@ class WacheQuickFenster(QWidget):
         self.leitung.senden(auftrag)
 
     def frage(self, titel: str, text: str) -> bool:
-        return QMessageBox.question(self, titel, text) == QMessageBox.StandardButton.Yes
+        return rueckfrage.fragen(self, titel, text, nein="Nein")
 
     def ordner_waehlen(self) -> str:
         return QFileDialog.getExistingDirectory(self, "Ordner bewachen")
@@ -1099,6 +1097,8 @@ def starten() -> int:
             _vermerken(f"Wache-Fenster (Qt Quick) Fehler, altes Fenster: {e}")
     if fenster is None:
         fenster = WF.WacheFenster(leitung)
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.Wache")
     _dunkler_rahmen(fenster)
     fenster.show()
     return app.exec()

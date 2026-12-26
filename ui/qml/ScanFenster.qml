@@ -135,14 +135,14 @@ Item {
                     NumberAnimation { from: 1; to: 1.06; duration: 900; easing.type: Easing.InOutSine }
                     NumberAnimation { from: 1.06; to: 1; duration: 900; easing.type: Easing.InOutSine }
                 }
-                T { anchors.centerIn: parent; anchors.verticalCenterOffset: -4; text: fenster.s.zeichen || ""; font.pixelSize: 38 }
+                T { anchors.centerIn: parent; anchors.verticalCenterOffset: -4; text: fenster.s.zeichen || ""; font.pixelSize: Math.round(38 * schrift.faktor) }
             }
         }
         T {
             anchors { top: ring.bottom; topMargin: 14; horizontalCenter: ring.horizontalCenter }
             visible: fenster.s.anteil >= 0
             text: Math.round((fenster.s.anteil || 0) * 100) + " %"
-            color: fenster.f(fenster.farbname); font.bold: true; font.pixelSize: 18
+            color: fenster.f(fenster.farbname); font.bold: true; font.pixelSize: Math.round(18 * schrift.faktor)
         }
     }
 
@@ -157,8 +157,8 @@ Item {
             id: rechts
             width: parent.width
             spacing: 12
-            T { text: (fenster.s.titel || "").toUpperCase(); color: fenster.f("cyan"); font.pixelSize: 13; font.bold: true; font.letterSpacing: 2 }
-            T { objectName: "kopf"; text: fenster.s.kopf || ""; font.pixelSize: 40; font.bold: true }
+            T { text: (fenster.s.titel || "").toUpperCase(); color: fenster.f("cyan"); font.pixelSize: Math.round(13 * schrift.faktor); font.bold: true; font.letterSpacing: 2 }
+            T { objectName: "kopf"; text: fenster.s.kopf || ""; font.pixelSize: Math.round(40 * schrift.faktor); font.bold: true }
             T { width: parent.width; visible: text !== ""; text: fenster.s.unter || ""; color: farbe.dim; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight }
             Rectangle { width: parent.width; height: 1; color: farbe.rand }
             Repeater {
@@ -178,10 +178,10 @@ Item {
                     width: rechts.width
                     spacing: 1
                     T { width: parent.width; text: modelData.text; elide: Text.ElideRight }
-                    T { width: parent.width; text: modelData.unter; color: farbe.blass; font.pixelSize: 12; elide: Text.ElideMiddle }
+                    T { width: parent.width; text: modelData.unter; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideMiddle }
                 }
             }
-            T { visible: (fenster.s.mehr || 0) > 0; text: "… und " + fenster.s.mehr + " weitere im Bericht"; color: farbe.blass; font.pixelSize: 12 }
+            T { visible: (fenster.s.mehr || 0) > 0; text: "… und " + fenster.s.mehr + " weitere im Bericht"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
             T { width: parent.width; visible: text !== ""; text: fenster.s.meldung || ""; color: fenster.f("cyan"); wrapMode: Text.WordWrap }
         }
     }

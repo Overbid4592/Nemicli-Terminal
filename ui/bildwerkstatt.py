@@ -1,8 +1,8 @@
 """bildwerkstatt.py – 🎨 Bild-Werkstatt (/pic, /atelier, /lora, /kugel motive): ein Fenster mit den Reitern 🎨 Malen,
-🖼 Galerie, 🔮 Motive und 🧬 LoRA.
+🖼 Galerie, 🔮 Motive, 🧬 LoRA und 📸 LoRA-Bilder.
 
 Malen ist das Krea-Atelier (atelier_quick), Galerie das Raster aller Bilder (galerie_quick), Motive die Kugel-Motive
-(motive_quick), LoRA die LoRA-Werkstatt (lora_quick); sie liegen übereinander in einem Stapel. Es gibt einen Prozess und eine Leitung zur Sitzung: jede Seite bekommt eine
+(motive_quick), LoRA die LoRA-Werkstatt (lora_quick), LoRA-Bilder die Serien zum Trainieren (serie_quick); sie liegen übereinander in einem Stapel. Es gibt einen Prozess und eine Leitung zur Sitzung: jede Seite bekommt eine
 Weiche, die ihre Aufträge mit {"bereich": …} etikettiert und nur die Ereignisse ihres Bereichs weitergibt.
 Ereignisse ohne Etikett gelten dem ganzen Fenster („vorne“ mit Reiter). Fällt das Qt-Quick-Fenster einer Seite aus
 (Config `atelier_fenster_alt` / `galerie_fenster_alt` / `motive_fenster_alt` / `lora_fenster_alt` oder QML-Fehler), steht dort das bisherige
@@ -16,9 +16,10 @@ from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from design import FARBE
 
-REITER = ("malen", "galerie", "motive", "lora")
+REITER = ("malen", "galerie", "motive", "lora", "serie")
 TITEL = "NemiCLI – Bild-Werkstatt"
-REITER_TEXT = {"malen": ("Malen", "🎨"), "galerie": ("Galerie", "🖼"), "motive": ("Motive", "🔮"), "lora": ("LoRA", "🧬")}
+REITER_TEXT = {"malen": ("Malen", "🎨"), "galerie": ("Galerie", "🖼"), "motive": ("Motive", "🔮"), "lora": ("LoRA", "🧬"),
+               "serie": ("LoRA-Bilder", "📸")}
 
 
 class Weiche(QObject):
@@ -98,6 +99,19 @@ def _lora_bauen(weiche):
     return LoraFenster(weiche)
 
 
+def _serie_bauen(weiche):
+    import serie_quick as SQ
+    try:
+        neu, warnungen = SQ.bauen(weiche)
+        if not warnungen:
+            return neu
+        quickbasis.vermerken("Bild-Werkstatt LoRA-Bilder: Qt Quick nicht geladen: " + " | ".join(warnungen)[:800])
+        neu.deleteLater()
+    except Exception as e:
+        quickbasis.vermerken(f"Bild-Werkstatt LoRA-Bilder: Qt-Quick-Fehler: {e}")
+    return SQ.ersatz()
+
+
 class BildWerkstatt(QWidget):
     def __init__(self, leitung, reiter: str = "malen"):
         super().__init__()
@@ -128,14 +142,28 @@ class BildWerkstatt(QWidget):
 
         self.stapel = QStackedWidget()
         self.seiten = {"malen": _malen_bauen(self.weichen["malen"]), "galerie": _galerie_bauen(self.weichen["galerie"]),
-                       "motive": _motive_bauen(self.weichen["motive"]), "lora": _lora_bauen(self.weichen["lora"])}
+                       "motive": _motive_bauen(self.weichen["motive"]), "lora": _lora_bauen(self.weichen["lora"]),
+                       "serie": _serie_bauen(self.weichen["serie"])}
         for name in REITER:
             self.stapel.addWidget(self.seiten[name])
         lay.addWidget(self.stapel, 1)
         motive = getattr(self.seiten["motive"], "bruecke", None)
         if motive is not None and hasattr(self.seiten["malen"], "angehalten"):
             self.seiten["malen"].angehalten.connect(motive.anhalten)
+        for name in ("galerie", "serie"):
+            seite = getattr(self.seiten[name], "bruecke", None)
+            if seite is not None and hasattr(seite, "loraGewuenscht"):
+                seite.loraGewuenscht.connect(self._lora_aus)
         self.zeigen(reiter)
+
+    def _lora_aus(self, pfade: list) -> None:
+        """Ausgewählte Bilder (Galerie, LoRA-Bilder) werden die Auswahl im Reiter LoRA."""
+        seite = getattr(self.seiten["lora"], "bruecke", self.seiten["lora"])
+        if hasattr(seite, "nur_diese"):
+            seite.nur_diese(pfade)
+        elif hasattr(seite, "dazu"):
+            seite.dazu(pfade)
+        self.zeigen("lora")
 
     def zeigen(self, reiter: str) -> None:
         reiter = reiter if reiter in REITER else "malen"
@@ -167,6 +195,9 @@ class BildWerkstatt(QWidget):
     def keyPressEvent(self, e):  # noqa: N802
         """ESC aus dem LoRA-, Galerie- oder Motive-Reiter hält das Malen an, auch das der Motive (im Malen-Reiter fängt das Atelier ESC
         selbst; die Galerie nimmt ESC zuerst für Großansicht und Auswahl)."""
+        if e.key() == Qt.Key.Key_Escape and self.reiter() == "serie" and hasattr(self.seiten["serie"], "bruecke"):
+            self.seiten["serie"].bruecke.stoppen()
+            return
         if e.key() == Qt.Key.Key_Escape and hasattr(self.seiten["malen"], "_anhalten"):
             self.seiten["malen"]._anhalten()
             return
@@ -181,6 +212,8 @@ def starten(argumente: list[str] | None = None) -> int:
         return 1
     reiter = next((a for a in argumente or [] if a in REITER), "malen")
     fenster = BildWerkstatt(leitung, reiter)
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.Bildwerkstatt")
     _dunkler_rahmen(fenster)
     fenster.show()
     return app.exec()

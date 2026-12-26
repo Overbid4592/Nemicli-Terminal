@@ -4,7 +4,7 @@ import Nemi
 import Steuer
 
 // Kopf über dem Chat (gui_quick.py): links Seitenleiste aufklappen, Profilbild mit Name der Persönlichkeit und das
-// Modellmenü, mittig Chat | Work, rechts Einlese-Speicher, Status und Hell/Dunkel. Durchsichtig – das Leuchten des
+// Modellmenü, rechts Einlese-Speicher, Status und Hell/Dunkel. Durchsichtig – das Leuchten des
 // Fensters scheint durch. Daten: gui.kopf, gui.leiste (offen, name, buchstabe, bild).
 Item {
     id: kopf
@@ -13,6 +13,7 @@ Item {
     readonly property real f: schrift.faktor
     readonly property var k: gui.kopf
     readonly property var sp: k.speicher
+    readonly property var kx: k.kontext
     readonly property color tinte: farbe.text
     readonly property color schein: Qt.rgba(tinte.r, tinte.g, tinte.b, 0.06)
 
@@ -148,8 +149,9 @@ Item {
         }
     }
 
-    Rectangle {                                        // Chat | Work: der Knopf gleitet zur Wahl
+    Rectangle {                                        // Chat | Work: ausgeblendet, das Fenster hat immer alle Werkzeuge
         id: pille
+        visible: false
         anchors.centerIn: parent
         width: Math.round(208 * kopf.f)
         height: Math.round(38 * kopf.f)
@@ -207,6 +209,29 @@ Item {
     Row {
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 8
+        Rectangle {                                    // Kontext: wie voll das Gedächtnis des Modells ist, Ampelfarbe
+            id: kontext
+            anchors.verticalCenter: parent.verticalCenter
+            visible: kopf.kx.an
+            width: Math.round(120 * kopf.f)
+            height: Math.round(20 * kopf.f)
+            radius: 6
+            color: farbe.flaeche_hell
+            clip: true
+            Rectangle {
+                width: Math.max(height, parent.width * kopf.kx.anteil)
+                height: parent.height
+                radius: 6
+                color: kopf.kx.farbe !== "" ? kopf.kx.farbe : farbe.ok
+                opacity: 0.85
+                Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+            }
+            TX { anchors.centerIn: parent; text: kopf.kx.text; gr: 10.5; font.bold: true; color: "#ffffff" }
+            ToolTip.visible: kxMaus.containsMouse
+            ToolTip.delay: 400
+            ToolTip.text: kopf.kx.tipp
+            MouseArea { id: kxMaus; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+        }
         Rectangle {                                    // Einlese-Speicher: Aufschrift mittig, Farbe nach Füllstand
             id: speicher
             anchors.verticalCenter: parent.verticalCenter
@@ -238,7 +263,6 @@ Item {
             width: Math.min(statusZeile.implicitWidth + 24, Math.max(60, kopf.width / 2 - pille.width / 2 - 140))
             height: Math.round(30 * kopf.f)
             radius: height / 2
-            color: "transparent"
             border.width: 1
             border.color: farbe.rand
             Row {
@@ -269,10 +293,20 @@ Item {
                     color: farbe.dim
                 }
             }
-            ToolTip.visible: statusMaus.containsMouse && kopf.k.status !== ""
+            color: statusMaus.containsMouse ? farbe.flaeche_hell : "transparent"
+            ToolTip.visible: statusMaus.containsMouse
             ToolTip.delay: 500
-            ToolTip.text: kopf.k.status
-            MouseArea { id: statusMaus; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+            ToolTip.text: (kopf.k.status !== "" ? kopf.k.status + "\n" : "") + "Klick: Arbeitsmodus wählen"
+            MouseArea {                                // Klick: Arbeitsmodus wählen (wie Shift+Tab im Terminal)
+                id: statusMaus
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    const p = status.mapToItem(null, 0, status.height + 4)
+                    gui.arbeitsmodusMenue(p.x, p.y)
+                }
+            }
         }
         SymbolKnopf {
             anchors.verticalCenter: parent.verticalCenter

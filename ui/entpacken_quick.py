@@ -190,6 +190,8 @@ def hauptprogramm(argv: list[str]) -> int:
             quickbasis.vermerken(f"Entpacken: Qt-Quick-Fenster Fehler, bisheriges: {e}")
     if fenster is None:
         fenster = EF.EntpackenFenster(*args)
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.Entpacken")
     _dunkler_rahmen(fenster)
     fenster.show()
     fenster.raise_()

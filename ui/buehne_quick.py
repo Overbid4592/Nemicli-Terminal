@@ -11,6 +11,7 @@ Jede Nachricht ist ein normaler Chat-Zug der Sitzung (main_dienste.start_buehne)
 from __future__ import annotations
 
 import random
+import re
 from pathlib import Path
 
 import quickbasis
@@ -23,6 +24,15 @@ BILDER_MAX = 4                  # so viele frisch gemalte Bilder liegen neben ih
 HINWEIS_ARTEN = ("info", "warn", "error", "note")
 GESTE_MS = 4200                 # so lange bleibt eine kurze Geste, dann wieder die Stimmung
 GEFUEHL_MS = 4800               # drei Runden einer Schleife (tools/gefuehle.py: 32 × 50 ms)
+
+
+_BILD = re.compile(r"!\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
+_TAG = re.compile(r"<(?=[A-Za-z/!?])")
+
+
+def nur_text(markdown: str) -> str:
+    """Untertitel ohne Bilder und ohne HTML: der Text lädt nichts nach (weder Netz-Adressen noch Freigaben)."""
+    return _TAG.sub("&lt;", _BILD.sub(r"\1", markdown or ""))
 
 
 def _url(pfad: str) -> str:
@@ -130,7 +140,7 @@ class Bruecke(QObject):
         return {
             "name": self.name, "nutzer": self.nutzer, "bild": self._bild(), "film": _url(self.film),
             "szene": self.szene, "modell": self.modell, "stimme": self.stimme, "stimmung": self.stimmung,
-            "denkt": self.denkt, "spricht": self.spricht, "untertitel": self.untertitel, "du": self.du, "duVon": self.du_von,
+            "denkt": self.denkt, "spricht": self.spricht, "untertitel": nur_text(self.untertitel), "du": self.du, "duVon": self.du_von,
             "aktion": self.aktion, "frage": self.frage, "verbunden": self.verbunden,
             "gefuehl": _url(self.gefuehl) if self.gefuehl else "",
             "bilder": [{"url": _url(p), "pfad": p} for p in self.bilder], "hell": _hell(),

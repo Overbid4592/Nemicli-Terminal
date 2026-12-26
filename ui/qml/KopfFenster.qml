@@ -97,7 +97,7 @@ Item {
             anchors { horizontalCenter: parent.horizontalCenter; top: titelText.bottom; topMargin: 8 }
             width: umText.implicitWidth + 24; height: 30; radius: 15
             color: umMaus.containsMouse ? farbe.flaeche_hoch : farbe.flaeche_hell
-            T { id: umText; anchors.centerIn: parent; font.pixelSize: 12
+            T { id: umText; anchors.centerIn: parent; font.pixelSize: Math.round(12 * schrift.faktor)
                 text: gk.nachher ? "✨ nachher – vorher zeigen" : "👁 vorher – nachher zeigen" }
             MouseArea { id: umMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: gk.nachher = !gk.nachher }
@@ -120,11 +120,11 @@ Item {
             width: parent.width
             spacing: 10
 
-            T { text: fenster.st.kopf; font.pixelSize: 26; font.bold: true }
-            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
+            T { text: fenster.st.kopf; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
+            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                 text: "Beschreib auf Deutsch, wie das Gesicht sein soll. Die KI macht daraus Varianten – Haare und Körper bleiben, wie sie sind. Gefällt dir ein Gesicht, klick es an: Kern und Seed werden übernommen, der alte Kern bleibt gemerkt (/kern zurueck)." }
-            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.blass; font.pixelSize: 12; text: fenster.st.kern }
-            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.warn; font.pixelSize: 13
+            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); text: fenster.st.kern }
+            T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.warn; font.pixelSize: Math.round(13 * schrift.faktor)
                 visible: text !== ""; text: fenster.st.hinweis }
 
             Rectangle {
@@ -141,7 +141,7 @@ Item {
                         wrapMode: TextArea.Wrap
                         color: farbe.text
                         font.family: schrift.familie
-                        font.pixelSize: 15
+                        font.pixelSize: Math.round(15 * schrift.faktor)
                         placeholderText: "z. B. rundes Gesicht, Stupsnase, volle Lippen, große Augen, ein paar Sommersprossen – oder leer lassen für Überraschungen"
                         placeholderTextColor: farbe.blass
                         background: null
@@ -153,7 +153,7 @@ Item {
             Item {
                 width: parent.width; height: 50
                 T { anchors { left: parent.left; right: zeile.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                    text: fenster.st.status; color: fenster.f(fenster.st.status_farbe); wrapMode: Text.WordWrap; font.pixelSize: 13 }
+                    text: fenster.st.status; color: fenster.f(fenster.st.status_farbe); wrapMode: Text.WordWrap; font.pixelSize: Math.round(13 * schrift.faktor) }
                 Row {
                     id: zeile
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }

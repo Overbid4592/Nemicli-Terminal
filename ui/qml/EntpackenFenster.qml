@@ -17,8 +17,8 @@ Item {
         id: kopf
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
         spacing: 8
-        T { width: parent.width; text: fenster.st.titel; font.pixelSize: 24; font.bold: true; elide: Text.ElideMiddle }
-        T { width: parent.width; text: fenster.st.ziel; color: farbe.dim; font.pixelSize: 13; elide: Text.ElideMiddle }
+        T { width: parent.width; text: fenster.st.titel; font.pixelSize: Math.round(24 * schrift.faktor); font.bold: true; elide: Text.ElideMiddle }
+        T { width: parent.width; text: fenster.st.ziel; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideMiddle }
         T { width: parent.width; text: fenster.st.phase; color: farbe.cyan; font.bold: true; wrapMode: Text.WordWrap }
 
         // Fortschritt mit Verlauf und Schimmer
@@ -51,10 +51,10 @@ Item {
                     NumberAnimation on x { from: -80; to: fuellung.width; duration: 1300; loops: Animation.Infinite; running: !fenster.st.fertig }
                 }
             }
-            T { anchors.centerIn: parent; text: Math.round(fenster.st.prozent / 10) + " %"; font.bold: true; font.pixelSize: 12 }
+            T { anchors.centerIn: parent; text: Math.round(fenster.st.prozent / 10) + " %"; font.bold: true; font.pixelSize: Math.round(12 * schrift.faktor) }
         }
-        T { width: parent.width; visible: text !== ""; text: fenster.st.status; color: farbe.dim; font.pixelSize: 13; elide: Text.ElideMiddle }
-        T { width: parent.width; visible: text !== ""; text: fenster.st.datei; font.pixelSize: 13; elide: Text.ElideMiddle }
+        T { width: parent.width; visible: text !== ""; text: fenster.st.status; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideMiddle }
+        T { width: parent.width; visible: text !== ""; text: fenster.st.datei; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideMiddle }
     }
 
     Rectangle {
@@ -78,7 +78,7 @@ Item {
                 width: ListView.view.width - 12
                 wrapMode: Text.WrapAnywhere
                 font.family: "Cascadia Mono"
-                font.pixelSize: 13
+                font.pixelSize: Math.round(13 * schrift.faktor)
                 font.bold: fett
                 color: fenster.f(ton)
                 text: zeile
@@ -90,7 +90,7 @@ Item {
             visible: protokoll.count > 0
             color: kopierMaus.containsMouse ? farbe.flaeche_hoch : farbe.flaeche_hell
             opacity: kopierMaus.containsMouse ? 1 : 0.75
-            T { id: kopierText; anchors.centerIn: parent; text: "⧉ Protokoll kopieren"; font.pixelSize: 12; color: farbe.dim }
+            T { id: kopierText; anchors.centerIn: parent; text: "⧉ Protokoll kopieren"; font.pixelSize: Math.round(12 * schrift.faktor); color: farbe.dim }
             MouseArea { id: kopierMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: entpacken.kopieren() }
         }

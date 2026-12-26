@@ -14,7 +14,7 @@ Item {
 
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
-    component Klein: T { color: farbe.dim; font.pixelSize: 13 }
+    component Klein: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
 
     component KleinKnopf: WellenKnopf { grundfarbe: farbe.flaeche_hoch; implicitHeight: 38 }
 
@@ -34,7 +34,7 @@ Item {
         border.width: 1
         border.color: eingabe.activeFocus ? farbe.cyan : "transparent"
         T { id: wunschTitel; anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-            text: parent.titel; font.pixelSize: 13; color: farbe.dim }
+            text: parent.titel; font.pixelSize: Math.round(13 * schrift.faktor); color: farbe.dim }
         TextField {
             id: eingabe
             objectName: "wunsch_" + parent.teil
@@ -45,7 +45,7 @@ Item {
             color: farbe.text
             selectionColor: farbe.cyan
             font.family: schrift.familie
-            font.pixelSize: 14
+            font.pixelSize: Math.round(14 * schrift.faktor)
             maximumLength: 120
             background: Item {}
             Keys.onEscapePressed: { focus = false; motive.anhalten() }
@@ -68,7 +68,7 @@ Item {
                 anchors { fill: parent; margins: 10 }
                 spacing: 10
                 T { leftPadding: 6; topPadding: 4; text: "🔮 Motive" + (fenster.st.name ? "  ·  " + fenster.st.name : "")
-                    font.bold: true; font.pixelSize: 18; Layout.fillWidth: true; elide: Text.ElideRight }
+                    font.bold: true; font.pixelSize: Math.round(18 * schrift.faktor); Layout.fillWidth: true; elide: Text.ElideRight }
                 Klein { leftPadding: 6; text: fenster.st.gesamt_an + " von " + fenster.st.gesamt + " an" }
                 Rectangle {
                     Layout.fillWidth: true
@@ -89,7 +89,7 @@ Item {
                         color: farbe.text
                         selectionColor: farbe.cyan
                         font.family: schrift.familie
-                        font.pixelSize: 14
+                        font.pixelSize: Math.round(14 * schrift.faktor)
                         background: Item {}
                         text: fenster.st.suche
                         onTextEdited: motive.suchen(text)
@@ -123,10 +123,10 @@ Item {
                         T { anchors { left: parent.left; leftMargin: 12; right: zahl.left; rightMargin: 8
                                       verticalCenter: parent.verticalCenter }
                             text: (zeile.modelData.id === "eigene" ? "✨ " : "") + zeile.modelData.titel
-                            elide: Text.ElideRight; font.pixelSize: 14; font.bold: zeile.gewaehlt
+                            elide: Text.ElideRight; font.pixelSize: Math.round(14 * schrift.faktor); font.bold: zeile.gewaehlt
                             color: zeile.gewaehlt ? "white" : farbe.text }
                         T { id: zahl; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                            text: zeile.modelData.an + "/" + zeile.modelData.gesamt; font.pixelSize: 12
+                            text: zeile.modelData.an + "/" + zeile.modelData.gesamt; font.pixelSize: Math.round(12 * schrift.faktor)
                             color: zeile.gewaehlt ? "white" : farbe.dim }
                         MouseArea { id: zeileMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: motive.bereichWaehlen(zeile.modelData.id) }
@@ -144,7 +144,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
-                T { text: fenster.st.titel; font.bold: true; font.pixelSize: 20 }
+                T { text: fenster.st.titel; font.bold: true; font.pixelSize: Math.round(20 * schrift.faktor) }
                 Klein { text: fenster.st.an + " von " + fenster.st.anzahl + " an"
                               + (fenster.st.fehlend ? "  ·  " + fenster.st.fehlend + " noch nicht gemalt" : "") }
                 Item { Layout.fillWidth: true }
@@ -171,7 +171,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
-                        T { text: "👗 Dein Outfit-Wunsch"; font.bold: true; font.pixelSize: 15 }
+                        T { text: "👗 Dein Outfit-Wunsch"; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
                         Klein { text: fenster.st.wunsch_an ? "· trägt sie gerade" : "· leer = "
                                       + (fenster.st.name || "sie") + " wählt selbst, den Rest auch" }
                         Item { Layout.fillWidth: true }
@@ -222,7 +222,7 @@ Item {
                 cacheBuffer: 1200
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 Klein { anchors.centerIn: parent; width: Math.min(parent.width - 40, 520); visible: raster.count === 0
-                        text: fenster.st.leer; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter }
+                        text: fenster.st.leer; font.pixelSize: Math.round(15 * schrift.faktor); wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter }
 
                 delegate: Item {
                     id: kachel
@@ -261,9 +261,9 @@ Item {
                                 opacity: status === Image.Ready ? 1 : 0
                                 Behavior on opacity { NumberAnimation { duration: 260 } }
                             }
-                            T { anchors.centerIn: parent; visible: !kachel.url; text: "🖼"; font.pixelSize: 34; opacity: 0.35 }
+                            T { anchors.centerIn: parent; visible: !kachel.url; text: "🖼"; font.pixelSize: Math.round(34 * schrift.faktor); opacity: 0.35 }
                             Klein { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 6 }
-                                    visible: !kachel.url; text: "noch nicht gemalt"; font.pixelSize: 11 }
+                                    visible: !kachel.url; text: "noch nicht gemalt"; font.pixelSize: Math.round(11 * schrift.faktor) }
                         }
                         Rectangle {                        // an/aus
                             anchors { left: bildplatz.left; top: bildplatz.top; margins: 6 }
@@ -277,9 +277,9 @@ Item {
                             visible: kachel.eigen
                             width: 28; height: 28; radius: 14
                             color: Qt.rgba(0, 0, 0, 0.6)
-                            T { anchors.centerIn: parent; text: "✨"; font.pixelSize: 14 }
+                            T { anchors.centerIn: parent; text: "✨"; font.pixelSize: Math.round(14 * schrift.faktor) }
                         }
-                        T { x: 10; y: parent.height - 30; width: parent.width - 20; text: kachel.name; font.pixelSize: 13
+                        T { x: 10; y: parent.height - 30; width: parent.width - 20; text: kachel.name; font.pixelSize: Math.round(13 * schrift.faktor)
                             elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; font.bold: kachel.an }
                     }
                     ToolTip.visible: kachel.ueber; ToolTip.delay: 600; ToolTip.text: kachel.tipp

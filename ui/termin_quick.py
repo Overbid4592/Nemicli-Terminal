@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 
+from fehlertext import klar
 import quickbasis
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -84,7 +85,7 @@ class Bruecke(QObject):
         try:
             T.plan_speichern(a["tage"], a["uhrzeit"], a["systemstart"])
         except OSError as e:
-            self._status, self._status_farbe = f"⚠ Nicht gespeichert: {e}", "fehler"
+            self._status, self._status_farbe = f"⚠ Nicht gespeichert: {klar(e)}", "fehler"
             self.geaendert.emit()
             return
         self._status = "✅ Gespeichert – die laufende Wache übernimmt den Plan in spätestens einer Minute."

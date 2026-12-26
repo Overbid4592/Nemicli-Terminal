@@ -17,6 +17,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader,
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QVBoxLayout, QWidget)
 
+from fehlertext import klar
 from buero import ablage
 from design import FARBE, farbe, schrift
 from gui_fenster import Logo, _dunkler_rahmen, app_vorbereiten, label
@@ -524,7 +525,7 @@ class OfficeFenster(QWidget):
             pfad = ablage.neuer_pfad(self.ordner, basis[:80], DB.D.ENDUNG)
             DB.D.Datenbank.neu(pfad, vorlage, name).schliessen()
         except Exception as e:
-            self.nemi.hinweis(f"Die Datenbank ließ sich nicht anlegen: {e}")
+            self.nemi.hinweis(f"Die Datenbank ließ sich nicht anlegen: {klar(e)}")
             return
         self.oeffnen(str(pfad), "datenbank")
 
@@ -538,7 +539,7 @@ class OfficeFenster(QWidget):
             pfad = ablage.neuer_pfad(self.ordner, basis[:80], DB.D.ENDUNG)
             DB.D.aus_zeilen(pfad, zeilen, basis).schliessen()
         except Exception as e:
-            seite.status.zeigen(f"⚠ Keine Datenbank daraus geworden: {e}", "warn", 10)
+            seite.status.zeigen(f"⚠ Keine Datenbank daraus geworden: {klar(e)}", "warn", 10)
             return
         self.oeffnen(str(pfad), "datenbank")
 
@@ -553,7 +554,7 @@ class OfficeFenster(QWidget):
             seite.im_ordner_oeffnen()
         except Exception as e:
             seite.deleteLater()
-            self.nemi.hinweis(f"Der Planer ließ sich nicht öffnen: {e}")
+            self.nemi.hinweis(f"Der Planer ließ sich nicht öffnen: {klar(e)}")
             return
         self._dazu(seite, SYMBOL["planer"] + seite.name())
 
@@ -601,7 +602,7 @@ class OfficeFenster(QWidget):
             seite.laden(roh)
         except Exception as e:
             seite.deleteLater()
-            self.nemi.hinweis(f"{p.name} ließ sich nicht öffnen: {e}")
+            self.nemi.hinweis(f"{p.name} ließ sich nicht öffnen: {klar(e)}")
             return
         self._dazu(seite, seite.name())
         seite._titel()

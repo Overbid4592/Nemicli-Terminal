@@ -2789,7 +2789,9 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
 
         # -- Tray ------------------------------------------------------------------
         def in_tray(self, an: bool):
-            """Solange das Desktop-Fenster (/gui) offen ist: Terminal aus dem Weg, Symbol im Tray."""
+            """Solange das Desktop-Fenster (/gui) offen ist: Terminal aus dem Weg, Symbol im Tray.
+            Die Kugel führt in dieser Zeit das Desktop-Fenster."""
+            self.kugelform.ruhen(an)
             if an:
                 if self.tray is None:
                     self.tray = QSystemTrayIcon(self.windowIcon(), self)
@@ -2827,6 +2829,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
 
     klein = os.environ.pop("NEMICLI_KLEIN", "") == "1"         # über die Office-Verknüpfung gestartet
     fenster = Fenster()
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.Terminal")
     fps_frei = "TEXTUAL_FPS" not in (env if env is not None else os.environ)    # von außen gesetzt: bleibt
     haupt_env = haupt_umgebung(env, e.get("fps", TEXTUAL_FPS[0]))
     haupt_env.pop("NEMICLI_KLEIN", None)

@@ -17,6 +17,15 @@ Rectangle {
         property string tipp
         property bool an: false
         signal geklickt()
+        activeFocusOnTab: true
+        Keys.onReturnPressed: if (enabled) geklickt()
+        Keys.onEnterPressed: if (enabled) geklickt()
+        Keys.onSpacePressed: if (enabled) geklickt()
+        Rectangle {                                    // Tastatur-Fokus sichtbar
+            anchors.fill: parent; radius: parent.radius; z: 1
+            color: "transparent"; border.width: 2; border.color: farbe.text
+            visible: parent.activeFocus
+        }
         implicitWidth: kkText.implicitWidth + 20
         implicitHeight: 32
         radius: 8
@@ -24,7 +33,7 @@ Rectangle {
         scale: kkMaus.pressed ? 0.94 : 1
         Behavior on color { ColorAnimation { duration: 150 } }
         Behavior on scale { NumberAnimation { duration: 110 } }
-        T { id: kkText; anchors.centerIn: parent; text: kk.titel; font.pixelSize: 13; color: kk.an ? farbe.cyan : farbe.text }
+        T { id: kkText; anchors.centerIn: parent; text: kk.titel; font.pixelSize: Math.round(13 * schrift.faktor); color: kk.an ? farbe.cyan : farbe.text }
         ToolTip.visible: kkMaus.containsMouse && kk.tipp !== ""; ToolTip.delay: 500; ToolTip.text: kk.tipp
         MouseArea { id: kkMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: kk.geklickt() }
@@ -56,7 +65,7 @@ Rectangle {
                 c.fillText("NemiCLI", 1, height / 2 + 1)
             }
         }
-        T { text: "Nemi Office"; font.bold: true; font.pixelSize: 16 }
+        T { text: "Nemi Office"; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
         Item { Layout.preferredWidth: 10 }
 
         ListView {
@@ -108,7 +117,7 @@ Rectangle {
                             width: Math.min(implicitWidth, 210)
                             elide: Text.ElideMiddle
                             text: rt.modelData.titel
-                            font.pixelSize: 13
+                            font.pixelSize: Math.round(13 * schrift.faktor)
                             color: rt.aktiv ? farbe.text : farbe.dim
                         }
                         Rectangle {
@@ -116,7 +125,7 @@ Rectangle {
                             width: 20; height: 20; radius: 10
                             anchors.verticalCenter: parent.verticalCenter
                             color: zuMaus.containsMouse ? farbe.flaeche_hell : "transparent"
-                            T { anchors.centerIn: parent; text: "✕"; font.pixelSize: 11; color: zuMaus.containsMouse ? farbe.fehler : farbe.blass }
+                            T { anchors.centerIn: parent; text: "✕"; font.pixelSize: Math.round(11 * schrift.faktor); color: zuMaus.containsMouse ? farbe.fehler : farbe.blass }
                             MouseArea { id: zuMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                         onClicked: office.reiterSchliessen(rt.index) }
                         }

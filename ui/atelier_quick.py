@@ -13,6 +13,7 @@ import os
 
 import atelier_fenster as AF
 import quickbasis
+import rueckfrage
 from PySide6.QtCore import Property, QObject, QPoint, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QShortcut
 from PySide6.QtWidgets import QInputDialog, QMessageBox, QVBoxLayout, QWidget
@@ -632,7 +633,7 @@ class AtelierQuick(QWidget):
         self._pruef_uhr.start(600)
 
     def frage(self, titel: str, text: str) -> bool:
-        return QMessageBox.question(self, titel, text) == QMessageBox.StandardButton.Yes
+        return rueckfrage.fragen(self, titel, text, nein="Nein")
 
     def hinweis_fenster(self, titel: str, text: str) -> None:
         QMessageBox.information(self, titel, text)

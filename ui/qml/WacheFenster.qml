@@ -115,12 +115,12 @@ Item {
         height: 34; radius: 8
         color: azMaus.containsMouse ? farbe.flaeche_hell : "transparent"
         Behavior on color { ColorAnimation { duration: 140 } }
-        T { x: 10; anchors.verticalCenter: parent.verticalCenter; text: az.zeile.symbol || ""; font.pixelSize: 13 }
-        T { x: 36; anchors.verticalCenter: parent.verticalCenter; text: az.zeile.zeit || ""; color: farbe.dim; font.pixelSize: 13 }
+        T { x: 10; anchors.verticalCenter: parent.verticalCenter; text: az.zeile.symbol || ""; font.pixelSize: Math.round(13 * schrift.faktor) }
+        T { x: 36; anchors.verticalCenter: parent.verticalCenter; text: az.zeile.zeit || ""; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
         T { x: 150; width: parent.width - 150 - azStand.width - 20; anchors.verticalCenter: parent.verticalCenter
-            text: az.zeile.titel || ""; font.pixelSize: 13; elide: Text.ElideRight }
+            text: az.zeile.titel || ""; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideRight }
         T { id: azStand; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-            text: az.zeile.stand || ""; color: farbe.blass; font.pixelSize: 12 }
+            text: az.zeile.stand || ""; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
         MouseArea { id: azMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: wache.auswaehlen(az.zeile.id) }
     }
@@ -208,9 +208,9 @@ Item {
             }
         }
         T { anchors.bottom: parent.bottom; visible: verlauf.tage.length > 0
-            text: "vor " + verlauf.tage.length + " Tagen"; color: farbe.blass; font.pixelSize: 11 }
+            text: "vor " + verlauf.tage.length + " Tagen"; color: farbe.blass; font.pixelSize: Math.round(11 * schrift.faktor) }
         T { anchors { bottom: parent.bottom; right: parent.right } visible: verlauf.tage.length > 0
-            text: "heute"; color: farbe.blass; font.pixelSize: 11 }
+            text: "heute"; color: farbe.blass; font.pixelSize: Math.round(11 * schrift.faktor) }
     }
 
     // Kopf einer Seite: große Überschrift und ein Satz darunter
@@ -219,8 +219,8 @@ Item {
         property string titel
         property string unter
         spacing: 6
-        T { text: kopfSeite.titel; font.pixelSize: 34; font.bold: true }
-        T { width: kopfSeite.width; visible: text !== ""; text: kopfSeite.unter; color: farbe.dim; font.pixelSize: 15; wrapMode: Text.WordWrap }
+        T { text: kopfSeite.titel; font.pixelSize: Math.round(34 * schrift.faktor); font.bold: true }
+        T { width: kopfSeite.width; visible: text !== ""; text: kopfSeite.unter; color: farbe.dim; font.pixelSize: Math.round(15 * schrift.faktor); wrapMode: Text.WordWrap }
     }
 
     // Was später kommt: blass, mit Schildchen, nicht klickbar
@@ -233,22 +233,22 @@ Item {
         height: Math.max(118, ghostSpalte.implicitHeight + 36)
         color: fenster.hauch("blass", 0.04)
         border.color: fenster.hauch("blass", 0.3)
-        T { id: ghostZeichen; x: 20; y: 20; text: gk.zeichen; font.pixelSize: 30; opacity: 0.45 }
+        T { id: ghostZeichen; x: 20; y: 20; text: gk.zeichen; font.pixelSize: Math.round(30 * schrift.faktor); opacity: 0.45 }
         Column {
             id: ghostSpalte
             anchors { left: ghostZeichen.right; leftMargin: 16; right: parent.right; rightMargin: 20; top: parent.top; topMargin: 18 }
             spacing: 6
             Row {
                 spacing: 10
-                T { text: gk.titel; font.pixelSize: 18; font.bold: true; color: farbe.blass }
+                T { text: gk.titel; font.pixelSize: Math.round(18 * schrift.faktor); font.bold: true; color: farbe.blass }
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: spaeterText.implicitWidth + 18; height: 22; radius: 11
                     color: fenster.hauch("lila", 0.14); border.color: fenster.hauch("lila", 0.45)
-                    T { id: spaeterText; anchors.centerIn: parent; text: "kommt später"; font.pixelSize: 11; color: farbe.lila }
+                    T { id: spaeterText; anchors.centerIn: parent; text: "kommt später"; font.pixelSize: Math.round(11 * schrift.faktor); color: farbe.lila }
                 }
             }
-            T { width: parent.width; text: gk.text; color: farbe.blass; font.pixelSize: 14; wrapMode: Text.WordWrap }
+            T { width: parent.width; text: gk.text; color: farbe.blass; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
         }
         HoverHandler { id: ghostMaus }
         ToolTip.visible: ghostMaus.hovered; ToolTip.delay: 500; ToolTip.text: "Ist geplant und kommt in einer späteren Version."
@@ -260,20 +260,20 @@ Item {
         property var k: ({})
         hebtSich: !!sk.k.ziel
         height: Math.max(118, skSpalte.implicitHeight + 36)
-        T { id: skZeichen; x: 20; y: 20; text: sk.k.zeichen || ""; font.pixelSize: 30 }
+        T { id: skZeichen; x: 20; y: 20; text: sk.k.zeichen || ""; font.pixelSize: Math.round(30 * schrift.faktor) }
         Column {
             id: skSpalte
             anchors { left: skZeichen.right; leftMargin: 16; right: parent.right; rightMargin: skSchalter.visible ? 96 : 20
                       top: parent.top; topMargin: 18 }
             spacing: 6
-            T { width: parent.width; text: sk.k.titel || ""; font.pixelSize: 18; font.bold: true; elide: Text.ElideRight }
-            T { width: parent.width; text: sk.k.text || ""; color: farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap }
+            T { width: parent.width; text: sk.k.titel || ""; font.pixelSize: Math.round(18 * schrift.faktor); font.bold: true; elide: Text.ElideRight }
+            T { width: parent.width; text: sk.k.text || ""; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
             Row {
                 spacing: 8
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4
                             color: sk.k.an ? farbe.ok : farbe.blass }
-                T { text: sk.k.stand || ""; color: sk.k.an ? farbe.text : farbe.blass; font.pixelSize: 13 }
-                T { visible: !!sk.k.ziel; text: "   Öffnen ›"; color: farbe.cyan; font.pixelSize: 13; font.bold: true }
+                T { text: sk.k.stand || ""; color: sk.k.an ? farbe.text : farbe.blass; font.pixelSize: Math.round(13 * schrift.faktor) }
+                T { visible: !!sk.k.ziel; text: "   Öffnen ›"; color: farbe.cyan; font.pixelSize: Math.round(13 * schrift.faktor); font.bold: true }
             }
         }
         MouseArea {
@@ -297,12 +297,12 @@ Item {
         id: kc
         property var k: ({})
         height: 150
-        T { x: 22; y: 20; text: kc.k.zeichen || ""; font.pixelSize: 34 }
+        T { x: 22; y: 20; text: kc.k.zeichen || ""; font.pixelSize: Math.round(34 * schrift.faktor) }
         Column {
             anchors { left: parent.left; leftMargin: 22; right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 }
             spacing: 4
-            T { text: kc.k.titel || ""; font.pixelSize: 19; font.bold: true }
-            T { width: parent.width; text: kc.k.wert || ""; color: fenster.f(kc.k.farbe || "dim"); font.pixelSize: 14; elide: Text.ElideRight }
+            T { text: kc.k.titel || ""; font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true }
+            T { width: parent.width; text: kc.k.wert || ""; color: fenster.f(kc.k.farbe || "dim"); font.pixelSize: Math.round(14 * schrift.faktor); elide: Text.ElideRight }
         }
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wache.oeffnen(kc.k.ziel) }
     }
@@ -349,9 +349,9 @@ Item {
                     Rectangle { visible: eintrag.an; x: 0; anchors.verticalCenter: parent.verticalCenter
                                 width: 4; height: 34; radius: 2; color: farbe.cyan }
                     T { id: eintragZeichen; x: 28; anchors.verticalCenter: parent.verticalCenter
-                        text: eintrag.modelData.zeichen; font.pixelSize: 22 }
+                        text: eintrag.modelData.zeichen; font.pixelSize: Math.round(22 * schrift.faktor) }
                     T { anchors { left: eintragZeichen.right; leftMargin: 14; verticalCenter: parent.verticalCenter }
-                        text: eintrag.modelData.titel; font.pixelSize: 16; font.bold: eintrag.an
+                        text: eintrag.modelData.titel; font.pixelSize: Math.round(16 * schrift.faktor); font.bold: eintrag.an
                         color: eintrag.an ? farbe.text : farbe.dim }
                     Rectangle {
                         visible: eintrag.index === 2 && (fenster.lage.warten || 0) > 0
@@ -359,7 +359,7 @@ Item {
                         width: Math.max(24, zahlInLeiste.implicitWidth + 12); height: 24; radius: 12
                         color: fenster.f(fenster.lage.schild_farbe)
                         T { id: zahlInLeiste; anchors.centerIn: parent; text: fenster.lage.schild_zeichen; color: farbe.grund
-                            font.pixelSize: 12; font.bold: true }
+                            font.pixelSize: Math.round(12 * schrift.faktor); font.bold: true }
                     }
                     MouseArea {
                         id: eintragMaus
@@ -378,11 +378,11 @@ Item {
             height: 50
             Rectangle { anchors { fill: parent; leftMargin: 10; rightMargin: 10 } radius: 14
                         color: neuMaus.containsMouse ? farbe.flaeche : "transparent" }
-            Text { id: neuZeichen; x: 28; anchors.verticalCenter: parent.verticalCenter; text: "⟳"; font.pixelSize: 22; color: farbe.dim
+            Text { id: neuZeichen; x: 28; anchors.verticalCenter: parent.verticalCenter; text: "⟳"; font.pixelSize: Math.round(22 * schrift.faktor); color: farbe.dim
                    rotation: neuDreh.running ? neuZeichen.winkel : 0
                    property real winkel: 0
                    NumberAnimation on winkel { id: neuDreh; running: false; from: 0; to: 360; duration: 600; easing.type: Easing.OutCubic } }
-            T { anchors { left: neuZeichen.right; leftMargin: 14; verticalCenter: parent.verticalCenter } text: "Neu laden"; color: farbe.dim; font.pixelSize: 15 }
+            T { anchors { left: neuZeichen.right; leftMargin: 14; verticalCenter: parent.verticalCenter } text: "Neu laden"; color: farbe.dim; font.pixelSize: Math.round(15 * schrift.faktor) }
             MouseArea { id: neuMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: { neuDreh.restart(); wache.leisteWahl(leiste.aktuell) } }
         }
@@ -450,7 +450,7 @@ Item {
                 T {
                     id: listenTitel
                     anchors { top: suche.bottom; topMargin: 18; left: parent.left }
-                    text: fenster.zs.liste_titel; color: farbe.blass; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                    text: fenster.zs.liste_titel; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); font.bold: true; font.letterSpacing: 1
                 }
                 T {
                     anchors { top: listenTitel.bottom; topMargin: 14; left: parent.left }
@@ -511,8 +511,8 @@ Item {
                                 x: 92; anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 170
                                 spacing: 3
-                                T { text: gruppe.name; font.bold: true; font.pixelSize: 17; elide: Text.ElideRight; width: parent.width }
-                                T { text: gruppe.unter; color: farbe.dim; font.pixelSize: 13; elide: Text.ElideRight; width: parent.width }
+                                T { text: gruppe.name; font.bold: true; font.pixelSize: Math.round(17 * schrift.faktor); elide: Text.ElideRight; width: parent.width }
+                                T { text: gruppe.unter; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideRight; width: parent.width }
                             }
                             Rectangle {
                                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
@@ -540,15 +540,15 @@ Item {
                                     Behavior on color { ColorAnimation { duration: 140 } }
                                     Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: fenster.f(gz.modelData.farbe) }
                                     T { x: 30; width: parent.width - 30 - gzRegel.width - 24; anchors.verticalCenter: parent.verticalCenter
-                                        text: gz.modelData.zeit + "   " + gz.modelData.titel; font.pixelSize: 13; elide: Text.ElideRight }
+                                        text: gz.modelData.zeit + "   " + gz.modelData.titel; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideRight }
                                     T { id: gzRegel; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                        text: gz.modelData.regel; color: farbe.blass; font.pixelSize: 12 }
+                                        text: gz.modelData.regel; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                                     ToolTip.visible: gzMaus.containsMouse; ToolTip.delay: 500; ToolTip.text: gz.modelData.tipp
                                     MouseArea { id: gzMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                         onClicked: wache.waehlen(gz.modelData.id) }
                                 }
                             }
-                            T { visible: gruppe.mehr > 0; leftPadding: 30; text: "… und " + gruppe.mehr + " weitere – Suche eingrenzen"; color: farbe.blass; font.pixelSize: 12 }
+                            T { visible: gruppe.mehr > 0; leftPadding: 30; text: "… und " + gruppe.mehr + " weitere – Suche eingrenzen"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                         }
                     }
                 }
@@ -567,7 +567,7 @@ Item {
                 T {
                     visible: !fenster.hatSteckbrief
                     width: rechts.width
-                    text: fenster.zs.leer; color: farbe.dim; font.pixelSize: 16; wrapMode: Text.WordWrap
+                    text: fenster.zs.leer; color: farbe.dim; font.pixelSize: Math.round(16 * schrift.faktor); wrapMode: Text.WordWrap
                 }
 
                 Column {
@@ -580,7 +580,7 @@ Item {
                     onAlarmIdChanged: { if (alarmId !== "") { opacity = 0; reinblenden.restart() } }
                     NumberAnimation { id: reinblenden; target: steckbrief; property: "opacity"; from: 0; to: 1; duration: 260 }
 
-                    WertText { width: parent.width; text: fenster.sb.pfad_zeile || ""; farbname: "blass"; font.pixelSize: 13 }
+                    WertText { width: parent.width; text: fenster.sb.pfad_zeile || ""; farbname: "blass"; font.pixelSize: Math.round(13 * schrift.faktor) }
 
                     Item {
                         width: parent.width; height: Math.max(72, kopfSpalte.implicitHeight)
@@ -589,9 +589,9 @@ Item {
                             id: kopfSpalte
                             anchors { left: grossAvatar.right; leftMargin: 16; right: pille.left; rightMargin: 16 }
                             spacing: 3
-                            WertText { width: parent.width; text: fenster.sb.name || ""; font.pixelSize: 28; font.bold: true }
+                            WertText { width: parent.width; text: fenster.sb.name || ""; font.pixelSize: Math.round(28 * schrift.faktor); font.bold: true }
                             WertText { width: parent.width; text: fenster.sb.pfad || ""; farbname: "dim" }
-                            T { text: fenster.sb.stand || ""; color: farbe.blass; font.pixelSize: 12 }
+                            T { text: fenster.sb.stand || ""; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                         }
                         Rectangle {
                             id: pille
@@ -614,12 +614,14 @@ Item {
                             id: satzSpalte
                             x: 18; y: 15; width: parent.width - 36
                             spacing: 6
-                            T { text: "IN EINEM SATZ"; color: farbe.cyan; font.bold: true; font.pixelSize: 12; font.letterSpacing: 1 }
-                            WertText { width: parent.width; text: fenster.sb.satz || ""; font.pixelSize: 17 }
+                            T { text: "IN EINEM SATZ"; color: farbe.cyan; font.bold: true; font.pixelSize: Math.round(12 * schrift.faktor); font.letterSpacing: 1 }
+                            WertText { width: parent.width; text: fenster.sb.satz || ""; font.pixelSize: Math.round(17 * schrift.faktor) }
                         }
                     }
 
                     RowLayout {
+                        id: kachelReihe
+                        readonly property bool mitZusatz: (fenster.sb.kacheln || []).some(k => !!k.zusatz)
                         visible: (fenster.sb.kacheln || []).length > 0
                         width: parent.width
                         spacing: 10
@@ -630,17 +632,19 @@ Item {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
-                                height: 66
+                                height: kachelReihe.mitZusatz ? 84 : 66
                                 color: farbe.flaeche_hell
                                 radius: rund.mittel
                                 Column {
                                     x: 14; width: parent.width - 28; anchors.verticalCenter: parent.verticalCenter
                                     spacing: 3
-                                    T { text: kachel.modelData.titel; color: farbe.blass; font.pixelSize: 12 }
+                                    T { text: kachel.modelData.titel; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                                     T { width: parent.width; text: kachel.modelData.wert; font.bold: true; color: fenster.f(kachel.modelData.farbe); elide: Text.ElideRight }
+                                    T { width: parent.width; visible: text !== ""; text: kachel.modelData.zusatz || ""
+                                        color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideMiddle }
                                 }
                                 HoverHandler { id: kachelMaus }
-                                ToolTip.visible: kachelMaus.hovered; ToolTip.delay: 400; ToolTip.text: kachel.modelData.wert
+                                ToolTip.visible: kachelMaus.hovered; ToolTip.delay: 400; ToolTip.text: kachel.modelData.zusatz || kachel.modelData.wert
                             }
                         }
                     }
@@ -678,12 +682,12 @@ Item {
                             spacing: 8
                             Item {
                                 width: parent.width; height: 24
-                                T { text: vorschlagSpalte.vs.titel || ""; font.bold: true; font.pixelSize: 16 }
+                                T { text: vorschlagSpalte.vs.titel || ""; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
                                 T { anchors.right: parent.right; visible: (vorschlagSpalte.vs.sicherheit || "") !== ""
-                                    text: "sicher: " + (vorschlagSpalte.vs.sicherheit || ""); color: farbe.blass; font.pixelSize: 12 }
+                                    text: "sicher: " + (vorschlagSpalte.vs.sicherheit || ""); color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                             }
                             WertText { width: parent.width; visible: text !== ""; text: vorschlagSpalte.vs.grund || ""; farbname: "dim" }
-                            WertText { width: parent.width; visible: text !== ""; text: vorschlagSpalte.vs.bezeichnung || ""; farbname: "blass"; font.pixelSize: 13 }
+                            WertText { width: parent.width; visible: text !== ""; text: vorschlagSpalte.vs.bezeichnung || ""; farbname: "blass"; font.pixelSize: Math.round(13 * schrift.faktor) }
                             Row {
                                 spacing: 10
                                 RandKnopf { text: vorschlagSpalte.vs.ja || ""; farbname: vorschlagSpalte.vs.ja_farbe || "cyan"; voll: true
@@ -774,7 +778,7 @@ Item {
                                     required property var modelData
                                     spacing: 16
                                     T { width: 150; text: modelData[0]; color: farbe.blass; wrapMode: Text.WordWrap }
-                                    WertText { width: belege.width - 166; text: modelData[1]; font.pixelSize: 14 }
+                                    WertText { width: belege.width - 166; text: modelData[1]; font.pixelSize: Math.round(14 * schrift.faktor) }
                                 }
                             }
                             WertText { width: parent.width; visible: !!fenster.sb.signatur
@@ -860,7 +864,7 @@ Item {
                     spacing: 16
                     T { text: "‹ Werkzeuge"; color: farbe.cyan; font.bold: true
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wache.leisteWahl(3) } }
-                    T { text: "🧠 Vorprüfer – lernt deine Fehlalarme kennen"; font.pixelSize: 24; font.bold: true }
+                    T { text: "🧠 Vorprüfer – lernt deine Fehlalarme kennen"; font.pixelSize: Math.round(24 * schrift.faktor); font.bold: true }
                     T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim
                         text: "Ein kleines Modell (IBM Granite 4.0 H 350M, Apache 2.0) sieht einfache Alarme vor dem Weckruf und schließt Fehlalarme selbst – nur mit gültiger Signatur und ohne Fernwartung. Es lernt aus den Urteilen auf diesem PC; die gelernte Anpassung bleibt hier und wird nie weitergegeben. Alles andere geht wie bisher an die Cloud-KI." }
                     Karte {
@@ -898,7 +902,7 @@ Item {
                             }
                         }
                     }
-                    T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.vp.text || ""; font.pixelSize: 15 }
+                    T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.vp.text || ""; font.pixelSize: Math.round(15 * schrift.faktor) }
                     Row {
                         spacing: 10
                         RandKnopf { visible: !!fenster.vp.knopf_sichtbar; enabled: !!fenster.vp.knopf_an
@@ -934,8 +938,8 @@ Item {
                                 delegate: Row {
                                     required property var modelData
                                     spacing: 10
-                                    T { text: modelData[0] + ":"; font.bold: true; color: farbe.dim; font.pixelSize: 13 }
-                                    WertText { width: vpZeilen.width - 200; text: modelData[1]; farbname: "dim"; font.pixelSize: 13 }
+                                    T { text: modelData[0] + ":"; font.bold: true; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
+                                    WertText { width: vpZeilen.width - 200; text: modelData[1]; farbname: "dim"; font.pixelSize: Math.round(13 * schrift.faktor) }
                                 }
                             }
                         }
@@ -961,7 +965,7 @@ Item {
                     spacing: 16
                     T { text: "‹ Werkzeuge"; color: farbe.cyan; font.bold: true
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wache.leisteWahl(3) } }
-                    T { text: "♻️ Wache zurücksetzen und neu anlernen"; font.pixelSize: 24; font.bold: true }
+                    T { text: "♻️ Wache zurücksetzen und neu anlernen"; font.pixelSize: Math.round(24 * schrift.faktor); font.bold: true }
                     T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim
                         text: "Liegt die Wache daneben, kannst du sie hier zurücksetzen. Das geht nur mit einer getippten Bestätigung – so kann es keine KI und kein Programm für dich auslösen." }
                     Repeater {
@@ -978,7 +982,7 @@ Item {
                                 id: rsInnen
                                 x: 20; y: 16; width: parent.width - 40
                                 spacing: 10
-                                T { text: rsKarte.modelData.zeichen + " " + rsKarte.modelData.titel; font.pixelSize: 18; font.bold: true }
+                                T { text: rsKarte.modelData.zeichen + " " + rsKarte.modelData.titel; font.pixelSize: Math.round(18 * schrift.faktor); font.bold: true }
                                 T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim
                                     text: (fenster.zs.rs_texte || {})[rsKarte.modelData.art] || "" }
                                 RandKnopf { text: rsKarte.modelData.zeichen + "  Zurücksetzen …"; farbname: rsKarte.modelData.farbe
@@ -1014,8 +1018,8 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: uebersicht.width - 140
                             spacing: 8
-                            T { width: parent.width; text: fenster.lage.titel; font.pixelSize: 40; font.bold: true; wrapMode: Text.WordWrap }
-                            T { width: parent.width; text: fenster.lage.text; color: farbe.dim; font.pixelSize: 16; wrapMode: Text.WordWrap }
+                            T { width: parent.width; text: fenster.lage.titel; font.pixelSize: Math.round(40 * schrift.faktor); font.bold: true; wrapMode: Text.WordWrap }
+                            T { width: parent.width; text: fenster.lage.text; color: farbe.dim; font.pixelSize: Math.round(16 * schrift.faktor); wrapMode: Text.WordWrap }
                         }
                     }
                     Rectangle {
@@ -1055,7 +1059,7 @@ Item {
                             id: verlaufSpalte
                             x: 22; y: 18; width: parent.width - 44
                             spacing: 12
-                            T { text: "Alarme der letzten Tage"; font.pixelSize: 17; font.bold: true }
+                            T { text: "Alarme der letzten Tage"; font.pixelSize: Math.round(17 * schrift.faktor); font.bold: true }
                             VerlaufBalken { width: parent.width; hoehe: 70 }
                         }
                     }
@@ -1089,7 +1093,7 @@ Item {
                                                     Layout.preferredHeight: 150 }
                         }
                     }
-                    T { text: "Kommt später"; font.pixelSize: 20; font.bold: true; color: farbe.dim }
+                    T { text: "Kommt später"; font.pixelSize: Math.round(20 * schrift.faktor); font.bold: true; color: farbe.dim }
                     GridLayout {
                         width: parent.width
                         columns: 2
@@ -1132,13 +1136,13 @@ Item {
                             height: skSpalte.implicitHeight + 40
                             hebtSich: false
                             border.color: modelData.laeuft ? fenster.hauch("cyan", 0.7) : farbe.rand
-                            T { id: skZeichen; x: 24; y: 22; text: sk.modelData.zeichen; font.pixelSize: 32 }
+                            T { id: skZeichen; x: 24; y: 22; text: sk.modelData.zeichen; font.pixelSize: Math.round(32 * schrift.faktor) }
                             Column {
                                 id: skSpalte
                                 anchors { left: skZeichen.right; leftMargin: 20; right: skKnopf.left; rightMargin: 20; top: parent.top; topMargin: 20 }
                                 spacing: 7
-                                T { text: sk.modelData.titel; font.pixelSize: 19; font.bold: true }
-                                T { width: parent.width; text: sk.modelData.text; color: farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                T { text: sk.modelData.titel; font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true }
+                                T { width: parent.width; text: sk.modelData.text; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                                 T { width: parent.width; text: sk.modelData.stand; color: fenster.f(sk.modelData.farbe); wrapMode: Text.WordWrap }
                                 Rectangle {
                                     visible: sk.modelData.laeuft
@@ -1165,11 +1169,11 @@ Item {
                                         required property var modelData
                                         width: skSpalte.width
                                         spacing: 1
-                                        T { width: parent.width; text: modelData.text; font.pixelSize: 14; elide: Text.ElideRight }
-                                        T { width: parent.width; text: modelData.unter; color: farbe.blass; font.pixelSize: 12; elide: Text.ElideMiddle }
+                                        T { width: parent.width; text: modelData.text; font.pixelSize: Math.round(14 * schrift.faktor); elide: Text.ElideRight }
+                                        T { width: parent.width; text: modelData.unter; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideMiddle }
                                     }
                                 }
-                                T { visible: sk.modelData.mehr > 0; text: "… und " + sk.modelData.mehr + " weitere"; color: farbe.blass; font.pixelSize: 12 }
+                                T { visible: sk.modelData.mehr > 0; text: "… und " + sk.modelData.mehr + " weitere"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
                             }
                             RandKnopf {
                                 id: skKnopf
@@ -1192,12 +1196,12 @@ Item {
                             height: 100
                             hebtSich: !ghost
                             opacity: ghost ? 0.55 : 1
-                            T { id: wkZeichen; x: 24; anchors.verticalCenter: parent.verticalCenter; text: wk.modelData.zeichen; font.pixelSize: 32 }
+                            T { id: wkZeichen; x: 24; anchors.verticalCenter: parent.verticalCenter; text: wk.modelData.zeichen; font.pixelSize: Math.round(32 * schrift.faktor) }
                             Column {
                                 anchors { left: wkZeichen.right; leftMargin: 20; right: wkLink.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
                                 spacing: 5
-                                T { text: wk.modelData.titel; font.pixelSize: 19; font.bold: true; color: wk.ghost ? farbe.blass : farbe.text }
-                                T { width: parent.width; text: wk.modelData.text; color: wk.ghost ? farbe.blass : farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                T { text: wk.modelData.titel; font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true; color: wk.ghost ? farbe.blass : farbe.text }
+                                T { width: parent.width; text: wk.modelData.text; color: wk.ghost ? farbe.blass : farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                             }
                             T { id: wkLink; anchors { right: parent.right; rightMargin: 26; verticalCenter: parent.verticalCenter }
                                 text: wk.ghost ? "kommt später" : "Öffnen ›"; color: wk.ghost ? farbe.lila : farbe.cyan; font.bold: true }
@@ -1250,7 +1254,7 @@ Item {
                                 readonly property bool an: fenster.zs.ow_reiter === index
                                 implicitWidth: owRText.implicitWidth + 28; implicitHeight: 42
                                 Rectangle { anchors.fill: parent; radius: 10; color: owRMaus.containsMouse && !owR.an ? farbe.flaeche : "transparent" }
-                                T { id: owRText; anchors.centerIn: parent; text: owR.modelData; font.pixelSize: 16
+                                T { id: owRText; anchors.centerIn: parent; text: owR.modelData; font.pixelSize: Math.round(16 * schrift.faktor)
                                     font.bold: owR.an; color: owR.an ? farbe.text : farbe.dim }
                                 Rectangle { anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
                                             width: parent.width - 16; height: 3; radius: 2; visible: owR.an; color: farbe.cyan }
@@ -1279,24 +1283,24 @@ Item {
                                 width: owSpalte.width
                                 height: okSpalte.implicitHeight + 36
                                 hebtSich: false
-                                T { id: okZeichen; x: 20; y: 20; text: "📁"; font.pixelSize: 30 }
+                                T { id: okZeichen; x: 20; y: 20; text: "📁"; font.pixelSize: Math.round(30 * schrift.faktor) }
                                 Column {
                                     id: okSpalte
                                     anchors { left: okZeichen.right; leftMargin: 16; right: okSchalter.left; rightMargin: 20; top: parent.top; topMargin: 18 }
                                     spacing: 6
                                     Row {
                                         spacing: 12
-                                        T { text: ok.modelData.name; font.pixelSize: 18; font.bold: true }
-                                        T { anchors.verticalCenter: parent.verticalCenter; text: "✏️ umbenennen"; color: farbe.cyan; font.pixelSize: 13
+                                        T { text: ok.modelData.name; font.pixelSize: Math.round(18 * schrift.faktor); font.bold: true }
+                                        T { anchors.verticalCenter: parent.verticalCenter; text: "✏️ umbenennen"; color: farbe.cyan; font.pixelSize: Math.round(13 * schrift.faktor)
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wache.owUmbenennen(ok.modelData.id) } }
                                     }
-                                    T { width: parent.width; text: ok.modelData.pfad; color: farbe.dim; font.pixelSize: 13; elide: Text.ElideMiddle }
+                                    T { width: parent.width; text: ok.modelData.pfad; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor); elide: Text.ElideMiddle }
                                     Row {
                                         spacing: 14
-                                        T { text: ok.modelData.status; color: fenster.f(ok.modelData.farbe); font.pixelSize: 14 }
-                                        T { text: ok.modelData.unter; color: farbe.blass; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                                        T { text: ok.modelData.status; color: fenster.f(ok.modelData.farbe); font.pixelSize: Math.round(14 * schrift.faktor) }
+                                        T { text: ok.modelData.unter; color: farbe.blass; font.pixelSize: Math.round(13 * schrift.faktor); anchors.verticalCenter: parent.verticalCenter }
                                     }
-                                    T { text: "Nicht mehr bewachen"; color: fenster.f("fehler"); font.pixelSize: 13
+                                    T { text: "Nicht mehr bewachen"; color: fenster.f("fehler"); font.pixelSize: Math.round(13 * schrift.faktor)
                                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wache.owEntfernen(ok.modelData.id) } }
                                 }
                                 Schalter {
@@ -1327,14 +1331,14 @@ Item {
                                 hebtSich: false
                                 opacity: qk.modelData.offen ? 1 : 0.6
                                 border.color: qk.modelData.offen ? fenster.hauch(qk.modelData.farbe, 0.6) : farbe.rand
-                                T { id: qkZeichen; x: 20; y: 18; text: qk.modelData.zeichen; font.pixelSize: 26 }
+                                T { id: qkZeichen; x: 20; y: 18; text: qk.modelData.zeichen; font.pixelSize: Math.round(26 * schrift.faktor) }
                                 Column {
                                     id: qkSpalte
                                     anchors { left: qkZeichen.right; leftMargin: 16; right: parent.right; rightMargin: 20; top: parent.top; topMargin: 16 }
                                     spacing: 6
-                                    T { width: parent.width; text: qk.modelData.name; font.pixelSize: 17; font.bold: true; elide: Text.ElideMiddle }
-                                    T { width: parent.width; text: qk.modelData.unter; color: farbe.blass; font.pixelSize: 12; elide: Text.ElideMiddle }
-                                    T { width: parent.width; text: qk.modelData.text; color: fenster.f(qk.modelData.farbe); font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                    T { width: parent.width; text: qk.modelData.name; font.pixelSize: Math.round(17 * schrift.faktor); font.bold: true; elide: Text.ElideMiddle }
+                                    T { width: parent.width; text: qk.modelData.unter; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideMiddle }
+                                    T { width: parent.width; text: qk.modelData.text; color: fenster.f(qk.modelData.farbe); font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                                     Flow {
                                         width: parent.width
                                         spacing: 10
@@ -1378,8 +1382,8 @@ Item {
                         Column {
                             anchors { left: parent.left; right: modellWahl.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
                             spacing: 4
-                            T { text: "Wache-KI"; font.pixelSize: 17 }
-                            T { width: parent.width; text: "Eigenes Cloud-Modell für die Wache-KI – läuft neben dem Chat."; color: farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                            T { text: "Wache-KI"; font.pixelSize: Math.round(17 * schrift.faktor) }
+                            T { width: parent.width; text: "Eigenes Cloud-Modell für die Wache-KI – läuft neben dem Chat."; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                         }
                         ComboBox {
                             id: modellWahl
@@ -1388,7 +1392,7 @@ Item {
                             model: (fenster.zs.modelle || []).map(m => m.text)
                             currentIndex: fenster.zs.modell_index
                             onActivated: (i) => wache.modellWaehlen(i)
-                            contentItem: T { leftPadding: 12; text: modellWahl.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: 14; elide: Text.ElideRight }
+                            contentItem: T { leftPadding: 12; text: modellWahl.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: Math.round(14 * schrift.faktor); elide: Text.ElideRight }
                             background: Rectangle { radius: 10; color: farbe.flaeche; border.color: modellWahl.hovered ? farbe.cyan : farbe.rand }
                         }
                         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: farbe.rand }
@@ -1402,8 +1406,8 @@ Item {
                             Column {
                                 anchors { left: parent.left; right: ezSchalter.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
                                 spacing: 4
-                                T { text: ez.modelData.titel; font.pixelSize: 17 }
-                                T { width: parent.width; text: ez.modelData.text; color: farbe.dim; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                T { text: ez.modelData.titel; font.pixelSize: Math.round(17 * schrift.faktor) }
+                                T { width: parent.width; text: ez.modelData.text; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                             }
                             Schalter { id: ezSchalter; width: 60; anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                        an: ez.modelData.an; onUmgeschaltet: (an) => wache.schalten(ez.modelData.schalter, an) }
@@ -1420,8 +1424,8 @@ Item {
                             Column {
                                 anchors { left: parent.left; right: egSchild.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
                                 spacing: 4
-                                T { text: eg.modelData.zeichen + "  " + eg.modelData.titel; font.pixelSize: 17; color: farbe.blass }
-                                T { width: parent.width; text: eg.modelData.text; color: farbe.blass; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                T { text: eg.modelData.zeichen + "  " + eg.modelData.titel; font.pixelSize: Math.round(17 * schrift.faktor); color: farbe.blass }
+                                T { width: parent.width; text: eg.modelData.text; color: farbe.blass; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap }
                             }
                             T { id: egSchild; anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                 text: "kommt später"; color: farbe.lila; font.bold: true }
@@ -1439,8 +1443,8 @@ Item {
         id: statuszeile
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         implicitHeight: 40
-        T { text: fenster.lage.wache_text; color: fenster.f(fenster.lage.wache_farbe); font.pixelSize: 13 }
-        T { text: fenster.lage.zahlen; color: farbe.dim; font.pixelSize: 13 }
-        T { text: fenster.lage.vp_text; color: farbe.dim; font.pixelSize: 13 }
+        T { text: fenster.lage.wache_text; color: fenster.f(fenster.lage.wache_farbe); font.pixelSize: Math.round(13 * schrift.faktor) }
+        T { text: fenster.lage.zahlen; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
+        T { text: fenster.lage.vp_text; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
     }
 }

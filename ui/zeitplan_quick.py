@@ -12,6 +12,7 @@ import os
 import sys
 from datetime import date, timedelta
 
+from fehlertext import klar
 import quickbasis
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from zeitplan_fenster import ARTEN, TAGE
@@ -233,7 +234,7 @@ class Bruecke(QObject):
             if self.geladen and self.geladen != name:      # umbenannt: den alten Eintrag entfernen
                 Z.loeschen(self.geladen)
         except (ValueError, OSError) as e:
-            self._melden(f"⚠ Nicht gespeichert: {str(e).splitlines()[0]}", "fehler")
+            self._melden(f"⚠ Nicht gespeichert: {klar(e)}", "fehler")
             return
         self._banner = ""
         self.geladen = name
@@ -250,7 +251,7 @@ class Bruecke(QObject):
         try:
             text = Z.loeschen(n)
         except (ValueError, OSError) as e:
-            self._melden(f"⚠ Nicht gelöscht: {e}", "fehler")
+            self._melden(f"⚠ Nicht gelöscht: {klar(e)}", "fehler")
             return
         self._banner = ""
         self.laden()
@@ -286,12 +287,12 @@ class Bruecke(QObject):
 
 
 def fenster_bauen(vorschlag: dict | None = None):
-    from PySide6.QtWidgets import QMessageBox
+    import rueckfrage
     bruecke = Bruecke()
     fenster, warnungen = quickbasis.huelle(quickbasis.qml_ordner() / QML_DATEI, {"zeitplan": bruecke}, TITEL,
                                            (1140, 760), (980, 680))
     fenster.bruecke = bruecke
-    bruecke.frage = lambda text: QMessageBox.question(fenster, "Zeitplan", text) == QMessageBox.StandardButton.Yes
+    bruecke.frage = lambda text: rueckfrage.fragen(fenster, "Zeitplan", text, nein="Nein")
     bruecke.fertig.connect(fenster.close)
     if not warnungen:
         bruecke.laden()

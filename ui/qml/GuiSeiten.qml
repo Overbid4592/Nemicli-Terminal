@@ -168,6 +168,8 @@ Item {
                                 x: Math.round(16 * seiten.f); y: Math.round(14 * seiten.f)
                                 width: Math.round(40 * seiten.f); height: width
                                 buchstabe: per.modelData.buchstabe
+                                // Bild der Persönlichkeit über dem Buchstaben; ohne Bild bleibt der Buchstabe
+                                Portraet { anchors.fill: parent; url: per.modelData.bild; ring: 2 }
                             }
                             TX {
                                 anchors { left: perRing.right; leftMargin: 12; right: aktivChip.left; rightMargin: 6

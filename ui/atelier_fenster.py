@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -39,6 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 import atelier as AT
+import rueckfrage
 from design import FARBE, farbe, schrift
 from gui_fenster import Knopf, label, rollbereich, vorschau
 from office_agent import FLUG_MS, PAUSE_MS, Geistzeiger
@@ -924,14 +924,12 @@ class AtelierFenster(QWidget):
 
     def _vorlage_loeschen(self) -> None:
         name = self.vorlagen_box.currentData()
-        if name and QMessageBox.question(self, "🗑 Vorlage löschen", f"Die Vorlage „{name}“ löschen?") == \
-                QMessageBox.StandardButton.Yes:
+        if name and rueckfrage.fragen(self, "🗑 Vorlage löschen", f"Die Vorlage „{name}“ löschen?", "Löschen"):
             self.senden({"op": "vorlage", "name": name, "loeschen": True})
 
     def _als_standard(self) -> None:
-        if QMessageBox.question(self, "⭐ Als Standard", "Diese Einstellungen für alle Bilder mit diesem Motor "
-                                                         "übernehmen – auch für die KI im Chat?") == \
-                QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "⭐ Als Standard", "Diese Einstellungen für alle Bilder mit diesem Motor "
+                                                      "übernehmen – auch für die KI im Chat?", "Übernehmen"):
             self.senden({"op": "als_standard", "einst": self.einst_lesen()})
 
     # -- Galerie ---------------------------------------------------------------------------

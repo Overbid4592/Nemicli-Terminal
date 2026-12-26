@@ -25,7 +25,7 @@ Item {
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
     // ------------------------------------------------------------------ Bausteine
-    component Klein: T { color: farbe.blass; font.pixelSize: 12 }
+    component Klein: T { color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor) }
 
     component KleinKnopf: Rectangle {
         id: kk
@@ -33,6 +33,15 @@ Item {
         property string tipp
         property bool an: false
         signal geklickt()
+        activeFocusOnTab: true
+        Keys.onReturnPressed: if (enabled) geklickt()
+        Keys.onEnterPressed: if (enabled) geklickt()
+        Keys.onSpacePressed: if (enabled) geklickt()
+        Rectangle {                                    // Tastatur-Fokus sichtbar
+            anchors.fill: parent; radius: parent.radius; z: 1
+            color: "transparent"; border.width: 2; border.color: farbe.text
+            visible: parent.activeFocus
+        }
         implicitWidth: kkText.implicitWidth + 22
         implicitHeight: 34
         radius: 10
@@ -42,7 +51,7 @@ Item {
         scale: kkMaus.pressed ? 0.95 : 1
         Behavior on color { ColorAnimation { duration: 140 } }
         Behavior on scale { NumberAnimation { duration: 110 } }
-        T { id: kkText; anchors.centerIn: parent; text: kk.text; font.pixelSize: 13 }
+        T { id: kkText; anchors.centerIn: parent; text: kk.text; font.pixelSize: Math.round(13 * schrift.faktor) }
         ToolTip.visible: kkMaus.containsMouse && kk.tipp !== ""; ToolTip.delay: 500; ToolTip.text: kk.tipp
         MouseArea { id: kkMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: kk.geklickt() }
@@ -65,7 +74,7 @@ Item {
             id: kopf
             width: parent.width; height: 40
             T { x: 14; anchors.verticalCenter: parent.verticalCenter; text: (klapp.offen ? "▾   " : "▸   ") + klapp.titel
-                font.bold: true; font.pixelSize: 15 }
+                font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
             Klein { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: klapp.zusatz }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: atelier.klappen(klapp.schluessel, !klapp.offen) }
         }
@@ -88,7 +97,7 @@ Item {
         implicitHeight: 36
         onActivated: (i) => atelier.setzen(feld, liste[i])
         Component.onCompleted: fenster.merken(feld, box)
-        contentItem: T { leftPadding: 10; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: 13 }
+        contentItem: T { leftPadding: 10; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: Math.round(13 * schrift.faktor) }
         background: Rectangle { radius: 8; color: farbe.flaeche; border.color: box.hovered ? farbe.cyan : farbe.rand }
     }
 
@@ -113,7 +122,7 @@ Item {
             Layout.fillWidth: true
             implicitHeight: 36
             color: farbe.text
-            font.pixelSize: 13
+            font.pixelSize: Math.round(13 * schrift.faktor)
             selectByMouse: true
             background: Rectangle { radius: 8; color: farbe.flaeche; border.color: eingabe.activeFocus ? farbe.cyan : farbe.rand }
             onEditingFinished: {
@@ -132,7 +141,7 @@ Item {
                 width: 28; height: 36; radius: 8
                 color: zMaus.pressed ? farbe.flaeche_hoch : (zMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche)
                 border.color: farbe.rand
-                T { anchors.centerIn: parent; text: modelData; color: farbe.dim; font.pixelSize: 16 }
+                T { anchors.centerIn: parent; text: modelData; color: farbe.dim; font.pixelSize: Math.round(16 * schrift.faktor) }
                 MouseArea { id: zMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: zf.setzen((zf.wert < 0 && zf.leerText !== "" ? 0 : zf.wert) + (index ? zf.schritt : -zf.schritt)) }
             }
@@ -165,7 +174,7 @@ Item {
                 id: bereich
                 wrapMode: TextArea.Wrap
                 color: farbe.text; placeholderTextColor: farbe.blass
-                font.family: schrift.familie; font.pixelSize: 14
+                font.family: schrift.familie; font.pixelSize: Math.round(14 * schrift.faktor)
                 selectByMouse: true
                 background: null; padding: 8
                 onTextChanged: if (!kasten.setzt) atelier.setzen(kasten.feld, text)
@@ -194,7 +203,7 @@ Item {
         border.color: an ? farbe.lila : farbe.rand
         Behavior on color { ColorAnimation { duration: 150 } }
         Component.onCompleted: fenster.merken(feld, chip)
-        T { id: chipText; anchors.centerIn: parent; text: chip.text; font.pixelSize: 13; font.bold: chip.an }
+        T { id: chipText; anchors.centerIn: parent; text: chip.text; font.pixelSize: Math.round(13 * schrift.faktor); font.bold: chip.an }
         ToolTip.visible: chipMaus.containsMouse; ToolTip.delay: 500; ToolTip.text: chip.tipp
         MouseArea { id: chipMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: atelier.setzen(chip.feld, !chip.an) }
@@ -274,12 +283,12 @@ Item {
             visible: bf.url !== "" && (bf.zoom > 1.01 || zoomHover.hovered)
             anchors { left: parent.left; bottom: parent.bottom; margins: 12 }
             width: zoomText.implicitWidth + 16; height: 26; radius: 13; color: Qt.rgba(0, 0, 0, 0.6)
-            T { id: zoomText; anchors.centerIn: parent; font.pixelSize: 12
+            T { id: zoomText; anchors.centerIn: parent; font.pixelSize: Math.round(12 * schrift.faktor)
                 text: bf.zoom > 1.01 ? "🔍 " + Math.round(bf.zoom / bf.passt * 100) + " %  ·  Ziehen verschiebt · Doppelklick: ganzes Bild"
                                      : "🔍 Mausrad: zoomen · Doppelklick: 100 %" }
         }
         HoverHandler { id: zoomHover }
-        T { anchors.centerIn: parent; visible: !bf.url; text: bf.bild.leer || ""; color: farbe.blass; font.pixelSize: 16 }
+        T { anchors.centerIn: parent; visible: !bf.url; text: bf.bild.leer || ""; color: farbe.blass; font.pixelSize: Math.round(16 * schrift.faktor) }
     }
 
     // ------------------------------------------------------------------ Kopf
@@ -292,11 +301,11 @@ Item {
         RowLayout {
             anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
             spacing: 8
-            T { text: "🎨 Atelier"; font.pixelSize: 20; font.bold: true }
+            T { text: "🎨 Atelier"; font.pixelSize: Math.round(20 * schrift.faktor); font.bold: true }
             KleinKnopf { text: fenster.st.modell_chip; an: true; tipp: "Bildmodell, Text-Encoder und VAE – klappt „Modelle“ auf"
                          onGeklickt: atelier.klappen("modelle", true) }
             Item { width: 10 }
-            Klein { text: "Vorlagen:"; color: farbe.dim; font.pixelSize: 13 }
+            Klein { text: "Vorlagen:"; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
             Repeater {
                 model: fenster.st.vorlagen_chips
                 delegate: KleinKnopf { required property string modelData; text: modelData; an: fenster.st.vorlage === modelData
@@ -310,7 +319,7 @@ Item {
                 implicitHeight: 34; implicitWidth: 160
                 model: ["📋 alle …"].concat(fenster.st.vorlagen_alle)
                 onActivated: (i) => { if (i > 0) atelier.vorlage(fenster.st.vorlagen_alle[i - 1]) }
-                contentItem: T { leftPadding: 10; text: vorlagenBox.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: 13 }
+                contentItem: T { leftPadding: 10; text: vorlagenBox.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: Math.round(13 * schrift.faktor) }
                 background: Rectangle { radius: 8; color: farbe.flaeche; border.color: farbe.rand }
             }
             KleinKnopf { text: "＋ merken"; tipp: "Die Einstellungen unter einem Namen merken"; onGeklickt: atelier.vorlageMerken() }
@@ -361,7 +370,7 @@ Item {
                                     color: "transparent"; border.width: 1.8; border.color: fmt.an ? farbe.lila : farbe.dim
                                 }
                                 T { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 }
-                                    text: fmt.modelData.name; font.pixelSize: 11; color: fmt.an ? farbe.text : farbe.dim }
+                                    text: fmt.modelData.name; font.pixelSize: Math.round(11 * schrift.faktor); color: fmt.an ? farbe.text : farbe.dim }
                                 ToolTip.visible: fmtMaus.containsMouse; ToolTip.delay: 400; ToolTip.text: modelData.breite + " × " + modelData.hoehe
                                 MouseArea { id: fmtMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: atelier.format(fmt.modelData.breite, fmt.modelData.hoehe) }
@@ -422,7 +431,7 @@ Item {
 
                 Klapp {
                     schluessel: "ab"; titel: "⚖  A/B-Vergleich"; zusatz: "gleicher Seed"
-                    T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
+                    T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                         text: "Gleicher Seed, eine Einstellung anders – beide Bilder nebeneinander." }
                     RowLayout {
                         width: parent.width
@@ -436,7 +445,7 @@ Item {
                                 model: fenster.st.ab_felder.map(x => x.name)
                                 currentIndex: fenster.st.ab_felder.findIndex(x => x.feld === fenster.st.ab_feld)
                                 onActivated: (i) => atelier.abFeld(fenster.st.ab_felder[i].feld)
-                                contentItem: T { leftPadding: 10; text: abFeld.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: 13 }
+                                contentItem: T { leftPadding: 10; text: abFeld.displayText; verticalAlignment: Text.AlignVCenter; font.pixelSize: Math.round(13 * schrift.faktor) }
                                 background: Rectangle { radius: 8; color: farbe.flaeche; border.color: farbe.rand }
                             }
                         }
@@ -451,7 +460,7 @@ Item {
                                 editText: fenster.st.ab_wert
                                 onEditTextChanged: atelier.abWert(editText)
                                 onActivated: (i) => atelier.abWert(fenster.st.ab_werte[i])
-                                contentItem: TextField { text: abWert.editText; color: farbe.text; font.pixelSize: 13; leftPadding: 10
+                                contentItem: TextField { text: abWert.editText; color: farbe.text; font.pixelSize: Math.round(13 * schrift.faktor); leftPadding: 10
                                     background: null; onTextEdited: atelier.abWert(text) }   // keine Zuweisung: die Bindung an ab_wert bleibt
                                 background: Rectangle { radius: 8; color: farbe.flaeche; border.color: farbe.rand }
                             }
@@ -500,7 +509,7 @@ Item {
                 KleinKnopf { text: "🔍 Öffnen"; tipp: "Im Bildbetrachter öffnen"; onGeklickt: atelier.oeffnen() }
                 KleinKnopf { text: "📂 Ordner"; tipp: "Den Ordner des Bildes öffnen"; onGeklickt: atelier.ordner() }
                 Item { Layout.fillWidth: true }
-                Klein { text: fenster.st.bild_a.titel || ""; font.pixelSize: 13 }
+                Klein { text: fenster.st.bild_a.titel || ""; font.pixelSize: Math.round(13 * schrift.faktor) }
             }
 
             Rectangle {
@@ -514,13 +523,13 @@ Item {
                     spacing: 10
                     ColumnLayout {
                         Layout.fillWidth: true; Layout.fillHeight: true
-                        T { visible: fenster.st.vergleich; text: fenster.st.titel_ab; color: farbe.dim; font.pixelSize: 13 }
+                        T { visible: fenster.st.vergleich; text: fenster.st.titel_ab; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                         Bildflaeche { objectName: "bildA"; Layout.fillWidth: true; Layout.fillHeight: true; bild: fenster.st.bild_a }
                     }
                     ColumnLayout {
                         visible: fenster.st.vergleich
                         Layout.fillWidth: true; Layout.fillHeight: true
-                        T { text: fenster.st.bild_b.titel || ""; color: farbe.dim; font.pixelSize: 13 }
+                        T { text: fenster.st.bild_b.titel || ""; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                         Bildflaeche { Layout.fillWidth: true; Layout.fillHeight: true; bild: fenster.st.bild_b }
                     }
                 }
@@ -563,14 +572,14 @@ Item {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            T { text: "✍️ Prompt"; font.bold: true; font.pixelSize: 15 }
+                            T { text: "✍️ Prompt"; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
                             Item { Layout.fillWidth: true }
                             Klein { text: fenster.st.token; color: farbe.dim }
                         }
                         TextKasten { Layout.fillWidth: true; Layout.preferredHeight: 96; feld: "prompt"
                                      platzhalter: "Beschreib dein Bild in ganzen Sätzen (englisch) – Motiv, Details, Licht, Kamera …" }
                         T { Layout.fillWidth: true; visible: fenster.st.funde.length > 0; wrapMode: Text.WordWrap; color: farbe.warn
-                            font.pixelSize: 13; text: fenster.st.funde.map(x => "🔨 " + x).join("\n") }
+                            font.pixelSize: Math.round(13 * schrift.faktor); text: fenster.st.funde.map(x => "🔨 " + x).join("\n") }
                         Flow {
                             Layout.fillWidth: true
                             spacing: 6
@@ -638,7 +647,7 @@ Item {
                                 NumberAnimation on x { from: -60; to: bahn.width; duration: 1100; loops: Animation.Infinite; running: bahn.unbestimmt }
                             }
                         }
-                        T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.status; color: farbe.dim; font.pixelSize: 13 }
+                        T { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: fenster.st.status; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                         RowLayout {
                             Layout.fillWidth: true
                             KleinKnopf { Layout.fillWidth: true; text: "⚖️ A/B"; tipp: "A/B-Vergleich aufklappen: gleicher Seed, eine Einstellung anders"
@@ -659,7 +668,7 @@ Item {
             ColumnLayout {
                 anchors { fill: parent; margins: 12 }
                 spacing: 6
-                T { text: "🖼 Galerie"; font.bold: true; font.pixelSize: 16 }
+                T { text: "🖼 Galerie"; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
                 Klein { text: fenster.st.auswahl_text }
                 KleinKnopf {
                     Layout.fillWidth: true
@@ -720,10 +729,10 @@ Item {
                                 visible: gb.zeichen !== ""
                                 anchors { right: vb.right; bottom: vb.bottom; margins: 4 }
                                 width: 26; height: 26; radius: 13; color: Qt.rgba(0, 0, 0, 0.6)
-                                Text { anchors.centerIn: parent; text: gb.zeichen; font.pixelSize: 14 }
+                                Text { anchors.centerIn: parent; text: gb.zeichen; font.pixelSize: Math.round(14 * schrift.faktor) }
                             }
                             Klein { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 2 }
-                                    text: gb.zeit; font.pixelSize: 11 }
+                                    text: gb.zeit; font.pixelSize: Math.round(11 * schrift.faktor) }
                         }
                         ToolTip.visible: gbMaus.containsMouse; ToolTip.delay: 700; ToolTip.text: "Klick zeigt das Bild · Strg+Klick wählt mehrere (für ein Raster)"
                         MouseArea { id: gbMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -768,7 +777,7 @@ Item {
                                 border.color: bewerten.wertung === "gut" ? farbe.cyan : farbe.lila }
         contentItem: Column {
             spacing: 10
-            T { text: bewerten.wertung === "gut" ? "👍  Was gefällt dir?" : "👎  Was gefällt dir nicht?"; font.bold: true; font.pixelSize: 15 }
+            T { text: bewerten.wertung === "gut" ? "👍  Was gefällt dir?" : "👎  Was gefällt dir nicht?"; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
             Klein { width: bewerten.width - 2 * bewerten.padding; wrapMode: Text.WordWrap
                     text: "Anklicken, schreiben oder beides – alles freiwillig. Die KI sieht es vor dem nächsten Malen." }
             Flow {
@@ -784,7 +793,7 @@ Item {
                         color: an ? farbe.flaeche_hoch : farbe.flaeche_hell
                         border.color: an ? farbe.lila : farbe.rand
                         Behavior on color { ColorAnimation { duration: 120 } }
-                        T { id: grundName; anchors.centerIn: parent; text: grund.modelData; font.pixelSize: 13; font.bold: grund.an }
+                        T { id: grundName; anchors.centerIn: parent; text: grund.modelData; font.pixelSize: Math.round(13 * schrift.faktor); font.bold: grund.an }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bewerten.umschalten(grund.modelData) }
                     }
                 }
@@ -801,7 +810,7 @@ Item {
                         color: farbe.text; placeholderTextColor: farbe.blass
                         placeholderText: bewerten.wertung === "gut" ? "Was genau? (z. B. das Licht auf der Haut)"
                                                                     : "Was stört dich? (z. B. die Finger sind verbogen)"
-                        font.family: schrift.familie; font.pixelSize: 14
+                        font.family: schrift.familie; font.pixelSize: Math.round(14 * schrift.faktor)
                         background: null; padding: 8
                         Keys.onReturnPressed: (e) => { if (e.modifiers & Qt.ControlModifier) bewerten.fertig(true); else e.accepted = false }
                     }

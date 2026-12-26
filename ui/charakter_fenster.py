@@ -1,4 +1,4 @@
-"""charakter_fenster.py – Charakter-Fenster (/charakter, auch /charaktere und /persönlichkeiten), eigener Prozess an
+"""charakter_fenster.py – Charakter-Fenster (/charakter), eigener Prozess an
 der laufenden Sitzung.
 
 Erste Seite: Übersicht – alle angelegten Charaktere (ein Klick macht einen aktiv, ➕ Neu führt zur Galerie), darunter
@@ -69,8 +69,8 @@ def _bild_setzen(ziel: QLabel, pfad: str, kante: int) -> None:
         return
     pix = pix.scaled(kante, kante, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                      Qt.TransformationMode.SmoothTransformation)
-    x, y = max(0, (pix.width() - kante) // 2), max(0, (pix.height() - kante) // 2)
-    ziel.setPixmap(pix.copy(x, y, kante, kante))
+    x = max(0, (pix.width() - kante) // 2)
+    ziel.setPixmap(pix.copy(x, 0, kante, kante))          # oberer Teil: dort ist das Gesicht
 
 
 def _bildflaeche(kante: int) -> QLabel:
@@ -305,6 +305,7 @@ class CharakterFenster(QWidget):
         self.frei_verlauf: list[dict] = []
         self.frei_nr = 0
         self.frei_vor: dict | None = None
+        self.wird_aktiv = ""                     # angeklickt, bis die Sitzung ihn als aktiv meldet
         self.aktiv: dict = {}                    # der aktive Charakter laut Sitzung (Übersicht)
         self.figuren: list[dict] = []
         self._zuletzt_geholt = 0.0
@@ -694,6 +695,9 @@ class CharakterFenster(QWidget):
         self.figuren_raster.setColumnStretch(FIGUREN_SPALTEN, 1)          # Karten links, Rest bleibt frei
         a = self.aktiv
         name = str(a.get("name") or "")
+        if self.wird_aktiv and a.get("key") == self.wird_aktiv:
+            self.wird_aktiv = ""
+            self._melden(f"✅ {name} ist aktiv.", "ok", False)
         self.kopf.setText(f"🎭 Charakter · aktiv: {name}" if name else "🎭 Charakter")
         self.fuer_titel.setText(f"🎭 Für {name}" if name else "🎭 –")
         kern = str(a.get("kern") or "")
@@ -728,6 +732,7 @@ class CharakterFenster(QWidget):
             self._zeigen(self.seite_start)
             return
         self.leitung.senden({"op": "aktion", "was": "aktivieren", "key": eintrag.get("key")})
+        self.wird_aktiv = str(eintrag.get("key") or "")
         self._melden(f"🎭 {eintrag.get('name')} wird aktiv …", "dim", False)
 
     def _z_knopf(self, was: str) -> None:
@@ -1543,6 +1548,7 @@ class CharakterFenster(QWidget):
         elif t == "fehler":
             for f in self.funken.values():
                 f.setEnabled(True)
+            self.wird_aktiv = ""
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
         elif t == "vorne":
             self.showNormal()

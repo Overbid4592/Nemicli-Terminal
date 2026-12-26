@@ -75,6 +75,54 @@ def palette_name() -> str:
 
 # Ein Dict für alle: die Fenster lesen FARBE beim Aufbau. Das Schema gilt ab dem Öffnen eines Fensters.
 FARBE: dict[str, str] = dict(PALETTEN[palette_name()])
+_SCHEMA = [palette_name()]                             # gerade gezeigtes Schema (mit hellem Gegenstück)
+
+# Akzente aus dem Bild der Persönlichkeit (bildfarben.py): roh gemerkt, in FARBE lesbar gemacht für das
+# gezeigte Schema. Leer = die Akzente des Schemas.
+AKZENT: dict[str, str] = {}
+AKZENT_ROLLEN = ("cyan", "lila")
+# Akzente stehen auf Flächen, auch als fette Knopfschrift: 3,5 : 1 hält sie lesbar und noch kräftig – höhere
+# Werte bleichen dunkle Töne zu Pastell aus.
+AKZENT_KONTRAST = 3.5
+
+
+def _akzent_lesbar(roh: str) -> str:
+    """Kräftig und auf der Fläche des Schemas lesbar: erst satter und heller (dunkles Schema) bzw. dunkler
+    (helles), dann nur so viel zu Weiß bzw. Schwarz gemischt wie nötig. Der Farbton bleibt."""
+    import colorsys
+    from kontrast import kontrast, mischen
+    r, g, b = (int(roh[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    hell = ist_hell()
+    s = max(s, 0.6)
+    v = min(v, 0.6) if hell else 1.0
+    farbe = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hsv_to_rgb(h, s, v))
+    grund, ziel = FARBE["flaeche"], "#000000" if hell else "#ffffff"
+    for schritt in range(101):
+        kandidat = mischen(farbe, ziel, schritt / 100)
+        if kontrast(kandidat, grund) >= AKZENT_KONTRAST:
+            return kandidat
+    return ziel
+
+
+def _akzent_anwenden() -> None:
+    for rolle in AKZENT_ROLLEN:
+        FARBE[rolle] = PALETTEN[_SCHEMA[0]][rolle]
+        if rolle in AKZENT:
+            FARBE[rolle] = _akzent_lesbar(AKZENT[rolle])
+
+
+def akzent_setzen(farben: dict | None) -> bool:
+    """Akzente aus dem Bild übernehmen (None/leer: die des Schemas). True, wenn sich etwas geändert hat."""
+    import re
+    neu = {k: str(v) for k, v in (farben or {}).items()
+           if k in AKZENT_ROLLEN and re.fullmatch(r"#[0-9a-fA-F]{6}", str(v))} if isinstance(farben, dict) else {}
+    if neu == AKZENT:
+        return False
+    AKZENT.clear()
+    AKZENT.update(neu)
+    _akzent_anwenden()
+    return True
 
 
 def hell_moeglich() -> bool:
@@ -89,6 +137,8 @@ def hell_setzen(hell: bool) -> str:
         name = HELL.get(name, name)
     FARBE.clear()
     FARBE.update(PALETTEN[name])
+    _SCHEMA[0] = name
+    _akzent_anwenden()
     return name
 
 

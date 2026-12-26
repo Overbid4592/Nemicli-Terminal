@@ -571,6 +571,8 @@ def starten() -> int:
     if fenster is None:
         fenster = CF.ControlFenster(leitung)
     CF._OFFEN[:] = [fenster]
+    import fensterlage
+    fensterlage.anwenden(fenster, CF.LAGE_NAME)
     CF._dunkler_rahmen(fenster)
     fenster.show()
     return app.exec()

@@ -17,9 +17,9 @@ Item {
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
     // ------------------------------------------------------------------ Bausteine
-    component Klein: T { color: farbe.dim; font.pixelSize: 13; wrapMode: Text.WordWrap }
-    component Titel: T { font.pixelSize: 19; font.bold: true; wrapMode: Text.WordWrap }
-    component Abschnitt: T { font.pixelSize: 15; font.bold: true }
+    component Klein: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor); wrapMode: Text.WordWrap }
+    component Titel: T { font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true; wrapMode: Text.WordWrap }
+    component Abschnitt: T { font.pixelSize: Math.round(15 * schrift.faktor); font.bold: true }
 
     component Knopf: Rectangle {
         id: kn
@@ -27,8 +27,17 @@ Item {
         property string tipp
         property bool akzent: false
         property bool klein: false
-        property int px: klein ? 13 : 15
+        property int px: Math.round((klein ? 13 : 15) * schrift.faktor)
         signal geklickt()
+        activeFocusOnTab: true
+        Keys.onReturnPressed: if (enabled) geklickt()
+        Keys.onEnterPressed: if (enabled) geklickt()
+        Keys.onSpacePressed: if (enabled) geklickt()
+        Rectangle {                                    // Tastatur-Fokus sichtbar
+            anchors.fill: parent; radius: parent.radius; z: 1
+            color: "transparent"; border.width: 2; border.color: farbe.text
+            visible: parent.activeFocus
+        }
         implicitWidth: knText.implicitWidth + (klein ? 26 : 40)
         implicitHeight: klein ? 36 : 44
         radius: klein ? 10 : 12
@@ -69,7 +78,7 @@ Item {
         color: farbe.text
         placeholderTextColor: farbe.blass
         font.family: schrift.familie
-        font.pixelSize: 14
+        font.pixelSize: Math.round(14 * schrift.faktor)
         selectByMouse: true
         background: Rectangle { radius: rund.klein; color: farbe.flaeche
                                 border.width: fd.activeFocus ? 2 : 1; border.color: fd.activeFocus ? farbe.cyan : farbe.rand }
@@ -101,7 +110,7 @@ Item {
                 color: farbe.text
                 placeholderTextColor: farbe.blass
                 font.family: schrift.familie
-                font.pixelSize: 14
+                font.pixelSize: Math.round(14 * schrift.faktor)
                 selectByMouse: true
                 background: null
                 padding: 8
@@ -120,7 +129,7 @@ Item {
         id: box
         implicitHeight: 36
         implicitWidth: 170
-        contentItem: T { leftPadding: 10; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: 13 }
+        contentItem: T { leftPadding: 10; text: box.displayText; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.pixelSize: Math.round(13 * schrift.faktor) }
         background: Rectangle { radius: rund.klein; color: farbe.flaeche; border.color: box.hovered ? farbe.cyan : farbe.rand }
     }
 
@@ -164,7 +173,7 @@ Item {
             Knopf { klein: true; titel: "🎨  Eigene Farbe"; onGeklickt: charakter.eigeneFarbe(fw.feld) }
             Rectangle { width: 18; height: 18; radius: 9; anchors.verticalCenter: parent.verticalCenter
                         visible: fw.d.hex !== ""; color: fw.d.hex || "transparent"; border.color: farbe.rand }
-            T { anchors.verticalCenter: parent.verticalCenter; text: fw.d.anzeige; color: farbe.dim; font.pixelSize: 13 }
+            T { anchors.verticalCenter: parent.verticalCenter; text: fw.d.anzeige; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
         }
     }
 
@@ -224,6 +233,7 @@ Item {
             anchors.fill: parent
             source: bi.url
             fillMode: Image.PreserveAspectCrop
+            verticalAlignment: Image.AlignTop          // oberer Teil: dort ist das Gesicht
             sourceSize.width: bi.width * 2
             asynchronous: true
             opacity: status === Image.Ready ? 1 : 0
@@ -238,7 +248,7 @@ Item {
         anchors { fill: parent; leftMargin: 22; rightMargin: 22; topMargin: 18; bottomMargin: 18 }
         spacing: 10
 
-        T { text: fenster.st.kopf; font.pixelSize: 23; font.bold: true }
+        T { text: fenster.st.kopf; font.pixelSize: Math.round(23 * schrift.faktor); font.bold: true }
 
         Row {
             id: schrittLeiste
@@ -252,7 +262,7 @@ Item {
                     required property int index
                     readonly property var d: fenster.st.schritte[index]
                     spacing: 8
-                    T { visible: sl.index > 0; text: "›"; color: farbe.blass; font.pixelSize: 18; anchors.verticalCenter: parent.verticalCenter }
+                    T { visible: sl.index > 0; text: "›"; color: farbe.blass; font.pixelSize: Math.round(18 * schrift.faktor); anchors.verticalCenter: parent.verticalCenter }
                     Knopf { klein: true; titel: sl.d.symbol + "  " + sl.modelData; akzent: sl.d.akzent; enabled: sl.d.offen
                             onGeklickt: charakter.schritt(sl.index) }
                 }
@@ -265,7 +275,7 @@ Item {
             text: fenster.st.status
             color: fenster.f(fenster.st.status_farbe)
             wrapMode: Text.WordWrap
-            font.pixelSize: 14
+            font.pixelSize: Math.round(14 * schrift.faktor)
         }
 
         RowLayout {
@@ -318,9 +328,9 @@ Item {
                                     Bild { x: 13; y: 10; width: 120; height: 120; url: fk.modelData.url; leer: fk.modelData.leer
                                            leerPx: fk.modelData.neu ? 40 : 30 }
                                     T { x: 13; y: 138; width: 120; elide: Text.ElideRight; text: fk.modelData.titel; font.bold: true
-                                        font.pixelSize: 14; color: fk.modelData.aktiv ? farbe.cyan : farbe.text }
+                                        font.pixelSize: Math.round(14 * schrift.faktor); color: fk.modelData.aktiv ? farbe.cyan : farbe.text }
                                     T { x: 13; y: 160; width: 120; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight
-                                        text: fk.modelData.kurz; color: farbe.dim; font.pixelSize: 12 }
+                                        text: fk.modelData.kurz; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor) }
                                 }
                                 ToolTip.visible: fkMaus.containsMouse; ToolTip.delay: 500; ToolTip.text: fk.modelData.tipp
                                 MouseArea { id: fkMaus; anchors.fill: parent; hoverEnabled: true
@@ -357,13 +367,13 @@ Item {
                                             color: farbe.dim
                                             selectionColor: farbe.lila
                                             font.family: schrift.familie
-                                            font.pixelSize: 13
+                                            font.pixelSize: Math.round(13 * schrift.faktor)
                                             HoverHandler { id: kernMaus }
                                             ToolTip.visible: kernMaus.hovered && fenster.st.kern_tipp !== ""
                                             ToolTip.delay: 500
                                             ToolTip.text: fenster.st.kern_tipp
                                         }
-                                        Klein { Layout.fillWidth: true; visible: gruppe.index === 0; text: fenster.st.kern_info; font.pixelSize: 12 }
+                                        Klein { Layout.fillWidth: true; visible: gruppe.index === 0; text: fenster.st.kern_info; font.pixelSize: Math.round(12 * schrift.faktor) }
                                         Flow {
                                             Layout.fillWidth: true
                                             spacing: 8
@@ -655,16 +665,16 @@ Item {
                                     id: vkKarte
                                     x: 6; y: 6; width: 220; height: 324
                                     Bild { x: 15; y: 12; width: 190; height: 190; url: vk.url; leer: vk.leer; leerPx: 15 }
-                                    T { x: 15; y: 210; width: 190; elide: Text.ElideRight; text: vk.titel; font.bold: true; font.pixelSize: 15 }
+                                    T { x: 15; y: 210; width: 190; elide: Text.ElideRight; text: vk.titel; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
                                     T { x: 15; y: 232; width: 190; height: 44; wrapMode: Text.WordWrap; elide: Text.ElideRight; maximumLineCount: 3
-                                        text: vk.kurz; color: farbe.dim; font.pixelSize: 12 }
+                                        text: vk.kurz; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor) }
                                     Knopf { x: 15; y: 280; klein: true; titel: "👁  Ansehen"; onGeklickt: charakter.vorschlagAnsehen(vk.index) }
                                     MouseArea { anchors.fill: parent; z: -1; cursorShape: Qt.PointingHandCursor
                                                 onClicked: charakter.vorschlagAnsehen(vk.index) }
                                 }
                             }
                         }
-                        T { Layout.alignment: Qt.AlignHCenter; visible: kartenRaster.count === 0; color: farbe.blass; font.pixelSize: 15
+                        T { Layout.alignment: Qt.AlignHCenter; visible: kartenRaster.count === 0; color: farbe.blass; font.pixelSize: Math.round(15 * schrift.faktor)
                             text: "✨ Die KI denkt sich Varianten aus …" }
                         RowLayout {
                             Layout.fillWidth: true
@@ -689,7 +699,7 @@ Item {
                             spacing: 8
                             Bild { Layout.preferredWidth: 340; Layout.preferredHeight: 340; radius: 14
                                    url: fenster.st.bild; leer: "🖼"; leerPx: 40 }
-                            Klein { Layout.preferredWidth: 340; font.pixelSize: 12
+                            Klein { Layout.preferredWidth: 340; font.pixelSize: Math.round(12 * schrift.faktor)
                                     text: "Seed – gleiches Aussehen + gleicher Seed = gleiches Gesicht" }
                             RowLayout {
                                 Layout.preferredWidth: 340
@@ -820,7 +830,7 @@ Item {
                                     spacing: 8
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Abschnitt { text: "💬 Erzähl mir von deinem Charakter"; font.pixelSize: 17 }
+                                        Abschnitt { text: "💬 Erzähl mir von deinem Charakter"; font.pixelSize: Math.round(17 * schrift.faktor) }
                                         Item { Layout.fillWidth: true }
                                         Knopf { klein: true; px: 19; titel: "↺"; enabled: fenster.st.frei_rueck_an
                                                 tipp: "Letzte Änderung der KI am Steckbrief zurücknehmen"; onGeklickt: charakter.freiZurueck() }
@@ -892,7 +902,7 @@ Item {
                         spacing: 8
                         Abschnitt { text: "📋 Steckbrief" }
                         T { Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.RichText; lineHeight: 1.3
-                            font.pixelSize: 14; text: fenster.st.steckbrief }
+                            font.pixelSize: Math.round(14 * schrift.faktor); text: fenster.st.steckbrief }
                         Knopf { klein: true; titel: fenster.st.chat_offen ? "💬  Gespräch schließen" : "💬  Mit der KI reden"
                                 tipp: "Erzähl, wie du dir den Charakter vorstellst – die KI stellt die Felder ein"
                                 onGeklickt: charakter.chatUmschalten() }

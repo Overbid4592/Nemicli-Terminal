@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import threading
 
+from fehlertext import klar
 from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QProgressBar, QVBoxLayout, QWidget
@@ -111,7 +112,7 @@ class ScanFenster(QWidget):
         try:
             self.bericht_pfad = WS.bericht_speichern(erg)
         except OSError as e:
-            self.stand.setText(f"⚠ Bericht nicht gespeichert: {e}")
+            self.stand.setText(f"⚠ Bericht nicht gespeichert: {klar(e)}")
         else:
             self.stand.setText(f"Bericht: {self.bericht_pfad}")
             self.bericht_k.setEnabled(True)

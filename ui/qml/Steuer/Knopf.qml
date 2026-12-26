@@ -11,6 +11,15 @@ Rectangle {
     property bool klein: true
     property real gr: klein ? 12.5 : 14
     signal geklickt()
+    activeFocusOnTab: true
+    Keys.onReturnPressed: if (enabled) geklickt()
+    Keys.onEnterPressed: if (enabled) geklickt()
+    Keys.onSpacePressed: if (enabled) geklickt()
+    Rectangle {                                    // Tastatur-Fokus sichtbar
+        anchors.fill: parent; radius: parent.radius; z: 1
+        color: "transparent"; border.width: 2; border.color: farbe.text
+        visible: parent.activeFocus
+    }
     readonly property real f: schrift.faktor
     implicitWidth: knText.implicitWidth + Math.round((klein ? 24 : 36) * f)
     implicitHeight: Math.round((klein ? 32 : 40) * f)

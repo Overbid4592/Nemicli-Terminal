@@ -67,7 +67,7 @@ Item {
         Column {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            T { text: st.name || "…"; font.pixelSize: 24; font.bold: true }
+            T { text: st.name || "…"; font.pixelSize: Math.round(24 * schrift.faktor); font.bold: true }
             Row {
                 spacing: 7
                 Rectangle {
@@ -82,7 +82,7 @@ Item {
                 T {
                     id: lage
                     property int punkte: 1
-                    color: farbe.dim; font.pixelSize: 13
+                    color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                     text: !st.verbunden ? "nicht verbunden"
                           : !st.modell ? "kein Modell – im Terminal /model"
                           : st.denkt ? (st.aktion ? "⚙ " + st.aktion : "denkt nach" + ".".repeat(punkte))
@@ -109,7 +109,7 @@ Item {
                     spacing: 7
                     Ikon { name: "spark"; ton: st.vonSichAus ? farbe.lila : farbe.blass; width: 15; height: 15
                            anchors.verticalCenter: parent.verticalCenter; opacity: st.vonSichAus ? 1 : 0.6 }
-                    T { font.pixelSize: 13; text: "Von sich aus"; color: st.vonSichAus ? farbe.text : farbe.blass }
+                    T { font.pixelSize: Math.round(13 * schrift.faktor); text: "Von sich aus"; color: st.vonSichAus ? farbe.text : farbe.blass }
                 }
                 ToolTip.visible: selbstMaus.containsMouse; ToolTip.delay: 500
                 ToolTip.text: st.vonSichAus ? "Ist es eine Weile still, darf sie von sich aus etwas sagen – an"
@@ -130,7 +130,7 @@ Item {
                     spacing: 7
                     Ikon { name: "speaker"; ton: st.stimme.an ? farbe.cyan : farbe.blass; width: 17; height: 17
                            anchors.verticalCenter: parent.verticalCenter; opacity: st.stimme.an ? 1 : 0.6 }
-                    T { font.pixelSize: 13; text: st.stimme.an ? "Stimme an" : "Stimme aus"
+                    T { font.pixelSize: Math.round(13 * schrift.faktor); text: st.stimme.an ? "Stimme an" : "Stimme aus"
                         color: st.stimme.an ? farbe.text : farbe.blass }
                 }
                 ToolTip.visible: stimmeMaus.containsMouse; ToolTip.delay: 500
@@ -346,7 +346,7 @@ Item {
             width: parent.width
             visible: st.du !== ""
             text: (st.duVon || st.nutzer || "Du") + ": " + st.du
-            color: farbe.blass; font.pixelSize: 14
+            color: farbe.blass; font.pixelSize: Math.round(14 * schrift.faktor)
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             maximumLineCount: 2
@@ -374,7 +374,7 @@ Item {
                     color: st.untertitel !== "" ? farbe.text : farbe.lila
                     textFormat: Text.MarkdownText
                     wrapMode: Text.Wrap
-                    font.pixelSize: 19
+                    font.pixelSize: Math.round(19 * schrift.faktor)
                     lineHeight: 1.15
                     horizontalAlignment: implicitHeight > 60 ? Text.AlignLeft : Text.AlignHCenter
                     onLinkActivated: (l) => { if (l.startsWith("https://")) Qt.openUrlExternally(l) }
@@ -404,7 +404,7 @@ Item {
                 width: parent.width
                 visible: frage.visible && st.frage.vorschau !== ""
                 text: frage.visible ? st.frage.vorschau : ""
-                color: farbe.dim; font.pixelSize: 12; font.family: "Consolas"
+                color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor); font.family: "Consolas"
                 wrapMode: Text.WrapAnywhere; maximumLineCount: 8; elide: Text.ElideRight
             }
             Flow {
@@ -416,7 +416,7 @@ Item {
                         width: oText.implicitWidth + 28; height: 36; radius: 18
                         color: oMaus.containsMouse ? farbe.flaeche_hoch : farbe.flaeche_hell
                         border.color: index === 0 ? farbe.cyan : farbe.rand
-                        T { id: oText; anchors.centerIn: parent; text: modelData.text; font.pixelSize: 13 }
+                        T { id: oText; anchors.centerIn: parent; text: modelData.text; font.pixelSize: Math.round(13 * schrift.faktor) }
                         MouseArea { id: oMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: bruecke.antworten(st.frage.id, modelData.wert) }
                     }
@@ -444,7 +444,7 @@ Item {
             placeholderTextColor: farbe.blass
             color: farbe.text
             font.family: schrift.familie
-            font.pixelSize: 16
+            font.pixelSize: Math.round(16 * schrift.faktor)
             background: null
             enabled: st.verbunden
             focus: true
@@ -489,7 +489,7 @@ Item {
         opacity: 0
         visible: opacity > 0
         T { id: toastText; anchors.centerIn: parent; width: Math.min(implicitWidth, fenster.width - 296)
-            wrapMode: Text.Wrap; font.pixelSize: 13 }
+            wrapMode: Text.Wrap; font.pixelSize: Math.round(13 * schrift.faktor) }
         Behavior on opacity { NumberAnimation { duration: 250 } }
         Timer { id: toastWeg; interval: 6000; onTriggered: toast.opacity = 0 }
         Connections {

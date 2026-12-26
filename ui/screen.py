@@ -43,6 +43,7 @@ from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import DynamicStyle
 from prompt_toolkit.utils import get_cwidth
 
+from fehlertext import klar
 import ui
 import mascot
 from commands import SlashCompleter
@@ -79,7 +80,7 @@ def _checkpoint_menu() -> dict:
 
 
 def _persona_menu() -> dict:
-    """Persönlichkeiten für /persönlichkeiten <Tab> (eingebaute + eigene Dateien)."""
+    """Persönlichkeiten für /charakter <Tab> (eingebaute + eigene Dateien)."""
     try:
         import persoenlichkeiten
         return persoenlichkeiten.menu()
@@ -662,7 +663,7 @@ class Screen:
             try:
                 result = await self.handler(self.ctx, text)
             except Exception as e:
-                ui.error(f"Fehler: {e}")
+                ui.error(f"Fehler: {klar(e)}")
             finally:
                 self.busy = self._practicing
                 self._last_input = time.monotonic()   # Leerlauf-Uhr neu starten
@@ -776,7 +777,7 @@ class Screen:
                 # practice_fn kehrt bei Cancel erst nach dem Prozess-Cleanup zurück.
                 return "abgebrochen"
             except Exception as e:
-                ui.error(f"Übungsmodus-Fehler: {e}")
+                ui.error(f"Übungsmodus-Fehler: {klar(e)}")
                 return "fehler"
             finally:
                 release()
@@ -1042,9 +1043,9 @@ class Screen:
             try:
                 ziel = mitschrift.speichern()
             except ValueError as e:
-                ui.warn(f"F12: {e}")
+                ui.warn(f"F12: {klar(e)}")
             except OSError as e:
-                ui.error(f"F12: konnte nicht schreiben - {e}")
+                ui.error(f"F12: konnte nicht schreiben - {klar(e)}")
             else:
                 ui.success(f"F12 - Gespraech gesichert: {ziel.name} "
                            f"({mitschrift.anzahl()} Eintraege, mit Denktext)")

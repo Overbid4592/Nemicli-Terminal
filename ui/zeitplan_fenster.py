@@ -10,13 +10,15 @@ import os
 import sys
 from datetime import date
 
+from fehlertext import klar
 from gui_fenster import FARBE, Flaeche, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label, schrift
 from PySide6.QtCore import QDate, QTime, QTimer, Qt
 from PySide6.QtGui import QTextCharFormat
 from PySide6.QtWidgets import (QCalendarWidget, QDateEdit, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPlainTextEdit, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 from termin_fenster import Schalter
 
+import rueckfrage
 import zeitplan as Z
 
 STIL = f"""
@@ -400,8 +402,8 @@ class ZeitplanFenster(QWidget):
         if not name:
             self._melden("⚠ Der Name darf nur Buchstaben, Ziffern, Leerzeichen, - und _ enthalten.", "fehler")
             return
-        if name != self.geladen and name in self.auftraege and QMessageBox.question(
-                self, "Zeitplan", f"Es gibt schon einen Auftrag „{name}“. Ersetzen?") != QMessageBox.StandardButton.Yes:
+        if name != self.geladen and name in self.auftraege and not rueckfrage.fragen(
+                self, "Zeitplan", f"Es gibt schon einen Auftrag „{name}“. Ersetzen?", "Ersetzen"):
             return
         self._melden("… trage in Windows ein", "dim")
         self.repaint()
@@ -410,7 +412,7 @@ class ZeitplanFenster(QWidget):
             if self.geladen and self.geladen != name:      # umbenannt: den alten Eintrag entfernen
                 Z.loeschen(self.geladen)
         except (ValueError, OSError) as e:
-            self._melden(f"⚠ Nicht gespeichert: {str(e).splitlines()[0]}", "fehler")
+            self._melden(f"⚠ Nicht gespeichert: {klar(e)}", "fehler")
             return
         self.banner.hide()
         self.geladen = name
@@ -421,13 +423,12 @@ class ZeitplanFenster(QWidget):
 
     def loeschen(self) -> None:
         n = self.geladen
-        if not n or QMessageBox.question(self, "Zeitplan", f"Auftrag „{n}“ wirklich löschen?") \
-                != QMessageBox.StandardButton.Yes:
+        if not n or not rueckfrage.fragen(self, "Zeitplan", f"Auftrag „{n}“ wirklich löschen?", "Löschen"):
             return
         try:
             text = Z.loeschen(n)
         except (ValueError, OSError) as e:
-            self._melden(f"⚠ Nicht gelöscht: {e}", "fehler")
+            self._melden(f"⚠ Nicht gelöscht: {klar(e)}", "fehler")
             return
         self.banner.hide()
         self.laden()

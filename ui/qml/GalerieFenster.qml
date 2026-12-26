@@ -14,7 +14,7 @@ Item {
 
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
-    component Klein: T { color: farbe.dim; font.pixelSize: 13 }
+    component Klein: T { color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
 
     component KleinKnopf: WellenKnopf { grundfarbe: farbe.flaeche_hoch; implicitHeight: 38 }
 
@@ -41,7 +41,7 @@ Item {
                     width: wort.implicitWidth + 24; height: 32; radius: rund.klein
                     color: an ? farbe.lila : (segMaus.containsMouse ? farbe.flaeche_hell : "transparent")
                     Behavior on color { ColorAnimation { duration: 140 } }
-                    T { id: wort; anchors.centerIn: parent; text: parent.modelData.text; font.pixelSize: 13
+                    T { id: wort; anchors.centerIn: parent; text: parent.modelData.text; font.pixelSize: Math.round(13 * schrift.faktor)
                         font.bold: parent.an; color: parent.an ? "white" : farbe.text }
                     MouseArea { id: segMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: seg.gewaehlt(parent.modelData.id) }
@@ -69,7 +69,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            T { text: "🖼 Galerie" + (fenster.st.name ? "  ·  " + fenster.st.name : ""); font.bold: true; font.pixelSize: 20 }
+            T { text: "🖼 Galerie" + (fenster.st.name ? "  ·  " + fenster.st.name : ""); font.bold: true; font.pixelSize: Math.round(20 * schrift.faktor) }
             Klein { text: fenster.st.anzahl + " Bilder" }
             Item { Layout.fillWidth: true }
             Segment { wahl: fenster.st.arten; aktiv: fenster.st.art; onGewaehlt: (id) => galerie.artSetzen(id) }
@@ -90,10 +90,11 @@ Item {
                 anchors { fill: parent; leftMargin: 16; rightMargin: 10 }
                 spacing: 10
                 T { text: fenster.st.markiert > 0 ? "☑  " + fenster.st.markiert + " markiert" : "Klick markiert · Strg+Klick mehrere · Umschalt+Klick bis hier · Doppelklick groß"
-                    font.bold: fenster.st.markiert > 0; color: fenster.st.markiert > 0 ? farbe.text : farbe.dim; font.pixelSize: 14 }
+                    font.bold: fenster.st.markiert > 0; color: fenster.st.markiert > 0 ? farbe.text : farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor) }
                 Klein { Layout.fillWidth: true; text: fenster.st.hinweis; elide: Text.ElideRight; horizontalAlignment: Text.AlignRight }
                 KleinKnopf { text: "☑  Alle markieren"; onGeklickt: galerie.alle() }
                 KleinKnopf { text: "✖  Aufheben"; enabled: fenster.st.markiert > 0; onGeklickt: galerie.keine() }
+                KleinKnopf { text: "🧬  Daraus LoRA"; enabled: fenster.st.markiert > 0; onGeklickt: galerie.loraDaraus() }
                 KleinKnopf { text: "👍  Gut"; grundfarbe: farbe.ok; enabled: fenster.st.markiert > 0; onGeklickt: galerie.bewerten("gut") }
                 KleinKnopf { text: "👎  Schlecht"; grundfarbe: farbe.fehler; enabled: fenster.st.markiert > 0; onGeklickt: galerie.bewerten("schlecht") }
             }
@@ -113,7 +114,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             cacheBuffer: 1200
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            Klein { anchors.centerIn: parent; visible: raster.count === 0; text: fenster.st.leer; font.pixelSize: 15 }
+            Klein { anchors.centerIn: parent; visible: raster.count === 0; text: fenster.st.leer; font.pixelSize: Math.round(15 * schrift.faktor) }
 
             delegate: Item {
                 id: kachel
@@ -169,14 +170,14 @@ Item {
                         visible: kachel.zeichen !== ""
                         width: 32; height: 28; radius: 14
                         color: Qt.rgba(0, 0, 0, 0.6)
-                        T { anchors.centerIn: parent; text: kachel.zeichen; font.pixelSize: 15 }
+                        T { anchors.centerIn: parent; text: kachel.zeichen; font.pixelSize: Math.round(15 * schrift.faktor) }
                     }
                     Rectangle {                            // Gesicht nachgemalt
                         anchors { left: bildplatz.left; bottom: bildplatz.bottom; margins: 8 }
                         visible: kachel.gesicht
                         width: 28; height: 28; radius: 14
                         color: Qt.rgba(0, 0, 0, 0.6)
-                        T { anchors.centerIn: parent; text: "✨"; font.pixelSize: 14 }
+                        T { anchors.centerIn: parent; text: "✨"; font.pixelSize: Math.round(14 * schrift.faktor) }
                     }
                     Row {                                  // einzeln bewerten
                         anchors { right: bildplatz.right; bottom: bildplatz.bottom; margins: 8 }
@@ -189,13 +190,13 @@ Item {
                                 required property var modelData
                                 width: 36; height: 32; radius: 16
                                 color: knopfMaus.containsMouse ? farbe.lila : Qt.rgba(0, 0, 0, 0.6)
-                                T { anchors.centerIn: parent; text: parent.modelData.z; font.pixelSize: 15 }
+                                T { anchors.centerIn: parent; text: parent.modelData.z; font.pixelSize: Math.round(15 * schrift.faktor) }
                                 MouseArea { id: knopfMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                             onClicked: galerie.bewertenEins(kachel.index, parent.modelData.w) }
                             }
                         }
                     }
-                    Klein { x: 10; y: parent.height - 27; width: parent.width - 20; text: kachel.zeit; font.pixelSize: 12
+                    Klein { x: 10; y: parent.height - 27; width: parent.width - 20; text: kachel.zeit; font.pixelSize: Math.round(12 * schrift.faktor)
                             elide: Text.ElideRight }
                 }
                 ToolTip.visible: kachel.ueber; ToolTip.delay: 700; ToolTip.text: kachel.tipp
@@ -237,7 +238,7 @@ Item {
                 x: modelData.s < 0 ? 20 : gross.width - 76
                 width: 56; height: 56; radius: 28
                 color: pfeilMaus.containsMouse ? farbe.lila : Qt.rgba(1, 1, 1, 0.08)
-                T { anchors.centerIn: parent; text: parent.modelData.z; font.pixelSize: 34; color: "white" }
+                T { anchors.centerIn: parent; text: parent.modelData.z; font.pixelSize: Math.round(34 * schrift.faktor); color: "white" }
                 MouseArea { id: pfeilMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: galerie.weiter(parent.modelData.s) }
             }
@@ -246,7 +247,7 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
             spacing: 10
             T { text: (fenster.st.gross.zeichen ? fenster.st.gross.zeichen + "  " : "") + (fenster.st.gross.name || "")
-                    + (fenster.st.gross.gesicht ? "  ·  ✨ Gesicht nachgemalt" : ""); color: "white"; font.pixelSize: 14 }
+                    + (fenster.st.gross.gesicht ? "  ·  ✨ Gesicht nachgemalt" : ""); color: "white"; font.pixelSize: Math.round(14 * schrift.faktor) }
             Klein { text: (fenster.st.gross.zeit || "") + "  ·  " + ((fenster.st.gross.index || 0) + 1) + " / " + (fenster.st.gross.von || 0) }
             Item { Layout.fillWidth: true }
             KleinKnopf { text: "👍  Gut"; grundfarbe: farbe.ok; onGeklickt: galerie.grossBewerten("gut") }

@@ -19,13 +19,14 @@ import time
 from multiprocessing.connection import Client
 from pathlib import Path
 
-from PySide6.QtCore import (QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
+from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
                             QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImageReader, QKeySequence, QMovie, QShortcut,
                            QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
                            QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat,
                            QTextFrameFormat, QTextTable)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect,
+                               QGraphicsOpacityEffect,
                                QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea, QScrollBar,
                                QSizePolicy,
@@ -33,9 +34,15 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDial
 
 MAX_NACHRICHT = 48 * 1024 * 1024
 SPALTE = 760                                  # Breite der Chat-Spalte
+ZITAT_MAX = 1500                              # so viel markierter Text geht in eine Nachfrage
+BEFEHL_WARTEN_MS = 120                        # so lange nach dem Tippen, bis die /-Liste nachgefragt wird
+RASTER_SPALTEN = 5                            # Bilder je Zeile in der Vorschau einer Serie
+RASTER_SEITE = 136                            # Kantenlänge einer Vorschau im Raster
 
 # Farben und Schrift kommen aus dem gemeinsamen Design (design.py) – hier für die Fenster, die sie von hier holen.
 from design import FARBE, farbe, schrift, schrift_rolle, verlauf_farbe  # noqa: E402,F401
+
+import antwortknoepfe  # noqa: E402
 
 # Vorschläge des leeren Chats: (Zeichen, Text für die Eingabe, Titel, Linien-Symbol aus Nemi/Ikon.qml)
 VORSCHLAEGE = {
@@ -449,6 +456,25 @@ class Markdown(QTextBrowser):
         self.document().setDocumentMargin(0)
         self.document().setUndoRedoEnabled(False)
         self.roh = ""
+        self.selectionChanged.connect(self._auswahl_geaendert)
+
+    def _chat_seite(self):
+        """Die Chat-Seite darüber (zeigt die Markier-Leiste), sonst None."""
+        w = self.parentWidget()
+        while w is not None and not hasattr(w, "markiert_zeigen"):
+            w = w.parentWidget()
+        return w
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        cursor = self.textCursor()
+        if cursor.hasSelection() and (chat := self._chat_seite()) is not None:
+            ende = self.viewport().mapTo(chat, self.cursorRect(cursor).topLeft())
+            chat.markiert_zeigen(cursor.selectedText().replace("\u2029", "\n"), ende, self)
+
+    def _auswahl_geaendert(self) -> None:
+        if not self.textCursor().hasSelection() and (chat := self._chat_seite()) is not None:
+            chat.markiert_weg(self)
 
     def setzen(self, text: str) -> None:
         self.roh = text
@@ -582,8 +608,9 @@ class NutzerBlase(QWidget):
 
 
 class KiBlock(QWidget):
-    """Eine Antwort: aufklappbare Gedanken, Text, darunter Kopieren und Vorlesen."""
+    """Eine Antwort: aufklappbare Gedanken, Text, Antworten zum Anklicken, darunter Kopieren und Vorlesen."""
     vorlesen_wunsch = Signal(object)
+    antwort_wahl = Signal(str)
     stimme_da = True                               # Stimme nicht „aus“ und ein Modell vorhanden
 
     def __init__(self, parent=None):
@@ -608,6 +635,12 @@ class KiBlock(QWidget):
         v.addWidget(self.gedanken)
         self.text = Markdown()
         v.addWidget(self.text)
+        self.knoepfe_w = QWidget()                     # Antworten zum Anklicken (antwortknoepfe); Tippen bleibt
+        self.knoepfe = QHBoxLayout(self.knoepfe_w)
+        self.knoepfe.setContentsMargins(0, 2, 0, 2)
+        self.knoepfe.setSpacing(8)
+        self.knoepfe_w.hide()
+        v.addWidget(self.knoepfe_w)
         self.leiste = QHBoxLayout()
         self.leiste.setContentsMargins(0, 0, 0, 0)
         self.kopieren = Knopf("Kopieren", "⧉", klein=True)
@@ -645,7 +678,7 @@ class KiBlock(QWidget):
         if self.gedanken.isVisible():
             self.gedanken.setText(self.gedanken_text[-4000:])
         if self.antwort:
-            self.text.setzen(self.antwort)
+            self.text.setzen(antwortknoepfe.ohne(self.antwort))
         dauer_ms = (time.perf_counter() - t0) * 1000
         self._takt = int(min(400, max(80, dauer_ms * 4)))
 
@@ -654,6 +687,8 @@ class KiBlock(QWidget):
         self.fertig = True
         if sauber is not None:
             self.antwort = sauber
+        self.antwort, knoepfe = antwortknoepfe.trennen(self.antwort)
+        self.knoepfe_setzen(knoepfe)
         self.text.setzen(self.antwort)
         self.text.setVisible(bool(self.antwort.strip()))
         self.kopieren.setVisible(bool(self.antwort.strip()))
@@ -661,6 +696,27 @@ class KiBlock(QWidget):
         if self.gedanken_text:
             self.gedanken.setText(self.gedanken_text[-4000:])
             self.gedanken_knopf.setText(f"Gedanken ({len(self.gedanken_text) // 4} Token)")
+
+    def knoepfe_setzen(self, texte: list[str]) -> None:
+        """Antworten zum Anklicken unter der Nachricht; leer: keine. Ein Klick schickt den Text wie getippt."""
+        while self.knoepfe.count():
+            if (w := self.knoepfe.takeAt(0).widget()) is not None:
+                w.deleteLater()
+        for t in texte:
+            k = self._antwort_knopf(t)
+            k.clicked.connect(lambda _=False, t=t: self._knopf_gewaehlt(t))
+            self.knoepfe.addWidget(k)
+        self.knoepfe.addStretch(1)
+        self.knoepfe_w.setVisible(bool(texte))
+
+    def _antwort_knopf(self, text: str) -> QAbstractButton:
+        k = Knopf(text, "💬", klein=True)
+        k.akzent = True
+        return k
+
+    def _knopf_gewaehlt(self, text: str) -> None:
+        self.knoepfe_setzen([])
+        self.antwort_wahl.emit(text)
 
     def _gedanken_umschalten(self):
         if not self.gedanken.isVisible():
@@ -735,6 +791,53 @@ class BildKachel(QLabel):
 
     def mousePressEvent(self, _):
         self.geklickt.emit(self.pfad)
+
+
+class MarkierLeiste(Flaeche):
+    """Schwebende Leiste über markiertem Antworttext: nachfragen, erklären lassen, darüber sprechen."""
+    gewaehlt = Signal(str)                             # "fragen" · "erklaeren" · "sprechen"
+
+    def __init__(self, parent=None):
+        super().__init__(parent, radius=14, farbname="flaeche_hoch")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(6, 4, 6, 4)
+        h.setSpacing(2)
+        self.fragen = Knopf("Frag NemiCLI", "💬", klein=True)
+        self.erklaeren = Knopf("Erklären lassen", "💡", klein=True)
+        self.sprechen = Knopf("Drüber sprechen", "🗨", klein=True)
+        for k, art in ((self.fragen, "fragen"), (self.erklaeren, "erklaeren"), (self.sprechen, "sprechen")):
+            k.clicked.connect(lambda _=False, a=art: self.gewaehlt.emit(a))
+            h.addWidget(k)
+        self.quelle = None                             # das Textfeld mit der Auswahl
+        self.zitat = ""
+        self.hide()
+
+    def name_setzen(self, name: str) -> None:
+        self.fragen.setText(f"Frag {name}")
+        self.adjustSize()
+
+
+class BefehlListe(Flaeche):
+    """Klick-Liste der /-Befehle über dem Eingabefeld: Befehl und kurze Beschreibung je Zeile."""
+    gewaehlt = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent, radius=14, farbname="flaeche_hoch")
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(6, 6, 6, 6)
+        self.v.setSpacing(2)
+        self.hide()
+
+    def fuellen(self, eintraege: list[tuple[str, str]]) -> None:
+        while self.v.count():
+            if (w := self.v.takeAt(0).widget()) is not None:
+                w.deleteLater()
+        for befehl, beschreibung in eintraege:
+            k = Knopf(f"{befehl}   {beschreibung}" if beschreibung else befehl, "⌨")
+            k.setToolTip(beschreibung)
+            k.clicked.connect(lambda _=False, b=befehl: self.gewaehlt.emit(b))
+            self.v.addWidget(k)
+        self.adjustSize()
 
 
 class Karte(Flaeche):
@@ -831,6 +934,81 @@ class Fortschritt(Flaeche):
             voll = QRectF(r.left(), r.top(), r.width() * self.anteil, r.height())
             p.setBrush(verlauf_farbe(r))
             p.drawRoundedRect(voll, 3, 3)
+
+
+EINBLENDEN_MS = 240
+
+
+def einblenden(w: QWidget) -> None:
+    """Neuer Eintrag im Chat blendet weich ein. Widgets mit eigenem Effekt (Schatten) bleiben, wie sie sind."""
+    if w.graphicsEffect() is not None:
+        return
+    effekt = QGraphicsOpacityEffect(w)
+    effekt.setOpacity(0.0)
+    w.setGraphicsEffect(effekt)
+    anim = QPropertyAnimation(effekt, b"opacity", w)
+    anim.setDuration(EINBLENDEN_MS)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    anim.finished.connect(lambda: w.setGraphicsEffect(None))       # danach ohne Effekt: zeichnet schneller
+    anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+
+class AufgabenKarte(Fortschritt):
+    """Laufende Hintergrund-Aufgabe: Titel, Stand und Balken, rechts ⏹ zum Anhalten."""
+    anhalten = Signal(int)
+
+    def __init__(self, nr: int, parent=None):
+        super().__init__("", parent)
+        self.nr = nr
+        zeile = QHBoxLayout()
+        zeile.setContentsMargins(0, 0, 0, 0)
+        self.layout().removeWidget(self.text)
+        zeile.addWidget(self.text, 1)
+        self.halt = Knopf("Anhalten", "⏹", klein=True)
+        self.halt.setToolTip("Aufgabe anhalten – Fertiges bleibt")
+        self.halt.clicked.connect(lambda: self.anhalten.emit(self.nr))
+        zeile.addWidget(self.halt)
+        self.layout().insertLayout(0, zeile)
+
+    def anhaltbar(self, ja: bool) -> None:
+        self.halt.setVisible(ja)
+
+
+class TodoKarte(Flaeche):
+    """Todo-Liste der Runde wie der gelbe Kasten im Terminal: Ziel, Punkte, der aktuelle mit ▶."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent, radius=16)
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(14, 10, 14, 12)
+        self.v.setSpacing(4)
+        self.kopf = label("", 10, "warn", fett=True)
+        self.v.addWidget(self.kopf)
+        self.ziel = label("", 10, "text")
+        self.v.addWidget(self.ziel)
+        self.punkte = label("", 10, "dim")
+        self.punkte.setTextFormat(Qt.TextFormat.RichText)
+        self.v.addWidget(self.punkte)
+        self.schluessel = ""
+
+    def setzen(self, d: dict) -> None:
+        import html
+        self.kopf.setText(f"🟨  Todo · {d.get('erledigt', 0)}/{d.get('gesamt', 0)} erledigt")
+        self.ziel.setText(f"🎯  {d['ziel']}" if d.get("ziel") else "")
+        self.ziel.setVisible(bool(d.get("ziel")))
+        zeilen = []
+        for p in d.get("punkte") or []:
+            text = html.escape(f"{p.get('zeichen', '')} {p.get('nr')}. {p.get('text', '')}")
+            if p.get("gestrichen"):
+                text = f"<s>{text}</s>"
+            if p.get("dran"):
+                text = f"<b style='color:{FARBE['warn']}'>▶ {text}</b>"
+            else:
+                text = f"&nbsp;&nbsp;&nbsp;{text}"
+            zeilen.append(text)
+        self.punkte.setText("<br>".join(zeilen))
 
 
 _AMPEL_FARBE = {"gruen": "ok", "gelb": "warn", "grau": "blass", "warn": "fehler"}
@@ -999,10 +1177,14 @@ class RechercheLeiste(Flaeche):
 
 
 class BildDialog(QDialog):
-    """Bild groß ansehen; Klick oder Esc schließt."""
+    """Bild groß ansehen; Klick oder Esc schließt. Mit `bewerten` darunter 👍/👎 wie im Atelier (/pic): Gründe zum
+    Anklicken und eine eigene Beschreibung, dann geht {"op": "urteil", …} an die Sitzung."""
 
-    def __init__(self, pfad: str, parent=None):
+    def __init__(self, pfad: str, parent=None, bewerten=None):
         super().__init__(parent)
+        self.pfad = pfad
+        self.bewerten = bewerten
+        self.wertung = ""
         self.setWindowTitle(Path(pfad).name)
         pal = self.palette()
         pal.setColor(QPalette.ColorRole.Window, farbe("grund"))
@@ -1010,10 +1192,85 @@ class BildDialog(QDialog):
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 12, 12, 12)
         bildschirm = QApplication.primaryScreen().availableGeometry()
-        bild = BildKachel(pfad, int(min(bildschirm.width(), bildschirm.height()) * 0.8))
+        anteil = 0.68 if bewerten else 0.8
+        bild = BildKachel(pfad, int(min(bildschirm.width(), bildschirm.height()) * anteil))
         bild.geklickt.connect(lambda _: self.accept())
         v.addWidget(bild, alignment=Qt.AlignmentFlag.AlignCenter)
+        if bewerten is not None:
+            self._bewerten_bauen(v)
         _dunkler_rahmen(self)
+
+    def _bewerten_bauen(self, v: QVBoxLayout) -> None:
+        import atelier
+        daumen = QHBoxLayout()
+        daumen.addStretch(1)
+        self.gut = Knopf("Gefällt mir", "👍")
+        self.schlecht = Knopf("Gefällt mir nicht", "👎")
+        for k, wert in ((self.gut, "gut"), (self.schlecht, "schlecht")):
+            k.clicked.connect(lambda _=False, w=wert: self._waehlen(w))
+            daumen.addWidget(k)
+        daumen.addStretch(1)
+        v.addLayout(daumen)
+        self.grund_w = QWidget()
+        g = QVBoxLayout(self.grund_w)
+        g.setContentsMargins(0, 4, 0, 0)
+        self.frage = label("", 10.5, "text", fett=True)
+        g.addWidget(self.frage)
+        raster = QGridLayout()
+        raster.setSpacing(6)
+        self.gruende: list[Knopf] = []
+        for i, grund in enumerate(atelier.URTEIL_GRUENDE):
+            k = Knopf(grund, klein=True, mitte=True)
+            k.clicked.connect(lambda _=False, k=k: self._grund(k))
+            raster.addWidget(k, i // 6, i % 6)
+            self.gruende.append(k)
+        g.addLayout(raster)
+        self.beschreibung = QLineEdit()
+        self.beschreibung.setFont(schrift(10.5))
+        self.beschreibung.setMinimumHeight(34)
+        self.beschreibung.setMaxLength(atelier.URTEIL_TEXT_MAX)
+        self.beschreibung.returnPressed.connect(lambda: self._fertig(True))
+        g.addWidget(self.beschreibung)
+        unten = QHBoxLayout()
+        unten.addStretch(1)
+        abbruch = Knopf("Abbrechen", mitte=True)
+        abbruch.clicked.connect(self.grund_w.hide)
+        self.nur = Knopf("", mitte=True)
+        self.nur.clicked.connect(lambda: self._fertig(False))
+        speichern = Knopf("Speichern", "💾", mitte=True)
+        speichern.akzent = True
+        speichern.clicked.connect(lambda: self._fertig(True))
+        for k in (abbruch, self.nur, speichern):
+            unten.addWidget(k)
+        g.addLayout(unten)
+        self.grund_w.hide()
+        v.addWidget(self.grund_w)
+
+    def _waehlen(self, wertung: str) -> None:
+        self.wertung = wertung
+        gut = wertung == "gut"
+        self.gut.aktiv, self.schlecht.aktiv = gut, not gut
+        self.gut.update()
+        self.schlecht.update()
+        self.frage.setText("👍  Was gefällt dir?" if gut else "👎  Was gefällt dir nicht?")
+        self.beschreibung.setPlaceholderText("Eigene Beschreibung, z. B. das Licht auf der Haut" if gut
+                                             else "Eigene Beschreibung, z. B. die Hand hat sechs Finger")
+        self.nur.setText("Nur 👍" if gut else "Nur 👎")
+        self.grund_w.show()
+        self.beschreibung.setFocus()
+
+    @staticmethod
+    def _grund(k: "Knopf") -> None:
+        k.aktiv = not k.aktiv
+        k.update()
+
+    def _fertig(self, mit_grund: bool) -> None:
+        if not self.wertung or self.bewerten is None:
+            return
+        gruende = [k.text() for k in self.gruende if k.aktiv] if mit_grund else []
+        text = self.beschreibung.text().strip() if mit_grund else ""
+        self.bewerten({"op": "urteil", "pfad": self.pfad, "wertung": self.wertung, "gruende": gruende, "text": text})
+        self.accept()
 
 
 # ---------------------------------------------------------------------------
@@ -1022,6 +1279,7 @@ class BildDialog(QDialog):
 
 class Textfeld(QPlainTextEdit):
     abschicken = Signal()
+    hoehe_neu = Signal()                               # Zeilenzahl geändert: Umgebung muss mitwachsen
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1039,9 +1297,17 @@ class Textfeld(QPlainTextEdit):
         self.textChanged.connect(self._hoehe)
         self._hoehe()
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.size().width() != e.oldSize().width():    # neuer Umbruch erst nach diesem Ereignis bekannt
+            QTimer.singleShot(0, self, self._hoehe)
+
     def _hoehe(self):
         zeilen = max(1, min(8, int(self.document().size().height())))
-        self.setFixedHeight(int(zeilen * self.fontMetrics().lineSpacing() + 14))
+        hoehe = int(zeilen * self.fontMetrics().lineSpacing() + 14)
+        if hoehe != self.maximumHeight():
+            self.setFixedHeight(hoehe)
+            self.hoehe_neu.emit()
 
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
@@ -1106,8 +1372,8 @@ class Eingabe(QWidget):
             self.pille.update()
         return False
 
-    def modus(self, wert: str, ordner: str = "") -> None:
-        self.feld.setPlaceholderText("Mit NemiCLI arbeiten …" if wert == "work" else "Frag NemiCLI …")
+    def modus(self, wert: str, ordner: str = "", name: str = "NemiCLI") -> None:
+        self.feld.setPlaceholderText(f"Mit {name} arbeiten …" if wert == "work" else f"Frag {name} …")
         self.extra_w.setVisible(wert == "work")
         if ordner:
             self.ordner.setText(Path(ordner).name or ordner)
@@ -1178,6 +1444,9 @@ class ChatSeite(QWidget):
         self.aktuell: KiBlock | None = None
         self.karten: dict = {}
         self.fortschritt: Fortschritt | None = None
+        self.aufgaben_karten: dict[int, Fortschritt] = {}   # laufende Hintergrund-Aufgaben nach Nummer
+        self.todo: TodoKarte | None = None                  # Todo-Liste der laufenden Runde
+        self._still = False                                 # True: neue Einträge ohne Einblenden (Verlauf laden)
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 12)
         v.setSpacing(10)
@@ -1214,12 +1483,23 @@ class ChatSeite(QWidget):
         self.eingabe = self._eingabe_bauen()
         self.eingabe.senden.connect(self.fenster.senden)
         v.addWidget(self._mittig(self.eingabe))
+        self.markier_leiste = MarkierLeiste(self)      # über markiertem Antworttext
+        self.markier_leiste.gewaehlt.connect(self._markiert_gewaehlt)
+        self.rollen.verticalScrollBar().valueChanged.connect(lambda _w: self.markier_leiste.hide())
+        self.befehl_liste = BefehlListe(self)          # /-Befehle zum Anklicken über dem Eingabefeld
+        self.befehl_liste.gewaehlt.connect(self._befehl_gewaehlt)
+        self._befehl_uhr = QTimer(self)
+        self._befehl_uhr.setSingleShot(True)
+        self._befehl_uhr.timeout.connect(self._befehle_fragen)
+        self.eingabe.feld.textChanged.connect(lambda: self._befehl_uhr.start(BEFEHL_WARTEN_MS))
 
         self.vorschlaege = self._vorschlaege_bauen()
         v.addWidget(self._mittig(self.vorschlaege))
         self.unten = QWidget()
         v.addWidget(self.unten, 1)
-        self.hinweis = label("NemiCLI kann Fehler machen. Prüfe wichtige Infos.", 8.5, "blass")
+        # Ohne Umbruch: Mit heightForWidth hielte das Layout alte Höhen fest, und die wachsende Eingabe ragte
+        # unten aus dem Fenster, statt den Chat nach oben zu schieben.
+        self.hinweis = label("NemiCLI kann Fehler machen. Prüfe wichtige Infos.", 8.5, "blass", umbruch=False)
         self.hinweis.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.hinweis)
         self.leer(True)
@@ -1295,6 +1575,8 @@ class ChatSeite(QWidget):
         self.liste.insertWidget(self.liste.count() - 1, w)
         self.liste.removeWidget(self.tippen)
         self.liste.insertWidget(self.liste.count() - 1, self.tippen)
+        if not self._still:
+            einblenden(w)
 
     def ans_ende(self):
         """Sofort ans Ende und ab jetzt mitgleiten (Chat öffnen, Nachfrage)."""
@@ -1311,8 +1593,12 @@ class ChatSeite(QWidget):
         self.aktuell = None
         self.karten.clear()
         self.fortschritt = None
+        self.aufgaben_karten.clear()
+        self.todo = None
 
     def nutzer(self, text: str) -> None:
+        if self.aktuell is not None:                   # Antworten zum Anklicken gelten nur bis zur nächsten Nachricht
+            self.aktuell.knoepfe_setzen([])
         self.aktuell = None
         self._hinzu(self._nutzer_blase_bauen(text))
 
@@ -1331,6 +1617,7 @@ class ChatSeite(QWidget):
         if self.aktuell is None or self.aktuell.fertig:
             self.aktuell = self._ki_block_bauen()
             self.aktuell.vorlesen_wunsch.connect(self.fenster.vorlesen)
+            self.aktuell.antwort_wahl.connect(self.fenster.senden)
             self._hinzu(self.aktuell)
         return self.aktuell
 
@@ -1340,7 +1627,162 @@ class ChatSeite(QWidget):
             kachel.geklickt.connect(self.fenster.bild_gross)
             self._hinzu(kachel)
 
+    # -- Markierter Antworttext --------------------------------------------------
+    def markiert_zeigen(self, zitat: str, punkt: QPoint, quelle=None) -> None:
+        """Über der Auswahl die Leiste zeigen; `punkt`: Anfang der letzten markierten Zeile in Seitenkoordinaten,
+        `quelle`: das Textfeld mit der Auswahl."""
+        zitat = " ".join(zitat.split())[:ZITAT_MAX]
+        if not zitat:
+            return
+        leiste = self.markier_leiste
+        leiste.zitat = zitat
+        leiste.quelle = quelle
+        leiste.name_setzen(self.fenster.persona_name)
+        leiste.adjustSize()
+        x = max(8, min(punkt.x(), self.width() - leiste.width() - 8))
+        y = punkt.y() - leiste.height() - 6
+        leiste.move(x, y if y > 8 else punkt.y() + 28)
+        leiste.show()
+        leiste.raise_()
+
+    def markiert_weg(self, quelle=None) -> None:
+        if quelle is None or self.markier_leiste.quelle in (None, quelle):
+            self.markier_leiste.hide()
+
+    def _markiert_gewaehlt(self, art: str) -> None:
+        """Nachfragen: Zitat ins Eingabefeld, weiter tippt der Nutzer. Erklären und Sprechen gehen gleich los."""
+        zitat = self.markier_leiste.zitat
+        self.markier_leiste.hide()
+        if art == "fragen":
+            feld = self.eingabe.feld
+            feld.setPlainText(f"„{zitat}“\n")
+            feld.moveCursor(QTextCursor.MoveOperation.End)
+            feld.setFocus()
+        elif art == "erklaeren":
+            self.fenster.senden(f"Erklär mir das genauer: „{zitat}“")
+        else:
+            self.fenster.senden(f"Lass uns darüber sprechen: „{zitat}“")
+
+    # -- /-Befehle ------------------------------------------------------------
+    def _befehle_fragen(self) -> None:
+        text = self.eingabe.feld.toPlainText()
+        if text.startswith("/") and "\n" not in text and len(text) <= 200:
+            self.fenster.leitung.senden({"op": "befehle", "text": text})
+        else:
+            self.befehl_liste.hide()
+
+    def befehle_zeigen(self, ev: dict) -> None:
+        """Vorschläge der Sitzung – nur, solange sie noch zum Getippten passen."""
+        liste = [e for e in ev.get("liste") or [] if isinstance(e, list) and len(e) == 2]
+        if ev.get("text") != self.eingabe.feld.toPlainText() or not liste:
+            self.befehl_liste.hide()
+            return
+        self.befehl_liste.fuellen([(str(b).strip(), str(d)) for b, d in liste])
+        unten = self.eingabe.mapTo(self, QPoint(0, 0))
+        breite = min(self.eingabe.width() - 28, SPALTE)
+        hoehe = self.befehl_liste.sizeHint().height()
+        self.befehl_liste.setGeometry(unten.x() + 14, unten.y() - hoehe + 4, breite, hoehe)
+        self.befehl_liste.show()
+        self.befehl_liste.raise_()
+
+    def _befehl_gewaehlt(self, befehl: str) -> None:
+        """Ein Klick führt den Befehl gleich aus, wie getippt und gesendet."""
+        self.befehl_liste.hide()
+        self.eingabe.feld.clear()
+        self.fenster.senden(befehl)
+
+    def befehl_ausgabe(self, ev: dict) -> None:
+        """Was ein /-Befehl gemeldet hat, als Karte im Chat."""
+        ok = bool(ev.get("ok"))
+        karte = Karte(str(ev.get("zeile") or ""), "⌨")
+        text = str(ev.get("ausgabe") or "").strip()
+        lb = label(text if text else ("Erledigt." if ok else "Hat nicht geklappt."), 10, "text" if ok else "fehler")
+        lb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        karte.v.addWidget(lb)
+        self._hinzu(karte)
+
+    def bilder_raster(self, pfade: list[str]) -> None:
+        """Alle Bilder einer Serie als Raster kleiner Vorschauen; ein Klick zeigt das Bild groß."""
+        raster = QWidget()
+        g = QGridLayout(raster)
+        g.setContentsMargins(0, 2, 0, 2)
+        g.setSpacing(8)
+        for i, pfad in enumerate(pfade):
+            kachel = BildKachel(pfad, RASTER_SEITE)
+            kachel.geklickt.connect(self.fenster.bild_gross)
+            g.addWidget(kachel, i // RASTER_SPALTEN, i % RASTER_SPALTEN)
+        g.setColumnStretch(RASTER_SPALTEN, 1)
+        self._hinzu(raster)
+
+    def aufgaben(self, liste: list) -> None:
+        """Stand laufender Hintergrund-Aufgaben: je Aufgabe eine Karte mit Balken, die mitläuft."""
+        da = set()
+        for a in liste:
+            if not isinstance(a, dict) or not isinstance(a.get("nr"), int):
+                continue
+            nr = a["nr"]
+            da.add(nr)
+            karte = self.aufgaben_karten.get(nr)
+            if karte is None:
+                karte = self.aufgaben_karten[nr] = AufgabenKarte(nr)
+                karte.anhalten.connect(lambda n: self.fenster.leitung.senden({"op": "aufgabe_anhalten", "nr": n}))
+                self._hinzu(karte)
+            karte.anhaltbar(bool(a.get("anhaltbar")))
+            anteil = a.get("anteil")
+            text = f"{a.get('symbol') or '⏳'}  {a.get('titel') or 'Aufgabe'}"
+            karte.setzen(text + (f"  ·  {a['stand']}" if a.get("stand") else ""),
+                         float(anteil) if isinstance(anteil, (int, float)) else None)
+        for nr in [n for n in self.aufgaben_karten if n not in da]:   # ohne Fertig-Meldung beendet
+            karte = self.aufgaben_karten.pop(nr)
+            karte.anhaltbar(False)
+            karte.setzen("Beendet", 1.0)
+
+    def plan_zeigen(self, d) -> None:
+        """Todo-Liste der Runde: eine Karte, die mitläuft; eine neue Liste (anderes Ziel) bekommt eine neue."""
+        if not isinstance(d, dict):
+            self.todo = None                           # Liste verworfen: die letzte Karte bleibt stehen
+            return
+        schluessel = str(d.get("ziel") or "") + "|" + str((d.get("punkte") or [{}])[0].get("text", ""))
+        if self.todo is None or self.todo.schluessel != schluessel:
+            self.todo = TodoKarte()
+            self.todo.schluessel = schluessel
+            self._hinzu(self.todo)
+        self.todo.setzen(d)
+
+    def erinnerung(self, text: str) -> None:
+        """Fällige Erinnerung als Karte; die Taskleiste blinkt, wenn das Fenster nicht vorn ist."""
+        karte = Karte("Erinnerung", "⏰")
+        lb = label(str(text), 10.5, "text")
+        lb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        karte.v.addWidget(lb)
+        karte.leuchten = True
+        self._hinzu(karte)
+        QApplication.alert(self.window(), 0)
+
+    def aufgabe_fertig(self, ev: dict) -> None:
+        """Fertig-Meldung einer Hintergrund-Aufgabe: Karte abschließen, kurze Zeile, Vorschau aller Bilder."""
+        titel, ok = str(ev.get("titel") or "Aufgabe"), bool(ev.get("ok"))
+        wie = f"fertig nach {ev['dauer']}" if ok and ev.get("dauer") else "fertig" if ok else "nicht fertig geworden"
+        if (karte := self.aufgaben_karten.pop(ev.get("nr"), None)) is not None:
+            karte.anhaltbar(False)
+            karte.setzen(f"{'✅' if ok else '⚠'}  {titel}  ·  {wie}", 1.0 if ok else None)
+        else:
+            self.hinweis_zeile(f"{'✅' if ok else '⚠'}  {titel}  ·  {wie}", "ok" if ok else "warn")
+        pfade = list(dict.fromkeys(m.group(0) for m in _BILDPFAD.finditer(str(ev.get("ergebnis") or ""))))
+        pfade = [p for p in pfade if Path(p).is_file()]
+        if pfade:
+            self.bilder_raster(pfade)
+        elif not ok and ev.get("ergebnis"):
+            self.hinweis_zeile(" ".join(str(ev["ergebnis"]).split())[:300], "warn")
+
     def verlauf(self, eintraege: list) -> None:
+        self._still = True                             # ein ganzer Verlauf erscheint ohne Einblenden
+        try:
+            self._verlauf_zeigen(eintraege)
+        finally:
+            self._still = False
+
+    def _verlauf_zeigen(self, eintraege: list) -> None:
         self.leeren()
         for e in eintraege:
             rolle, text = e.get("rolle"), str(e.get("text") or "")
@@ -1349,6 +1791,7 @@ class ChatSeite(QWidget):
             elif rolle == "ki":
                 block = self.ki()
                 block.abschliessen(text)
+                block.knoepfe_setzen([])
             elif rolle == "aktion":
                 self.hinweis_zeile(f"⚙  {text}")
             elif rolle == "werkzeug":
@@ -1792,6 +2235,8 @@ class Fenster(QWidget):
         self.persona_name = "NemiCLI"
         self.ordner = ""
         self.beschaeftigt = False
+        self.kugelform = None                          # kugelknopf.Kugelform, über kugel_anhaengen()
+        self.umbau = False                             # wird durch ein neu gebautes Fenster ersetzt
         self._liest: KiBlock | None = None             # Antwort, die gerade vorgelesen wird
         self.setWindowTitle("NemiCLI")
         self.resize(1320, 840)
@@ -1844,6 +2289,7 @@ class Fenster(QWidget):
         oben.addStretch(1)
         self.umschalter = Umschalter()
         self.umschalter.gewechselt.connect(self.modus)
+        self.umschalter.hide()                      # immer alle Werkzeuge: kein Chat | Work mehr
         oben.addWidget(self.umschalter)
         oben.addStretch(1)
         self.status = label("", 9, "blass", umbruch=False)
@@ -1880,6 +2326,17 @@ class Fenster(QWidget):
     def _status_setzen(self, text: str) -> None:
         self.status.setText(text)
 
+    @property
+    def leiste_dunkel(self) -> bool:
+        """Titelleiste dunkel (siehe _dunkler_rahmen): Der Kugel-Knopf zeichnet dann hell."""
+        return farbe("leiste").lightness() <= 128
+
+    def closeEvent(self, e):
+        super().closeEvent(e)
+        # War das Fenster einmal Kugel, beendet das letzte geschlossene Fenster den Prozess nicht mehr von selbst.
+        if e.isAccepted() and self.kugelform is not None and not self.umbau:
+            QTimer.singleShot(0, QApplication.quit)
+
     def paintEvent(self, _):
         # sanftes Leuchten oben rechts in der Akzentfarbe (Grund kommt aus der Palette)
         p = QPainter(self)
@@ -1897,7 +2354,7 @@ class Fenster(QWidget):
 
     def modus(self, wert: str) -> None:
         self.modus_wert = wert
-        self.chat.eingabe.modus(wert, self.ordner)
+        self.chat.eingabe.modus(wert, self.ordner, self.persona_name)
         self.chat.begruessung(wert, self.persona_name)
 
     def seite(self, name: str, neu: bool = False) -> None:
@@ -1933,7 +2390,8 @@ class Fenster(QWidget):
         self.leitung.senden({"op": "senden", "text": text, "modus": self.modus_wert})
 
     def bild_gross(self, pfad: str) -> None:
-        BildDialog(pfad, self).exec()
+        """Bild groß, darunter 👍/👎 mit Gründen – gemerkt wie im Atelier (/pic)."""
+        BildDialog(pfad, self, bewerten=self.leitung.senden).exec()
 
     def getrennt(self) -> None:
         """Die Sitzung ist der Motor: ohne sie schließt sich das Fenster."""
@@ -2015,6 +2473,8 @@ class Fenster(QWidget):
         elif t == "busy":
             self.beschaeftigt = bool(ev.get("on"))
             c.eingabe.beschaeftigt(self.beschaeftigt)
+            if self.kugelform is not None:
+                self.kugelform.stand_setzen("arbeitet", self.beschaeftigt)
             if self.beschaeftigt:
                 c.leer(False)
                 c.tippen.start()
@@ -2074,6 +2534,18 @@ class Fenster(QWidget):
                 c._hinzu(c.fortschritt)
             pct = ev.get("pct")
             c.fortschritt.setzen(str(ev.get("msg") or ""), pct / 100 if isinstance(pct, (int, float)) else None)
+        elif t == "plan":
+            c.plan_zeigen(ev.get("daten"))
+        elif t == "erinnerung":
+            c.erinnerung(str(ev.get("text") or ""))
+        elif t == "befehle":
+            c.befehle_zeigen(ev)
+        elif t == "befehl_aus":
+            c.befehl_ausgabe(ev)
+        elif t == "aufgaben":
+            c.aufgaben(ev.get("liste") if isinstance(ev.get("liste"), list) else [])
+        elif t == "aufgabe_fertig":
+            c.aufgabe_fertig(ev)
         elif t == "progress_end":
             if c.fortschritt is not None:
                 c.fortschritt.setzen("fertig", 1.0)
@@ -2176,5 +2648,14 @@ def starten() -> int:
         return 1
     fenster = Fenster(leitung)
     _dunkler_rahmen(fenster)
+    kugel_anhaengen(fenster)
     fenster.show()
     return app.exec()
+
+
+def kugel_anhaengen(fenster: "Fenster") -> None:
+    """Knopf „Zur Kugel werden“ neben den Fenster-Knöpfen, wie im Terminal. Erst beim echten Start: Das Fenster
+    meldet sich dann bei der Kugel an."""
+    import kugelknopf
+    fenster.kugelform = kugelknopf.Kugelform(fenster, farbe("grund").name(), farbe("cyan").name(),
+                                             farbe("lila").name())

@@ -47,10 +47,10 @@ Item {
         }
         Column {
             anchors.centerIn: bogen
-            T { anchors.horizontalCenter: parent.horizontalCenter; text: ring.oben; font.bold: true; font.pixelSize: 17 }
-            T { anchors.horizontalCenter: parent.horizontalCenter; text: ring.unten; color: farbe.dim; font.pixelSize: 11 }
+            T { anchors.horizontalCenter: parent.horizontalCenter; text: ring.oben; font.bold: true; font.pixelSize: Math.round(17 * schrift.faktor) }
+            T { anchors.horizontalCenter: parent.horizontalCenter; text: ring.unten; color: farbe.dim; font.pixelSize: Math.round(11 * schrift.faktor) }
         }
-        T { anchors { horizontalCenter: parent.horizontalCenter; top: bogen.bottom; topMargin: -6 } text: ring.titel; color: farbe.dim; font.pixelSize: 12 }
+        T { anchors { horizontalCenter: parent.horizontalCenter; top: bogen.bottom; topMargin: -6 } text: ring.titel; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor) }
     }
 
     component Balken: Rectangle {
@@ -88,7 +88,7 @@ Item {
             id: spalte
             x: 14; y: 12; width: parent.width - 28
             spacing: 8
-            T { text: fach.titel; color: fach.ton; font.bold: true; font.pixelSize: 16 }
+            T { text: fach.titel; color: fach.ton; font.bold: true; font.pixelSize: Math.round(16 * schrift.faktor) }
         }
         MouseArea { anchors.fill: parent; enabled: fach.klickbar; cursorShape: Qt.PointingHandCursor; onClicked: fach.geklickt() }
     }
@@ -97,13 +97,13 @@ Item {
         id: kopf
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
         height: 36
-        T { anchors.verticalCenter: parent.verticalCenter; text: "🧭 NemiCLI Cockpit"; font.pixelSize: 19; font.bold: true }
+        T { anchors.verticalCenter: parent.verticalCenter; text: "🧭 NemiCLI Cockpit"; font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true }
         Rectangle {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             width: pinText.implicitWidth + 22; height: 30; radius: 9
             color: "transparent"
             border.color: cockpit.oben ? farbe.cyan : farbe.rand
-            T { id: pinText; anchors.centerIn: parent; text: "📌 oben"; font.pixelSize: 13; color: cockpit.oben ? farbe.cyan : farbe.dim }
+            T { id: pinText; anchors.centerIn: parent; text: "📌 oben"; font.pixelSize: Math.round(13 * schrift.faktor); color: cockpit.oben ? farbe.cyan : farbe.dim }
             ToolTip.visible: pinMaus.containsMouse; ToolTip.delay: 400; ToolTip.text: "Immer im Vordergrund"
             MouseArea { id: pinMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: cockpit.obenUmschalten(!cockpit.oben) }
@@ -133,14 +133,14 @@ Item {
                     Ring { titel: "Last"; wert: fenster.w.gpu.last || 0; ton: fenster.tuerkis
                            oben: fenster.w.gpu.last_text || ""; unten: fenster.w.gpu.temp || "" }
                 }
-                T { width: parent.width; text: fenster.w.gpu.name || ""; color: farbe.dim; font.pixelSize: 12; elide: Text.ElideRight }
+                T { width: parent.width; text: fenster.w.gpu.name || ""; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideRight }
             }
 
             Fach {
                 titel: "⚡ Tempo"; ton: fenster.orange
                 Item {
                     width: parent.width; height: 34
-                    T { anchors.verticalCenter: parent.verticalCenter; text: fenster.w.tempo.text; font.pixelSize: 14 }
+                    T { anchors.verticalCenter: parent.verticalCenter; text: fenster.w.tempo.text; font.pixelSize: Math.round(14 * schrift.faktor) }
                     Row {
                         anchors { right: parent.right; bottom: parent.bottom }
                         spacing: 3
@@ -166,23 +166,23 @@ Item {
                     spacing: 10
                     Balken { width: parent.width - kontextText.width - 10; anchors.verticalCenter: parent.verticalCenter
                              wert: fenster.w.kontext.anteil; ton: fenster.w.kontext.farbe }
-                    T { id: kontextText; text: fenster.w.kontext.text; font.pixelSize: 14 }
+                    T { id: kontextText; text: fenster.w.kontext.text; font.pixelSize: Math.round(14 * schrift.faktor) }
                 }
-                T { width: parent.width; visible: text !== ""; text: fenster.w.kontext.modell; color: farbe.dim; font.pixelSize: 12; elide: Text.ElideRight }
+                T { width: parent.width; visible: text !== ""; text: fenster.w.kontext.modell; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor); elide: Text.ElideRight }
             }
 
             Fach {
                 titel: "⏳ Im Hintergrund"; ton: fenster.gold
                 sichtbar: !!fenster.w.hg.sichtbar
-                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.hg.text; font.pixelSize: 14 }
-                T { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; text: fenster.w.hg.stand; color: farbe.dim; font.pixelSize: 12 }
+                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.hg.text; font.pixelSize: Math.round(14 * schrift.faktor) }
+                T { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; text: fenster.w.hg.stand; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor) }
                 Balken { width: parent.width; visible: fenster.w.hg.anteil >= 0; wert: Math.max(0, fenster.w.hg.anteil); ton: farbe.lila }
             }
 
             Fach {
                 titel: fenster.w.todo.titel; ton: farbe.lila
                 sichtbar: !!fenster.w.todo.sichtbar
-                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.todo.text; font.pixelSize: 14 }
+                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.todo.text; font.pixelSize: Math.round(14 * schrift.faktor) }
             }
 
             Fach {
@@ -190,8 +190,8 @@ Item {
                 sichtbar: !!fenster.w.wache.sichtbar
                 klickbar: true
                 onGeklickt: cockpit.klick("wache")
-                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.wache.text; font.pixelSize: 14 }
-                T { text: "Klick öffnet das Wache-Fenster"; color: farbe.dim; font.pixelSize: 12 }
+                T { width: parent.width; wrapMode: Text.WordWrap; text: fenster.w.wache.text; font.pixelSize: Math.round(14 * schrift.faktor) }
+                T { text: "Klick öffnet das Wache-Fenster"; color: farbe.dim; font.pixelSize: Math.round(12 * schrift.faktor) }
             }
         }
     }
@@ -199,6 +199,6 @@ Item {
     T {
         id: fuss
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
-        text: "F3 im Terminal öffnet und schließt das Fenster"; color: farbe.blass; font.pixelSize: 12
+        text: "F3 im Terminal öffnet und schließt das Fenster"; color: farbe.blass; font.pixelSize: Math.round(12 * schrift.faktor)
     }
 }

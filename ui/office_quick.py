@@ -387,6 +387,8 @@ def starten(dateien: list[str] | None = None) -> int:
             quickbasis.vermerken(f"Office: Qt-Quick-Fenster Fehler, bisheriges: {e}")
     if fenster is None:
         fenster = OF.OfficeFenster(leitung)
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.Office")
     _dunkler_rahmen(fenster)
     fenster.show()
     for d in dateien or []:

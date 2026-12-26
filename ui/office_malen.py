@@ -18,6 +18,7 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QGuiApplication, QIcon, QImage
                            QShortcut, QTransform)
 from PySide6.QtWidgets import QFileDialog, QFrame, QInputDialog, QScrollArea, QSpinBox, QVBoxLayout, QWidget
 
+from fehlertext import klar
 from buero import ablage
 from buero import malen as M
 from buero.sicher import MAX_DATEI
@@ -1179,7 +1180,7 @@ class MalSeite(QWidget):
         try:
             self.bild_speichern(pfad)
         except Exception as e:
-            self.status.zeigen(f"Nicht gespeichert: {e}", "fehler")
+            self.status.zeigen(f"Nicht gespeichert: {klar(e)}", "fehler")
             return False
         self.pfad = pfad
         self._veraendert = False

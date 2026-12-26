@@ -1,4 +1,4 @@
-"""gui_quick.py – NemiCLI-Fenster (/gui) mit Seitenleiste, Kopf (Chat | Work), Begrüßung und den Seiten Galerie,
+"""gui_quick.py – NemiCLI-Fenster (/gui) mit Seitenleiste, Kopf, Begrüßung und den Seiten Galerie,
 Skills, Persönlichkeiten und Einstellungen in Qt Quick (ui/qml/GuiLeiste.qml, GuiKopf.qml, GuiGruss.qml,
 GuiVorschlaege.qml, GuiSeiten.qml).
 
@@ -51,6 +51,29 @@ def _bild_daten(b) -> tuple[str, int]:
     except (TypeError, ValueError):
         stand = 0
     return (pfad, stand) if pfad and Path(pfad).is_file() else ("", 0)
+
+
+KONTEXT_GELB, KONTEXT_ROT = 0.6, 0.85              # ab diesem Anteil wird der Kontext-Balken gelb bzw. rot
+
+
+def _tausend(n: int) -> str:
+    return (f"{n / 1000:.1f}".rstrip("0").rstrip(".") + "k") if n >= 1000 else str(n)
+
+
+def _kontext_anzeige(genutzt, gesamt) -> dict:
+    """Kontext-Balken der Kopfzeile wie im Terminal: Füllstand, „12.4k / 200k“, Ampelfarbe."""
+    try:
+        genutzt, gesamt = max(0, int(genutzt or 0)), max(0, int(gesamt or 0))
+    except (TypeError, ValueError):
+        genutzt = gesamt = 0
+    if not gesamt:
+        return {"an": False, "anteil": 0.0, "text": "", "farbe": "", "tipp": ""}
+    anteil = min(1.0, genutzt / gesamt)
+    farbname = "fehler" if anteil >= KONTEXT_ROT else "warn" if anteil >= KONTEXT_GELB else "ok"
+    return {"an": True, "anteil": anteil, "text": f"{_tausend(genutzt)} / {_tausend(gesamt)}",
+            "farbe": design.FARBE[farbname],
+            "tipp": f"Kontext: {genutzt:,} von {gesamt:,} Token belegt ({anteil:.0%}) – so viel vom Gespräch "
+                    "hat das Modell gerade im Kopf. /compact fasst zusammen.".replace(",", ".")}
 
 
 def _bild_url(pfad: str, stand: int) -> str:
@@ -231,7 +254,9 @@ class Bruecke(QObject):
         self._seite = "chat"
         self._kopf = {"modus": "chat", "status": "", "modell": "", "modus_text": "", "art": "ok",
                       "hell": design.ist_hell(), "hell_moeglich": design.hell_moeglich(),
-                      "speicher": {"an": False, "anteil": 0.0, "text": "", "farbe": "", "tipp": ""}}
+                      "speicher": {"an": False, "anteil": 0.0, "text": "", "farbe": "", "tipp": ""},
+                      "kontext": {"an": False, "anteil": 0.0, "text": "", "farbe": "", "tipp": ""},
+                      "modi": [], "modus_key": ""}
         self._modelle: dict = {"liste": [], "laedt": False}
         self._menue_punkt: QPoint | None = None
         self._gruss = {"modus": "chat", "gruss": "", "name": "NemiCLI", "buchstabe": "N", "vorschlaege": [],
@@ -338,7 +363,8 @@ class Bruecke(QObject):
     def personas_fuellen(self, personas: list) -> None:
         self._personas = [{"key": str(d.get("key") or ""), "name": str(d.get("name") or d.get("key") or ""),
                            "kurz": str(d.get("kurz") or ""), "aktiv": bool(d.get("aktiv")),
-                           "buchstabe": _buchstabe(str(d.get("name") or ""), "?")}
+                           "buchstabe": _buchstabe(str(d.get("name") or ""), "?"),
+                           "bild": _bild_url(*_bild_daten(d.get("bild")))}
                           for d in personas if isinstance(d, dict)]
         self.personasGeaendert.emit()
 
@@ -401,6 +427,11 @@ class Bruecke(QObject):
     def modellWaehlen(self, ref: str) -> None:  # noqa: N802
         if any(m["ref"] == ref and not m["aktiv"] for m in self._modelle["liste"]):
             self.fenster.leitung.senden({"op": "modell", "ref": ref})
+
+    @Slot(float, float)
+    def arbeitsmodusMenue(self, x: float, y: float) -> None:  # noqa: N802
+        """Klick auf den Status: Arbeitsmodus wählen wie mit Shift+Tab im Terminal."""
+        self.fenster.arbeitsmodus_menue(self._kopf["modi"], self._kopf["modus_key"], QPoint(round(x), round(y)))
 
     @Slot()
     def hellUmschalten(self) -> None:  # noqa: N802
@@ -680,6 +711,19 @@ class SendeKnopf(QAbstractButton):
                    ton, 2.2)
 
 
+class Trennlinie(QWidget):
+    """Feine Linie zwischen Textfeld und Werkzeugleiste der Eingabe."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(5)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setPen(QPen(GF.farbe("flaeche_hoch"), 1))
+        p.drawLine(QPointF(0, 2.5), QPointF(self.width() - 8, 2.5))
+
+
 class EingabeQuick(GF.Eingabe):
     """Eingabe: Karte mit Anhängen und Textfeld, darunter Anhängen, Bild-Modus mit Anzahl, Denkstufe,
     Tastenhinweis und runder Senden-Knopf (während einer Antwort: Stopp). Dateien legt man über dem Chat ab."""
@@ -716,7 +760,9 @@ class EingabeQuick(GF.Eingabe):
         self.feld.abschicken.connect(self._abschicken)
         self.feld.installEventFilter(self)
         self.feld.textChanged.connect(self._knopf_zustand)
+        self.feld.hoehe_neu.connect(self._hoehe_anpassen)
         innen.addWidget(self.feld)
+        innen.addWidget(Trennlinie())
 
         leiste = QHBoxLayout()
         leiste.setContentsMargins(0, 0, 0, 0)
@@ -735,7 +781,7 @@ class EingabeQuick(GF.Eingabe):
         self.ordner = WerkzeugKnopf("archive", "", "Arbeitsordner")
         self.ordner.setEnabled(False)
         self.extra_w = self.ordner
-        self.tasten = GF.label("Enter senden · Shift+Enter neue Zeile", 9, "blass")
+        self.tasten = GF.label("Enter senden · Shift+Enter neue Zeile", 9, "blass", umbruch=False)
         self.knopf = SendeKnopf()
         self.knopf.clicked.connect(self._knopf_klick)
         for w in (self.plus, self.bild, self.anzahl, self.denken, self.ordner):
@@ -747,6 +793,18 @@ class EingabeQuick(GF.Eingabe):
         v.addWidget(self.pille)
         self.modus("chat")
         self._knopf_zustand()
+        self._hoehe_anpassen()
+
+    def _hoehe_anpassen(self) -> None:
+        """Eingabe sofort auf die Höhe ihres Inhalts setzen: Sie wächst nach oben, die Leiste rutscht mit
+        und liegt nie über dem Text. Über die Layout-Anfrage allein hinkt sie eine Zeile hinterher; gemessen
+        wird nach dem laufenden Ereignis, wenn die Größen der Kinder feststehen."""
+        GF.QTimer.singleShot(0, self, self._hoehe_setzen)    # mit self: entfällt, wenn die Eingabe schon weg ist
+
+    def _hoehe_setzen(self) -> None:
+        for lay in (self.pille.layout(), self.layout()):
+            lay.invalidate()
+        self.setFixedHeight(self.layout().sizeHint().height())
 
     # -- Zustand -------------------------------------------------------------------------
     def eventFilter(self, obj, e):
@@ -755,8 +813,8 @@ class EingabeQuick(GF.Eingabe):
             self.update()
         return False
 
-    def modus(self, wert: str, ordner: str = "") -> None:
-        self.feld.setPlaceholderText("Mit NemiCLI arbeiten …" if wert == "work" else "Frag NemiCLI …")
+    def modus(self, wert: str, ordner: str = "", name: str = "NemiCLI") -> None:
+        self.feld.setPlaceholderText(f"Mit {name} arbeiten …" if wert == "work" else f"Frag {name} …")
         self.ordner.setVisible(wert == "work")
         if ordner:
             self.ordner.setText(GF.Path(ordner).name or ordner)
@@ -836,6 +894,7 @@ class EingabeQuick(GF.Eingabe):
     def _chips_zeigen(self) -> None:
         self.chips_w.setVisible(bool(self.anhaenge))
         self._knopf_zustand()
+        self._hoehe_anpassen()
 
     # -- Aussehen ------------------------------------------------------------------------
     def resizeEvent(self, e):
@@ -1654,6 +1713,12 @@ class KiBlockQuick(GF.KiBlock):
         self.text.fertig = True
         super().abschliessen(sauber)
 
+    def _antwort_knopf(self, text: str) -> QAbstractButton:
+        """Antwort zum Anklicken als Pille in der Akzentfarbe."""
+        k = WerkzeugKnopf("", text, "Als Antwort senden")
+        k.an = True
+        return k
+
     def _kopieren(self):
         QApplication.clipboard().setText(karte.ohne_markierung(self.antwort))
         self.kopieren.ikon = "check"
@@ -1837,6 +1902,9 @@ class GuiQuick(GF.Fenster):
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.suche_fokus)
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.stoppen)
         self._esc.setEnabled(False)                    # nur während einer Antwort: dann hat ESC Vorrang
+        self._akzent_pfad: str | None = None           # Bild, aus dem die Akzente zuletzt gelesen wurden
+        self._akzent_offen: dict | None = None         # neue Akzente, die nach der laufenden Antwort gelten
+        self.farben_aus_bild = False                   # erst beim echten Start (starten) eingeschaltet
 
     def ereignis(self, ev: dict) -> None:
         if ev.get("t") == "einstellungen":                # vor fuellen(…) in super(): Bereiche und Seiten
@@ -1848,6 +1916,7 @@ class GuiQuick(GF.Fenster):
             pfad, stand = _bild_daten(ev.get("bild"))
             KiAvatar.bild_setzen(pfad, stand)
             b.leiste_setzen(bild=_bild_url(pfad, stand))
+            self._farben_aus_bild(pfad)
         if t == "state":
             b.kopf_setzen(modell=str(ev.get("modell_name") or ev.get("model") or ""),
                           modus_text=str(ev.get("modus") or ""))
@@ -1860,8 +1929,39 @@ class GuiQuick(GF.Fenster):
         elif t == "busy":
             b.kopf_setzen(art="arbeitet" if ev.get("on") else "ok")
             self._esc.setEnabled(bool(ev.get("on")))
+            if not ev.get("on") and self._akzent_offen is not None:
+                self._akzent_uebernehmen()
         elif t == "modelle":
             b.modelle_setzen(ev.get("liste") or [])
+        elif t == "kontext":
+            b.kopf_setzen(kontext=_kontext_anzeige(ev.get("genutzt"), ev.get("max")))
+        elif t == "modus_stand":
+            rest = ev.get("rest")
+            text = str(ev.get("text") or "")
+            if isinstance(rest, int) and not isinstance(rest, bool):
+                text += f" · {rest // 60}:{rest % 60:02d}"          # Zünder: so lange bleibt Auto noch an
+            b.kopf_setzen(modus_text=text, modus_key=str(ev.get("key") or ""),
+                          modi=[m for m in ev.get("modi") or [] if isinstance(m, list) and len(m) == 2])
+
+    def _farben_aus_bild(self, pfad: str) -> None:
+        """Akzente aus dem Bild der Persönlichkeit; ein neues Bild färbt das Fenster neu – nie mitten in einer
+        Antwort. Ohne Bild oder ohne kräftige Farbe gelten die Akzente des Schemas."""
+        if pfad == self._akzent_pfad or not self.farben_aus_bild:
+            return
+        self._akzent_pfad = pfad
+        import bildfarben
+        neu = (bildfarben.akzente(pfad) if pfad else None) or {}
+        if neu == design.AKZENT:
+            return
+        self._akzent_offen = neu
+        if not self.beschaeftigt:
+            self._akzent_uebernehmen()
+
+    def _akzent_uebernehmen(self) -> None:
+        neu, self._akzent_offen = self._akzent_offen or {}, None
+        if design.akzent_setzen(neu):
+            self.leitung.senden({"op": "akzent", "farben": neu})          # merkt die Sitzung für den nächsten Start
+            GF.QTimer.singleShot(0, self, lambda: neu_bauen(self, design.ist_hell()))
 
     def getrennt(self) -> None:
         super().getrennt()
@@ -1889,6 +1989,20 @@ class GuiQuick(GF.Fenster):
         e = self.chat.eingabe
         if wert != e.staerke and any(s["wert"] == wert for s in e.staerken):
             self.leitung.senden({"op": "staerke", "wert": wert})
+
+    def arbeitsmodus_menue(self, modi: list, aktiv: str, punkt: QPoint) -> QMenu | None:
+        """Arbeitsmodus unter dem Status: entscheidet, was ohne Rückfrage passieren darf."""
+        if not modi:
+            return None
+        menue = QMenu(self)
+        menue.setStyleSheet(menue_stil())
+        menue.addAction("ARBEITSMODUS").setEnabled(False)
+        for key, text in modi:
+            eintrag = menue.addAction(("✓   " if key == aktiv else "     ") + str(text))
+            eintrag.triggered.connect(lambda _=False, k=key: self.leitung.senden({"op": "arbeitsmodus", "key": k}))
+        menue.popup(self.kopf.ansicht.mapToGlobal(punkt))
+        self._menue = menue
+        return menue
 
     def modell_menue(self, liste: list[dict], punkt: QPoint) -> QMenu:
         """Modellmenü unter dem Knopf: nach Gruppen, das aktive mit Haken; Weiteres über /model im Terminal."""
@@ -2042,7 +2156,13 @@ def neu_bauen(alt: GuiQuick, hell: bool) -> GuiQuick | None:
         GF.app_farben(app)
         return None
     _abhaengen(alt, alt.leitung)
+    if alt.kugelform is not None:
+        GF.kugel_anhaengen(neu)
+    neu.farben_aus_bild = alt.farben_aus_bild
+    neu._akzent_pfad = alt._akzent_pfad                # schon gelesen: das neue Fenster färbt nicht noch einmal
     neu.setGeometry(alt.geometry())
+    import fensterlage
+    fensterlage.merken(neu, "NemiCLI.GUI")
     if alt.isMaximized():
         neu.showMaximized()
     else:
@@ -2051,14 +2171,23 @@ def neu_bauen(alt: GuiQuick, hell: bool) -> GuiQuick | None:
     neu.modus(alt.modus_wert)
     GF._dunkler_rahmen(neu)
     _OFFEN[:] = [neu]
+    alt.umbau = True
     alt.close()
     alt.deleteLater()
+    if neu.kugelform is not None:
+        neu.kugelform.melden()                         # das alte Fenster hat sich beim Schließen abgemeldet
     return neu
 
 
 def starten() -> int:
     if config_hell():
         design.hell_setzen(True)
+    if farben_aus_bild():                                # die zuletzt gemerkten Akzente: kein Umfärben beim Start
+        try:
+            import config
+            design.akzent_setzen(config.load().get("gui_akzent"))
+        except Exception:
+            pass
     app = GF.app_vorbereiten()
     leitung = GF.leitung_oeffnen()
     if leitung is None:
@@ -2078,10 +2207,23 @@ def starten() -> int:
             quickbasis.vermerken(f"GUI: Qt-Quick-Fenster Fehler, bisheriges: {e}")
     if fenster is None:
         fenster = GF.Fenster(leitung)
+    import fensterlage
+    fensterlage.anwenden(fenster, "NemiCLI.GUI")
     GF._dunkler_rahmen(fenster)
+    GF.kugel_anhaengen(fenster)
+    fenster.farben_aus_bild = farben_aus_bild()
     fenster.show()
     _OFFEN[:] = [fenster]
     return app.exec()
+
+
+def farben_aus_bild() -> bool:
+    """Akzente aus dem Bild der Persönlichkeit (Config gui_farben_aus_bild, Vorgabe an)."""
+    try:
+        import config
+        return config.load().get("gui_farben_aus_bild", True) is not False
+    except Exception:
+        return True
 
 
 def config_hell() -> bool:

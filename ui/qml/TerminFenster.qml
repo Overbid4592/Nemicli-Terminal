@@ -32,7 +32,7 @@ Item {
         Behavior on color { ColorAnimation { duration: 180 } }
         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } }
         activeFocusOnTab: true
-        T { anchors.centerIn: parent; text: tk.text; font.bold: tk.an; color: tk.an ? farbe.text : farbe.dim; font.pixelSize: 16 }
+        T { anchors.centerIn: parent; text: tk.text; font.bold: tk.an; color: tk.an ? farbe.text : farbe.dim; font.pixelSize: Math.round(16 * schrift.faktor) }
         Rectangle {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 7 }
             width: tk.an ? 18 : 0; height: 3; radius: 2; color: farbe.cyan
@@ -55,7 +55,7 @@ Item {
             text: (index < 10 ? "0" : "") + index
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            font.pixelSize: 30
+            font.pixelSize: Math.round(30 * schrift.faktor)
             font.bold: Math.abs(Tumbler.displacement) < 0.5
             color: Math.abs(Tumbler.displacement) < 0.5 ? farbe.text : farbe.blass
             opacity: 1.0 - Math.abs(Tumbler.displacement) / (rad.visibleItemCount / 2)
@@ -74,7 +74,7 @@ Item {
             width: parent.width
             spacing: 14
 
-            T { text: "🛡️ Auto-Vollscan"; font.pixelSize: 26; font.bold: true }
+            T { text: "🛡️ Auto-Vollscan"; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true }
             T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim
                 text: "An welchen Tagen und um wie viel Uhr soll die Wache alle Laufwerke prüfen? Den Plan stellst nur du ein – die KI kommt an ihn nicht heran." }
 
@@ -104,7 +104,7 @@ Item {
                         color: skMaus.containsMouse ? farbe.flaeche_hell : "transparent"
                         border.color: farbe.rand
                         Behavior on color { ColorAnimation { duration: 150 } }
-                        T { id: skText; anchors.centerIn: parent; text: sk.modelData; color: farbe.dim; font.pixelSize: 13 }
+                        T { id: skText; anchors.centerIn: parent; text: sk.modelData; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                         MouseArea { id: skMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: termin.schnell(sk.index) }
                     }
@@ -127,7 +127,7 @@ Item {
                             anzahl: 24
                             onCurrentIndexChanged: if (fenster.radBereit) termin.uhrzeitSetzen(currentIndex, minute.currentIndex)
                         }
-                        T { text: ":"; font.pixelSize: 30; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                        T { text: ":"; font.pixelSize: Math.round(30 * schrift.faktor); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
                         Rad {
                             id: minute
                             anzahl: 60
@@ -160,7 +160,7 @@ Item {
                             an: fenster.st.systemstart
                             onUmgeschaltet: termin.systemstartUmschalten()
                         }
-                        T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: 13
+                        T { width: parent.width; wrapMode: Text.WordWrap; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor)
                             text: "Einmal nach jedem Hochfahren (wenn die Wache mit Windows startet). War der Rechner zur Uhrzeit aus, holt die Wache den Scan beim nächsten Mal nach." }
                     }
                 }
@@ -172,7 +172,7 @@ Item {
                 height: vorschau.implicitHeight + 28
                 border.color: Qt.alpha(farbe.cyan, 0.6)
                 color: Qt.alpha(farbe.cyan, 0.06)
-                T { id: vorschau; x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap; text: fenster.st.vorschau; font.pixelSize: 15 }
+                T { id: vorschau; x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap; text: fenster.st.vorschau; font.pixelSize: Math.round(15 * schrift.faktor) }
             }
 
         }

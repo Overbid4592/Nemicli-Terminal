@@ -22,12 +22,14 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QPushButton,
                                QHBoxLayout, QLayout,
-                               QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
                                QScrollArea, QSizePolicy, QSlider, QSpinBox,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
+from fehlertext import klar
 import design
+import rueckfrage
 from design import FARBE, schrift
 from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label
 from office_agent import FLUG_MS, Geistzeiger
@@ -50,14 +52,15 @@ _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufba
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
           "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13, "bild": 14,
           "kennzeichnung": 15, "nachbearbeitung": 16, "motoren": 17, "privatschutz": 18, "ressourcen": 19,
-          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23}
+          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23, "passt": 24}
 EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                    "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
                    "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen",
                    "office": "🗂 Nemi Office", "freigaben": "✅ Freigaben",
                    "guthaben": "🎁 Guthaben", "krea_raw": "🎞 Krea 2 Raw"}
 # Seiten, die beim Öffnen ihre Daten von der Sitzung holen ({"op": <id>})
-SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras")
+SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras",
+                "passt")
 BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
                 "suche": "Treffer in allen Bereichen."}
 HUB_ALS_MODELL = {"chat": "/model", "bild": "/bildmodel", "sehen": "/vision"}    # „Als Modell wählen“ je Art
@@ -952,8 +955,7 @@ class TresorSeite(_Seite):
             self.fenster.senden({"op": "tresor_setzen", "name": e["name"], "wert": wert.strip()})
 
     def _entfernen(self, e: dict) -> None:
-        if QMessageBox.question(self, "🔐 Tresor", f"{e.get('titel', '')} aus dem Tresor entfernen?") \
-                == QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "🔐 Tresor", f"{e.get('titel', '')} aus dem Tresor entfernen?", "Entfernen"):
             self.fenster.senden({"op": "tresor_setzen", "name": e["name"], "wert": ""})
 
     def _eigener(self) -> None:
@@ -963,8 +965,8 @@ class TresorSeite(_Seite):
             self._eintragen({"name": name, "titel": name})
 
     def _vernichten(self) -> None:
-        if QMessageBox.question(self, "🧨 Tresor", "Wirklich ALLE Schlüssel und das ChatGPT-Konto vernichten? Das "
-                                                  "lässt sich nicht rückgängig machen.") == QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "🧨 Tresor", "Wirklich ALLE Schlüssel und das ChatGPT-Konto vernichten? Das "
+                                               "lässt sich nicht rückgängig machen.", "Alles vernichten"):
             self.fenster.senden({"op": "tresor_vernichten"})
 
 
@@ -1384,8 +1386,78 @@ def _mb(n: int) -> str:
     return f"{n / 2**20:.0f} MB" if n < 2**30 else f"{n / 2**30:.1f} GB"
 
 
+def _basismodell_hinweis() -> QLabel:
+    """Hinweis zum Basismodell – überall, wo es ums Herunterladen von Modellen und LoRAs geht."""
+    import bildordner
+    w = label("⚠️  " + bildordner.HINWEIS, 10.5, "warn")
+    w.setWordWrap(True)
+    return w
+
+
+class PasstSeite(_Seite):
+    """🧬 Was passt?: unterstützte Bildmodelle mit Varianten, Dateiformaten, LoRA-Arten und ihrem Ordner. Alle
+    Angaben kommen aus den Motoren (tools/bildpass.py)."""
+
+    def __init__(self, fenster: "ControlFenster"):
+        super().__init__()
+        self.fenster = fenster
+        self.lay.addWidget(label("🧬 Was passt?", 20, "text", fett=True))
+        self.lay.addWidget(label("wird geladen …", 11, "dim"))
+
+    def setzen(self, daten: dict) -> None:
+        self.leeren()
+        kopf = QHBoxLayout()
+        kopf.addWidget(label("🧬 Was passt?", 20, "text", fett=True))
+        kopf.addStretch(1)
+        alle = Knopf("Alle Ordner öffnen", "📂", klein=True)
+        alle.clicked.connect(lambda: self.fenster.senden({"op": "bild_ordner"}))
+        kopf.addWidget(alle)
+        self.lay.addLayout(kopf)
+        self._zeile("Diese Bildmodelle kann NemiCLI selbst rechnen. Vor dem Herunterladen hier nachsehen.", "dim")
+        self.lay.addWidget(_basismodell_hinweis())
+        for f in daten.get("familien") or []:
+            self.lay.addWidget(self._karte(f))
+        self.lay.addWidget(label("Läuft nicht", 14, "text", fett=True))
+        for titel, grund in daten.get("ohne_motor") or []:
+            self._zeile(f"❌  {titel}: {grund}", "text")
+        self._zeile(f"❌  LoRA-Arten: {daten.get('lora_abgelehnt', '')}", "text")
+        self._zeile("Was hier nicht steht, ist nicht bestätigt.", "dim")
+        if daten.get("verschoben"):
+            self.lay.addWidget(label("Zuletzt einsortiert", 14, "text", fett=True))
+            self._zeile("\n".join(daten["verschoben"]), "dim")
+        self.lay.addStretch(1)
+
+    def _zeile(self, text: str, farbe_: str, ziel=None) -> None:
+        w = label(text, 10.5, farbe_)
+        w.setWordWrap(True)
+        w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        (ziel or self.lay).addWidget(w)
+
+    def _karte(self, f: dict) -> QFrame:
+        karte = QFrame()
+        karte.setObjectName("passtkarte")
+        karte.setStyleSheet(_stil_rahmen("passtkarte"))
+        v = QVBoxLayout(karte)
+        v.setContentsMargins(16, 12, 12, 12)
+        v.setSpacing(4)
+        kopf = QHBoxLayout()
+        kopf.addWidget(label(f"✅  {f['titel']}", 13, "text", fett=True))
+        kopf.addStretch(1)
+        k = Knopf("Ordner", "📂", klein=True)
+        k.clicked.connect(lambda _=False, i=f["id"]: self.fenster.senden({"op": "bild_ordner", "familie": i}))
+        kopf.addWidget(k)
+        v.addLayout(kopf)
+        for titel, wert in (("Varianten", f["varianten"]), ("Aufbau", f["aufbau"]), ("Dateien", f["formate"]),
+                            ("Dazu", " · ".join(f["zubehoer"])), ("LoRAs", f["loras"]),
+                            ("Ordner", f"{f['ordner']}/  ·  LoRAs in {f['ordner']}/{f['lora_ordner']}/")):
+            self._zeile(f"{titel}:  {wert}", "text" if titel == "Varianten" else "dim", v)
+        for text in f["unklar"]:
+            self._zeile(f"⚠️  {text}", "warn", v)
+        return karte
+
+
 class LoraSeite(_Seite):
-    """🧩 LoRAs aus der Ablage (KI-Modelle/KI-Bild/LoRA/<bauart>/): je Datei eine Karte mit Bauart, Prüfsumme,
+    """🧩 LoRAs aus der Ablage (beim Modell, z. B. Krea2/krea2lora/): je Datei eine Karte mit Bauart, Prüfsumme,
     Trainings-Tags und der Freigabe – Stärke, Slider (negative Stärke) und Auslösewörter. Freigeben kann nur der
     Nutzer hier; die Bildsperre prüft Name, Auslösewörter und Tags vorher."""
 
@@ -1415,16 +1487,17 @@ class LoraSeite(_Seite):
         self.lay.addLayout(kopf)
         bauarten = daten.get("bauarten") or {}
         malt = set(daten.get("malt") or [])
-        info = label(f"Ablage: {daten.get('wurzel', '')}\nJe Bauart ein Ordner – eine LoRA passt auf alle Modelle "
-                     "ihrer Bauart. Im Prompt: <lora:name:0.8>. Klassische LoRAs, LoCon (SD), LyCORIS LoHa und LoKr. "
+        info = label(f"Ablage: {daten.get('wurzel', '')}\nJede Modellfamilie hat ihren LoRA-Ordner direkt beim Modell. "
+                     "Im Prompt: <lora:name:0.8>. Klassische LoRAs, LoCon (SD), LyCORIS LoHa und LoKr. "
                      "Tempo-LoRAs (Lightning, Turbo …) bekommen eigene Schritte und CFG.", 10.5, "dim")
         info.setWordWrap(True)
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.lay.addWidget(info)
+        self.lay.addWidget(_basismodell_hinweis())
         eintraege = daten.get("eintraege") or []
         if not eintraege:
-            leer = label("Noch keine LoRA in der Ablage. Lege eine .safetensors in den Ordner ihrer Bauart (z. B. "
-                         "krea2/) und klick „Neu einlesen“. Vergleich vorher die SHA-256 mit der Seite, von der sie "
+            leer = label("Noch keine LoRA in der Ablage. Lege eine .safetensors in den LoRA-Ordner beim Modell (z. B. "
+                         "Krea2/krea2lora/) und klick „Neu einlesen“. Vergleich vorher die SHA-256 mit der Seite, von der sie "
                          "stammt.", 10.5, "text")
             leer.setWordWrap(True)
             self.lay.addWidget(leer)
@@ -1433,7 +1506,7 @@ class LoraSeite(_Seite):
             if not liste:
                 continue
             zeile = QHBoxLayout()
-            zeile.addWidget(label(f"{titel}  ·  {bauart}/" + ("" if bauart in malt else "  (Motor kommt noch)"),
+            zeile.addWidget(label(f"{titel}  ·  {bauart}lora/" + ("" if bauart in malt else "  (Motor kommt noch)"),
                                   12, "text", fett=True))
             zeile.addStretch(1)
             k = Knopf("Ordner", "📂", klein=True)
@@ -1614,7 +1687,7 @@ class LoraSeite(_Seite):
                 "Danach darfst nur du sie benutzen (die KIs nicht)."
             frage = (f"LoRA „{e.get('name')}“ freigeben?\n\nSHA-256:\n{e.get('sha')}\n\nStimmt sie mit der Seite "
                      f"überein, von der du die Datei hast? {wer}")
-            if QMessageBox.question(self, "LoRA freigeben", frage) != QMessageBox.StandardButton.Yes:
+            if not rueckfrage.fragen(self, "LoRA freigeben", frage, "Freigeben"):
                 return
         self.fenster.senden({"op": "lora_setzen", "pfad": e.get("pfad"), "an": an, "staerke": staerke.value(),
                              "slider": slider.isChecked(), "ausloeser": ausloeser.text(), "ki": ki.isChecked(),
@@ -1781,6 +1854,7 @@ class HubSeite(_Seite):
         self.lay.addWidget(label("⬇️ Hugging Face", 20, "text", fett=True))
         self.lay.addWidget(label("Modelle suchen und laden. Die Verbindung öffnet sich erst nach deinem OK und "
                                  "schließt sich mit diesem Fenster. Jede Datei wird vor dem Ablegen geprüft.", 11, "dim"))
+        self.lay.addWidget(_basismodell_hinweis())
         karte = QFrame()
         karte.setObjectName("hubstatus")
         karte.setStyleSheet(_stil_rahmen("hubstatus"))
@@ -1877,10 +1951,7 @@ class HubSeite(_Seite):
 
     # -- Verbindung ------------------------------------------------------------------------------
     def _oeffnen(self, mit_schluessel: bool) -> None:
-        antwort = QMessageBox.question(self, "⬇️ Hugging Face", HUB_FRAGE,
-                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                       QMessageBox.StandardButton.Yes)
-        if antwort == QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "⬇️ Hugging Face", HUB_FRAGE, nein="Nein", vorgabe_ja=True):
             self.meldung.setText("⏳ verbinde …")
             self.fenster.senden({"op": "hub_oeffnen", "mit_schluessel": mit_schluessel})
 
@@ -2392,8 +2463,7 @@ class GesetzbuchSeite(_Seite):
             self.fenster.senden({"op": "gesetz_aendern", "art": "text", "id": nr, "text": neu})
 
     def _streichen(self, nr: int, text: str) -> None:
-        if QMessageBox.question(self, "Gesetz streichen", f"Dieses Gesetz streichen?\n\n{text}") == \
-                QMessageBox.StandardButton.Yes:
+        if rueckfrage.fragen(self, "Gesetz streichen", f"Dieses Gesetz streichen?\n\n{text}", "Streichen"):
             self.fenster.senden({"op": "gesetz_aendern", "art": "loeschen", "id": nr})
 
 
@@ -3089,9 +3159,10 @@ class ControlFenster(QWidget):
         self.loras = LoraSeite(self)
         self.bereich = self._bereich_bauen()
         self.einstell = {k: EinstellSeite(self, k, t) for k, t in EINSTELL_SEITEN.items()}
+        self.passt = PasstSeite(self)
         for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
                   self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich,
-                  *self.einstell.values()):
+                  *self.einstell.values(), self.passt):
             self.stapel.addWidget(s)
         self.reiter = ReiterLeiste()
         self.reiter.gewaehlt.connect(self.waehlen_id)
@@ -3228,7 +3299,7 @@ class ControlFenster(QWidget):
             werte["control"] = neu
             config.update(schriftgroesse=werte)
         except Exception as e:
-            self.nemi.hinweis(f"Schriftgröße nicht gespeichert: {e}")
+            self.nemi.hinweis(f"Schriftgröße nicht gespeichert: {klar(e)}")
             return
         design.neu_lesen()
         self.neu_aufbauen()
@@ -3244,6 +3315,8 @@ class ControlFenster(QWidget):
                     pass
         neu = type(self)(leitung, fortsetzen=True)
         neu.setGeometry(self.geometry())
+        import fensterlage
+        fensterlage.merken(neu, LAGE_NAME)
         if self.isMaximized():
             neu.showMaximized()
         else:
@@ -3647,6 +3720,8 @@ class ControlFenster(QWidget):
             self.krea.setzen(ev)
         elif t == "loras" and isinstance(ev.get("eintraege"), list):
             self.loras.setzen(ev)
+        elif t == "passt" and isinstance(ev.get("familien"), list):
+            self.passt.setzen(ev)
         elif t == "lora_civitai":
             self.loras.civitai_antwort(ev)
         elif t == "tresor_zeigen":
@@ -3729,6 +3804,9 @@ def _leitung():
         return Leitung(adresse, bytes.fromhex(schluessel))
     except Exception:
         return None
+
+
+LAGE_NAME = "NemiCLI.Control"           # unter diesem Namen merkt sich das Fenster seine Lage (fensterlage.py)
 
 
 def starten() -> int:

@@ -18,6 +18,7 @@ from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget
 
 import entpacken
+from fehlertext import klar
 from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label
 
 
@@ -135,7 +136,7 @@ class EntpackenFenster(QWidget):
         try:
             entpacken.ergebnis_schreiben(self.ergebnisdatei, ergebnis)
         except Exception as e:
-            self.bote.protokoll.emit(f"Ergebnis nicht gespeichert: {e}", "error")
+            self.bote.protokoll.emit(f"Ergebnis nicht gespeichert: {klar(e)}", "error")
 
     def _arbeit(self) -> None:
         b = self.bote
@@ -154,7 +155,7 @@ class EntpackenFenster(QWidget):
                 else:
                     ergebnis["eingelesen"] = self._einlesen()
         except Exception as e:
-            b.protokoll.emit(f"Fehler: {e}", "error")
+            b.protokoll.emit(f"Fehler: {klar(e)}", "error")
         finally:
             self._ergebnis_melden(ergebnis)
             b.fertig.emit(ergebnis)
@@ -168,7 +169,7 @@ class EntpackenFenster(QWidget):
             import indexdb
             einlesen = getattr(indexdb, "entpackt_einlesen", None)
         except Exception as e:
-            b.protokoll.emit(f"Gedächtnis nicht verfügbar: {e}", "warn")
+            b.protokoll.emit(f"Gedächtnis nicht verfügbar: {klar(e)}", "warn")
             return 0
         if einlesen is None:
             b.protokoll.emit("Einlesen ins Gedächtnis ist in dieser Fassung nicht verfügbar.", "warn")
@@ -182,7 +183,7 @@ class EntpackenFenster(QWidget):
         try:
             r = einlesen(self.ziel, self.profil or profilordner.aktiv(), fortschritt=fortschritt, stopp=self.abbruch)
         except Exception as e:
-            b.protokoll.emit(f"Einlesen fehlgeschlagen: {e}", "error")
+            b.protokoll.emit(f"Einlesen fehlgeschlagen: {klar(e)}", "error")
             return 0
         try:
             n = int((r or {}).get("eingelesen", 0))

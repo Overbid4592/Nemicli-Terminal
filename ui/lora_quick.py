@@ -44,6 +44,8 @@ class Bruecke(QObject):
         self.proben_an = True
         self.personas: list[str] = []
         self.loras: list[dict] = []
+        self.modelle: list[str] = []
+        self.modell = ""
         self.bib = -1
         self._name = ""
         self._pruef = ""
@@ -77,7 +79,9 @@ class Bruecke(QObject):
             "vorschau": dict(self._vorschau), "proben": [dict(p) for p in self._proben],
             "bibliothek": [{"name": str(e.get("name") or ""),
                             "text": f"🧬 [{e.get('name')}]  ·  {', '.join(e.get('gebunden') or []) or 'nicht gebunden'}  ·  "
-                                    f"SHA-256 {str(e.get('sha256') or '?')[:12]}…"} for e in self.loras],
+                                    f"{e.get('test') or ''}"} for e in self.loras],
+            "modelle": list(self.modelle), "modell": self.modell,
+            "phase": str(self.loras[self.bib].get("phase") or "") if 0 <= self.bib < len(self.loras) else "",
             "bib": self.bib}
 
     stand = Property("QVariant", _stand, notify=geaendert)
@@ -104,6 +108,36 @@ class Bruecke(QObject):
         if neu:
             self._pruef = "Neue Bilder – 🔍 Prüfen zeigt, welche taugen."
         self._bilder_neu()
+
+    def nur_diese(self, pfade: list) -> None:
+        """Auswahl aus der Galerie: ersetzt die bisherigen Kacheln (nicht während eines Trainings)."""
+        if self.laeuft:
+            self._melden("Es läuft gerade ein Training – die Bilder danach übernehmen.", "warn", True)
+            return
+        self.bilder = []
+        self.dazu(pfade)
+
+    @Slot(str)
+    def modellSetzen(self, name: str) -> None:  # noqa: N802
+        if name in self.modelle:
+            self.modell = name
+            self.geaendert.emit()
+
+    def _bib_name(self) -> str:
+        return str(self.loras[self.bib].get("name") or "") if 0 <= self.bib < len(self.loras) else ""
+
+    @Slot(str)
+    def bibAktion(self, op: str) -> None:  # noqa: N802
+        """testwoche · auswahl · packen für die gewählte LoRA."""
+        if not self._bib_name():
+            self._melden("Erst eine fertige LoRA in der Liste wählen.", "warn", self.laeuft)
+        elif op in ("testwoche", "auswahl", "packen"):
+            self.leitung.senden({"op": op, "lora": self._bib_name()})
+
+    @Slot(bool, str)
+    def bibUrteil(self, bestanden: bool, notiz: str) -> None:  # noqa: N802
+        if self._bib_name():
+            self.leitung.senden({"op": "urteil", "lora": self._bib_name(), "bestanden": bestanden, "notiz": notiz})
 
     @Slot()
     def waehlen(self) -> None:
@@ -195,7 +229,8 @@ class Bruecke(QObject):
         self._prozent, self._schritt = 0.0, ""
         self._melden("🧬 sende den Auftrag …", "dim", True)
         self.leitung.senden({"op": "starten", "name": name, "pfade": bilder, "schritte": self.schritte,
-                             "vorschau": self.vorschau_an, "proben": self.proben_an, "binden": ziel})
+                             "vorschau": self.vorschau_an, "proben": self.proben_an, "binden": ziel,
+                             "modell": self.modell})
 
     @Slot()
     def pause(self) -> None:
@@ -240,6 +275,9 @@ class Bruecke(QObject):
         self.personas = [str(n) for n in ev.get("personas") or []]
         self.loras = [e for e in ev.get("loras") or [] if isinstance(e, dict)]
         self.bib = min(self.bib, len(self.loras) - 1)
+        self.modelle = [str(m) for m in ev.get("modelle") or []]
+        if self.modell not in self.modelle:
+            self.modell = str(ev.get("modell") or "")
         self.krea_grund = str(ev.get("krea") or "")
         self.laeuft = bool(ev.get("laeuft")) or self.laeuft
         if self.krea_grund:

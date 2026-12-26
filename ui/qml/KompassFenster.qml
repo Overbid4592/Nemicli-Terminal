@@ -14,7 +14,7 @@ Item {
         id: kopf
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
         spacing: 6
-        T { text: "🧭 Kompass"; font.pixelSize: 24; font.bold: true }
+        T { text: "🧭 Kompass"; font.pixelSize: Math.round(24 * schrift.faktor); font.bold: true }
         T { width: parent.width; wrapMode: Text.WordWrap; text: kompass.hinweis; color: farbe.dim }
     }
 
@@ -79,22 +79,22 @@ Item {
                 spacing: 6
                 Item {
                     width: parent.width; height: nameText.implicitHeight
-                    T { id: nameText; text: k.name; font.pixelSize: 19; font.bold: true; color: k.bester ? farbe.cyan : farbe.text }
-                    T { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: k.thema; color: farbe.dim; font.pixelSize: 13 }
+                    T { id: nameText; text: k.name; font.pixelSize: Math.round(19 * schrift.faktor); font.bold: true; color: k.bester ? farbe.cyan : farbe.text }
+                    T { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: k.thema; color: farbe.dim; font.pixelSize: Math.round(13 * schrift.faktor) }
                 }
-                T { width: parent.width; wrapMode: Text.WordWrap; text: k.kurz; font.pixelSize: 15 }
+                T { width: parent.width; wrapMode: Text.WordWrap; text: k.kurz; font.pixelSize: Math.round(15 * schrift.faktor) }
                 Column {
                     width: parent.width
                     spacing: 2
                     Repeater {
                         model: k.ganz ? k.saetze : k.saetze.slice(0, 2)
                         delegate: T { required property string modelData; width: inhalt.width; wrapMode: Text.WordWrap
-                            text: "• " + modelData; color: farbe.dim; font.pixelSize: 14 }
+                            text: "• " + modelData; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor) }
                     }
                 }
                 T {
                     visible: k.saetze.length > 2
-                    text: k.ganz ? "Weniger ▴" : "Mehr lesen ▾"; color: farbe.lila; font.pixelSize: 13
+                    text: k.ganz ? "Weniger ▴" : "Mehr lesen ▾"; color: farbe.lila; font.pixelSize: Math.round(13 * schrift.faktor)
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: k.ganz = !k.ganz }
                 }
                 Grid {
@@ -117,7 +117,7 @@ Item {
                             Behavior on border.color { ColorAnimation { duration: 140 } }
                             Behavior on scale { NumberAnimation { duration: 110 } }
                             T { id: uText; x: 12; width: parent.width - 24; anchors.verticalCenter: parent.verticalCenter
-                                text: u.modelData.anzeige; wrapMode: Text.WordWrap; font.pixelSize: 14
+                                text: u.modelData.anzeige; wrapMode: Text.WordWrap; font.pixelSize: Math.round(14 * schrift.faktor)
                                 color: uMaus.containsMouse ? farbe.cyan : farbe.text }
                             ToolTip.visible: uMaus.containsMouse; ToolTip.delay: 500; ToolTip.text: u.modelData.tipp
                             MouseArea { id: uMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -133,6 +133,6 @@ Item {
         id: fuss
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
         wrapMode: Text.WordWrap
-        text: "Klick setzt den Befehl ins Terminal – Enter führt ihn aus."; color: farbe.blass; font.pixelSize: 13
+        text: "Klick setzt den Befehl ins Terminal – Enter führt ihn aus."; color: farbe.blass; font.pixelSize: Math.round(13 * schrift.faktor)
     }
 }

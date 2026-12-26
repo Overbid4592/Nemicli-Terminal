@@ -1,4 +1,4 @@
-"""fensterstart.py – reine Fenster-Prozesse (eigenes Terminal, GUI-Fenster, Charakter-Galerie) früh verzweigen.
+"""fensterstart.py – reine Fenster-Prozesse (eigenes Terminal, GUI, Office, Musik …) früh verzweigen.
 
 Diese Prozesse brauchen die App selbst nicht: Sie zeigen nur ein Fenster und verbinden sich mit der Sitzung
 (oder starten sie in einer Pseudokonsole). main.py ruft `frueh()` direkt nach dem Setzen des Suchpfads; ohne
@@ -6,6 +6,7 @@ Treffer läuft alles wie bisher (main_start.py verzweigt dann selbst). Der Netz-
 """
 from __future__ import annotations
 
+import importlib
 import os
 import sys
 import threading
@@ -15,12 +16,19 @@ from pathlib import Path
 # Aufträge ohne eigenes Fenster: NemiCLI.exe (Fenster-App) öffnet mit ihnen kein Terminal-Fenster
 HINTERGRUND = ("--wache", "--vollscan", "--auftrag", "--sag", "--selftest", "--bild",
                "--systemcheck", "--kontext", "--malkind", "--bibliothekar", "--vorpruefer-lernen", "--gefahren")
-# Schalter, die main_start.py vor dem jeweiligen Fenster prüft – mit ihnen verzweigt main_start.py selbst
-_VOR_GUI = ("--version", "--vorpruefer-lernen", "--malkind", "--bibliothekar", "--gefahren", "--entpacken",
-            "--kontext")
-_VOR_CHARAKTERE = ("--nemiview", "--seitenbild", "--musik", "--office", "--bildwerkstatt", "--control",
-                   "--wachefenster", "--gruppe", "--buehne")
-_VOR_FENSTER = ("--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--vorschau", "--cockpit")
+# Schalter, mit denen main_start.py selbst verzweigt
+_NICHT_HIER = ("--version", "--vorpruefer-lernen", "--malkind", "--bibliothekar", "--gefahren", "--entpacken",
+               "--kontext")
+# Fenster in der Reihenfolge von main_start.py: Schalter → Modul mit starten(); None verzweigt main_start.py selbst
+_FENSTER = (("--gui", "gui_quick"), ("--nemiview", None), ("--seitenbild", None), ("--buehne", "buehne_quick"),
+            ("--gruppe", "gruppe_quick"), ("--musik", "musik_quick"), ("--control", "control_quick"),
+            ("--wachefenster", "wache_quick"), ("--bildwerkstatt", "bildwerkstatt"), ("--office", "office_quick"),
+            ("--charaktere", "charakter_quick"), ("--scanfenster", "scan_fenster"), ("--termin", "termin_quick"),
+            ("--zeitplan", "zeitplan_quick"), ("--kompass", "kompass_quick"), ("--kern", "kern_quick"),
+            ("--cockpit", "cockpit_quick"), ("--kopf", "kopf_quick"), ("--vorschau", None))
+_MODUL = {s.removeprefix("--"): m for s, m in _FENSTER if m}
+# Diese Fenster fragen selbst bei Anbietern nach (Guthaben, Web-Suche); die übrigen bekommen keine Schlüssel
+_MIT_SCHLUESSELN = frozenset({"control", "wachefenster", "office"})
 # Fenster an der Sitzung: bekommen den Absturz-Schutz des Debugberichts (Rolle „nebenfenster“)
 NEBENFENSTER = ("--gui", "--charaktere", "--nemiview", "--musik", "--office", "--bildwerkstatt", "--control",
                 "--wachefenster", "--termin", "--zeitplan", "--kompass", "--kern", "--kopf", "--cockpit", "--gruppe", "--buehne")
@@ -77,17 +85,12 @@ def _prozess_ende(wert: int) -> None:
 
 
 def ziel(argv: list[str], frozen: bool, ohne_konsole: bool) -> str | None:
-    """"gui", "charaktere", "fenster" oder None – in derselben Reihenfolge wie main_start.py."""
-    if any(a in argv for a in _VOR_GUI):
+    """Name des Fensters (Schalter ohne „--“), "fenster" (Terminal-Fenster) oder None."""
+    if any(a in argv for a in _NICHT_HIER):
         return None
-    if "--gui" in argv:
-        return "gui"
-    if any(a in argv for a in _VOR_CHARAKTERE):
-        return None
-    if "--charaktere" in argv:
-        return "charaktere"
-    if any(a in argv for a in _VOR_FENSTER):
-        return None
+    for schalter, modul in _FENSTER:
+        if schalter in argv:
+            return schalter.removeprefix("--") if modul else None
     if "--fenster" in argv or (frozen and ohne_konsole and not any(a in argv for a in HINTERGRUND)):
         return "fenster"
     return None
@@ -117,10 +120,19 @@ def frueh(modulname: str, haupt_datei: Path) -> None:
     if modulname != "__main__":
         return
     art = ziel(sys.argv, bool(getattr(sys, "frozen", False)), sys.stdout is None)
-    if art in ("gui", "charaktere"):
+    if art in _MODUL:
         sauber_beenden(starten(art, haupt_datei))
     if art is not None:
         raise SystemExit(starten(art, haupt_datei))
+
+
+def _argumente(art: str, argv: list[str]) -> list:
+    rest = argv[argv.index(f"--{art}") + 1:]
+    if art in ("bildwerkstatt", "office"):
+        return [rest]
+    if art == "scanfenster":
+        return [rest[0] if rest else "schnell"]
+    return []
 
 
 def starten(art: str, haupt_datei: Path) -> int:
@@ -129,20 +141,23 @@ def starten(art: str, haupt_datei: Path) -> int:
         from dotenv import load_dotenv
         import config
         load_dotenv(config._ENV)
+        if art in _MIT_SCHLUESSELN:
+            config.geheimnisse_laden()
     except Exception:
         pass
-    if art in ("gui", "charaktere"):
-        try:
-            import debugbericht
-            debugbericht.fenster_schutz("nebenfenster", "Nebenfenster")
+    if art in _MODUL:
+        try:                                 # bei der Wache als NemiCLI anmelden, wie main_start.py
+            from wache import ausweis
+            ausweis.anmelden()
         except Exception:
             pass
-    if art == "gui":
-        import gui_quick                      # Qt Quick; bei Fehlern das bisherige Fenster
-        return gui_quick.starten()
-    if art == "charaktere":
-        import charakter_quick                # Qt Quick; bei Fehlern das bisherige Fenster
-        return charakter_quick.starten()
+        if f"--{art}" in NEBENFENSTER:
+            try:
+                import debugbericht
+                debugbericht.fenster_schutz("nebenfenster", "Nebenfenster")
+            except Exception:
+                pass
+        return importlib.import_module(_MODUL[art]).starten(*_argumente(art, sys.argv))
     import terminal_fenster
     frozen = bool(getattr(sys, "frozen", False))
     terminal_fenster.schutz_starten()

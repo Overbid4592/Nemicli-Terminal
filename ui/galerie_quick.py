@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QWidget
 
 QML_DATEI = "GalerieFenster.qml"
 TITEL = "NemiCLI – Galerie"
-ARTEN = (("bild", "🖼 Bilder"), ("kugel", "🔮 Kugel & Porträts"), ("alle", "Alle"))
+ARTEN = (("bild", "🖼 Bilder"), ("kugel", "🔮 Kugel & Porträts"),
+         ("serie", "🧬 LoRA-Serien"), ("alle", "Alle"))
 URTEILE = (("alle", "Alle"), ("gut", "👍"), ("schlecht", "👎"), ("ohne", "ohne Urteil"))
 URTEIL_ZEICHEN = {"gut": "👍", "schlecht": "👎", "gemischt": "🤔"}
 ROLLEN = ["pfad", "url", "zeit", "zeichen", "gesicht", "markiert", "tipp"]
@@ -29,6 +30,7 @@ def _url(pfad: str) -> str:
 
 class Bruecke(QObject):
     geaendert = Signal()
+    loraGewuenscht = Signal(list)                 # markierte Bilder für den Reiter LoRA (bildwerkstatt)
 
     def __init__(self, leitung=None):
         super().__init__()
@@ -146,6 +148,13 @@ class Bruecke(QObject):
     def bewerten(self, wertung: str) -> None:
         """👍/👎 für alle markierten Bilder, die gerade zu sehen sind."""
         self._bewerten([k["pfad"] for k in self.sichtbar() if k["pfad"] in self.markiert], wertung)
+
+    @Slot()
+    def loraDaraus(self) -> None:  # noqa: N802
+        """Die markierten Bilder in den Reiter 🧬 LoRA legen."""
+        pfade = [k["pfad"] for k in self.sichtbar() if k["pfad"] in self.markiert]
+        if pfade:
+            self.loraGewuenscht.emit(pfade)
 
     @Slot(int, str)
     def bewertenEins(self, i: int, wertung: str) -> None:  # noqa: N802

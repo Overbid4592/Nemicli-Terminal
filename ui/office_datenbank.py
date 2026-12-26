@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCalendarWidget, QCheckBox, QC
                                QScrollArea, QStackedWidget, QStyledItemDelegate, QTableView, QToolButton, QVBoxLayout,
                                QWidget, QWidgetAction)
 
+from fehlertext import klar
 from buero import ablage
 from buero import datenbank as D
 from buero.tabelle import Blatt, Mappe
@@ -757,7 +758,7 @@ class DatenbankSeite(QWidget):
         try:
             self.db.eintrag_setzen(nr, {f.id: wert})
         except D.WertFehler as e:
-            self.status.zeigen(f"⚠ {e}", "warn", 8)
+            self.status.zeigen(f"⚠ {klar(e)}", "warn", 8)
             self._auswahl_zeigen()
             return False
         werte = self.db.eintrag(nr) or {}
@@ -776,7 +777,7 @@ class DatenbankSeite(QWidget):
         try:
             bild_id = self.db.bild_dazu(bild_bytes(pfad))
         except (D.WertFehler, OSError) as e:
-            self.status.zeigen(f"⚠ {e}", "warn")
+            self.status.zeigen(f"⚠ {klar(e)}", "warn")
             return
         self.wert_setzen(nr, f, bild_id)
         self._auswahl_zeigen()
@@ -787,7 +788,7 @@ class DatenbankSeite(QWidget):
         try:
             nr = self.db.eintrag_dazu(werte or {})
         except D.WertFehler as e:
-            self.status.zeigen(f"⚠ {e}", "warn")
+            self.status.zeigen(f"⚠ {klar(e)}", "warn")
             return None
         self.suche.blockSignals(True)          # ein neuer, leerer Eintrag soll sichtbar sein
         self.suche.clear()
@@ -871,7 +872,7 @@ class DatenbankSeite(QWidget):
         try:
             f = self.db.feld_dazu(wahl["name"], wahl["art"], wahl.get("optionen"))
         except D.WertFehler as e:
-            self.status.zeigen(f"⚠ {e}", "warn")
+            self.status.zeigen(f"⚠ {klar(e)}", "warn")
             return
         self.neu_laden()
         self.status.zeigen(f"✓ Neues Feld „{f.name}“", "ok")
@@ -886,7 +887,7 @@ class DatenbankSeite(QWidget):
         try:
             self.db.feld_aendern(f.id, name=wahl["name"], optionen=wahl.get("optionen"))
         except D.WertFehler as e:
-            self.status.zeigen(f"⚠ {e}", "warn")
+            self.status.zeigen(f"⚠ {klar(e)}", "warn")
             return
         self.neu_laden()
 
@@ -927,7 +928,7 @@ class DatenbankSeite(QWidget):
             zeilen = [[mappe.anzeige(blatt, i, j) for j in range(s)] for i in range(z)]
             n, neu, weg = self.db.importieren(zeilen)
         except Exception as e:
-            self.status.zeigen(f"⚠ Nicht übernommen: {e}", "warn", 10)
+            self.status.zeigen(f"⚠ Nicht übernommen: {klar(e)}", "warn", 10)
             return False
         self.neu_laden()
         text = f"✓ {n} Einträge aus {Path(pfad).name} angehängt"
@@ -964,7 +965,7 @@ class DatenbankSeite(QWidget):
         try:
             ablage.tabelle_speichern(pfad, Mappe([blatt]))
         except Exception as e:
-            self.status.zeigen(f"⚠ Nicht exportiert: {e}", "fehler")
+            self.status.zeigen(f"⚠ Nicht exportiert: {klar(e)}", "fehler")
             return False
         self.status.zeigen(f"✓ Exportiert: {Path(pfad).name} ({len(self.modell.zeilen)} Einträge)", "ok")
         return True

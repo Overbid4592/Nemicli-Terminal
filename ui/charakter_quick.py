@@ -125,6 +125,7 @@ class Bruecke(QObject):
         self.frei_vor: dict | None = None
         self.frei_geschlecht = ""
         self.aktiv: dict = {}
+        self.wird_aktiv = ""                    # Schlüssel des angeklickten Charakters, bis die Sitzung ihn meldet
         self.figuren: list[dict] = []
         self.kopf_name = ""
         self.zuletzt_geholt = 0.0
@@ -508,6 +509,9 @@ class Bruecke(QObject):
         self.figuren = [e for e in ev.get("liste") or [] if isinstance(e, dict)]
         self.aktiv = ev.get("aktiv") if isinstance(ev.get("aktiv"), dict) else {}
         self.kopf_name = str(self.aktiv.get("name") or "")
+        if self.wird_aktiv and self.aktiv.get("key") == self.wird_aktiv:
+            self.wird_aktiv = ""
+            self.status = (f"✅ {self.kopf_name} ist aktiv.", "ok")
         self.figurenGeaendert.emit()
         self._neu()
 
@@ -519,6 +523,7 @@ class Bruecke(QObject):
         if 0 <= i < len(self.figuren) and not self.figuren[i].get("aktiv"):
             e = self.figuren[i]
             self.senden({"op": "aktion", "was": "aktivieren", "key": e.get("key")})
+            self.wird_aktiv = str(e.get("key") or "")
             self._melden(f"🎭 {e.get('name')} wird aktiv …", "dim", False)
 
     @Slot(str)
@@ -862,6 +867,7 @@ class Bruecke(QObject):
             self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
         elif t == "fehler":
             self.funken_aus.clear()
+            self.wird_aktiv = ""
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
         elif t == "vorne":
             if self.fenster is not None:

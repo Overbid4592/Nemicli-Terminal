@@ -38,7 +38,7 @@ Rectangle {
                     scale: maus.pressed ? 0.88 : 1
                     Behavior on color { ColorAnimation { duration: 160 } }
                     Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } }
-                    Text { anchors.centerIn: parent; text: eintrag.modelData.zeichen; font.pixelSize: 22 }
+                    Text { anchors.centerIn: parent; text: eintrag.modelData.zeichen; font.pixelSize: Math.round(22 * schrift.faktor) }
                 }
                 ToolTip.visible: maus.containsMouse
                 ToolTip.delay: 350
