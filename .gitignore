@@ -21,7 +21,7 @@ build/
 dist/
 *.exe
 
-# Große Modelle & GPU-Binaries (49 GB – liegen nur lokal)
+# Große Modelle & GPU-Binaries 
 /KI-Modelle/
 /Models/
 /ModelGGUF/
