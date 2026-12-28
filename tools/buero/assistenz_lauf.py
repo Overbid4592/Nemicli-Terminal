@@ -74,7 +74,7 @@ def system(name: str, kurz: str, rolle: str, art: str = "") -> str:
             "Bankverbindung nimmst du nur daraus, nie aus dem Kopf.\n"
             "- Die Excel-Liste und die Datenbank der Gläubiger schreibt das Programm selbst. Leg dafür keine eigenen an. Der "
             "Nutzer darf dort Notizen, Adressen und Bankdaten ändern; das Programm gleicht beide Dateien ab.\n"
-            "- Jede Forderung hat eine feste ID, z. B. 2.1: vorn der Gläubiger, hinten die Rechnung. Nenne sie mit. Was der "
+            "- Jeder Eintrag hat eine feste ID, z. B. 2.1. Was dieselbe Zahl vorn hat, gehört zusammen. Nenne sie mit. Was der "
             "Nutzer sich zu einer Forderung merken will, trägst du mit notiz ein.\n"
             "- Steht im Stand, dass zwei Einträge dieselbe Forderung sein könnten, vergleich die Belege: Gehören sie "
             "zusammen, nimm zuordnen, sonst frag kurz. Zwei Rechnungen legst du nie von selbst zusammen. Nichts darf doppelt zählen und keine Rechnung darf fehlen.\n"

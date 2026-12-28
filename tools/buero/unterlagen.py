@@ -7,7 +7,7 @@ selbst etwas: Unlesbares bleibt liegen und wird gemeldet.
 Rechnung: Gespeichert werden nur die Belege. Offene und bezahlte Beträge rechnet `auswerten` jedes Mal neu daraus aus,
 in ganzen Cent. Die KI liest vor, gerechnet und geprüft wird hier.
 
-Kennung: Jede Forderung heißt „2.1“ – vorn der Gläubiger, hinten seine Forderung. Sie steht an den Belegen, bleibt für
+Kennung: Jeder Eintrag hat eine ID wie „2.1“; Einträge desselben Absenders haben vorn dieselbe Zahl. Sie steht an den Belegen, bleibt für
 immer gleich und wird nie neu vergeben. An ihr hängen Notiz und von Hand geänderte Kontaktdaten (`angaben`).
 """
 from __future__ import annotations
@@ -415,6 +415,14 @@ def _zuordnen(b: dict, posten: list[dict]) -> tuple[dict | None, dict | None, st
     return None, offen[0] if offen else None, "neu"
 
 
+def _noch_unklar(b: dict, p: dict | None) -> list[str]:
+    """Was an einem Beleg noch zu klären ist. Eine Seite ohne Betrag, die fest zu einem Eintrag mit Betrag gehört, ist es nicht."""
+    offen = list(b.get("unklar") or [])
+    if p is not None and p["offen"] is not None and b.get("offen") is None and (b.get("gehoert_zu") or b["art"] == "ratenplan"):
+        offen = [f for f in offen if f not in ("offen", "absender")]
+    return offen
+
+
 def _teile(kennung) -> tuple[int, int] | None:
     m = re.fullmatch(r"(\d{1,6})\.(\d{1,6})", str(kennung or ""))
     return (int(m[1]), int(m[2])) if m else None
@@ -530,11 +538,15 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None, angaben: dict |
         _angaben_dazu(p, angaben or {})
         p["pruefen"] = [(nr, q["kennung"], grund) for nr, q, grund in p["pruefen"]
                         if any(q is x for x in posten) and (q is not p or grund != "neu")]
-    gleich = [(a["name"], b["name"]) for i, a in enumerate(posten) for b in posten[i + 1:]
-              if a["offen"] and a["offen"] == b["offen"]]
+    paare = [(a, b) for i, a in enumerate(posten) for b in posten[i + 1:] if a["offen"] and a["offen"] == b["offen"]
+             and not any(x.get("eigen") for x in a["belege"] + b["belege"])]
+    for a, b in paare:                                     # derselbe Absender: der Hinweis steht auch in den Listen
+        if not b["pruefen"] and _verwandt(a["name"], b["name"]) and not any(_andere_rechnung(x, a) for x in b["belege"]):
+            b["pruefen"].append((b["belege"][0]["nr"], a["kennung"], "betrag"))
+    gleich = [(f"{a['kennung']} {a['name']}", f"{b['kennung']} {b['name']}") for a, b in paare]
     return {"posten": posten, "offen": sum(p["offen"] or 0 for p in posten),
             "geschafft": sum(p["geschafft"] for p in posten), "ohne_posten": ohne, "doppelt": doppelt,
-            "unklar": [(b["nr"], b["unklar"]) for b in aktiv if b.get("unklar")], "vielleicht_gleich": gleich}
+            "unklar": [(b["nr"], u) for b in aktiv if (u := _noch_unklar(b, zu.get(b["nr"])))], "vielleicht_gleich": gleich}
 
 
 def _zusammenlegen(posten: list[dict], zu: dict[int, dict]) -> None:
@@ -563,6 +575,8 @@ def _zusammenlegen(posten: list[dict], zu: dict[int, dict]) -> None:
     for q in list(posten):
         if betrag(q) is None and not q["nummern"] and not eigen(q):
             ziele = [p for p in posten if p is not q and _verwandt(p["name"], q["name"])]
+            if len(ziele) > 1 and plan(q):                 # weitere Seite eines Ratenplans: zu dem, der den Betrag nennt
+                ziele = [p for p in ziele if plan(p) and betrag(p)]
             if len(ziele) == 1:
                 verbinden(ziele[0], q)
 
@@ -628,6 +642,7 @@ def kontakt_hinweis(p: dict) -> str:
     for _nr, k, grund in p["pruefen"]:
         teile.append({"neu": f"Bitte prüfen: Ist das eine eigene Rechnung oder gehört sie zu {k}?",
                       "nummer": "Bitte prüfen: Mehrere Rechnungen haben dieselbe Nummer. Gezählt wird nur die neueste.",
+                      "betrag": f"Bitte prüfen: gleicher Betrag wie bei {k}. Ist es dieselbe Forderung?",
                       "mehr": "Bitte prüfen: Der neueste Brief nennt deutlich mehr als vorher. Vielleicht ist es eine zweite "
                               "Rechnung."}[grund])
     return " ".join(dict.fromkeys(teile))

@@ -18,7 +18,7 @@ für Bild, Musik und Stimme.**
 
 NemiCLI führt Gespräche mit Sprachmodellen und nutzt dabei Werkzeuge: Dateien, Befehle, Web-Recherche,
 Programmieren, Bilder. Jede verändernde Aktion wird vorher gezeigt und erst nach Freigabe ausgeführt. Geschrieben in
-Python, ohne Node.js und ohne transformers. **Alpha, Version 11.83** · Windows 11 (Windows 10 ungetestet).
+Python, ohne Node.js und ohne transformers. **Alpha, Version 11.84** · Windows 11 (Windows 10 ungetestet).
 
 ## Funktionen
 

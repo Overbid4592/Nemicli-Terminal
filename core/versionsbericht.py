@@ -13,8 +13,11 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
-    ("11.83", "🔢 Gläubiger mit fester ID, Excel und Datenbank verbunden",
-     "Jede Rechnung hat eine feste ID wie 2.1 und zählt einzeln, auch ohne Rechnungsnummer. Notiz, Adresse und Bankdaten "
+    ("11.84", "🔎 Gleiche Beträge fallen auf",
+     "Zwei Einträge desselben Absenders mit gleichem Betrag bekommen einen Hinweis in Excel-Liste und Datenbank. Fest "
+     "zugeordnete Seiten ohne Betrag gelten nicht mehr als unklar."),
+    ("11.83", "🔢 Feste IDs, Excel und Datenbank verbunden",
+     "Jeder Eintrag hat eine feste ID wie 2.1 und zählt einzeln, auch ohne Rechnungsnummer. Notiz, Adresse und Bankdaten "
      "lassen sich in der Excel-Liste oder in der Datenbank ändern; die nächste Nachricht an die Assistenz gleicht beide ab."),
     ("11.82", "🧮 Ratenpläne zählen nur einmal",
      "Einzeln fotografierte Seiten eines Ratenplans ergeben eine Forderung, auch wenn Name oder Nummer darauf verschieden "

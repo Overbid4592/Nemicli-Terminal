@@ -18,7 +18,7 @@ images, music and speech.**
 
 NemiCLI talks to language models and uses tools while doing so: files, commands, web research, coding, images.
 Every action that changes something is shown first and only carried out after approval. Written in Python, without
-Node.js or transformers. **Alpha, version 11.83** · Windows 11 (Windows 10 untested). The user interface and the
+Node.js or transformers. **Alpha, version 11.84** · Windows 11 (Windows 10 untested). The user interface and the
 detailed documentation are in German.
 
 ## Features

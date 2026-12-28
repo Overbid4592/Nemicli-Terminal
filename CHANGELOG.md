@@ -18,9 +18,15 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 | 🎭 Charaktere | 11.75 · 11.73 · 11.72 · 11.71 · 11.54 · 11.49 · 11.43 |
 | 🖥 Terminal und Bedienung | 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
 | 🔧 Werkzeuge und Helfer | 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
-| 🖇 Office und Chrome | 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
+| 🖇 Office und Chrome | 11.84 · 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.84 – 28.12.2026: Gleiche Beträge fallen auf
+
+- **Hinweis in der Liste:** Haben zwei Einträge desselben Absenders denselben Betrag, steht „Bitte prüfen: gleicher Betrag wie bei 1.1“ jetzt auch in der Excel-Liste und der Datenbank. Bisher wusste es nur die KI.
+- **Weniger „unklar“:** Seiten ohne Betrag, die schon fest zu einem Eintrag gehören, gelten nicht mehr als unklar. Ein unlesbarer Betrag wird weiter gemeldet.
+- **IDs für alles:** Die KI behandelt die Nummern als Einträge, egal ob Rechnung, Vertrag oder etwas anderes.
 
 ### 11.83 – 28.12.2026: Feste IDs, Excel und Datenbank verbunden
 

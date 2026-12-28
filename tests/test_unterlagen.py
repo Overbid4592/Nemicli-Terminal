@@ -76,6 +76,34 @@ class Zusammen(unittest.TestCase):
             a = U.auswerten(belege(*folge), HEUTE)
             self.assertEqual((a["offen"], sum("Bitte prüfen" in U.kontakt_hinweis(p) for p in a["posten"])), (soll, pruefen), folge)
 
+    def test_gleicher_betrag_faellt_auf(self):
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "offen": "900", "datum": "01.12.2026", "aktenzeichen": "R-1111"}
+        brief = {**r, "art": "brief", "aktenzeichen": "B-2222"}
+        b = belege(r, brief)
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual([U.kontakt_hinweis(p) for p in a["posten"]],
+                         ["", "Bitte prüfen: gleicher Betrag wie bei 1.1. Ist es dieselbe Forderung?"])
+        self.assertIn("gleicher Betrag wie bei 1.1", L.zeilen(b, HEUTE)[1]["Hinweis"])
+        self.assertIsNone(K.ausfuehren(b, {"tool": "trennen", "beleg": 2}))
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual((a["vielleicht_gleich"], [U.kontakt_hinweis(p) for p in a["posten"]]), ([], ["", ""]))
+        self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 2, "zu_beleg": 1}))
+        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 90000)
+        zwei = U.auswerten(belege(r, {**r, "aktenzeichen": "R-2222", "datum": "01.11.2026"}), HEUTE)       # zwei Monatsrechnungen
+        self.assertEqual([U.kontakt_hinweis(p) for p in zwei["posten"]], ["", ""])
+
+    def test_zugeordnete_seiten_sind_nicht_unklar(self):
+        plan = {"art": "ratenplan", "absender": "Beispiel GmbH", "offen": "900", "aktenzeichen": "P-1111", "datum": "01.12.2026"}
+        ohne = {**plan, "offen": "", "aktenzeichen": ""}
+        b = belege(plan, {**ohne, "aktenzeichen": "P-2222"}, ohne)
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (2, 90000, [(2, ["offen"])]))
+        self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 2, "zu_beleg": 1}))
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (1, 90000, []))
+        mahnung = U.auswerten(belege(plan, {**ohne, "art": "mahnung"}), HEUTE)      # unlesbarer Betrag: das muss auffallen
+        self.assertEqual(mahnung["unklar"], [(2, ["offen"])])
+
     def test_kennung_bleibt_fuer_immer(self):
         r = {**MAHNUNG, "art": "rechnung", "aktenzeichen": ""}
         b = belege(r, PLAN, {**r, "offen": "80", "datum": "05.12.2026"})
