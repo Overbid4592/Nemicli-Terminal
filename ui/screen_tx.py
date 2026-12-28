@@ -1500,6 +1500,16 @@ class _Log(VerticalScroll):
         self.call_after_refresh(self.app.nemi._check_follow)
 
 
+class _Verlauf(Vertical):
+    """Behälter der Blöcke. Wächst er, rollt der Verlauf ans Ende – erst hier steht die neue Höhe fest; nur nach dem
+    Einhängen gerollt, bliebe er um den letzten Block zurück."""
+
+    def on_resize(self, event: events.Resize) -> None:
+        nemi = self.app.nemi
+        if nemi._follow and not nemi._auswahl_offen():
+            self.call_after_refresh(nemi._scroll_bottom)
+
+
 def _startpunkt_auf_dem_schirm(self) -> Offset:
     """Startpunkt einer Markierung in Bildschirm-Koordinaten. Textual 8 addiert die Rollstrecke
     seit dem Start – rollt der Verlauf aber nach unten, wandert der Startpunkt nach OBEN. Mit dem
@@ -1775,7 +1785,7 @@ class _NemiApp(App):
         with _Log(id="log"):
             # Fertige Blöcke in einem eigenen Behälter: Ändert sich nur die laufende Antwort, bleibt
             # seine Anordnung zwischengespeichert – sonst ordnet Textual je Bild alle Blöcke neu an.
-            yield Vertical(id="verlauf")
+            yield _Verlauf(id="verlauf")
             yield Static("", id="live")
         with Horizontal(id="suchzeile"):
             yield _SuchFeld(placeholder="Im Verlauf suchen …  Enter/↑ älter · ↓ neuer · Esc schließt", id="verlaufsuche")
@@ -2976,7 +2986,7 @@ class Screen:
             pass
 
     def _echo_user(self, text: str) -> None:
-        ui.console.print(Text(f"  ❯ {text}", style="user"))
+        ui.console.print(ui.nutzer_block(text))
 
     def _submit(self, menue: bool = False) -> None:
         """Eingabe abschicken. `menue`: aus Kachel oder Strg+K gewählt – der Favoritenfilter gilt nur für Getipptes."""

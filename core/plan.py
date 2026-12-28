@@ -39,7 +39,7 @@ MAX_TEXT = 160
 
 # Werkzeuge, die keine Liste brauchen: die Liste selbst und der Coding-Assistent.
 # Ohne Liste frei: die Liste selbst und Bedienhilfe (Anleitung lesen, Menü für den Nutzer öffnen).
-FREI = {"plan", "coding_start", "todo", "anleitung_lesen", "menue_oeffnen"}
+FREI = {"plan", "coding_start", "todo", "anleitung_lesen", "menue_oeffnen", "charakter_entwurf"}
 # Begleiten im Gespräch: kein Arbeitsschritt, also auch ohne Liste frei. wache_bewerten ist ein Urteil
 # in der Antwort (oft mehrere hintereinander), kein Projektschritt.
 BEGLEITEN = {"merken", "kugel", "erinnern", "vorlesen", "stimme_schalter", "modell_schalter", "emoji_stufe", "aufgaben", "lora", "coding_lora",

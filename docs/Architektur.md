@@ -38,7 +38,6 @@ Einstellungen/          Einstellungs-Dateien (siehe Konfiguration)
 core/                   Grundbausteine
 engines/                Chat-, Bild-, Musik- und Stimm-Motoren
 ggufengine/             eigener GGUF-Motor
-trtmotor/               TensorRT-RTX als Zusatz
 loramotor/              Coding-LoRA und Lern-LoRA für lokale Modelle
 tools/                  Werkzeuge, Gedächtnis, Sandbox, Web, Wache (tools/wache/)
 ui/                     Terminal, Fenster, Themes

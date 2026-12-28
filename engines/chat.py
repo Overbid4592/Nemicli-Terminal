@@ -19,7 +19,6 @@ die laufende Kette hält Chat die echten Blöcke (`_kette`).
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 from typing import AsyncIterator
@@ -29,6 +28,7 @@ from anthropic import AsyncAnthropic
 import gespraechsstand as GS
 import persona
 import wiederholung
+from textproc import als_aktion
 import models as M
 import pricing
 
@@ -102,11 +102,6 @@ def nutzung(u) -> dict:
     schreiben = getattr(u, "cache_creation_input_tokens", 0) or 0
     return {"type": "usage", "input": (getattr(u, "input_tokens", 0) or 0) + lesen + schreiben,
             "output": getattr(u, "output_tokens", 0) or 0, "cache_lesen": lesen, "cache_schreiben": schreiben}
-
-
-def als_aktion(name: str, eingabe: dict) -> str:
-    """Ein Tool-Aufruf in NemiCLIs Textform (wird vom Hauptprogramm ausgeführt)."""
-    return "\n```aktion\n" + json.dumps({"tool": name, **(eingabe or {})}, ensure_ascii=False) + "\n```\n"
 
 
 def ergebnisse_zuordnen(text: str, offen: list[tuple[str, str]]) -> list[dict]:

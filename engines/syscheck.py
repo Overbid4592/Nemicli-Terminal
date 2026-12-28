@@ -249,10 +249,8 @@ def packages() -> list[dict]:
         ("tokenizers", "Wortliste für Krea 2 und den Gedächtnis-Encoder", False),
         ("numpy", "Rechnen für Wache, Kugel und Bilder", False),
         ("PIL", "Bilder speichern und lesen (Pillow)", False),
-        ("tensorrt_rtx", "Zusatz TensorRT-RTX: Prompts schneller lesen, schneller malen (SDK unter "
-                         "Models/TensorRT-RTX ablegen, das Paket kommt von selbst)", False),
     ]
-    dist = {"dotenv": "python-dotenv", "PIL": "pillow", "tensorrt_rtx": "tensorrt-rtx"}
+    dist = {"dotenv": "python-dotenv", "PIL": "pillow"}
     out = []
     for mod, zweck, pflicht in rows:
         v = _version(dist.get(mod, mod))

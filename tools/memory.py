@@ -514,11 +514,23 @@ def hat_gpu() -> bool:
         return False
 
 
-def gpu_platz() -> tuple[bool, str]:
+def wird_gemalt() -> bool:
+    """Entsteht gerade wirklich ein Bild? Anders als gpu_pause ohne die Ruhezeit nach dem letzten Bild."""
+    try:
+        import malsperre
+        return malsperre.malt_gerade()
+    except Exception:
+        return False
+
+
+def gpu_platz(gewuenscht: bool = False) -> tuple[bool, str]:
     """Kann der Bibliothekar jetzt rechnen? (ja/nein, Grund). Misst über NVML, legt keinen CUDA-Kontext an.
-    Ohne Grafikkarte oder Messung: ja – scheitert der Lauf, bleibt alles im Einlese-Speicher."""
-    if gpu_pause():
+    Ohne Grafikkarte oder Messung: ja – scheitert der Lauf, bleibt alles im Einlese-Speicher.
+    `gewuenscht` (Auftrag des Nutzers): Nur ein Bild, das gerade entsteht, hält auf, nicht die Ruhezeit danach."""
+    if wird_gemalt():
         return False, "gerade wird gemalt"
+    if gpu_pause() and not gewuenscht:
+        return False, "das letzte Bild ist gerade erst fertig"
     budget = gpu_budget_mb()
     if budget is None or budget >= GPU_MIN_MB:
         return True, ""
@@ -893,6 +905,13 @@ def _unload_locked() -> None:
 def gpu_pause() -> bool:
     """Gehört die GPU gerade dem Bildmotor? Dann lädt der Encoder nicht nach."""
     return time.monotonic() < _gpu_pause_bis
+
+
+def pause_beenden() -> None:
+    """Auftrag des Nutzers: die Ruhezeit nach dem letzten Bild endet jetzt, außer es wird noch gemalt."""
+    global _gpu_pause_bis
+    if not wird_gemalt():
+        _gpu_pause_bis = 0.0
 
 
 def gpu_freigeben() -> None:

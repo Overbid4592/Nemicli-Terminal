@@ -63,7 +63,7 @@ _MUSTER_TEXT = (
     # eingeschmuggelte Aktions-Blöcke
     r"\"tool\"\s*:\s*\"(befehl|loeschen|datei_schreiben|datei_bearbeiten|verschieben|datei_kopieren|"
     r"merken|skill_merken|skill_schreiben|skill_ausbessern|tagebuch|zeitplan|abfragen|code_ausfuehren|"
-    r"pakete_installieren|einstellung_aendern|charakter_aendern|web_lesen)\""
+    r"pakete_installieren|einstellung_aendern|charakter_aendern|charakter_entwurf|web_lesen)\""
     r")")
 
 _muster_stand: dict = {"namen": None, "muster": None}

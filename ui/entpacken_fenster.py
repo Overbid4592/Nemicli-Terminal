@@ -201,7 +201,7 @@ class EntpackenFenster(QWidget):
         (nicht beim Malen); sonst CPU. Einzelne Dateien erreichen die „auto“-Schwelle nie."""
         try:
             import memory
-            ja, grund = (memory.gpu_platz() if memory.hat_gpu() else (False, "keine Grafikkarte"))
+            ja, grund = (memory.gpu_platz(gewuenscht=True) if memory.hat_gpu() else (False, "keine Grafikkarte"))
             memory.NUR_GPU = bool(ja)
             return "GPU" if ja else f"CPU ({grund})" if grund else "CPU"
         except Exception:

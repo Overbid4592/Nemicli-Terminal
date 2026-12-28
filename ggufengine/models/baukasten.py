@@ -408,7 +408,6 @@ def rope_plan(gg: GGUFFile, ld, hp: dict, b: dict, rope_dim: int, n_ctx: int, de
 class BaukastenModel:
     alle_logits = False      # Logits jeder Zeile statt nur der letzten (spekulatives Prüfen)
     arch_names = ARCHS
-    schnell = None           # Leser für lange Stücke (trtmotor.chat), liefert Logits oder None
     prefill_chunk = 2048            # full KV caches only: long chunks read faster (qlinear)
 
     def __init__(self, gg: GGUFFile, device: torch.device, dtype: torch.dtype, n_ctx: int = 8192, progress=None,
@@ -622,12 +621,8 @@ class BaukastenModel:
             raise ValueError("token id out of range")
         if len(tokens) == 1 and self.graph is not None and inject is None:
             return self.graph(tokens[0], pos)
-        if self.schnell is not None and len(tokens) >= self.schnell.ab and not self.alle_logits:
-            logits = self.schnell(self, tokens, pos, inject)       # trtmotor: langes Stück über TensorRT
-            if logits is not None:
-                return logits
         grenze = BaukastenModel.prefill_chunk
-        if len(tokens) > grenze:                  # langes Stück für den Leser, das er nicht nahm
+        if len(tokens) > grenze:                  # längeres Stück: in Teilen rechnen
             return self._in_stuecken(tokens, pos, inject, grenze)
         tok = torch.tensor(tokens, device=self.device, dtype=torch.long)
         pos_idx = torch.arange(pos, pos + len(tokens), device=self.device, dtype=torch.long)

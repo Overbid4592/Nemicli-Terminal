@@ -7,7 +7,7 @@ Freigabe, Gedächtnis und eigene Motoren für Bilder, Musik und Stimme. Kurzübe
 |---|---|
 | [Installation](Installation.md) | Voraussetzungen, Setup-Datei, Quellcode, Tests, eigene exe |
 | [Erste Schritte](Erste-Schritte.md) | Modell wählen, Bedienung, Arbeitsmodi, Daten-Ordner, Persönlichkeiten |
-| [Modelle](Modelle.md) | Ordner, unterstützte Modelle, TensorRT-RTX |
+| [Modelle](Modelle.md) | Ordner, unterstützte Modelle |
 | [Funktionen](Funktionen.md) | alle Bereiche im Überblick |
 | [Befehle](Befehle.md) | Befehle nach Thema, Tasten, Start ohne Oberfläche |
 

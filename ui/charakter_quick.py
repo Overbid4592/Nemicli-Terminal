@@ -294,6 +294,8 @@ class Bruecke(QObject):
                          "tipp": "Aktiv – spricht gerade" if aktiv else "Klick: aktiv machen"})
         raus.append({"titel": "Neu", "kurz": "erfinden lassen oder selbst erschaffen", "url": "", "leer": "➕",
                      "aktiv": False, "neu": True, "tipp": "Einen neuen Charakter anlegen"})
+        raus.append({"titel": "Im Chat", "kurz": "leer anfangen, der Charakter entsteht beim Reden", "url": "", "leer": "💬",
+                     "aktiv": False, "neu": True, "tipp": "Öffnet im Terminal einen frischen Chat ohne Charakter"})
         return raus
 
     def _hol_karten(self) -> list:
@@ -519,6 +521,10 @@ class Bruecke(QObject):
     def figurKlick(self, i: int) -> None:  # noqa: N802
         if i == len(self.figuren):
             self.zeigen("start")
+            return
+        if i == len(self.figuren) + 1:
+            self.senden({"op": "chatten"})
+            self._melden("💬 Ein frischer Chat öffnet sich im Terminal …", "dim", False)
             return
         if 0 <= i < len(self.figuren) and not self.figuren[i].get("aktiv"):
             e = self.figuren[i]
@@ -865,6 +871,9 @@ class Bruecke(QObject):
             self.liste_holen()
         elif t == "status":
             self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
+        elif t == "chat_laeuft":                     # weiter geht es im Terminal: Platz machen
+            self._melden("💬 Weiter geht es im Terminal.", "ok", False)
+            self.fenster.showMinimized()
         elif t == "fehler":
             self.funken_aus.clear()
             self.wird_aktiv = ""

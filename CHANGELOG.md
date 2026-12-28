@@ -9,18 +9,151 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 
 | Thema | Versionen |
 |---|---|
-| 🔮 Kugel | 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
-| 🎨 Bilder | 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 · 11.39 · 11.38 · 11.37 · 11.36 |
-| 🛡 Wache und Scans | 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
-| 🔒 Schutz und Freigaben | 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 · 11.17 · 11.07 |
-| 🚀 Lokale Modelle | 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
-| 🧠 Gedächtnis | 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
-| 🎭 Charaktere | 11.54 · 11.49 · 11.43 |
-| 🖥 Terminal und Bedienung | 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
+| 🔮 Kugel | 11.68 · 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
+| 🎨 Bilder | 11.75 · 11.74 · 11.71 · 11.70 · 11.66 · 11.65 · 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 |
+| 🛡 Wache und Scans | 11.75 · 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
+| 🔒 Schutz und Freigaben | 11.69 · 11.68 · 11.65 · 11.64 · 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 |
+| 🚀 Lokale Modelle | 11.78 · 11.77 · 11.74 · 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
+| 🧠 Gedächtnis | 11.76 · 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
+| 🎭 Charaktere | 11.75 · 11.73 · 11.72 · 11.71 · 11.54 · 11.49 · 11.43 |
+| 🖥 Terminal und Bedienung | 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
 | 🔧 Werkzeuge und Helfer | 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
-| 🖇 Office und Chrome | 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
+| 🖇 Office und Chrome | 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.82 – 28.12.2026: Ratenpläne zählen nur einmal
+
+- **Mehrere Seiten, eine Forderung:** Einzeln fotografierte Seiten eines Ratenplans zählten mehrfach, wenn Name oder Nummer darauf verschieden standen. Gleicher Gläubiger und gleicher offener Betrag ergeben jetzt einen Eintrag. Vorhandene Listen berichtigen sich mit der nächsten Nachricht an die Assistenz.
+
+### 11.81 – 28.12.2026: Assistenz mit Ordnern, Verlauf und Kopierknopf
+
+- **Ordner mitgeben:** Ein ganzer Ordner lässt sich in das Gespräch ziehen oder über 📎 wählen. Die Assistenz schaut selbst hinein, liest und holt sich Fotos. Sie ändert dort nichts, zu sehen ist nur der Ordnername. Dateien mit Passwörtern und Schlüsseln bleiben gesperrt.
+- **Verlauf:** Links stehen alle Gespräche, ein Klick setzt eines fort. Die Assistenz erinnert sich an deutlich längere Gespräche und kann in früheren nachlesen.
+- **💾 Sichern:** Ein Gespräch als PDF zum Nachlesen oder als MD zur Fehlersuche speichern, auf Wunsch mit verdeckten privaten Angaben. Diese Dateien sind nicht verschlüsselt.
+- **Zum Kopieren:** Kontodaten, Nummern, Adressen und fertige Texte stehen in einem Rahmen. Der Knopf daneben kopiert genau dessen Inhalt.
+- **Nichts zählt doppelt:** Steht ein Gläubiger mal abgekürzt und mal ausgeschrieben in den Briefen, wird daraus ein Eintrag. Vorhandene Listen berichtigen sich mit der nächsten Nachricht. Technische Zeichen wie `<tool_call>` erscheinen nicht mehr im Gespräch.
+- **Datenbank:** Die Spalten sind beim Öffnen so breit wie ihr Inhalt.
+
+### 11.80 – 28.12.2026: Assistenz in Nemi Office
+
+- **Aufgabe geben:** Auf der Office-Startseite nimmt die aktive Persönlichkeit als Assistentin oder Assistent ganze Aufgaben an, auch mit Fotos und Dateien. Sie arbeitet selbstständig weiter, auch bei geschlossenem Fenster, und zeigt nur ihre Schritte.
+- **Alle Bereiche und Internet:** Sie schreibt Texte, legt Tabellen und Datenbanken an, malt, trägt Termine ein und schaut im Internet nach. Die Ergebnisse stehen als Knöpfe im Gespräch.
+- **Bisherige Aufgaben:** Die Startseite zeigt laufende und fertige Aufgaben. Ein Klick öffnet, was gemacht wurde, dort geht das Gespräch weiter.
+- **Schutz:** Sie löscht, verschickt und überweist nichts und überschreibt keine fremden oder geänderten Dateien. Suchen mit Kontodaten, E-Mail-Adressen oder Angaben aus gelesenen Briefen werden gesperrt.
+- **Ersetzt „Unterlagen“:** Briefe und Rechnungen liest und ordnet jetzt die Assistenz. Excel-Liste und Datenbank entstehen von selbst.
+- **Kein Notfall-Code mehr:** Gespräche und Fotos bleiben verschlüsselt und öffnen sich nur mit dem Windows-Konto. Nach einer Neuinstallation von Windows sind sie nicht mehr lesbar; die fertigen Dateien schon.
+
+### 11.79 – 28.12.2026: Meine Unterlagen in Nemi Office
+
+- **Neuer Bereich 🗂 Unterlagen:** Fotos von Briefen, Rechnungen und Überweisungen hineinziehen. Ein Cloud-Modell mit Bildverständnis liest und ordnet sie ein, daneben läuft ein eigenes Gespräch.
+- **Übersicht:** Zeigt, was schon bezahlt ist, was offen bleibt und wann die nächste Rate kommt. Gerechnet wird im Programm, nicht von der KI.
+- **Geschützt:** Fotos, Angaben und Gespräch liegen verschlüsselt auf dem PC. Das Windows-Konto öffnet sie ohne Passwort, nach einer Neuinstallation hilft ein Notfall-Code. Zum Lesen gehen Fotos erst nach Zustimmung an den Anbieter des Modells.
+- **Adresse und Bankverbindung:** Jede IBAN wird mit ihrer Prüfziffer geprüft, ein geändertes Konto fällt auf.
+- **Excel-Liste und Datenbank:** Auf Wunsch entstehen beide aus den Unterlagen und bleiben von selbst aktuell. Diese zwei Dateien sind nicht verschlüsselt.
+- **Spaltenbreiten:** Excel-Dateien behalten sie beim Speichern und Öffnen.
+
+### 11.78 – 28.12.2026: Neutrino-2 mit vollem Kontext
+
+- **Bilder im Verlauf:** Neutrino-2 liest nur Text und brach bei Gesprächen mit Bildern mit „Error code: 400“ ab. Es bekommt jetzt einen Hinweis statt des Bildes; andere Modelle sehen die Bilder weiter.
+- **Voller Kontext:** 131.072 statt 65.536 Token. Der gepackte Gesprächsspeicher braucht dafür weniger Grafikspeicher als vorher.
+- **Platz auf der Grafikkarte:** Auch der Bildbeschreiber und `/einlesen` bekommen ihn frei, wenn Neutrino-2 läuft. Es startet ab 10 GB freiem Grafikspeicher.
+
+### 11.77 – 28.12.2026: Neutrino-2 als Testmodell
+
+- **Neu unter `/model`:** Neutrino-2 (Fermion Research) läuft lokal über das Programm `fermion-research`. Es steht dort, sobald es eingerichtet ist, und startet mit der ersten Frage.
+- **Einrichten:** `neutrino-2-server.weights` und ein `venv` mit `fermion-research` gehören nach `KI-Modelle/KI-Chat/Chatmodell/Neutrino-2/`, oder `neutrino_ordner` in der Config zeigt auf einen anderen Ordner.
+- **Bilder:** Vor jedem Bild macht es die Grafikkarte frei und startet mit der nächsten Frage neu.
+- **Zu wenig Grafikspeicher:** Unter 9 GB frei startet es nicht und nennt den Grund.
+- **Datenschutz:** Es ist nur auf diesem PC erreichbar und bekommt keine API-Schlüssel.
+
+### 11.76 – 27.12.2026: /einlesen startet sofort
+
+- **Kein falsches „gerade wird gemalt“ mehr:** `/einlesen` wartete nach jedem Bild noch drei Minuten. Jetzt wartet es nur, solange wirklich ein Bild entsteht, und startet gleich danach von selbst.
+- **Immer da:** `/einlesen` geht im Terminal auch dann, wenn es kein Favorit ist.
+- **Lokales Sprachmodell:** Belegt es den Grafikspeicher, geht es für das Einlesen kurz in den Arbeitsspeicher.
+- **Ebenso behoben:** `/bild prompts einlesen` und das Einlesen beim Entpacken.
+
+### 11.75 – 27.12.2026: Nichts doppelt im Bild
+
+- **Bilder:** Beschreibt die KI etwas noch einmal, das schon im Kern oder im Outfit steht (z. B. ein Tattoo), sagt NemiCLI es ihr nach dem Bild. Das gilt für alle Charaktere, auch wenn der Prompt-Schmied aus ist.
+- **Bildserie:** Fehlt ein Bild, steht der Grund jetzt vorne in der Meldung und wird nicht mehr abgeschnitten.
+- **Charakter-Entwurf:** Outfits, Posen und Stil gehen nicht mehr still verloren. Die KI erfährt, was noch einzutragen ist.
+- **Flüssiger:** Der Chat bleibt beim ersten Werkzeug-Aufruf nicht mehr kurz stehen, und die Wache liest beim Wecken im Hintergrund.
+- **Gemeinsame Erlebnisse:** Ganz neue Einträge werden nicht mehr übersehen.
+
+### 11.74 – 27.12.2026: Krea 2 ohne TensorRT
+
+- **TensorRT ausgebaut:** Krea 2 malt nur noch mit dem eigenen Motor. Im Alltag ist das schneller und braucht deutlich weniger Arbeitsspeicher. Bild-Einstellungen bleiben, wie sie sind.
+- **Lokale Chat-Modelle:** Auch dort liest nur noch der eigene Motor. Der Ordner `Models/TensorRT-RTX` wird nicht mehr benutzt und kann von Hand gelöscht werden.
+- **ESC in einer Serie:** Wird beim Nachmalen des Gesichts abgebrochen, bleibt das fertige Bild in der Liste.
+- **Detail-Satz:** Endet ein Prompt ohne Satzzeichen, wird er jetzt sauber vom Detail-Satz getrennt.
+
+### 11.73 – 27.12.2026: „Im Chat“ beginnt ohne Charakter
+
+- **Frischer Chat:** Ein Klick auf „💬 Im Chat“ öffnet im Terminal einen normalen, leeren Chat ohne Charakter und ohne Persönlichkeit. Der Nutzer schreibt zuerst, die feste Startnachricht ist weg. Auch als `/charakter chat`.
+- **Die KI weiß Bescheid:** Eine Anweisung im Hintergrund sagt ihr, dass sie liebevoll ist, Emojis nutzt und sich merkt, wie der Nutzer sie haben möchte.
+- **Charakter auf Zuruf:** Erst wenn der Nutzer es sagt, legt sie aus dem Gespräch einen neuen Charakter vor. Vorhandene Charaktere bleiben unberührt.
+- **Gespräch geht weiter:** Nach „Einfügen“ ist die KI dieser Charakter und der Chat läuft ohne Wechsel weiter.
+- **Später weitermachen:** Ein angefangener Chat lässt sich beim nächsten Klick fortsetzen oder neu beginnen.
+
+### 11.72 – 27.12.2026: „Im Chat“ im Charakter-Fenster
+
+- **Neue Karte „💬 Im Chat“:** Sie steht im Charakter-Fenster neben „➕ Neu“. Ein Klick startet im Terminal das Gespräch, in dem der Charakter wächst.
+- **Neu oder weiter:** Ist NemiCLI selbst aktiv, geht es um einen neuen Charakter. Ist ein eigener Charakter aktiv, wird dieser weiterentwickelt.
+- **Nichts geht verloren:** Arbeitet die KI gerade, sagt das Fenster Bescheid. Angefangener Text in der Eingabe bleibt stehen.
+
+### 11.71 – 27.12.2026: Zusammen wachsen
+
+- **Charakter im Gespräch entwickeln:** Der Nutzer sagt, was er mag, und probiert mit der KI herum. Hat sich etwas gefestigt, schreibt sie den Charakter vor und zeigt alt und neu nebeneinander.
+- **Einfügen nur mit Klick:** Unter dem Entwurf stehen vier Tasten: Einfügen, Noch etwas ändern, Erst ein Probebild malen, Verwerfen. Eingetragen wird genau das Gezeigte, in jedem Modus nur mit dem Klick des Nutzers.
+- **Zurück möglich:** Der alte Stand wird vorher gesichert. Auf Wunsch legt die KI ihn wieder zum Einfügen vor.
+- **Wo:** Terminal, GUI, Bühne, Browser und Chrome-Leiste. Beim Chat in der Kugel erscheinen die Tasten im Terminal.
+- **Bildgrößen für Krea 2:** Die KI wählt aus sechs Größen passend zum Ausschnitt. Stehende Ganzkörperbilder bekommen ein hohes Format und eine Kamera auf Hüfthöhe, damit die Beine nicht gestaucht wirken.
+
+### 11.70 – 26.12.2026: Krea 2 malt mit TensorRT schneller
+
+- **Kein Schreiben nach jedem Bild:** Die übersetzten TensorRT-Kerne (mehrere Gigabyte) kamen nach jedem Bild und jeder Gesichts-Nachbesserung neu auf die Platte. Jetzt bleiben sie im Arbeitsspeicher und werden einmal beim Entladen gesichert. Serien laufen spürbar schneller, die Bilder bleiben gleich.
+- **Nur bei Neuem:** Ist nichts dazugekommen, wird auch beim Entladen nichts geschrieben. Das schont die SSD.
+- **Unlesbarer Zwischenspeicher:** Eine beschädigte Datei wird beim nächsten Sichern ersetzt.
+
+### 11.69 – 26.12.2026: Gesetzbuch erinnert nach einem Verstoß
+
+- **Deutliche Erinnerung:** Benutzt eine KI ein Emoji, das ein Gesetz verbietet, steht bei der nächsten Nachricht im Terminal-Chat dabei, welches Gesetz sie gebrochen hat. Gilt für jede Persönlichkeit und jedes Modell; aus der Antwort wird nichts gefiltert.
+- **Checkliste im Chat:** Schreibt eine KI die Gesetze als Liste in die Antwort, obwohl ein Gesetz das verbietet, wird sie genauso erinnert.
+- **Stilles Prüfen:** Der Prüfauftrag am Ende jeder Anleitung verlangt jetzt, nur im Denken zu prüfen und nichts davon in die Antwort zu schreiben.
+
+### 11.68 – 26.12.2026: Kugel-Chat aufgeräumt, Kopien lesbar
+
+- **Blasen bleiben im Fenster:** Ein zu breiter Eintrag im Chat der Kugel schob eigene Nachrichten rechts aus dem Bild. Jeder Eintrag hat jetzt eine Höchstbreite.
+- **Farben wie im Terminal:** Eigene Nachrichten sind grau, Antworten der KI lavendel. Mehrere Nachrichten hintereinander rücken zusammen, Name und Profilbild stehen nur einmal da.
+- **Todo-Kasten vollständig:** Lange Überschriften brechen um, und keine Zeile fällt mehr weg.
+- **NemiCLI-Kopien ansehen:** Quelltext und `SHA256SUMS.txt` anderer Kopien und Bautests darf die KI lesen und so Prüfsummen vergleichen. Ändern bleibt gesperrt; Schlüssel, Einstellungen, Profile und Modelle bleiben zu.
+
+### 11.67 – 26.12.2026: Gespräch und Technik auf einen Blick
+
+- **Nachrichten hinterlegt:** Im Terminal liegen eigene Nachrichten auf Grau und Antworten der KI auf gedämpftem Lavendel, bei NemiCLI ohne Persönlichkeit und im Coding-Assistenten auf Blaugrau.
+- **Technik bleibt schlicht:** Befehle, Werkzeuge und Meldungen haben keinen Hintergrund. Fläche heißt Gespräch, keine Fläche heißt Technik.
+- **Verlauf rollt ganz nach unten:** Er blieb manchmal um den letzten Block zurück. Wer hochgescrollt hat, bleibt an seiner Stelle.
+
+### 11.66 – 26.12.2026: Bausteine kommen von selbst
+
+- **Bausteine von selbst:** Geht es in einer Nachricht ums Malen, legt NemiCLI der KI passende Bausteine dazu, bei „Disco“ zum Beispiel Bühnenlicht und Konfetti. Ohne Thema wechseln sie, damit nicht jedes Bild gleich aussieht. Die KI entscheidet, was sie nimmt.
+- **Ruhe im Chat:** „Seit dem letzten Blick: Ordner .nemicli geändert“ kam bei jeder Nachricht, sobald die KI den Ordner einmal angesehen hatte. NemiCLI meldet seine eigenen Merkdateien nicht mehr.
+
+### 11.65 – 26.12.2026: Prompt-Pakete für schönere Bilder
+
+- **Prompt-Pakete für Krea 2:** 299 fertige Bausteine in 19 Paketen, zum Beispiel Licht, Atmosphäre, Wetter, Farben, Kamera, Material, Orte und Stile.
+- **Im Atelier:** Der Knopf „✨ Prompt-Pakete“ öffnet sie mit Suche. Ein Klick setzt den Satz in den Prompt, noch ein Klick nimmt ihn heraus. Was sich widerspricht, wird ersetzt.
+- **Für die KI:** Sie holt sich passende Pakete mit dem neuen Werkzeug `prompt_pakete` und formuliert sie auf die Szene um.
+- **Klarere Sperr-Meldung:** Sie nennt jetzt, was die KI im eigenen Ordner ansehen darf und womit.
+
+### 11.64 – 26.12.2026: NemiCLI darf sich selbst ansehen
+
+- **Nur ansehen:** Die KI darf ihren eigenen Quelltext und den Ordner `KI-Modelle` lesen, auflisten und durchsuchen.
+- **Nie ändern:** Schreiben, Löschen, Verschieben, Kopieren und Öffnen bleiben dort gesperrt, ebenso jeder Befehl dazu.
+- **Weiter ganz zu:** Schlüssel, Tresor, Einstellungen, versteckte Dateien und andere NemiCLI-Kopien.
+- **In der exe:** Dort liegt kein Quelltext als Datei. Sichtbar ist also vor allem `KI-Modelle`.
 
 ### 11.63 – 26.12.2026: Verständliche Fehler, schnellere Fenster
 

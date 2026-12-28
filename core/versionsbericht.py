@@ -13,6 +13,79 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("11.82", "🧮 Ratenpläne zählen nur einmal",
+     "Einzeln fotografierte Seiten eines Ratenplans ergeben eine Forderung, auch wenn Name oder Nummer darauf verschieden "
+     "stehen. Die Listen berichtigen sich mit der nächsten Nachricht an die Assistenz."),
+    ("11.81", "📁 Assistenz: Ordner, Verlauf, Kopieren",
+     "Ganze Ordner mitgeben, links alle Gespräche fortsetzen, ein Gespräch als PDF oder MD sichern. Kontodaten und Texte "
+     "stehen in einem Rahmen mit Kopierknopf. Abgekürzte und ausgeschriebene Gläubiger zählen nur einmal."),
+    ("11.80", "🤝 Assistenz in Nemi Office",
+     "Auf der Office-Startseite eine Aufgabe geben, auch mit Fotos und Dateien: Die aktive Persönlichkeit erledigt sie "
+     "selbstständig mit allen Bereichen und dem Internet. „Bisherige Aufgaben“ zeigt, was gemacht wurde. Der Bereich "
+     "Unterlagen und der Notfall-Code entfallen."),
+    ("11.79", "🗂 Meine Unterlagen in Nemi Office",
+     "Fotos von Briefen, Rechnungen und Überweisungen hineinziehen: Ein Cloud-Modell liest und ordnet sie nach "
+     "Zustimmung, das Programm rechnet aus, was bezahlt und was offen ist. Alles liegt verschlüsselt auf dem PC. "
+     "Adresse und Bankverbindung kommen auf Wunsch in eine Excel-Liste und eine Datenbank."),
+    ("11.78", "🧪 Neutrino-2 mit vollem Kontext",
+     "Neutrino-2 hat jetzt 131.072 Token Kontext bei weniger Grafikspeicher. Bilder im Verlauf führen nicht mehr zu "
+     "einem Fehler: Es liest nur Text und bekommt an ihrer Stelle einen Hinweis. Bildbeschreiber und /einlesen "
+     "bekommen die Grafikkarte frei, danach startet es mit der nächsten Frage neu."),
+    ("11.77", "🧪 Neutrino-2 als Testmodell",
+     "Unter /model steht Neutrino-2, wenn es eingerichtet ist (Gewichte und venv mit fermion-research, Config "
+     "neutrino_ordner). Es läuft lokal in einem eigenen Prozess, startet mit der ersten Frage und macht vor jedem Bild "
+     "die Grafikkarte frei. Bilder ansehen kann es nicht, malen lassen schon."),
+    ("11.76", "📦 /einlesen startet sofort",
+     "/einlesen und gedaechtnis_einlesen warten nur noch, solange wirklich ein Bild entsteht oder der Grafikspeicher "
+     "voll ist, und starten gleich danach von selbst. Die Ruhezeit nach dem letzten Bild gilt nur für den "
+     "automatischen Durchgang. Ein lokales Sprachmodell macht dafür kurz Platz. /einlesen geht im Terminal immer."),
+    ("11.75", "🎨 Nichts doppelt im Bild",
+     "Steht etwas schon im Kern oder im Outfit und beschreibst du es in der Szene noch einmal, sagt NemiCLI es dir nach "
+     "dem Bild; in die Szene gehören nur Pose, Bewegung, Blick, Licht, Ort und Kamera. Bei einer Bildserie steht der "
+     "Grund für ein fehlendes Bild vorne. Im Charakter-Entwurf erfährst du, welche Felder noch mit charakter_aendern "
+     "einzutragen sind."),
+    ("11.74", "🎨 Krea 2 ohne TensorRT",
+     "Krea 2 und die lokalen Chat-Modelle rechnen nur noch mit dem eigenen Motor, TensorRT gibt es in NemiCLI nicht "
+     "mehr. Bilder sind im Alltag schneller fertig und brauchen weniger Arbeitsspeicher. Bricht der Nutzer eine Serie "
+     "beim Nachmalen des Gesichts mit ESC ab, bleibt das fertige Bild in der Liste."),
+    ("11.73", "💬 „Im Chat“ beginnt ohne Charakter",
+     "Die Karte „Im Chat“ im Charakter-Fenster (auch /charakter chat) öffnet im Terminal einen frischen Chat mit einer "
+     "KI ohne Charakter. Der Nutzer schreibt zuerst. Sagt er es, legt sie aus dem Gespräch mit charakter_entwurf einen "
+     "neuen Charakter vor; nach dem Einfügen ist sie dieser Charakter und das Gespräch geht weiter. Die Nachricht, "
+     "die in 11.72 beim Klick ankam, gibt es nicht mehr."),
+    ("11.72", "💬 „Im Chat“ im Charakter-Fenster",
+     "Im Charakter-Fenster (/charakter) steht neben „Neu“ die Karte „Im Chat“. Klickt der Nutzer darauf, kommt bei dir "
+     "eine Nachricht an, dass er mit dir zusammen einen Charakter entwickeln möchte: Frag locker nach und leg später "
+     "mit charakter_entwurf einen Entwurf vor."),
+    ("11.71", "🌱 Zusammen wachsen",
+     "Mit charakter_entwurf schreibst du deinen Charakter vor, wenn sich im Gespräch etwas gefestigt hat: Wesen, "
+     "Vorlieben, Aussehen, Sprechweise. Der Nutzer sieht alt und neu und trägt es mit „Einfügen“ selbst ein – vorher "
+     "gilt nichts davon. Krea 2 hat sechs Bildgrößen; für stehende Ganzkörperbilder nimmst du 768x1344."),
+    ("11.70", "🎨 Krea 2 malt mit TensorRT schneller",
+     "Nach jedem Bild wurden mehrere Gigabyte Zwischenspeicher auf die Platte geschrieben. Das passiert jetzt "
+     "höchstens einmal, wenn Krea 2 entlädt. Bilder und Serien sind schneller fertig und sehen genauso aus."),
+    ("11.69", "⚖️ Gesetzbuch erinnert nach einem Verstoß",
+     "Hat deine letzte Antwort ein verbotenes Emoji oder eine sichtbare Gesetzes-Checkliste enthalten, steht das bei "
+     "der nächsten Nachricht im Terminal-Chat dabei. Dann machst du es still richtig. Gesetze prüfst du nur im Denken."),
+    ("11.68", "🔎 NemiCLI-Kopien ansehen, Kugel-Chat aufgeräumt",
+     "In anderen NemiCLI-Kopien und Bautests darfst du Quelltext und SHA256SUMS.txt lesen und die Prüfsumme mit "
+     "abfragen vergleichen. Ältere Notizen, dort sei alles gesperrt, gelten nicht mehr; ändern darfst du dort nie. "
+     "Der Chat an der Kugel hat die Farben des Terminals, und keine Blase rutscht mehr aus dem Fenster."),
+    ("11.67", "💬 Gespräch und Technik auf einen Blick",
+     "Im Terminal sind geschriebene Nachrichten farbig hinterlegt: der Nutzer grau, du gedämpft lavendel (ohne "
+     "Persönlichkeit und beim Coding blaugrau). Werkzeuge und Meldungen haben keinen Hintergrund."),
+    ("11.66", "🎨 Bausteine kommen von selbst",
+     "Geht es ums Malen mit Krea 2, stehen passende Prompt-Bausteine schon an der Nachricht. Bau zwei bis vier davon "
+     "umformuliert ein; mehr gibt es mit prompt_pakete. Änderungen am eigenen Programm- und Datenordner meldet "
+     "NemiCLI nicht mehr bei jeder Nachricht."),
+    ("11.65", "✨ Prompt-Pakete für Krea 2",
+     "Mit prompt_pakete holst du dir vor dem Malen fertige Bausteine zu Licht, Atmosphäre, Kamera, Farben, Orten und "
+     "Stilen und formulierst sie auf die Szene um. Der Nutzer klickt dieselben Pakete im Atelier (/atelier) über den "
+     "Knopf „✨ Prompt-Pakete“ an."),
+    ("11.64", "👀 Du darfst dich selbst ansehen",
+     "Deinen eigenen Quelltext und KI-Modelle/ darfst du mit datei_lesen, ordner_auflisten, dateien_suchen und "
+     "inhalt_suchen ansehen, aber nie ändern, kopieren oder öffnen; befehl bleibt dort gesperrt. In der installierten "
+     "exe liegt kein Quelltext als Datei. Schlüssel, Tresor und Einstellungen bleiben ganz zu."),
     ("11.63", "💬 Verständliche Fehler, schnellere Fenster",
      "Fehlermeldungen beginnen mit einem deutschen Satz, das technische Original steht in Klammern dahinter: Fragt der "
      "Nutzer danach, erkläre beides. Die Fenster merken sich Größe und Lage. Die Wache zählt sich nicht mehr selbst als "

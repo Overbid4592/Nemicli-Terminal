@@ -20,7 +20,7 @@ Kontext-Ordner (kontextablage.py): der Server speichert den Slot dieses Prozesse
 als Zwischendatei im Ordner, sie wird verschlüsselt abgelegt und gelöscht; zurück geht es umgekehrt. Ob der
 Inhalt passt, prüft der Server beim nächsten Prompt selbst (er vergleicht seine gespeicherten Token).
 
-Nicht über llama.cpp: Experten-Lager, TensorRT, LoRA, Stand der Anleitung auf der Platte.
+Nicht über llama.cpp: Experten-Lager, LoRA, Stand der Anleitung auf der Platte.
 """
 
 from __future__ import annotations

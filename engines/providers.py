@@ -57,6 +57,9 @@ LOKAL: dict[str, Provider] = {
     "gpt4all": _lokal("gpt4all", "GPT4All", 4891),                   # Einstellung „Local API Server“
     "koboldcpp": _lokal("koboldcpp", "KoboldCpp", 5001),
     "textgen": _lokal("textgen", "text-generation-webui", 5000),     # Start mit --api
+    "neutrino": Provider(                        # eigenes Programm, NemiCLI startet es selbst (neutrino.py)
+        "neutrino", "Neutrino-2 (Test)", "NEUTRINO_LOCAL_UNUSED", chat_base="http://127.0.0.1/v1",
+        static_models=["neutrino-2"], keyless=True, note="lokal, startet mit der ersten Frage"),
     "ollama": Provider(
         "ollama", "Ollama (lokal)", "OLLAMA_LOCAL_UNUSED",  # Platzhalter; kein Key nötig
         chat_base=None,                          # wird dynamisch gesetzt (ollama_host)
@@ -444,6 +447,9 @@ def kontext(provider_id: str, model_id: str) -> int | None:
         return None
     if not p.keyless:
         return CP.kontext(provider_id, model_id)
+    if provider_id == "neutrino":
+        import neutrino
+        return neutrino.kontext()
     schluessel = f"{provider_id}:{model_id}"
     hit = _LOKAL_KONTEXT.get(schluessel)
     if hit is None or time.monotonic() - hit[0] > LOKAL_KONTEXT_TTL:

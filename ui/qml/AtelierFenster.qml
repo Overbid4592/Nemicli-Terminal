@@ -573,6 +573,15 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             T { text: "✍️ Prompt"; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
+                            KleinKnopf {
+                                id: paketKnopf
+                                objectName: "paketKnopf"
+                                readonly property int anzahl: fenster.st.bausteine_an.length
+                                implicitHeight: 28
+                                text: "✨ Prompt-Pakete" + (anzahl ? "  " + anzahl : ""); an: anzahl > 0
+                                tipp: "Licht, Atmosphäre, Kamera, Farben … zum Anklicken"
+                                onGeklickt: paketFenster.oeffnen(paketKnopf)
+                            }
                             Item { Layout.fillWidth: true }
                             Klein { text: fenster.st.token; color: farbe.dim }
                         }
@@ -738,6 +747,107 @@ Item {
                         MouseArea { id: gbMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: (m) => atelier.galerieKlick(gb.index, (m.modifiers & Qt.ControlModifier) !== 0) }
                     }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Prompt-Pakete
+    Popup {
+        id: paketFenster
+        objectName: "paketFenster"
+        property int nr: 0
+        readonly property string suche: paketSuche.text.trim().toLowerCase()
+        readonly property var gezeigt: {
+            if (!suche) return atelier.pakete[nr].bausteine
+            let l = []
+            for (const p of atelier.pakete)
+                l = l.concat(p.titel.toLowerCase().indexOf(suche) >= 0 ? p.bausteine
+                             : p.bausteine.filter(b => b.name.toLowerCase().indexOf(suche) >= 0))
+            return l
+        }
+        function oeffnen(knopf) {
+            const p = knopf.mapToItem(fenster, 0, 0)
+            x = Math.max(10, Math.min(p.x, fenster.width - width - 10))
+            y = Math.max(10, p.y - height - 6)
+            open()
+        }
+        width: Math.min(760, fenster.width - 20)
+        height: Math.min(460, fenster.height - 20)
+        padding: 14
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 14; color: farbe.leiste; border.width: 2; border.color: farbe.lila }
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                T { text: "✨ Prompt-Pakete"; font.bold: true; font.pixelSize: Math.round(15 * schrift.faktor) }
+                TextField {
+                    id: paketSuche
+                    objectName: "paketSuche"
+                    Layout.fillWidth: true
+                    placeholderText: "Suchen, z. B. Nebel"
+                    color: farbe.text; placeholderTextColor: farbe.blass
+                    font.family: schrift.familie; font.pixelSize: Math.round(13 * schrift.faktor)
+                    background: Rectangle { radius: 8; color: farbe.flaeche; border.color: paketSuche.activeFocus ? farbe.cyan : farbe.rand }
+                }
+                KleinKnopf { text: "Fertig"; an: true; onGeklickt: paketFenster.close() }
+            }
+            RowLayout {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                spacing: 12
+                ListView {
+                    objectName: "paketListe"
+                    Layout.preferredWidth: 230; Layout.fillHeight: true
+                    clip: true; spacing: 4
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: atelier.pakete
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Rectangle {
+                        id: paketZeile
+                        required property int index
+                        required property var modelData
+                        readonly property bool an: !paketFenster.suche && paketFenster.nr === index
+                        width: ListView.view.width - 12; height: 32; radius: 8
+                        color: an ? farbe.flaeche_hoch : (paketMaus.containsMouse ? farbe.flaeche_hell : "transparent")
+                        border.color: an ? farbe.lila : "transparent"
+                        T { anchors { left: parent.left; right: parent.right; margins: 10; verticalCenter: parent.verticalCenter }
+                            text: paketZeile.modelData.titel; elide: Text.ElideRight; font.bold: paketZeile.an
+                            font.pixelSize: Math.round(13 * schrift.faktor) }
+                        MouseArea { id: paketMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { paketSuche.text = ""; paketFenster.nr = paketZeile.index } }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    spacing: 8
+                    Klein { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                            text: paketFenster.suche ? (paketFenster.gezeigt.length ? "Treffer aus allen Paketen" : "Nichts gefunden.")
+                                                     : atelier.pakete[paketFenster.nr].wofuer }
+                    ScrollView {
+                        id: paketRolle
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+                        Flow {
+                            width: paketRolle.availableWidth - 12
+                            spacing: 6
+                            Repeater {
+                                model: paketFenster.gezeigt
+                                delegate: KleinKnopf {
+                                    required property var modelData
+                                    implicitHeight: 30
+                                    text: modelData.name; tipp: modelData.satz
+                                    an: fenster.st.bausteine_an.indexOf(modelData.name) >= 0
+                                    onGeklickt: atelier.baustein(modelData.name)
+                                }
+                            }
+                        }
+                    }
+                    Klein { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                            text: "Klick setzt den Satz in den Prompt, noch ein Klick nimmt ihn heraus. Was sich widerspricht, wird ersetzt." }
                 }
             }
         }

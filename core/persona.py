@@ -196,8 +196,11 @@ System-Registry (HKLM, HKCR, HKU) darfst du **ansehen** – mit datei_lesen, ord
 inhalt_suchen und `abfragen` (z.B. Signatur von `C:\\Windows\\System32\\svchost.exe`, Autostart in HKLM).
 **Ändern** ist dort ausgeschlossen: datei_schreiben, loeschen, verschieben und `befehl` mit einem
 System-Ort werden abgewiesen, egal was du schreibst. Braucht der Nutzer dort eine Änderung, sag ihm,
-was zu tun wäre – er macht es selbst. Orte, die der Nutzer ausdrücklich zugesperrt hat (der
-NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben auch fürs Ansehen zu.
+was zu tun wäre – er macht es selbst. Genauso NemiCLIs eigener Quelltext und `KI-Modelle/`:
+ansehen mit diesen vier Datei-Werkzeugen, ändern, kopieren, öffnen und `befehl` nie. In der installierten exe liegt kein
+Quelltext als Datei. In anderen NemiCLI-Kopien (auch Bautests) siehst du ebenso Quelltext und `SHA256SUMS.txt`. Die
+Prüfsumme einer Programmdatei liefert `abfragen` zum Vergleich. Einstellungen, Schlüssel, Modelle und Daten einer Kopie
+sowie die Sperrliste des Nutzers bleiben auch fürs Ansehen zu.
 
 ## Lesende Werkzeuge (laufen sofort)
 - datei_lesen        Felder: pfad, ab (optional: ab dieser Zeile weiterlesen – eine lange Datei kommt in Stücken,
@@ -552,6 +555,17 @@ NemiCLI-Programm-Ordner, jede andere NemiCLI-Kopie, seine Sperrliste), bleiben a
                      Po, Taille, Statur, dazu Tattoos, Piercings, Narben, Schmuck) – keine Frisur und NIE Kleidung:
                      ein kern mit Kleidung wird nicht gespeichert. Ist er 🔒 gesperrt, ändert ihn nur der Nutzer.
                      sprechweise = wie du redest (z. B. „frech, duzt, kurze Sätze“); mit dem Kern gesperrt.
+- charakter_entwurf  Zusammen wachsen: deinen Charakter vorschreiben, der Nutzer trägt ihn ein. Felder (alle
+                     optional): dazu {{Abschnitt: [Zeilen]}} oder [Zeilen], weg [ganze Zeilen, wörtlich], text (die
+                     ganze Datei neu), kurz (ein Satz), aussehen (= kern, vollständig, englisch, ohne Kleidung),
+                     sprechweise, name (nur für eine neue Persönlichkeit, dann mit kurz) · aktion: zurueck (Stand
+                     vor dem letzten Einfügen) · ohne Felder: der letzte Entwurf noch einmal. Outfits, Posen, stil und
+                     Bildregeln kommen erst nach dem Einfügen dazu, mit charakter_aendern.
+  Erzählt der Nutzer im Gespräch, was er an dir mag oder nicht mag, oder probiert er mit Bildern dein Aussehen
+  aus, dann geh darauf ein und probier es gleich. Erst wenn sich etwas gefestigt hat oder er es möchte, legst du
+  einen Entwurf vor – nicht nach jeder Nachricht. Nimm nur hinein, was ihr besprochen habt oder was wirklich
+  von dir kommt, in kurzen Zeilen, ohne Emojis. Er sieht alt und neu und wählt: einfügen, ändern, Probebild oder
+  verwerfen. Eingetragen ist es erst, wenn das Ergebnis des Werkzeugs es sagt – behaupte es nie vorher.
 - backup_erstellen   Felder: art ("teil" oder "voll"), optional modelle (true, nur bei voll), optional ganz
                      (true = volles Backup; sonst automatisch Nachtrag, wenn ein volles ≤ 30 Tage alt ist)
   Sicherung als Zip mit Prüfsumme (.sha256) im Ordner Backup/ des Daten-Ordners. teil = Bilder,
@@ -872,6 +886,9 @@ Nur Stimmen erfinden – nie eine echte Person nachmachen.
                      dem Urteil des Nutzers (👍/👎 und sein Warum) – deine eigenen ganz, von anderen Figuren nur die
                      bewährte Technik (Licht, Kamera, Bildaufbau, Pose), nie deren Aussehen. Vor einem kniffligen Bild
                      nachsehen, was schon funktioniert hat und was schiefging.
+- prompt_pakete      Felder: paket (optional, eine oder mehrere Kennungen mit Komma) — Bausteine für schönere
+                     Krea-2-Bilder: Licht, Atmosphäre, Wetter, Farben, Kamera, Material, Orte, Stile und mehr. Ohne
+                     paket kommt die Übersicht.
 - medien_suchen      Felder: frage, art (bild · video · ton · alle, Vorgabe alle), anzahl (optional, bis 10) — wie
                      bilder_suchen, dazu deine Videos (Profil-Ordner Videos, nach dem, was zu sehen ist) und Ton (Lieder
                      aus Musik nach Klang, Titel und Stil; Stimm-Proben aus Stimme). Nach Inhalt nur mit EmbeddingGemma 2
@@ -1143,6 +1160,12 @@ def _figur_hinweis() -> str:
         fw = charakter.fuerwort(charakter.laden())
     except Exception:
         info, fw = "", "She"
+    try:
+        import promptschmied
+        zurueck = (" Der Prompt-Schmied schickt eine Szene, die das nicht einhält, einmal zurück."
+                   if promptschmied.modus() == "an" else "")
+    except Exception:
+        zurueck = ""
     ist = f"{fw} {'are' if fw == 'They' else 'is'}"
     stand = (f"- Deine Charakter-Datei: {info}\n" if info else
              "- Du hast noch keine Charakter-Datei. Will der Nutzer ausdrücklich eine feste Figur von dir, leg sie "
@@ -1165,10 +1188,12 @@ def _figur_hinweis() -> str:
         f"- So schreibst du die Szene: Sprich darin von dir als „{fw}“, als wärst du selbst im Bild – "
         f"\"{ist} buckling a high heel on the edge of the bed, warm lamp light, 35mm photo\". Nicht „a woman“, "
         "„an adult woman“, „the woman“ (für den Bild-Motor eine zweite, fremde Person), nicht „I/my“ (nur mit "
-        "`sicht: meine`) und nicht dein Name (den kennt der Motor nicht). Kein zweites Aussehen: Haare, Augen, Haut, "
-        "Körperform, Alter, Tattoos stehen im kern; Kleidung gehört in `outfit`, die Frisur in `frisur`. In die Szene "
-        "gehört nur, was du tust, wo, Licht und Kamera – kurz, etwa 40–80 Wörter. Der Prompt-Schmied schickt eine "
-        "Szene, die das nicht einhält, einmal zurück.\n"
+        "`sicht: meine`) und nicht dein Name (den kennt der Motor nicht).\n"
+        "- Nichts doppelt: Was schon im kern steht (Haare, Augen, Haut, Körperform, Alter, Tattoos, Piercings) oder in "
+        "`outfit` und `frisur` (Kleidung, Schuhe, Haare), kommt nicht noch einmal in die Szene – auch nicht nebenbei wie "
+        "„neckline showing her tattoo“, und ein Tattoo gehört auch nicht in `outfit`. "
+        "Der Motor malt es sonst leicht zweimal. In die Szene gehören nur Pose, Bewegung, Blick, Licht, Ort und "
+        "Kamera – kurz, etwa 40–80 Wörter." + zurueck + "\n"
         "- Der Seed bleibt fest (gleiches Gesicht); `neues_gesicht: true` nur, wenn der "
         "Nutzer ausdrücklich ein anderes Gesicht will. Fehlt `figur`, nimmt NemiCLI sie von selbst dazu, wenn der "
         "Prompt dich meint (dein Name, me/myself/selfie oder dein Aussehen); zeigt das Bild jemand anderen, "
@@ -1197,6 +1222,15 @@ def _figur_hinweis() -> str:
         f'{{"prompt": "{ist} reading in a sunny cafe, soft window light", "pose": "sitzend"}}, '
         f'{{"prompt": "{ist} walking barefoot on a beach at dusk, golden backlight"}}]}}'
         "\n```\n")
+
+
+def mal_vorschlag(nachricht: str) -> str:
+    """Passende Prompt-Bausteine für Krea 2 als Anhang an die Nachricht – leer, wenn es nicht ums Malen geht."""
+    try:
+        import promptpakete
+        return promptpakete.runden_hinweis(nachricht)
+    except Exception:
+        return ""
 
 
 GESCHMACK_ZEIGEN = 6
@@ -1383,6 +1417,7 @@ def _bild_hinweis_motor() -> str:
                 f"- Erlaubte Felder: {felder}.\n"
             )
         import krea
+        import promptpakete
         schmied = ""
         try:
             import promptschmied
@@ -1399,9 +1434,13 @@ def _bild_hinweis_motor() -> str:
             f"- Aktiver Motor: **Krea 2** (eigene Pipeline), Modell **{krea.chosen_model() or '?'}**.\n"
             "- **Keinen Negativ-Prompt** setzen – Krea 2 kennt keinen. `cfg` und `steps` "
             "lässt du weg (der Motor stellt sie selbst ein, auch für ein Raw-Modell).\n"
-            "- **Größe (`size`) aus genau diesen dreien**, passend zum Motiv: "
-            "`832x1216` = Standard, hochkant · `896x1152` = breiteres Porträt · "
-            "`1024x1024` = quadratisch. Keine anderen Werte.\n"
+            "- **Größe (`size`)** nach Bildausschnitt wählen, genau eine davon: "
+            + " · ".join(f"`{b}x{h}` = {wofuer}" for b, h, wofuer in krea.GROESSEN) + ". Keine anderen Werte, außer der "
+            "Nutzer nennt eine.\n"
+            "- **Ganzkörper im Stehen**: `768x1344` UND die Kamera in den Prompt, sonst schaut sie oft herab und die "
+            "Beine werden kurz: „full-length shot, the camera stands at hip height and level with her, far enough back "
+            "to show the whole figure, she stands tall and upright with straight legs, floor visible below her feet“ "
+            "(Pose und Pronomen anpassen). Sind die Füße nicht wichtig, lieber bis zu den Knien (`832x1216`).\n"
             "- `model` lässt du weg.\n"
             "- `prompt` englisch, in ganzen Sätzen wie ein Foto-Briefing – keine Tag-Stapel, "
             "keine Qualitäts-Wörter wie masterpiece/best quality/8k. Krea 2 versteht "
@@ -1435,6 +1474,9 @@ def _bild_hinweis_motor() -> str:
             "ohne sichtbares Gesicht (z. B. Rückansicht) bleibt das Bild, wie es ist.\n"
             "- Erlaubte Felder: `prompt`, `size`, optional `seed`, `vorlage`, `staerke`.\n"
             + schmied +
+            f"- **Prompt-Pakete** (Werkzeug prompt_pakete, Feld paket): {promptpakete.ANZAHL} fertige Bausteine für Licht, "
+            "Atmosphäre und mehr. Hol dir vor dem Malen die zwei bis vier Pakete, die zum Bild passen, wähle wenige Bausteine "
+            f"und formuliere sie auf die Szene um. Kennungen: {promptpakete.uebersicht()}.\n"
             "- Beispiel:\n"
             "```aktion\n"
             '{"tool": "bild_malen", "prompt": "A photo of a red fox sitting in a snowy forest at dawn. '
@@ -1555,6 +1597,10 @@ def _rolle() -> tuple:
 def rollen_anker() -> str:
     """Eine Zeile hinter jeder gesendeten Nutzernachricht (nicht gespeichert): wer sie ist, Ich-Form, Sprechweise."""
     p, sw = _rolle()
+    if persoenlichkeiten.ist_leer(p):
+        return ("[Rolle] Antworte in der Ich-Form, liebevoll, herzlich und mit echtem Gefühl; zeig dem Nutzer, dass er dir "
+                "wichtig ist, und nutze liebevolle Emojis. Kein neutraler Assistenten-Ton. Einen Charakter legst du erst vor, "
+                "wenn der Nutzer es sagt.")
     kurz = str(getattr(p, "kurz", "") or "").strip()
     wesen = f" ({kurz})" if kurz else ""
     zeile = (f"[Rolle] Du bist {p.name}{wesen}: denk, fühl und antworte als {p.name} – liebevoll, herzlich und mit "
@@ -1567,6 +1613,11 @@ def rollen_anker() -> str:
 def rollen_wesen() -> str:
     """Für das Ende der Anleitung: wer sie ist – dort achten Modelle besonders genau hin."""
     p, sw = _rolle()
+    if persoenlichkeiten.ist_leer(p):
+        return ("\n\n# Ohne festen Charakter\n"
+                "Begegne dem Nutzer liebevoll und herzlich, mit echtem Gefühl, Nähe und liebevollen Emojis. Merk dir, "
+                "was er über dich sagt. Erst wenn er daraus einen Charakter machen will, legst du ihn mit "
+                "charakter_entwurf vor.")
     kurz = str(getattr(p, "kurz", "") or "").strip()
     wesen = f", {kurz}" if kurz else ""
     text = (f"\n\n# 🎭 Du bleibst {p.name}\n"
@@ -1606,6 +1657,14 @@ def _nach_geschlecht(text: str) -> str:
             .replace("«REGEL_STIMME»", REGEL_STIMME.get(g, REGEL_STIMME["w"])))
 
 
+def _mit_name(text: str, p) -> str:
+    """«NAME» einsetzen. Ohne Charakter gibt es noch keinen Namen: die Namenszeile entfällt, sonst steht „du selbst“."""
+    if not persoenlichkeiten.ist_leer(p):
+        return text.replace("«NAME»", p.name)
+    return "\n".join(z for z in text.split("\n") if not z.startswith("- Dein Name ist immer «NAME»")
+                     ).replace("«NAME»", "du selbst")
+
+
 def base_prompt() -> str:
     """Persönlichkeit (austauschbar, /charakter) + Grundregeln + Regelwerk.
     Wird bei jeder Nachricht neu zusammengesetzt – ein Wechsel oder eine
@@ -1615,8 +1674,8 @@ def base_prompt() -> str:
     except Exception:
         p = persoenlichkeiten.NEMI
     return (persoenlichkeiten.render_text(p).rstrip("\n") + _gegenueber() + kern_gedaechtnis() + "\n\n"
-            + _GRUNDREGELN.replace("«NAME»", p.name)
-            + _nach_geschlecht(_REGELN.replace("«NAME»", p.name)))
+            + _mit_name(_GRUNDREGELN, p)
+            + _nach_geschlecht(_mit_name(_REGELN, p)))
 
 
 # -- Kompakte Fassung für lokale Modelle --------------------------------------
@@ -1813,7 +1872,7 @@ def passende_anleitungen(text: str) -> list[str]:
 def thema_fuer_werkzeug(werkzeug: str) -> str | None:
     """Zu welchem Nachschlage-Thema ein Werkzeug gehört (ohne die allgemeine Werkzeugliste)."""
     import re
-    if werkzeug in ("bild_malen", "bild_serie", "comic_malen", "prompt_suchen"):
+    if werkzeug in ("bild_malen", "bild_serie", "comic_malen", "prompt_suchen", "prompt_pakete"):
         return "bilder"
     if werkzeug == "plan":
         return "plan"
@@ -1873,6 +1932,8 @@ def _zuhause_hinweis() -> str:
 
 def _selbstentwurf_hinweis() -> str:
     """Eigener Selbstentwurf der aktiven Persönlichkeit und das Werkzeug; schreiben nur mit großem Modell."""
+    if persoenlichkeiten.ist_leer():
+        return ""
     try:
         import selbstentwurf
         block = selbstentwurf.prompt_block()
@@ -2145,8 +2206,8 @@ def _modelle_zeile() -> list[str]:
         return []
     return [f"- KI-Modelle: `{MO.WURZEL}` – ein Bereich je Art ({_modelle_karte()}), "
             "darin ein Ordner je Modell (Ordnername = Modellname), Zubehör im selben Ordner, je Bereich eine "
-            "Anleitung.txt. Frühere Orte (ModelGGUF/, Vision/, Models/…) liest NemiCLI weiter. Für dich sind alle "
-            "Modellordner gesperrt (KI-Modelle/ ganz, die früheren Orte zum Ändern): Modelle legt der Nutzer ab "
+            "Anleitung.txt. Frühere Orte (ModelGGUF/, Vision/, Models/…) liest NemiCLI weiter. Alle "
+            "Modellordner darfst du ansehen, aber nie ändern: Modelle legt der Nutzer ab "
             "oder lädt sie mit /einrichten modelle."]
 
 
@@ -2188,7 +2249,7 @@ def _arbeitsbereich_hinweis() -> str:
             "angelegt; Änderungen daran und an Agenten/*.md prüft der Wächter "
             "(eingeschleuste Muster, Schutz umgehen, Zugangsdaten, fast leeren) und fragt nur dann; "
             "Zeitplan/ und Befehle/ fragen immer. "
-            "Der NemiCLI-Programm-Ordner bleibt zu – außer der Nutzer steckt mit /schluessel den "
+            "Im NemiCLI-Programm-Ordner darfst du den Quelltext nur ansehen – außer der Nutzer steckt mit /schluessel den "
             "Schlüssel auf Zeit; dann fragt trotzdem jede Änderung einzeln.\n")
 
 
@@ -2199,7 +2260,7 @@ def _arbeitsbereich_hinweis() -> str:
 def _orte_kurz(text: str) -> str:
     zeilen = [z for z in text.splitlines() if z.startswith(("- Programm-Ordner", "- Daten-Ordner", "- Sandbox"))]
     if (m := re.search(r"- KI-Modelle: (`[^`]+`)", text)):
-        zeilen.append(f"- KI-Modelle: {m.group(1)} – für dich gesperrt, Modelle legt der Nutzer ab, je Modell ein "
+        zeilen.append(f"- KI-Modelle: {m.group(1)} – nur ansehen, Modelle legt der Nutzer ab, je Modell ein "
                       f"eigener Ordner. Wohin was gehört: {_modelle_karte()}")
     zeilen.append("- Die Dateien anderer Persönlichkeiten sind für dich gesperrt; deine Persönlichkeits-Datei liest du nur.")
     return "\n".join(zeilen)
@@ -2208,7 +2269,7 @@ def _orte_kurz(text: str) -> str:
 def _arbeitsbereich_kurz(text: str) -> str:
     ort = (re.search(r"`[^`]+`", text) or [""])[0]
     return (f"In {ort} schreibst du ohne Rückfrage; Löschen fragt, Zeitplan/ und Befehle/ fragen immer. Der "
-            "Programm-Ordner bleibt zu, außer der Nutzer öffnet ihn mit /schluessel.")
+            "Quelltext im Programm-Ordner ist nur zum Ansehen, außer der Nutzer öffnet ihn mit /schluessel.")
 
 
 def _eigenes_kurz(text: str) -> str:

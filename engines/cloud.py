@@ -26,7 +26,7 @@ import pricing
 import providers as P
 import reasoning
 import wiederholung
-from textproc import think_splitter
+from textproc import als_aktion, think_splitter
 from vision import user_content as _user_content
 
 # Hinweis: `openai` wird BEWUSST erst in __init__ importiert (nicht hier oben).
@@ -50,7 +50,6 @@ def _als_aktionen(aufrufe: dict[int, list[str]]) -> str:
     """Native Tool-Calls (Name, JSON-Argumente) als ```aktion-Blöcke. NemiCLI schickt keine Tool-Definitionen;
     manche Modelle rufen trotzdem in ihrem eingebauten Format auf, und der Server reicht das als tool_calls durch."""
     import json
-    from chat import als_aktion
     raus = ""
     for name, argumente in aufrufe.values():
         if not name:
@@ -582,7 +581,7 @@ class CloudChat:
                        "text": f"🧠 knifflige Frage – ich schalte auf {kurz} hoch"}
 
         t = time.monotonic()
-        schlank = not self._lokal and persona.anleitung_schlank()
+        schlank = not self._lokal and (self.kompakter_prompt or persona.anleitung_schlank())
         if self._lokal:
             await self._hintergrund_anhaengen(self.messages[-1], user_text)
         else:

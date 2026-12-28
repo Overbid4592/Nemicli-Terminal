@@ -348,8 +348,8 @@ def _is_protected(path: str) -> bool:
 # --- Gesperrte Orte außerhalb von Windows ------------------------------------
 # Zwei Stufen, auch für das `befehl`-Werkzeug:
 #
-#   ABSOLUT  – der NemiCLI-Ordner: weder ändern noch ansehen (kein Selbstumbau,
-#              kein Lesen des eigenen Quelltexts).
+#   ABSOLUT  – der NemiCLI-Ordner: weder ändern noch ansehen (kein Selbstumbau). Ausnahme:
+#              Quelltext (auch der von Kopien) und KI-Modelle/ zeigen die Ansehen-Werkzeuge (_eigenes_ansehen).
 #   ÄNDERN   – KreaWork.json: ansehen ja, schreiben nein.
 #
 # Erweitern ohne Codeänderung: Einstellungen/schreibsperre.json (bei der exe: neben der exe),
@@ -453,7 +453,7 @@ _kopie_eintragen(_NEMI_ROOT)
 
 
 def _kopien_bases() -> list[Path]:
-    """Das Register und die eingetragenen Kopien – beide komplett tabu."""
+    """Das Register und die eingetragenen Kopien. Ansehbar ist nur der Quelltext der Kopien (_eigenes_ansehen)."""
     return [_KOPIEN_DATEI, *_kopien()]
 
 # Stufe 1: komplett tabu – weder lesen noch ändern.
@@ -653,6 +653,62 @@ def _liegt_unter(path: str, bases: list[Path], kopien: bool = False) -> Path | N
     return None
 
 
+# Im Programm-Ordner ansehbar. Positivliste: Unbekanntes (Einstellungen/, .env, .git, eigene Ablagen) bleibt zu.
+_QUELLTEXT_ORDNER = frozenset((
+    "hauptprogramm", "core", "tools", "ui", "engines", "ggufengine", "loramotor", "nemiview",
+    "einrichtungshelfer", "appstore_vorlagen", "chrome-erweiterung", "installer", "docs", "tests"))
+_QUELLTEXT_DATEIEN = frozenset((
+    "main.py", "build_exe.py", "nemicli.spec", "readme.md", "readme_en.md", "changelog.md", "security.md", "license",
+    "requirements.txt", "requirements-dev.txt", "installer.bat", "start.bat", "nemicli.cmd", "sha256sums.txt"))
+_QUELLTEXT_ENDUNG = frozenset((
+    ".py", ".qml", ".js", ".css", ".html", ".md", ".txt", ".json", ".toml", ".bat", ".cmd", ".ps1", ".cl", ".svg"))
+_QUELLTEXT_ZU = frozenset(("core/textbaustein.py",))      # fester Textbaustein: nicht zum Nachlesen gedacht
+
+
+def _eigenes_ansehen(path: str) -> bool:
+    """Darf ein Ansehen-Werkzeug diesen Ort trotz der Programm-Sperre zeigen? Gilt für den eigenen Quelltext,
+    KI-Modelle/ und den Quelltext anderer NemiCLI-Kopien (dort ohne Modelle); ändern, kopieren, öffnen und `befehl`
+    bleiben gesperrt. Versteckte Dateien, Zugangsdaten, Tresor und Sperren des Nutzers gehen vor."""
+    ks = _kandidaten(path)
+    if not ks or zugangsdaten(str(path)) or _mehrfach_verlinkt(path):
+        return False
+    zu = _saubere_pfade([_KOPIEN_DATEI] + _tresor_bases()
+                        + [os.path.expandvars(str(e)) for e in _sperrliste().get("pfade_absolut", []) or []])
+    modelle = _saubere_pfade(_modelle_wurzel())
+    for p in ks:
+        if any(_unter(p, b) for b in zu) or zugangsdaten(str(p)):
+            return False
+        wurzel = next((m for m in modelle if _unter(p, m)), None)
+        programme = [b for b in (_NEMI_ROOT, _kopie_von(p), *_kopien()) if b is not None and _unter(p, b)]
+        if wurzel is None and not programme:
+            return False
+        programm = max(programme, key=lambda b: len(b.parts), default=None)      # Kopie im Programm: die innere zählt
+        teile = [t.lower() for t in p.parts[len((wurzel or programm).parts):]]
+        if any(t.startswith(".") or t == "__pycache__" for t in teile):
+            return False
+        if wurzel is not None or not teile:
+            continue
+        if len(teile) == 1 and teile[0] in _QUELLTEXT_DATEIEN:
+            continue
+        if teile[0] not in _QUELLTEXT_ORDNER or "/".join(teile) in _QUELLTEXT_ZU:
+            return False
+        if not p.is_dir() and p.suffix.lower() not in _QUELLTEXT_ENDUNG:
+            return False
+    return True
+
+
+def _ansehen_hinweis(base) -> str:
+    """Zusatz zur Sperr-Meldung bei NemiCLI-Ordnern: was dort trotzdem ansehbar ist und womit."""
+    if _kopie_von(Path(base)) is not None or any(_unter(Path(base), k) for k in _kopien()):
+        return (" Ausnahme: Den Quelltext und SHA256SUMS.txt dieser NemiCLI-Kopie darfst du ansehen, aber nur mit "
+                "datei_lesen, ordner_auflisten, dateien_suchen und inhalt_suchen. Ändern darfst du dort nie.")
+    eigene = _saubere_pfade([_NEMI_ROOT, *_modelle_wurzel()])
+    if not any(_unter(Path(base), e) or _unter(e, Path(base)) for e in eigene):
+        return ""
+    return (" Ausnahme: Den Quelltext und KI-Modelle/ von NemiCLI darfst du ansehen, aber nur mit datei_lesen, "
+            "ordner_auflisten, dateien_suchen und inhalt_suchen. Ändern darfst du dort nie.")
+
+
 def _absolut_gesperrt(path: str) -> Path | None:
     return _liegt_unter(path, _absolut_bases(), kopien=True)
 
@@ -783,16 +839,16 @@ def _programmangaben_frei(path: str) -> bool:
     return all(_unter(p, _NEMI_ROOT) or _kopie_von(p) is not None for p in ks)
 
 
-def _read_guard(*paths: str, ansehen: bool = False) -> str | None:
+def _read_guard(*paths: str, ansehen: bool = False, eigenes: bool = False) -> str | None:
     """Lese-Sperre: absolut gesperrte Orte, fremde Persönlichkeiten und Schutzsoftware. `ansehen`: für Werkzeuge,
     die nur Inhalt oder Angaben zeigen – Schutzsoftware ist dann frei (Kopieren, Öffnen, Suchen nicht).
+    `eigenes`: Quelltext und KI-Modelle/ von NemiCLI sind frei (_eigenes_ansehen).
     Systemordner bleiben lesbar (Systemwache: Ort und Signatur prüfen); Ändern sperrt _guard()."""
     for path in paths:
-        if path and (base := _absolut_gesperrt(path)) is not None:
+        if path and (base := _absolut_gesperrt(path)) is not None and not (eigenes and _eigenes_ansehen(path)):
             return ("Fehler: 🔒 Komplett gesperrt – der Nutzer hat diesen Bereich für "
-                    f"dich zugesperrt: {base}. Weder ansehen noch ändern. "
-                    f"Verweigert: {path}. Sag dem Nutzer, dass du dort grundsätzlich "
-                    "nicht hineinschaust; er sieht selbst nach.")
+                    f"dich zugesperrt: {base}. Verweigert: {path}. "
+                    "Sag dem Nutzer, dass du hier nicht weiterkommst; er sieht selbst nach." + _ansehen_hinweis(base))
     for path in paths:
         if path and (fremd := _fremde_persoenlichkeit_meldung(path)):
             return fremd
@@ -815,9 +871,13 @@ def _skip_system(p: Path, base: "Path | str | None" = None) -> bool:
     """Für Suchläufe: gesperrte Orte immer überspringen (sonst würde
     dateien_suchen den NemiCLI-Ordner auflisten, den _read_guard zusperrt).
     Systemordner nur dann, wenn die Suche NICHT ausdrücklich dort begann –
-    `*.log` ab C:\\ soll nicht Windows durchwühlen, `*.log` ab C:\\Windows schon."""
+    `*.log` ab C:\\ soll nicht Windows durchwühlen, `*.log` ab C:\\Windows schon.
+    Ebenso Quelltext und KI-Modelle/ von NemiCLI: nur, wenn die Suche dort begann."""
     try:
-        if _absolut_gesperrt(str(p)) is not None or _fremde_persoenlichkeit(str(p)) is not None:
+        if _absolut_gesperrt(str(p)) is not None and not (
+                base is not None and _eigenes_ansehen(str(base)) and _eigenes_ansehen(str(p))):
+            return True
+        if _fremde_persoenlichkeit(str(p)) is not None:
             return True
         if (schutz := _schutzsoftware()) and schutz.betroffen(p) is not None:
             return True                           # wie _read_guard: Schutzsoftware wird nicht durchsucht
@@ -1028,8 +1088,8 @@ def _fremde_persoenlichkeit_meldung(path: str) -> str | None:
 # Datei, die die KI selbst angelegt hat und die seitdem nur sie geändert hat – ihre Prüfsumme steht in
 # learned/ki_persoenlichkeiten.json (für die KI gesperrt). Ändert der Nutzer die Datei, gilt der Schutz auch für sie.
 CHARAKTER_MD_MELDUNG = ("Fehler: 🔒 Schreibgeschützt – die Persönlichkeits-Datei {name} ändert nur der Nutzer. "
-                        "Lesen darfst du sie. Möchtest du etwas daran anders haben, sag es ihm – er ändert sie "
-                        "selbst. Verweigert: {pfad}")
+                        "Lesen darfst du sie. Möchtest du an dir etwas anders haben, leg ihm mit charakter_entwurf "
+                        "einen Entwurf vor – eingetragen wird er nur mit seinem Klick. Verweigert: {pfad}")
 KI_DATEIEN_NAME = "ki_persoenlichkeiten.json"
 
 
@@ -1667,8 +1727,8 @@ def _guard_fassung(cmd: str, lesend: bool = False) -> str | None:
                 f"('{m.group(0)}'). Dahinter kann jeder Ordner stecken. Bitte den vollen Pfad schreiben.")
     if (base := _umweg_zum_sperrbereich(t)) is not None:
         return ("Fehler: 🔒 Komplett gesperrt – der Befehl baut den Pfad zu einem Bereich zusammen, den "
-                f"der Nutzer für dich zugesperrt hat: {base}. Dort gehst du grundsätzlich nicht hin, "
-                "auch nicht zum Anschauen.")
+                f"der Nutzer für dich zugesperrt hat: {base}. Mit befehl gehst du dort nicht hin, "
+                "auch nicht zum Anschauen." + _ansehen_hinweis(base))
 
     # Schrägstriche angleichen, damit C:/Windows genauso erkannt wird wie C:\Windows;
     # dahinter die aufgelösten Orte (Kurznamen, \\localhost\c$\, Platzhalter …).
@@ -1696,13 +1756,13 @@ def _guard_fassung(cmd: str, lesend: bool = False) -> str | None:
         if str(base).lower().replace("/", "\\") in norm \
                 and not _nur_daten_gemeint(base, norm):
             return ("Fehler: 🔒 Komplett gesperrt – der Befehl nennt einen Bereich, den "
-                    f"der Nutzer für dich zugesperrt hat: {base}. Dort gehst du "
-                    "grundsätzlich nicht hin, auch nicht zum Anschauen.")
+                    f"der Nutzer für dich zugesperrt hat: {base}. Mit befehl gehst du "
+                    "dort nicht hin, auch nicht zum Anschauen." + _ansehen_hinweis(base))
     for ort in orte.splitlines():
         if ort and (kopie := _absolut_gesperrt(ort)) is not None:
             return ("Fehler: 🔒 Komplett gesperrt – der Befehl nennt eine NemiCLI-Kopie oder einen "
-                    f"anderen zugesperrten Bereich: {kopie}. Dort gehst du grundsätzlich nicht hin, "
-                    "auch nicht zum Anschauen.")
+                    f"anderen zugesperrten Bereich: {kopie}. Mit befehl gehst du dort nicht hin, "
+                    "auch nicht zum Anschauen." + _ansehen_hinweis(kopie))
 
     if (fremd := _befehl_persoenlichkeiten(norm, roh) or _befehl_privat(norm, roh)
             or _befehl_werke(norm, roh, orte)):
@@ -1731,7 +1791,7 @@ _BINARY_EXT = {".pdf", ".zip", ".exe", ".dll", ".gguf", ".mp3", ".mp4", ".wav",
 
 
 def _datei_lesen(a: dict) -> str | ActionResult:
-    if (blocked := _read_guard(a.get("pfad", ""), ansehen=True)):
+    if (blocked := _read_guard(a.get("pfad", ""), ansehen=True, eigenes=True)):
         return ActionResult(blocked, ok=False)
     p = Path(a["pfad"])
     ext = p.suffix.lower()
@@ -2142,12 +2202,13 @@ def _bildschirm_ansehen(a: dict) -> ActionResult:
 
 def _ordner_auflisten(a: dict) -> str | ActionResult:
     p = a.get("pfad", ".")
-    if (blocked := _read_guard(p, ansehen=True)):
+    if (blocked := _read_guard(p, ansehen=True, eigenes=True)):
         return ActionResult(blocked, ok=False)
     out = []
     for name in sorted(os.listdir(p)):
         voll = os.path.join(p, name)
-        if _absolut_gesperrt(voll) is not None or _fremde_persoenlichkeit(voll) is not None:
+        if (_absolut_gesperrt(voll) is not None and not _eigenes_ansehen(voll)) \
+                or _fremde_persoenlichkeit(voll) is not None:
             continue                              # Sperren des Nutzers und fremde Persönlichkeiten bleiben unsichtbar
         marker = "[Ordner] " if os.path.isdir(voll) else "          "
         out.append(marker + name)
@@ -2184,7 +2245,7 @@ def _such_ende(gestoppt: str) -> str:
 
 def _dateien_suchen(a: dict) -> str | ActionResult:
     base = Path(a.get("pfad", "."))
-    if (blocked := _read_guard(str(base))):
+    if (blocked := _read_guard(str(base), eigenes=True)):
         return ActionResult(blocked, ok=False)
     muster = a.get("muster", "*")
     treffer, gestoppt, ende = [], "", time.monotonic() + SUCHE_ZEIT_S
@@ -2260,7 +2321,7 @@ def _such_muster(muster: str):
 
 def _inhalt_suchen(a: dict) -> str | ActionResult:
     base = Path(a.get("pfad", "."))
-    if (blocked := _read_guard(str(base))):
+    if (blocked := _read_guard(str(base), eigenes=True)):
         return ActionResult(blocked, ok=False)
     muster = str(a["muster"])
     if len(muster) > SUCHE_MUSTER_MAX:
@@ -3366,6 +3427,15 @@ def _prompt_suchen(a: dict) -> ActionResult:
                         + "\n".join(zeilen), ok=True)
 
 
+def _prompt_pakete(a: dict) -> ActionResult:
+    """Bausteine für Krea-2-Prompts (Licht, Atmosphäre, Kamera …); ohne Feld paket die Übersicht."""
+    import promptpakete
+    wunsch = a.get("paket") or a.get("pakete") or a.get("frage") or ""
+    if isinstance(wunsch, (list, tuple)):
+        wunsch = ",".join(str(w) for w in wunsch)
+    return ActionResult(promptpakete.fuer_ki(str(wunsch)), ok=True)
+
+
 def _medien_suchen(a: dict) -> ActionResult:
     """Bilder, Videos und Ton der aktiven Persönlichkeit nach Inhalt, Prompt, Titel und Namen (indexdb.medien_suchen).
     Feld art: bild · video · ton · alle (Vorgabe)."""
@@ -3728,11 +3798,21 @@ DOPPELT_HINWEIS = ("\n✂ {n} Stück(e) deines Prompts wiederholten nur dein Aus
                    "ist weggefallen. Beschreib beim nächsten Mal nur Szene, Kleidung, Frisur, Pose und Licht.")
 
 
-def _ohne_doppelt(szene: str, d: dict | None) -> tuple[str, str]:
-    """Szene ohne Sätze, die nur den Kern wiederholen (charakter.ohne_aussehen), und der Hinweis dazu."""
+NOCHMAL_HINWEIS = ("\n✂ Doppelt beschrieben: {worte} – das steht schon im Kern oder im Outfit und wird sonst leicht "
+                   "zweimal gemalt. `outfit` nennt nur die Kleidung, die Szene nur Pose, Bewegung, Blick, Licht, Ort und "
+                   "Kamera.")
+
+
+def _ohne_doppelt(szene: str, d: dict | None, outfit=None) -> tuple[str, str]:
+    """Szene ohne Sätze, die nur den Kern wiederholen (charakter.ohne_aussehen), und der Hinweis dazu – auch auf
+    Aussehen und Kleidung, die mitten in einem Szenensatz noch einmal stehen (charakter.doppelt_beschrieben)."""
     import charakter
     szene, weg = charakter.ohne_aussehen(szene, d)
-    return szene, (DOPPELT_HINWEIS.format(n=weg) if weg else "")
+    hinweis = DOPPELT_HINWEIS.format(n=weg) if weg else ""
+    if d and (worte := charakter.doppelt_beschrieben(szene, d.get("kern") or "",
+                                                     charakter.kleidung_text(d, szene, outfit))):
+        hinweis += NOCHMAL_HINWEIS.format(worte=", ".join(f"„{w}“" for w in worte[:6]))
+    return szene, hinweis
 
 
 POV_HINWEIS = ("\n👁 Sicht: durch deine Augen (Ich-Perspektive) – deine Szene stand vorn, vom Kern nur die sichtbaren "
@@ -3812,7 +3892,7 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
         eigen = bindung is not None and bindung["name"] == name
         d = charakter.laden() if eigen else None
         seed = charakter.seed(d, neues_gesicht) if d else None
-        rest, doppelt = _ohne_doppelt(rest, d)
+        rest, doppelt = _ohne_doppelt(rest, d, a.get("outfit"))
         return (_lora_prompt(name, rest, d, a), seed, str(pfad),
                 LORA_HINWEIS.format(name=name) + _sicht_hinweis(rest, a) + doppelt)
     if not _mit_figur(a):
@@ -3822,7 +3902,7 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
     if pfad is not None and imagegen.lora_moeglich(a.get("vorlage")):
         seed = charakter.seed(d, neues_gesicht) if d else charakter.seed(charakter._sauber(charakter.roh()),
                                                                          neues_gesicht)
-        szene, doppelt = _ohne_doppelt(szene, d)
+        szene, doppelt = _ohne_doppelt(szene, d, a.get("outfit"))
         return (_lora_prompt(bindung["name"], szene, d, a), seed, str(pfad),
                 LORA_HINWEIS.format(name=bindung["name"]) + _sicht_hinweis(szene, a) + doppelt)
     if d is None:
@@ -3835,7 +3915,7 @@ def _figur(a: dict, szene: str) -> tuple[str, int | None, str | None, str] | Act
         hinweis = ("\n⚠ Bild-LoRA nicht benutzt: sie wirkt nur mit Krea 2 – gemalt mit dem Aussehen aus der "
                    "Charakter-Datei.")
     hinweis += _sicht_hinweis(szene, a)
-    szene, doppelt = _ohne_doppelt(szene, d)
+    szene, doppelt = _ohne_doppelt(szene, d, a.get("outfit"))
     hinweis += doppelt
     return (charakter.prompt_bauen(d, szene, a.get("outfit"), a.get("pose"), a.get("frisur"), a.get("sicht")),
             charakter.seed(d, neues_gesicht), None, hinweis)
@@ -4177,7 +4257,7 @@ def _bild_serie(a: dict) -> ActionResult:
             "Serie fertig 🎨✅" if fertig and not fehler else
             "Serie teilweise fertig 🎨⚠" if fertig else "Serie gescheitert 🎨❌")
     text = (f"{kopf} {len(fertig)}/{n} Bilder, Seed {erg['seed']}{erg['hinweis']}:\n"
-            + "\n".join(f"  {p}" for p in fertig) + ("\n" + "\n".join(fehler) if fehler else "")
+            + "\n".join(fehler + [f"  {p}" for p in fertig])       # Fehler zuerst: kurze Meldungen schneiden hinten ab
             + erg["gesicht_hinweis"] + erg["figur_hinweis"] + _schmied_hinweis(szenen, schmied_figur))
     if a.get("raster") not in (None, "", False, "nein", "false") and fertig:
         text += _serie_raster(fertig, a.get("raster"))
@@ -4496,6 +4576,8 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
                 lora_hinweise.append(weg)
             try:
                 pfad = imagegen.gesicht_nachbessern(pfad, on_status=melde) or pfad
+            except notstopp.Abgebrochen:              # ESC beim Gesicht: das Bild selbst ist schon fertig
+                abgebrochen = True
             except Exception as e:
                 gesicht_hinweis = f"\nGesicht nachbessern übersprungen: {e}"
             _schmied_merken([roh, pfad], szene, a.get("_schmied_vorher") or "")
@@ -4507,6 +4589,11 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
                     os.startfile(pfad)            # jedes fertige Bild gleich anzeigen, wie bei bild_malen
                 except Exception:
                     pass
+            if abgebrochen:
+                fehler.append(f"Bild {i}: Gesicht nicht nachgemalt, mit ESC angehalten")
+                if i < n:
+                    fehler.append(f"Bild {i + 1}–{n}: mit ESC angehalten")
+                break
         except Exception as e:
             je_variante.append(None)
             fehler.append(f"Bild {i}: {e}")
@@ -4827,6 +4914,12 @@ def _charakter_aendern(a: dict) -> ActionResult:
     import charakter
     text, ok = charakter.aendern(a)
     return ActionResult(text, ok=ok)
+
+
+def _charakter_entwurf(a: dict) -> ActionResult:
+    """Eintragen kann nur die Rückfrage im Gespräch (main.py); hier landen Läufe ohne Nutzer."""
+    return ActionResult("Einen Charakter-Entwurf legst du nur im Gespräch vor: Der Nutzer muss ihn sehen und selbst "
+                        "auf „Einfügen“ klicken. Nichts eingetragen.", ok=False)
 
 
 def _ordner_lernen(a: dict) -> str | ActionResult:
@@ -5811,6 +5904,7 @@ ACTIONS: dict[str, dict] = {
     "gedaechtnis_suchen": {"func": _gedaechtnis_suchen, "confirm": False, "felder": []},
     "bilder_suchen":    {"func": _bilder_suchen,    "confirm": False, "felder": []},
     "prompt_suchen":    {"func": _prompt_suchen,    "confirm": False, "felder": ["frage"]},
+    "prompt_pakete":    {"func": _prompt_pakete,    "confirm": False, "felder": []},
     "medien_suchen":    {"func": _medien_suchen,    "confirm": False, "felder": []},
     "gedaechtnis_lesen":  {"func": _gedaechtnis_lesen,  "confirm": False, "felder": ["ref"]},
     "gedaechtnis_aufraeumen": {"func": _gedaechtnis_aufraeumen, "confirm": False, "felder": []},
@@ -5894,6 +5988,7 @@ ACTIONS: dict[str, dict] = {
     "musik_cover":      {"func": _musik_cover,      "confirm": False, "felder": [], "hintergrund": True},
     "charakter_zeigen": {"func": _charakter_zeigen, "confirm": False, "felder": []},
     "charakter_aendern": {"func": _charakter_aendern, "confirm": True, "felder": []},
+    "charakter_entwurf": {"func": _charakter_entwurf, "confirm": False, "felder": []},   # die Tasten sind die Rückfrage
     # Sicherungen: Zip + .sha256 nach Backup/ im Daten-Ordner (tools/backup.py)
     "backup_erstellen": {"func": _backup_erstellen, "confirm": True, "felder": ["art"]},
     "backup_liste":     {"func": _backup_liste,     "confirm": False, "felder": []},
@@ -6572,6 +6667,7 @@ def _describe(action: dict) -> str:
     if t == "web_wiki":         return f"Wikipedia suchen:  {g('suche', '?')}"
     if t == "bilder_suchen":    return f"Bilder suchen:  {g('frage', '?')}"
     if t == "prompt_suchen":    return f"Prompt-Bibliothek:  {g('frage', '?')}"
+    if t == "prompt_pakete":    return f"Prompt-Pakete:  {g('paket', 'Übersicht')}"
     if t == "medien_suchen":    return f"Medien suchen ({g('art', 'alle')}):  {g('frage', '?')}"
     if t == "gedaechtnis_suchen":
         filter_ = " · ".join(f"{k} {g(k)}" for k in ("quelle", "seit", "bis") if g(k))
@@ -6726,6 +6822,7 @@ def _describe(action: dict) -> str:
                 + ("  [Figur]" if _wahr(g("figur")) else "") + ("  [Raster]" if g("raster") else ""))
     if t == "charakter_zeigen": return "Charakter-Datei ansehen"
     if t == "charakter_aendern": return "Charakter-Datei ändern 🧬"
+    if t == "charakter_entwurf": return "Charakter-Entwurf vorlegen 🌱"
     if t == "backup_erstellen":
         art = _BACKUP_ARTEN.get(str(g("art") or "").strip().lower())
         weise = ("ganz neu" if _wahr(g("ganz"))

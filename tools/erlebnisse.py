@@ -56,7 +56,8 @@ def eintragen(wo: str, frage: str, antwort: str, *, spiel: str = "", mit: str = 
     antwort = _kurz(antwort, ANTWORT_MAX)
     if wo not in ARTEN or antwort.strip("()[]. *_").lower() in ("", "still"):
         return False
-    eintrag = {"zeit": round(jetzt if jetzt is not None else time.time(), 3), "wo": wo,
+    # abgerundet: aufgerundet läge der Eintrag kurz in der Zukunft und fiele aus „bis jetzt“ heraus
+    eintrag = {"zeit": int((jetzt if jetzt is not None else time.time()) * 1000) / 1000, "wo": wo,
                "frage": "" if wo == "zuschauen" else _kurz(frage, FRAGE_MAX), "antwort": antwort}
     if spiel:
         eintrag["spiel"] = _kurz(spiel, 80)

@@ -36,7 +36,7 @@ _NACHFRAGE = re.compile(r"(?i)\?|\bsoll ich\b|\bdarf ich\b|\bmöchtest du\b|\bwi
 _FRUEHER = re.compile(r"(?i)\b(vorhin|gestern|vorher|zuvor|bereits|schon|letztes mal|davor|früher|eben|"
                       r"neulich|heute morgen|letzte runde)\b")
 _GESCHEITERT = {"failed": "fehlgeschlagen", "rejected": "vom Nutzer abgelehnt"}
-_INTERN = {"plan", "todo", "coding_start", "menue_oeffnen", "subagenten", "recherche"}
+_INTERN = {"plan", "todo", "coding_start", "menue_oeffnen", "charakter_entwurf", "subagenten", "recherche"}
 
 HINWEIS = ("\n\n[System] 🔎 Gegenprobe von NemiCLI – deine Antwort passt vielleicht nicht zu dem, was in dieser "
            "Runde wirklich passiert ist:\n{punkte}\n"

@@ -26,8 +26,9 @@ _AUFGABE = {"schreiben": "beim Schreiben von Texten und Briefen", "tabelle": "be
 APPS = ("Nemi Office hat: ✍️ Schreiben (Texte, Briefe; Markdown, Word, OpenDocument, PDF), 📊 Tabelle (Formeln, "
         "Farben, Sortieren, SVERWEIS; Diagramme als Balken, Linie und Torte unter Einfügen), 🎨 Malen (Zeichnen, "
         "Bilder), 🗃 Datenbank (eigene Felder, Liste und Formular, Suche, Filter, Vorlagen wie Kontakte und Rezepte, "
-        "Import und Export) und 📅 Planer (Kalender mit Monat und Woche, Termine mit Wiederholung und Erinnerung, "
-        "Aufgaben).")
+        "Import und Export), 📅 Planer (Kalender mit Monat und Woche, Termine mit Wiederholung und Erinnerung, "
+        "Aufgaben) und 🤝 Assistenz (auf der Startseite: eine Aufgabe geben, auch mit Fotos und Dateien; sie wird "
+        "selbstständig mit allen Bereichen und dem Internet erledigt und steht dann unter „Bisherige Aufgaben“).")
 
 
 MITDENKEN = ("Aufträge kommen oft knapp, mit Tippfehlern, fehlenden Wörtern, in Lautschrift oder Umgangssprache: "

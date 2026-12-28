@@ -10,6 +10,7 @@ Item {
     width: 1400
     height: 850
     readonly property var st: office.start
+    property bool alle: false                          // alle Aufgaben statt der letzten drei
 
     Rectangle { anchors.fill: parent; color: farbe.grund }
 
@@ -52,7 +53,7 @@ Item {
     component Kachel: Item {
         id: ka
         required property var modelData
-        width: 212
+        width: Math.max(180, Math.min(212, Math.floor((seite.width - 160) / 6)))      // alle sechs in eine Reihe
         height: 150
         Rectangle {
             id: flaeche
@@ -103,18 +104,121 @@ Item {
         }
     }
 
+    Flickable {
+        id: rolle
+        anchors.fill: parent
+        contentHeight: inhalt.implicitHeight + 46
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
     ColumnLayout {
-        anchors { fill: parent; leftMargin: 40; rightMargin: 40; topMargin: 30; bottomMargin: 16 }
+        id: inhalt
+        x: 40
+        y: 30
+        width: rolle.width - 80
         spacing: 14
 
         T { Layout.fillWidth: true; text: seite.st.gruss; font.pixelSize: Math.round(26 * schrift.faktor); font.bold: true; elide: Text.ElideRight }
         T { Layout.fillWidth: true; color: farbe.dim; font.pixelSize: Math.round(14 * schrift.faktor); wrapMode: Text.WordWrap
             text: "Neues Dokument anlegen, eins öffnen – oder einfach eine Datei hier hineinziehen." }
 
+        Rectangle {                                    // 🤝 Aufgabe an die Assistenz
+            Layout.fillWidth: true
+            implicitHeight: 96
+            radius: 18
+            color: farbe.flaeche_hell
+            border.color: asMaus.containsMouse ? farbe.cyan : farbe.lila
+            MouseArea { id: asMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: office.aufgabeGeben() }
+            Image { id: asBild; x: 22; anchors.verticalCenter: parent.verticalCenter; width: 62; height: 62
+                    source: office.assistenz.bild; smooth: true; mipmap: true }
+            Column {
+                anchors { left: asBild.right; leftMargin: 18; right: asKnopf.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                T { width: parent.width; elide: Text.ElideRight; text: office.assistenz.titel; font.bold: true
+                    font.pixelSize: Math.round(20 * schrift.faktor) }
+                T { width: parent.width; elide: Text.ElideRight; text: office.assistenz.text; color: farbe.dim
+                    font.pixelSize: Math.round(14 * schrift.faktor) }
+            }
+            Rectangle {
+                id: asKnopf
+                anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
+                width: asText.implicitWidth + 38
+                height: 42
+                radius: 11
+                color: farbe.lila
+                activeFocusOnTab: true
+                border.width: activeFocus ? 2 : 0
+                border.color: farbe.text
+                Keys.onReturnPressed: office.aufgabeGeben()
+                Keys.onSpacePressed: office.aufgabeGeben()
+                Text { id: asText; anchors.centerIn: parent; text: "Aufgabe geben"; color: farbe.grund; font.bold: true
+                       font.family: schrift.familie; font.pixelSize: Math.round(15 * schrift.faktor) }
+            }
+        }
+
         Flow {
             Layout.fillWidth: true
             spacing: 16
             Repeater { model: office.kacheln; delegate: Kachel {} }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            visible: office.aufgaben.length > 0
+            T { text: "Bisherige Aufgaben"; font.pixelSize: Math.round(17 * schrift.faktor); font.bold: true }
+            Item { Layout.fillWidth: true }
+            Knopf { visible: office.aufgaben.length > 3
+                    titel: seite.alle ? "Weniger" : "Alle " + office.aufgaben.length + " zeigen"
+                    onGeklickt: seite.alle = !seite.alle }
+        }
+        Repeater {
+            model: seite.alle ? office.aufgaben : office.aufgaben.slice(0, 3)
+            delegate: Rectangle {
+                id: af
+                required property var modelData
+                Layout.fillWidth: true
+                implicitHeight: 62
+                radius: 14
+                color: afMaus.containsMouse ? farbe.flaeche_hell : farbe.flaeche
+                border.color: farbe.rand
+                activeFocusOnTab: true
+                border.width: activeFocus ? 2 : 1
+                Keys.onReturnPressed: office.aufgabeOeffnen(af.modelData.id)
+                Text { id: afZeichen; x: 20; anchors.verticalCenter: parent.verticalCenter; text: af.modelData.zeichen
+                       color: farbe.text; font.pixelSize: Math.round(20 * schrift.faktor) }
+                Column {
+                    anchors { left: parent.left; leftMargin: 62; right: afWann.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                    spacing: 2
+                    T { width: parent.width; elide: Text.ElideRight; text: af.modelData.titel; font.bold: true
+                        font.pixelSize: Math.round(15 * schrift.faktor) }
+                    T { width: parent.width; elide: Text.ElideRight; text: af.modelData.unter; color: farbe.dim
+                        font.pixelSize: Math.round(13 * schrift.faktor) }
+                }
+                T { id: afWann; anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
+                    text: af.modelData.wann; color: af.modelData.laeuft ? farbe.cyan : farbe.dim
+                    font.pixelSize: Math.round(13 * schrift.faktor) }
+                MouseArea {
+                    id: afMaus
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: (m) => {
+                        if (m.button === Qt.RightButton) afMenue.popup()
+                        else office.aufgabeOeffnen(af.modelData.id)
+                    }
+                }
+                Menu {
+                    id: afMenue
+                    background: Rectangle { implicitWidth: 260; radius: 8; color: farbe.flaeche; border.color: farbe.rand }
+                    Eintrag { text: "Öffnen"; onTriggered: office.aufgabeOeffnen(af.modelData.id) }
+                    Eintrag { text: "Aufgabe löschen (Ergebnisse bleiben)"; enabled: !af.modelData.laeuft
+                              onTriggered: office.aufgabeLoeschen(af.modelData.id) }
+                }
+            }
         }
 
         RowLayout {
@@ -163,12 +267,10 @@ Item {
         GridView {
             id: karten
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.preferredHeight: contentHeight           // gerollt wird die ganze Seite
+            interactive: false
             cellWidth: 180
             cellHeight: 244
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             model: office.zuletzt
             delegate: Item {
                 id: kk
@@ -286,6 +388,7 @@ Item {
         }
         T { visible: seite.st.leer; color: farbe.blass; font.pixelSize: Math.round(14 * schrift.faktor)
             text: "Hier erscheinen deine Dokumente, sobald du eins öffnest oder speicherst." }
+    }
     }
 
     Rectangle {                                        // beim Hineinziehen: die Seite leuchtet

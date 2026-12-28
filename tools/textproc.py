@@ -9,7 +9,14 @@ der Rest als "text" (die eigentliche Antwort).
 
 from __future__ import annotations
 
+import json
+
 OPEN, CLOSE = "<think>", "</think>"
+
+
+def als_aktion(name: str, eingabe: dict) -> str:
+    """Ein Tool-Aufruf in NemiCLIs Textform (wird vom Hauptprogramm ausgeführt)."""
+    return "\n```aktion\n" + json.dumps({"tool": name, **(eingabe or {})}, ensure_ascii=False) + "\n```\n"
 
 
 def _tail_len(buf: str, marker: str) -> int:

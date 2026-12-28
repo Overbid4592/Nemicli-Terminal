@@ -22,6 +22,7 @@ from buero import ablage
 from design import FARBE, farbe, schrift
 from gui_fenster import Logo, _dunkler_rahmen, app_vorbereiten, label
 from office_agent import Ausfuehrer, Geistzeiger
+import office_assistenz as AS
 from office_datenbank import DatenbankSeite
 from office_kugel import OfficeAI
 from office_malen import MalSeite, mal_icon
@@ -34,7 +35,8 @@ import office_datenbank as DB
 import office_sicherung as SI
 
 ROLLE_EINTRAG = Qt.ItemDataRole.UserRole
-SYMBOL = {"schreiben": "✍️ ", "tabelle": "📊 ", "malen": "", "datenbank": "🗃 ", "planer": "📅 "}
+SYMBOL = {"schreiben": "✍️ ", "tabelle": "📊 ", "malen": "", "datenbank": "🗃 ", "planer": "📅 ",
+          "assistenz": "🤝 "}
 SEITEN = {"schreiben": SchreibSeite, "tabelle": TabellenSeite, "malen": MalSeite, "datenbank": DatenbankSeite}
 ERINNERUNG_TAKT_S = 30                 # so oft schaut das Fenster nach fälligen Erinnerungen des Planers
 _MINIATUREN: dict[str, tuple[float, QPixmap]] = {}              # Vorschaubilder der Liste „zuletzt“
@@ -223,6 +225,23 @@ class StartSeite(QWidget):
         v.addWidget(self.gruss)
         v.addWidget(label("Neues Dokument anlegen, eins öffnen – oder einfach eine Datei hier hineinziehen.", 10.5, "dim"))
 
+        karte = QFrame()                                    # 🤝 Aufgabe an die Assistenz
+        karte.setObjectName("assistenzkarte")
+        karte.setStyleSheet(f"QFrame#assistenzkarte {{ background: {FARBE['flaeche_hell']}; border: 1px solid "
+                            f"{FARBE['lila']}; border-radius: 16px; }}")
+        ha = QHBoxLayout(karte)
+        ha.setContentsMargins(18, 12, 18, 12)
+        self.a_titel = label("", 13, "text", fett=True)
+        self.a_text = label("", 10.5, "dim")
+        va = QVBoxLayout()
+        va.addWidget(self.a_titel)
+        va.addWidget(self.a_text)
+        ha.addLayout(va, 1)
+        geben = Werkzeugknopf("🤝 Aufgabe geben", "Ein Gespräch für eine neue Aufgabe öffnen")
+        geben.clicked.connect(lambda: fenster.assistenz_oeffnen())
+        ha.addWidget(geben)
+        v.addWidget(karte)
+
         kachel_feld = QWidget()
         kacheln = FlussLayout(kachel_feld, abstand=16)      # bricht um, wenn das Fenster schmal ist
         kacheln.setContentsMargins(0, 0, 0, 0)
@@ -241,6 +260,21 @@ class StartSeite(QWidget):
             k.clicked.connect(fn)
             kacheln.addWidget(k)
         v.addWidget(kachel_feld)
+
+        self.a_kopf = label("Bisherige Aufgaben", 13, "text", fett=True)
+        self.a_liste = QListWidget()
+        self.a_liste.setFrameShape(QFrame.Shape.NoFrame)
+        self.a_liste.setFont(schrift(11))
+        self.a_liste.setMaximumHeight(128)
+        self.a_liste.setStyleSheet(f"QListWidget {{ background: transparent; color: {FARBE['text']}; }}"
+                                   f"QListWidget::item {{ padding: 6px; border-radius: 8px; }}"
+                                   f"QListWidget::item:hover {{ background: {FARBE['flaeche_hell']}; }}")
+        self.a_liste.itemClicked.connect(lambda it: fenster.assistenz_oeffnen(it.data(ROLLE_EINTRAG)))
+        self.a_liste.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.a_liste.customContextMenuRequested.connect(self._aufgabe_menue)
+        v.addWidget(self.a_kopf)
+        v.addWidget(self.a_liste)
+        self.assistenz_neu()
 
         kopf = QHBoxLayout()
         kopf.addWidget(label("Zuletzt benutzt", 13, "text", fett=True))
@@ -282,6 +316,27 @@ class StartSeite(QWidget):
 
     def name_setzen(self, name: str) -> None:
         self.gruss.setText("Hey 😊 Was machen wir heute?" if not name else f"Was machen wir heute? · {name} ist dabei 💜")
+
+    def assistenz_neu(self) -> None:
+        g = self.fenster.person.get("geschlecht", "")
+        self.a_titel.setText(AS.rolle(g))
+        self.a_text.setText(AS.einladung(g))
+        self.a_liste.clear()
+        for z in map(AS.zeile, self.fenster.aufgaben):
+            it = QListWidgetItem(f"{z['zeichen']}  {z['titel']}   ·   {z['unter']}   ·   {z['wann']}")
+            it.setData(ROLLE_EINTRAG, z["id"])
+            self.a_liste.addItem(it)
+        self.a_kopf.setVisible(bool(self.fenster.aufgaben))
+        self.a_liste.setVisible(bool(self.fenster.aufgaben))
+
+    def _aufgabe_menue(self, punkt) -> None:
+        if (it := self.a_liste.itemAt(punkt)) is not None:
+            nr = it.data(ROLLE_EINTRAG)
+            menue = QMenu(self)
+            menue.setStyleSheet(werkzeug_stil())
+            menue.addAction("Öffnen", lambda: self.fenster.assistenz_oeffnen(nr))
+            menue.addAction("Aufgabe löschen (Ergebnisse bleiben)", lambda: self.fenster.aufgabe_loeschen(nr))
+            menue.exec(self.a_liste.mapToGlobal(punkt))
 
     def auffrischen(self) -> None:
         try:
@@ -343,6 +398,8 @@ class OfficeFenster(QWidget):
         super().__init__()
         self.leitung = leitung
         self.ordner = standard_ordner()
+        self.person: dict = {}                    # wer die Assistenz gerade ist: name, geschlecht, bild
+        self.aufgaben: list[dict] = []            # „Bisherige Aufgaben“, neueste zuerst
         self.setObjectName("office")
         self.setWindowTitle("Nemi Office")
         self.setAcceptDrops(True)
@@ -362,6 +419,7 @@ class OfficeFenster(QWidget):
         self.nemi.frage_senden.connect(self._frage)
         self.nemi.stopp.connect(self._anhalten)
         self._auftrag_seite: dict[int, QWidget] = {}
+        self.kugel_an = True
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.nemi.anhalten)
         self._esc.setEnabled(False)
 
@@ -507,6 +565,9 @@ class OfficeFenster(QWidget):
         if app == "planer":
             self.planer_oeffnen()
             return
+        if app == "assistenz":
+            self.assistenz_oeffnen()
+            return
         seite = SEITEN.get(app, SchreibSeite)(self.ordner)
         self._dazu(seite, SYMBOL.get(seite.app, "") + seite.name())
         {"schreiben": lambda: seite.feld, "tabelle": lambda: seite.raster,
@@ -557,6 +618,86 @@ class OfficeFenster(QWidget):
             self.nemi.hinweis(f"Der Planer ließ sich nicht öffnen: {klar(e)}")
             return
         self._dazu(seite, SYMBOL["planer"] + seite.name())
+
+    # -- Assistenz -------------------------------------------------------------------------
+    def _assistenz_seiten(self) -> list:
+        return [s for s in self._seiten() if s.app == "assistenz"]
+
+    def assistenz_oeffnen(self, nr: str = "") -> None:
+        """Eine Aufgabe zeigen, ohne Nummer eine neue; ein schon offener Reiter kommt nach vorn."""
+        for s in self._assistenz_seiten():
+            if s.nr == nr and not (nr == "" and s.wartet):
+                self.reiter.setCurrentIndex(self.stapel.indexOf(s))
+                return
+        seite = AS.AssistenzSeite(self.ordner, self.person, nr)
+        seite.wunsch.connect(self._assistenz_senden)
+        seite.oeffnen.connect(self._ergebnis_oeffnen)
+        seite.gewaehlt.connect(lambda n, s=seite: self._gespraech_wechseln(s, n))
+        seite.aufgaben_setzen(self.aufgaben)
+        self._dazu(seite, SYMBOL["assistenz"] + seite.name())
+        seite.eingabe.setFocus()
+
+    def _gespraech_wechseln(self, seite, nr: str) -> None:
+        """Klick im Verlauf: Gespräch in diesem Reiter zeigen, ein schon offenes nach vorn holen."""
+        if nr == seite.nr or seite.wartet or any(s.nr == nr for s in self._assistenz_seiten()):
+            if nr != seite.nr or not nr:
+                self.assistenz_oeffnen(nr)
+            return
+        seite.zeigen(nr)
+
+    def _aufgaben_zeigen(self) -> None:
+        self.start.assistenz_neu()
+        for s in self._assistenz_seiten():
+            s.aufgaben_setzen(self.aufgaben)
+
+    def aufgabe_loeschen(self, nr: str) -> None:
+        a = next((a for a in self.aufgaben if a["id"] == nr), None)
+        if a is None or not ja_nein(self, f"Die Aufgabe „{a.get('titel') or 'Neue Aufgabe'}“ mit Gespräch und Fotos löschen? "
+                                          "Die fertigen Dateien bleiben.", "Löschen", "Behalten"):
+            return
+        for s in self._assistenz_seiten():
+            if s.nr == nr:
+                self.reiter_schliessen(self.stapel.indexOf(s))
+        self._senden({"op": "assistenz", "art": "loeschen", "aufgabe": nr})
+
+    def _ergebnis_oeffnen(self, ziel: str) -> None:
+        """Ein Ergebnis der Assistenz zeigen; ein offener Reiter ohne eigene Änderungen lädt neu."""
+        if ziel == "planer":
+            self.planer_oeffnen()
+            return
+        if not Path(ziel).is_file():
+            self.sender().empfangen({"art": "hinweis", "aufgabe": self.sender().nr,
+                                     "text": f"„{Path(ziel).name}“ liegt nicht mehr dort."})
+            return
+        self.oeffnen(ziel)
+        s = self.aktuelle_seite()
+        if s is not None and s.pfad and Path(s.pfad).resolve() == Path(ziel).resolve() and not s.ungespeichert():
+            try:
+                s.laden(ziel)
+            except Exception as e:
+                self.nemi.hinweis(f"{Path(ziel).name} ließ sich nicht neu laden: {klar(e)}")
+
+    def _assistenz_senden(self, auftrag: dict) -> None:
+        if self.leitung is None:
+            self.sender().empfangen({"art": "getrennt"})
+        else:
+            self.leitung.senden(auftrag)
+
+    def _assistenz_ereignis(self, ev: dict) -> None:
+        if ev.get("art") == "liste":
+            self.aufgaben = [a for a in ev.get("aufgaben") or [] if isinstance(a, dict) and a.get("id")]
+            self._aufgaben_zeigen()
+            return
+        if isinstance(k := ev.get("kurz"), dict):
+            alt = next((a for a in self.aufgaben if a["id"] == k["id"]), None)
+            neu = {**k, "macht": ev.get("macht") or ""}
+            if neu != alt:
+                self.aufgaben = sorted([neu] + [a for a in self.aufgaben if a["id"] != k["id"]],
+                                       key=lambda a: a.get("geaendert") or "", reverse=True)
+        for s in self._assistenz_seiten():
+            s.empfangen(ev)
+        if isinstance(k, dict) and neu != alt:
+            self._aufgaben_zeigen()
 
     def erinnerungen_zeigen(self) -> list[str]:
         """Fällige Erinnerungen des Planers melden (die Sitzung schaut auch – gemeldet wird nur einmal).
@@ -612,6 +753,9 @@ class OfficeFenster(QWidget):
         end = Path(pfad).suffix.lower()
         if not geoeffnet and (end == ".pdf" or (end in (".html", ".htm") and seite.app == "tabelle")):
             return                                         # reine Ausgabe, kein Dokument zum Weiterbearbeiten
+        from buero import assistenz as A
+        if Path(pfad).resolve().is_relative_to(A.standard_ordner().resolve()):
+            return                                         # Gläubiger-Listen: keine Vorschau im Ordner der Persönlichkeit
         try:
             ablage.merken(self.ordner, pfad, self._vorschau(seite), seite.app)
         except Exception:
@@ -652,6 +796,7 @@ class OfficeFenster(QWidget):
             self.stapel.setCurrentIndex(nr)
             seite = self.aktuelle_seite()
             self.nemi.app_setzen(seite.app if seite else "start")
+            self._kugel_zeigen(self.kugel_an)             # die Assistenz hat ihr eigenes Gespräch
             if seite is None:
                 self.start.auffrischen()
 
@@ -665,6 +810,8 @@ class OfficeFenster(QWidget):
         return seite.kontext() if seite is not None else None
 
     def _kugel_zeigen(self, an: bool) -> None:
+        self.kugel_an = an
+        an = an and getattr(self.aktuelle_seite(), "app", "") != "assistenz"
         for w in (self.nemi.kugel, self.nemi.feld, self.nemi.blase):
             w.setVisible(an and (w is self.nemi.kugel or self.nemi.offen))
         if not an:
@@ -721,6 +868,12 @@ class OfficeFenster(QWidget):
             self.nemi.stand(name, bool(ev.get("modell")), ev.get("gesichter") if isinstance(ev.get("gesichter"), dict)
                             else None)
             self.start.name_setzen(name)
+            bilder = ev.get("gesichter") if isinstance(ev.get("gesichter"), dict) else {}
+            self.person = {"name": name, "geschlecht": str(ev.get("geschlecht") or ""), "bild": str(bilder.get("") or "")}
+            for s in self._assistenz_seiten():
+                s.person_setzen(self.person)
+            self.start.assistenz_neu()
+            self._senden({"op": "assistenz", "art": "liste"})
             ordner = str(ev.get("ordner") or "")
             if ordner and Path(ordner).is_absolute():
                 self.ordner = ordner
@@ -731,6 +884,8 @@ class OfficeFenster(QWidget):
             seite = getattr(self, "_vorleser", None)
             if seite is not None and seite in self._seiten():
                 seite.vorlesen_ende(str(ev.get("hinweis") or ""))
+        elif t == "assistenz":
+            self._assistenz_ereignis(ev)
         elif t == "aktion":
             self._aktion(ev)
         elif t == "status":
@@ -749,6 +904,7 @@ class OfficeFenster(QWidget):
 
     def _getrennt(self) -> None:
         self.leitung = None
+        self._assistenz_ereignis({"art": "getrennt"})
         laufend = self.nemi.laufend
         if laufend is not None:
             self._fertig(laufend)

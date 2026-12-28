@@ -62,6 +62,7 @@ EINLEITUNG = ("Klick auf die Kugel schließt das Fenster. Enter sendet. Hier wir
 GROESSE = 64                 # Durchmesser der Kugel
 RAND = 18                    # Platz für den Lichthof rundherum
 PANEL_BREITE, PANEL_HOEHE = 420, 580
+INHALT_BREITE = PANEL_BREITE - 36        # neben Kartenrand, Seitenrändern und Rollbalken des Verlaufs
 FELD_BREITE, FELD_HOEHE = 380, 58   # Leiste an der Kugel
 LEISTE_AUF_MS, LEISTE_ZU_MS = 280, 170   # Aus- und Einklappen der Leiste
 WELLE_S = 1.1               # so lange läuft eine Lichtwelle von der Kugel nach außen
@@ -1712,6 +1713,7 @@ class _Panel(QWidget):
         self._pix: QPixmap | None = None
         self._name = name
         self._bildchen: list[_Portraet] = []
+        self._letzter = ""                          # Absender der letzten Blase, "" nach allem anderen
         self.setStyleSheet(                                  # vor dem allgemeinen Aussehen der Wache-Fenster
             f"QFrame#karte {{ background: transparent; border: none; }} "
             f"QLabel#name {{ color: {THEME['text']}; font-size: {O._pt(11):.1f}pt; font-weight: bold; }} "
@@ -1755,7 +1757,7 @@ class _Panel(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.inhalt = QWidget()
         self.verlauf = QVBoxLayout(self.inhalt)
-        self.verlauf.setContentsMargins(12, 6, 12, 6); self.verlauf.setSpacing(8)
+        self.verlauf.setContentsMargins(12, 2, 12, 8); self.verlauf.setSpacing(4)
         self.verlauf.addStretch(1)
         self.scroll.setWidget(self.inhalt)
         # Wächst der Inhalt, folgt der Verlauf nach unten – wie in jedem Chat.
@@ -1767,7 +1769,8 @@ class _Panel(QWidget):
         self.pille.setFixedHeight(80)
         pl = QHBoxLayout(self.pille); pl.setContentsMargins(14, 2, 7, 7); pl.setSpacing(6)
         self.eingabe = _Eingabe(); self.eingabe.setObjectName("eingabe")
-        self.eingabe.setPlaceholderText(f"Schreib {name} … (Enter sendet, Shift+Enter neue Zeile)")
+        self.eingabe.setPlaceholderText(f"Schreib {name} …")
+        self.eingabe.setToolTip("Enter sendet, Shift+Enter: neue Zeile")
         self.eingabe.senden.connect(self.senden.emit)
         self.eingabe.installEventFilter(self)                 # Fokus: Rand der Pille glüht
         pl.addWidget(self.eingabe, 1)
@@ -1878,8 +1881,11 @@ class _Panel(QWidget):
         self._druck = None
 
     # --- Inhalt
-    def _anhaengen(self, w: QWidget, rechts: bool = False) -> None:
-        zeile = QHBoxLayout(); zeile.setContentsMargins(0, 0, 0, 0)
+    def _anhaengen(self, w: QWidget, rechts: bool = False, wer: str = "") -> None:
+        """Eintrag unten anfügen. Nachrichten desselben Absenders (`wer`) rücken zusammen, alles andere bekommt Luft."""
+        w.setMaximumWidth(INHALT_BREITE)         # ein zu breiter Kasten schöbe sonst alle Blasen aus dem Bild
+        zeile = QHBoxLayout(); zeile.setContentsMargins(0, 0 if wer and wer == self._letzter else 8, 0, 0)
+        self._letzter = wer
         if rechts:
             zeile.addStretch(1); zeile.addWidget(w)
         else:
@@ -1902,12 +1908,20 @@ class _Panel(QWidget):
             doc.setPlainText(text)
         return max(40, min(maximal, math.ceil(doc.idealWidth()) + 6))
 
+    def _groesse_festlegen(self, lbl: QLabel, maximal: int) -> None:
+        """Breite und Höhe nach der Schrift aus dem Stylesheet – sonst bricht der Text zu früh um und verliert
+        unten Zeilen."""
+        lbl.ensurePolished()
+        lbl.setFixedWidth(self._textbreite(lbl.text(), False, maximal, lbl.font()))
+        lbl.setFixedHeight(lbl.heightForWidth(lbl.width()))
+
     def nachricht(self, wer: str, text: str, name: str) -> None:
         du = wer == "du"
+        folgt = self._letzter == ("du" if du else "sie")      # Name und Profilbild je Gruppe nur einmal
         if not du:
             self._name = name
         blase = QFrame(); blase.setObjectName("blase_du" if du else "blase_sie")
-        b = QVBoxLayout(blase); b.setContentsMargins(12, 7, 12, 8); b.setSpacing(2)
+        b = QVBoxLayout(blase); b.setContentsMargins(13, 8, 13, 9); b.setSpacing(3)
         kopf = QLabel("Du" if du else name); kopf.setObjectName("wer_du" if du else "wer_sie")
         lbl = QLabel(); lbl.setObjectName("text")      # Größe nach /schriftgröße (oberflaeche.QSS)
         schrift = _rollen_schrift("du" if du else "ki")
@@ -1921,23 +1935,31 @@ class _Panel(QWidget):
                 pass
         lbl.setText(text)
         lbl.setWordWrap(True)
-        lbl.setFixedWidth(self._textbreite(text, not du, int(PANEL_BREITE * 0.78) - (26 if du else 58), schrift))
+        lbl.setFixedWidth(self._textbreite(text, not du, int(PANEL_BREITE * 0.78) - (28 if du else 60), schrift))
         lbl.setOpenExternalLinks(False)                  # nur http(s) öffnen – file:// könnte Programme starten
         lbl.linkActivated.connect(_link_oeffnen)
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                     | Qt.TextInteractionFlag.LinksAccessibleByMouse)
-        b.addWidget(kopf); b.addWidget(lbl)
+        if not folgt:
+            b.addWidget(kopf)
+        b.addWidget(lbl)
         if du:
-            self._anhaengen(blase, rechts=True)
+            self._anhaengen(blase, rechts=True, wer="du")
             return
         zeile = QWidget()                                    # ihre Antwort: Profilbild unten neben der Blase
         z = QHBoxLayout(zeile); z.setContentsMargins(0, 0, 0, 0); z.setSpacing(6)
         bildchen = _Portraet(26)
         bildchen.setzen(self._pix, name, self.farben)
+        if folgt and self._bildchen:                         # das Bild wandert zur neuesten Blase, der Platz bleibt
+            altes = self._bildchen[-1]
+            platz = altes.sizePolicy()
+            platz.setRetainSizeWhenHidden(True)
+            altes.setSizePolicy(platz)
+            altes.hide()
         self._bildchen.append(bildchen)
         z.addWidget(bildchen, 0, Qt.AlignmentFlag.AlignBottom)
         z.addWidget(blase)
-        self._anhaengen(zeile)
+        self._anhaengen(zeile, wer="sie")
 
     def hinweis(self, text: str) -> None:
         lbl = QLabel(text); lbl.setObjectName("hinweis"); lbl.setWordWrap(True)
@@ -1956,21 +1978,25 @@ class _Panel(QWidget):
         rahmen = QFrame(); rahmen.setObjectName("plan")
         b = QVBoxLayout(rahmen); b.setContentsMargins(12, 8, 12, 9); b.setSpacing(3)
         kopf = QLabel(zeilen[0] if zeilen else "🟨 Todo"); kopf.setObjectName("plan_kopf")
+        kopf.setTextFormat(Qt.TextFormat.PlainText)
+        kopf.setWordWrap(True)
         b.addWidget(kopf)
         rest = "\n".join(zeilen[1:])
         if rest:
             lbl = QLabel(rest)
             lbl.setTextFormat(Qt.TextFormat.PlainText)
             lbl.setWordWrap(True)
-            lbl.setFixedWidth(self._textbreite(rest, False, int(PANEL_BREITE * 0.85) - 26))
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             b.addWidget(lbl)
         self._anhaengen(rahmen)
+        for lbl in rahmen.findChildren(QLabel):          # erst im Fenster steht die Schrift fest
+            self._groesse_festlegen(lbl, int(PANEL_BREITE * 0.85) - 26)
 
     def leeren(self) -> None:
         while self.verlauf.count() > 1:          # der Stretch am Ende bleibt
             _weg(self.verlauf.takeAt(0))
         self._bildchen = []
+        self._letzter = ""
 
     def denkt(self, an: bool) -> None:
         """Während sie arbeitet: „denkt nach“ mit laufenden Punkten; danach setzt die Kugel die Lage neu."""

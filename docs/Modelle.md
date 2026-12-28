@@ -30,9 +30,8 @@ KI-Modelle/
 | Cloud | `/model` → „Cloud-Anbieter hinzufügen“ |
 | Ollama · LM Studio · Jan · llama.cpp-Server · vLLM | laufen separat und erscheinen von selbst |
 
-## TensorRT-RTX
+## Neutrino-2 (Test)
 
-NVIDIA TensorRT for RTX ist nicht Teil von NemiCLI (eigene Lizenz). Wer es nutzen will, lädt das SDK selbst und
-legt den entpackten Ordner nach `Models/TensorRT-RTX/`. NemiCLI nutzt es dann für das Einlesen langer Prompts
-(`trt_chat`), Krea 2 (`bild_trt`); jeder Teil ist einzeln abschaltbar. `/systemcheck`
-zeigt den Stand.
+Läuft lokal über das Programm `fermion-research`, nur als Text. `neutrino-2-server.weights` und ein `venv` mit
+`fermion-research` gehören nach `KI-Modelle/KI-Chat/Chatmodell/Neutrino-2/`, oder `neutrino_ordner` in der Config
+zeigt auf einen anderen Ordner. Danach steht es unter `/model`. Es braucht 10 GB freien Grafikspeicher.

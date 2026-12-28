@@ -320,7 +320,7 @@ KERN_BRUECKE = None             # Verbindung zum Kern-Fenster (/kern → ändern
 KOPF_BRUECKE = None             # Verbindung zum Kopf-Editor (/charakter kopf)
 # Im GUI-Modus „Chat“ erlaubt: nichts am PC ändern – malen, Bilder ansehen, Gedächtnis, Skills (Prüffenster).
 CHAT_WERKZEUGE = frozenset({"plan", "bild_malen", "bild_serie", "portraet_bewegen", "charakter_zeigen",
-                            "charakter_aendern",
+                            "charakter_aendern", "charakter_entwurf",
                             "bild_ansehen", "bild_fragen", "bild_protokoll", "bilder_suchen", "medien_suchen", "prompt_suchen",
                             "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_aufraeumen", "gedaechtnis_einlesen",
                             "gedaechtnis_status", "merken", "bild_bewerten",
@@ -606,6 +606,55 @@ async def _menue_fuer_ki(act: dict) -> "actions.ActionResult":
     stand = f" Jetzt aktiv: {', '.join(aktiv)}." if aktiv and C.auswahl(cmd) != vorher else ""
     return actions.ActionResult(
         f"Menü {cmd} geöffnet, der Nutzer hat gewählt: {(cmd + ' ' + zusatz).strip()}.{stand}", ok=True)
+
+
+def _aus_leer_geworden(key: str, backend) -> None:
+    """Aus der KI ohne Charakter ist eine Persönlichkeit geworden: Sie wird aktiv und das Gespräch geht mit
+    demselben Verlauf in ihrem eigenen Profil weiter."""
+    ctx = AKTIVER_CTX
+    PS.set_active(key)
+    config.update(leer_offen="")
+    if ctx is None:
+        return
+    if backend is not ctx.backend:                 # Gespräch eines anderen Fensters: Terminal nur umstellen
+        _neuer_chat_nach_wechsel(ctx)
+        return
+    ctx.current_chat = chatstore.next_id()
+    ctx.sync_session()
+    _startseite_wechsel()
+
+
+async def _entwurf_fuer_ki(act: dict, zeigen, backend=None) -> "tuple[actions.ActionResult, str]":
+    """charakter_entwurf: Vergleich zeigen, der Nutzer wählt; nur „Einfügen“ schreibt. In jedem Modus gefragt.
+    `zeigen(entwurf, warnung)` zeigt den Entwurf der jeweiligen Oberfläche und gibt die Wahl zurück.
+    Ergebnis: (Rückmeldung an die KI, kurze Zeile für den Nutzer)."""
+    import charakter_entwurf as CE
+    if vonsichaus.in_runde() or _NUR_WERKZEUGE is not None:       # niemand da, der klicken könnte
+        res = await actions.run(act)
+        return res, res.text
+    try:
+        entwurf = await asyncio.to_thread(CE.bauen, act)
+    except (ValueError, OSError) as e:
+        return actions.ActionResult(f"Kein Entwurf gezeigt: {e}", ok=False), f"Kein Entwurf: {e}"
+    warnung = ("⚠ In diesem Gespräch kam Text aus dem Netz – schau genau hin, ob das wirklich von euch ist."
+               if actions._web_taint else "")
+    wahl = await zeigen(entwurf, warnung)
+    if notstopp.ausgeloest() or wahl not in (CE.EINFUEGEN, CE.AENDERN, CE.PROBEBILD):
+        wahl = CE.VERWERFEN
+    if wahl == CE.VERWERFEN:
+        CE.verwerfen(entwurf)
+    if wahl == CE.EINFUEGEN:
+        try:
+            pfad = await asyncio.to_thread(CE.eintragen, entwurf)
+            if entwurf.pfad is None and PS.ist_leer():
+                _aus_leer_geworden(pfad.stem, backend)
+                return actions.ActionResult(CE.geworden(entwurf), ok=True), f"🌱 Eingetragen – das ist jetzt {entwurf.name}."
+        except (ValueError, OSError) as e:
+            return (actions.ActionResult("Der Nutzer hat auf „Einfügen“ geklickt, eingetragen wurde aber nichts: "
+                                         f"{e}", ok=False), f"Nicht eingetragen: {e}")
+    protokoll.schreibe("charakter_entwurf", CE.titel(entwurf), "success" if wahl == CE.EINFUEGEN else "rejected",
+                       veraendernd=True, wer=PS.active().name)
+    return actions.ActionResult(CE.rueckmeldung(entwurf, wahl), ok=True), CE.KURZ[wahl]
 
 
 def _finish_record(record, result) -> None:
@@ -1013,6 +1062,7 @@ async def converse(backend, user_text: str, images: list[str] | None = None) -> 
     frage_nutzer, antwort_vorher = user_text, mitschrift.letzte_antwort()
     if offen:
         _plan_zeigen()
+    user_text += "" if stop or images else persona.mal_vorschlag(frage_nutzer)   # Bausteine für schönere Bilder
     user_text += plan.runden_hinweis()  # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
     user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
@@ -1023,7 +1073,7 @@ async def converse(backend, user_text: str, images: list[str] | None = None) -> 
         user_text += erlebnisse.fuer_runde(not getattr(backend, "messages", None))
     except Exception:
         pass
-    user_text += gesetzbuch.erinnerung()                             # alle Gesetze bei jeder Nachricht
+    user_text += gesetzbuch.erinnerung(antwort=antwort_vorher)       # alle Gesetze; ein Verstoß eben zählt extra
     if coding.aktiv() and coding.ist_ende_ansage(user_text):
         _coding_beenden()
     import debugbericht as _DBG
@@ -1400,6 +1450,18 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 ergebnisse.append(_result_feedback(tool, res))
                 continue
 
+            # --- Charakter-Entwurf: die Tasten unter dem Vergleich sind die Rückfrage ---
+            if tool == "charakter_entwurf":
+                record = {"tool": tool, "status": "running"}
+                records.append(record)
+                res, kurz = await _entwurf_fuer_ki(act, aus["entwurf"], backend)
+                _finish_record(record, res)
+                aus["ergebnis"](kurz, res.ok)
+                if aus["mitschrift"]:
+                    mitschrift.aktion(tool, actions.describe(act), res.text, res.ok)
+                ergebnisse.append(_result_feedback(tool, res))
+                continue
+
             # --- Helfer-Agenten (max 5, parallel, nur auf Abruf) ---
             if tool == "subagenten":
                 execute = _helfer_executor(records, **aus["helfer"])
@@ -1665,6 +1727,11 @@ def _terminal_ausgabe() -> dict:
             ui.console.print(ui.action_result(res.text, ok=False))
         return res
 
+    async def entwurf_zeigen(e, warnung):
+        import charakter_entwurf as CE
+        ui.console.print(ui.entwurf_panel(CE.titel(e), CE.unterschiede(e), warnung))
+        return await ask_confirm(CE.FRAGE.format(name=e.name), CE.OPTIONEN)
+
     async def pruefe_helfer(titel, preview):
         return "yes" if await review_action_confirm(titel, preview) else "no"
 
@@ -1742,7 +1809,7 @@ def _terminal_ausgabe() -> dict:
         "recherche": {"melde": ui.info, "abbruch": _stopp_taste, "leiste": ui.recherche_live,
                       "plan_zeigen": lambda tf: ui.console.print(
                           ui.action_request(_recherche_plan_text(tf), confirm=False))},
-        "menue": menue, "ausfuehren": ausfuehren, "nach_aktion": nach_aktion,
+        "menue": menue, "entwurf": entwurf_zeigen, "ausfuehren": ausfuehren, "nach_aktion": nach_aktion,
         "abbruch": _abbruch_taste, "erlaubt": _NUR_WERKZEUGE, "mit_stopp": True, "mitschrift": True, "diff": True,
     }
 
@@ -1789,6 +1856,11 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
               "input": r["eingabe"], "output": r["tokens"],
               "elapsed": round(r["sekunden"], 2),
               "tps": round(r["tokens"] / r["sekunden"], 1) if r["sekunden"] > 0.3 else None})
+
+    async def entwurf_zeigen(e, warnung):
+        import charakter_entwurf as CE
+        return await confirm(f"{CE.titel(e)} – {CE.FRAGE.format(name=e.name)}", CE.OPTIONEN,
+                             preview=CE.als_text(e, warnung))
 
     async def pruefe(titel, preview, immer=False):
         optionen = ([("yes", "Ja"), vertrauen.IMMER, ("no", "Nein")] if immer
@@ -1854,7 +1926,7 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
                         "frage": confirm},
         "recherche": {"melde": note, "plan_zeigen": lambda tf: note(_recherche_plan_text(tf)),
                       "fortschritt": lambda stand: emit({"t": "recherche", "stand": stand})},
-        "menue": None, "ausfuehren": ausfuehren, "nach_aktion": nach_aktion,
+        "menue": None, "entwurf": entwurf_zeigen, "ausfuehren": ausfuehren, "nach_aktion": nach_aktion,
         "abbruch": lambda: False, "erlaubt": erlaubt, "mit_stopp": False, "mitschrift": False, "diff": False,
     }
 
@@ -1955,6 +2027,7 @@ async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, 
     notstopp.runde_beginnt(stop)                   # die Todo-Liste bleibt für „weiter“
     denk = None if stop else denkwerk.runde(user_text)
     plan.runde_neu()
+    user_text += "" if stop or images else persona.mal_vorschlag(user_text)
     user_text += plan.runden_hinweis()             # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
     user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah

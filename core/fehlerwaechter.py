@@ -2,7 +2,7 @@
 
 * Hänger und Bremsen der Hauptschleife – mit der Stelle im Code, bei Hängern jeder Faden
 * Modelle, die nach dem Entladen festgehalten werden – und von wem (Funktion, Aufgabe, Attribut)
-* harte Abstürze (faulthandler, auch im C-Teil: CUDA, TensorRT) und ein unsauberes Ende, beim nächsten Start
+* harte Abstürze (faulthandler, auch im C-Teil: CUDA) und ein unsauberes Ende, beim nächsten Start
 * wiederholte Fehler und Rechenfehler (NaN)
 
 Jede Auffälligkeit wird ein Befund: eine „⚠ BEFUND“-Zeile im Debugbericht und ein Eintrag in
@@ -139,7 +139,7 @@ _FREMDE_WURZELN = frozenset((
     "textual", "rich", "httpx", "httpcore", "h11", "h2", "anyio", "sniffio", "certifi", "idna", "urllib3",
     "requests", "websockets", "aiohttp", "prompt_toolkit", "pygments", "markdown_it", "mdurl", "pydantic",
     "torch", "numpy", "safetensors", "tokenizers", "transformers", "gguf", "PIL", "cv2", "PySide6",
-    "shiboken6", "psutil", "openai", "anthropic", "jinja2", "tensorrt", "cuda", "nvidia", "PyInstaller",
+    "shiboken6", "psutil", "openai", "anthropic", "jinja2", "cuda", "nvidia", "PyInstaller",
     "pyimod01_archive", "pyimod02_importers", "pyimod03_ctypes", "pyimod04_pywin32", "win32com", "pythoncom",
 ))
 _fremde: frozenset[str] | None = None

@@ -1094,6 +1094,40 @@ def ohne_aussehen(szene: str, d: dict | None) -> tuple[str, int]:
     return " ".join(bleibt), weg
 
 
+# Aussehen und Kleidung, die Kern oder Outfit schon nennen und die Szene noch einmal beschreibt. Nur gemeldet, nie
+# gestrichen: Im selben Satzstück steht oft auch Szene.
+_DOPPELT_VORSATZ = 4               # so viele Wörter vor einem Kleidungswort gehören zu seiner Beschreibung
+_DOPPELT_FUELL = frozenset("a an the her his their in on of with and wearing wears has is are into onto from".split())
+
+
+def _einzahl(wort: str) -> str:
+    return wort if wort.endswith("ss") else wort.removesuffix("s")
+
+
+def _kleidung_beschrieben(text: str) -> dict[str, tuple[str, set[str]]]:
+    """Kleidungsstück (Einzahl) -> (Wort im Text, beschreibende Wörter davor: „flowing red evening dress“)."""
+    raus: dict[str, tuple[str, set[str]]] = {}
+    for stueck in re.split(r"[,;.!?\n]", (text or "").lower()):
+        woerter = re.findall(r"[a-zäöüß-]+", stueck)
+        for i, w in enumerate(woerter):
+            if _KLEIDUNG.fullmatch(w):
+                davor = {v for v in woerter[max(0, i - _DOPPELT_VORSATZ):i] if v not in _DOPPELT_FUELL}
+                raus.setdefault(_einzahl(w), (w, set()))[1].update(davor)
+    return raus
+
+
+def doppelt_beschrieben(szene: str, kern: str, kleidung: str) -> list[str]:
+    """Was noch einmal beschrieben ist: Merkmale aus dem Kern (in Szene oder Outfit) und Kleidung aus dem Outfit (in der
+    Szene). Kleidung zählt nur mit gleicher Beschreibung – „smooths her dress“ ist Handlung."""
+    import promptschmied
+    im_kern = {_einzahl(w) for w in re.findall(r"[a-zäöüß]+", (kern or "").lower())}
+    raus = [m for m in promptschmied.aussehen_worte(f"{szene}\n{kleidung}")
+            if _einzahl(re.findall(r"[a-zäöüß]+", m)[-1]) in im_kern]
+    outfit = _kleidung_beschrieben(kleidung)
+    raus += [wort for w, (wort, davor) in _kleidung_beschrieben(szene).items() if w in outfit and davor & outfit[w][1]]
+    return raus
+
+
 def kurzinfo(name: str | None = None) -> str:
     """Eine Zeile für den Bild-Hinweis der KI; leer ohne Datei."""
     d = laden(name)

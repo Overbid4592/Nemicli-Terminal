@@ -268,7 +268,7 @@ COMMAND_LIST: list[Cmd] = [
         "JavaScript, Web-APIs; großer Download) und legt einen Volltext-Index an. Die KI sucht darin mit "
         "doku_suchen, statt aus dem Gedächtnis zu raten. Ohne Zusatz: was geladen ist."),
     Cmd("/charakter", "Charakter 🎭: deine Charaktere wählen, Kern, Aussehen, Kopf-Editor, neue erschaffen",
-        "[name · neu · bearbeiten · liste · kopf · oeffnen · zeigen]",
+        "[name · neu · chat · bearbeiten · liste · kopf · oeffnen · zeigen]",
         "🎭 Ein Befehl für alles rund um die Charaktere (Persönlichkeiten). Ohne Zusatz öffnet sich das Fenster: oben "
         "deine Charaktere mit Bild – ein Klick macht einen aktiv, ➕ Neu führt zur Galerie. Darunter "
         "für den aktiven: 🧬 Kern (der Körper ohne Kleidung) mit ✏️ Kern & Sprechweise ändern (Kern-Fenster), "
@@ -280,14 +280,16 @@ COMMAND_LIST: list[Cmd] = [
         "Porträt. ⚡ Schnell – Geschlecht, Alter, Aussehen und bis zu 8 Eigenschaften anklicken, daraus 6 Varianten. "
         "💬 Frei mit der KI – einfach erzählen, sie schreibt den Steckbrief mit. Danach ansehen, mit ✨ verbessern, "
         "neu malen, Namen wählen und übernehmen: Das legt Persönlichkeit, Charakter-Datei und Profilbild an. "
-        "`/charakter <name>` macht einen Charakter direkt aktiv (gilt sofort, bleibt gespeichert). `/charakter neu` "
+        "`/charakter <name>` macht einen Charakter direkt aktiv (gilt sofort, bleibt gespeichert). `/charakter chat` öffnet "
+        "einen frischen Chat ohne Charakter, er entsteht beim Reden. `/charakter neu` "
         "legt per Fragen eine neue Persönlichkeit an, als Markdown-Datei in Persoenlichkeiten/, die du frei umschreiben "
         "kannst. `/charakter bearbeiten` ändert Name, Kurzbeschreibung, Geschlecht, Ton und Zeilen der aktiven im "
         "Terminal, `/charakter liste` zeigt die Auswahl im Terminal. "
         "`/charakter kopf` öffnet den Kopf-Editor direkt, "
         "`/charakter oeffnen` die Charakter-Datei (Profile/<Name>/<name>.json: Seed, Stil, Outfits, Posen, Regeln) "
         "im Editor, `/charakter zeigen` zeigt sie im Terminal. Anlegen und ändern kann auch die KI "
-        "(charakter_aendern, mit Bestätigung)."),
+        "(charakter_aendern, mit Bestätigung). Oder ihr entwickelt den Charakter im Gespräch: Die KI schreibt ihn vor, "
+        "du siehst alt und neu und trägst ihn mit „Einfügen“ selbst ein."),
     Cmd("/kugel", "Schwebekugel 🔮: Gesicht der Persönlichkeit malen, ansehen, entfernen",
         "[malen [beschreibung|bereich|alle] · motive · impuls an|aus · ankommen an|aus · leben an|aus · "
         "musik an|aus · zuschauen an|aus · auto an|aus · vorne an|aus · erinnerungen · weg · ordner]",
@@ -429,7 +431,7 @@ COMMAND_LIST: list[Cmd] = [
         "Papierkorb selbst auf."),
     Cmd("/schluessel", "Schlüssel 🔑: Programm-Ordner auf Zeit für die KI öffnen (jede Änderung fragt)",
         "<minuten> [aufgabe] · aus",
-        "🔑 Der NemiCLI-Programm-Ordner ist für die KI zu. '/schluessel 30 Tippfehler in ui.py' öffnet "
+        "🔑 Im NemiCLI-Programm-Ordner darf die KI Quelltext und KI-Modelle/ nur ansehen, nie ändern. '/schluessel 30 Tippfehler in ui.py' öffnet "
         "ihn 30 Minuten für genau diese Aufgabe – jede Änderung fragt dich trotzdem einzeln, danach ist "
         "wieder zu. '/schluessel aus' schließt sofort. Ihr Daten-Ordner ist davon unabhängig: dort "
         "schreibt sie ohne Rückfrage (Protokoll + Papierkorb)."),
@@ -655,7 +657,7 @@ COMMAND_LIST: list[Cmd] = [
         "stellt ein, malt, vergleicht und schaut sich das Ergebnis an – ihr lila Zeiger fliegt sichtbar zu jedem "
         "Feld. Auch /pic und /bild atelier."),
     Cmd("/pic", "🎨 Kurz für /atelier: die Bild-Werkstatt öffnen (Malen, Galerie und LoRA)", ""),
-    Cmd("/office", "Nemi Office 🗂: ✍️ Schreiben, 📊 Tabelle, 🎨 Malen, 🗃 Datenbank und 📅 Planer – die 🔮 OfficeAI-Kugel "
+    Cmd("/office", "Nemi Office 🗂: ✍️ Schreiben, 📊 Tabelle, 🎨 Malen, 🗃 Datenbank, 📅 Planer und 🤝 Assistenz – die 🔮 OfficeAI-Kugel "
         "arbeitet selbst im Dokument",
         "",
         "🖇 /office verknüpfung an legt „Nemi Office“ auf den Desktop, … aus nimmt es wieder weg (auch in /control); "
@@ -711,7 +713,12 @@ COMMAND_LIST: list[Cmd] = [
         "ein, ändert, legt Felder an und sortiert. 📅 Planer: Monat und Woche mit Terminen (ganztägig oder mit "
         "Uhrzeit, Ort, Wiederholung täglich bis jährlich), 🔔 Erinnerung im Office-Fenster und im Terminal, solange "
         "NemiCLI läuft; daneben der gewählte Tag und ✅ Aufgaben mit Fälligkeit und Wichtigkeit zum Abhaken. Die "
-        "OfficeAI trägt Termine und Aufgaben ein, ändert, hakt ab und blättert. Nicht dabei: Makros und "
+        "OfficeAI trägt Termine und Aufgaben ein, ändert, hakt ab und blättert. 🤝 Assistenz: auf der Startseite eine "
+        "Aufgabe geben, auch mit Fotos und Dateien. Die aktive Persönlichkeit erledigt sie selbstständig mit allen "
+        "Bereichen und dem Internet; zu sehen sind ihre Schritte und am Ende die Dateien. „Bisherige Aufgaben“ zeigt, was "
+        "gemacht wurde, dort geht das Gespräch weiter. Briefe und Rechnungen kommen gerechnet und mit geprüfter IBAN in "
+        "eine Excel-Liste und eine Datenbank. Sie löscht, verschickt und überweist nichts. Fotos liest ein Cloud-Modell "
+        "nach einmaliger Zustimmung; Gespräch und Fotos liegen verschlüsselt, die Ergebnisse nicht. Nicht dabei: Makros und "
         "Pivot-Tabellen."),
     Cmd("/webui", "Browser-Oberfläche öffnen (gut lesbar, mit Vorlesen) – das Desktop-Fenster /gui kann das auch",
         "", "Die ältere Oberfläche im Browser. Ihre Stärken hat jetzt auch das Desktop-Fenster (/gui): gut lesbare, "
@@ -937,7 +944,7 @@ CHARAKTER_NAMEN = ("/persönlichkeiten", "/persoenlichkeiten", "/persönlichkeit
 TERMINAL_SCHALTER = "befehle_terminal"          # "favoriten" (Vorgabe) | "alle"
 FAVORITEN_SCHALTER = "befehle_favoriten"
 FAVORITEN_VORGABE = ("/einrichten", "/model", "/reset", "/exit")   # was man zum Einrichten braucht
-IMMER_DA = ("/control",)
+IMMER_DA = ("/control", "/einlesen")
 ALIASSE = {"/quit": "/exit", "/schlüssel": "/schluessel", "/neustart": "/restart",
            "/einstellungen": "/control",
            **dict.fromkeys(CHARAKTER_NAMEN, "/charakter")}
@@ -1435,7 +1442,7 @@ Nur der Nutzer selbst – nenne ihm den Weg:
   Gedächtnis-Modelle: KI-Modelle/KI-Gedaechtnis/Suchmodell (/embeddings); eingebettet wird gesammelt auf der GPU: /einlesen (Balken 500k);
   Config embedding_vram_anteil (Prozent VRAM für den Bibliothekar, Vorgabe 25)
 - Charakter-LoRA beim Malen (Krea 2, nur wenn die Persönlichkeit selbst im Bild ist): Config-Schlüssel
-  bild_lora (Vorgabe an) und bild_lora_staerke (Vorgabe 1.0); Bilder mit LoRA laufen ohne TensorRT
+  bild_lora (Vorgabe an) und bild_lora_staerke (Vorgabe 1.0)
 - Prompt-Schmied (Krea 2): /bild schmied an|zeigen|aus (Config bild_schmied, Vorgabe an) – prüft KI-Prompts vor
   dem Malen (Schlagwortliste, Verneinung, Gewichtsklammern, Qualitätswörter, zu kurz, deutsch; Licht/Fokus nur als
   Hinweis); bei „an“ geht ein unpassender Prompt einmal zur Überarbeitung zurück. Bei /bild nur Tipps. Lernt aus

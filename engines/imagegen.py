@@ -87,6 +87,9 @@ def _gpu_vorbereitet(fn, args, kw):
     if st is not None:
         st.gpu_freigeben()                         # die Stimme lädt beim nächsten Satz neu
     _ollama_freigeben()                            # Ollama lädt beim nächsten Chat selbst neu
+    nt = sys.modules.get("neutrino")
+    if nt is not None:
+        nt.bild_beginnt()                          # startet mit der nächsten Frage neu
     ix = sys.modules.get("indexdb")
     if ix is not None:
         ix.unterbrechen()                          # der Bibliothekar gibt eine GPU-Fassung des Encoders frei

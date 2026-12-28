@@ -153,6 +153,15 @@ def gelesen(pfad) -> str:
             f"geändert – nicht durch dich: {_aenderung(alt, neu, Path(pfad).name)}\n\n")
 
 
+def _eigene_wurzeln() -> set[str]:
+    """Programm- und Datenordner: Dort legt NemiCLI laufend eigene Zustandsdateien ab (z. B. .nemicli.alive)."""
+    try:
+        import paths
+        return {_schluessel(paths.INSTALL), _schluessel(paths.DATEN)}
+    except Exception:
+        return set()
+
+
 def _ordner_nachziehen(ordner: str) -> None:
     """Eigene Änderung in einem beobachteten Ordner: Zeitstempel übernehmen. Nur mit `_lock` aufrufen."""
     if ordner in _ordner:
@@ -269,7 +278,10 @@ def runde_hinweis(umgebung: dict | None = None, jetzt: float | None = None) -> s
                 _dateien.pop(s, None)
             else:
                 _merken(_dateien, s, {**neu, "zeit": alt["zeit"]})
+    eigene = _eigene_wurzeln()
     for s, alt in reversed(ordner):
+        if s in eigene:                                # der Zeitstempel sagt dort nichts; gelistet() vergleicht Namen
+            continue
         try:
             mtime = os.stat(s).st_mtime_ns
         except OSError:

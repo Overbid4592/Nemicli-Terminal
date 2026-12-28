@@ -614,6 +614,9 @@ class DatenbankSeite(QWidget):
         self.db = db
         self.pfad = pfad
         self.neu_laden()
+        kopf = self.liste.horizontalHeader()
+        for s in range(self.modell.columnCount()):          # so breit wie der Inhalt, lange Texte begrenzt
+            kopf.resizeSection(s, max(110, min(340, max(self.liste.sizeHintForColumn(s), kopf.sectionSizeHint(s)) + 18)))
         self._titel()
 
     def ungespeichert(self) -> bool:

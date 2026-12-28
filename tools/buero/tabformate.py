@@ -5,6 +5,7 @@ CSV, TSV, Markdown und HTML bekommen die angezeigten Werte. Beim Lesen von CSV w
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
 import io
@@ -614,6 +615,12 @@ def _xlsx_zellformate(st) -> dict[int, dict]:
 def _xlsx_blatt(wurzel, m: Mappe, b: Blatt, texte: list[str], datum_xf: set[int],
                 xf_format: dict[int, dict] | None = None) -> None:
     geteilt: dict[str, tuple[str, int, int]] = {}
+    for c in wurzel.iterfind(f"{_S}cols/{_S}col"):
+        with contextlib.suppress(TypeError, ValueError):
+            von, bis, breite = int(c.get("min")), int(c.get("max")), float(c.get("width"))
+            if c.get("customWidth") in ("1", "true") and 0 < breite <= 255:
+                for s in range(max(1, von), min(bis, von + 255) + 1):
+                    b.breiten[s - 1] = round(breite * 7 + 5)
     daten = wurzel.find(_S + "sheetData")
     if daten is None:
         return
@@ -732,6 +739,13 @@ class _XlsxStile:
                 '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 
+def _xlsx_breiten(b: Blatt) -> str:
+    """Spaltenbreiten: Excel zählt in Zeichen (7 px je Ziffer, 5 px Rand)."""
+    cols = "".join(f'<col min="{s + 1}" max="{s + 1}" width="{max(1.0, (px - 5) / 7):.2f}" customWidth="1"/>'
+                   for s, px in sorted(b.breiten.items()) if 0 <= s < 16_384)
+    return f"<cols>{cols}</cols>" if cols else ""
+
+
 def xlsx_bytes(m: Mappe) -> bytes:
     m.berechnen()
     stile = _XlsxStile()
@@ -780,7 +794,7 @@ def xlsx_bytes(m: Mappe) -> bytes:
                                   f"{escape(_xml_sauber(t))}</t></is></c>")
             zeilen.append(f'<row r="{z + 1}">' + "".join(zellen) + "</row>")
         blaetter_xml.append((nr, f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                                 f'<worksheet xmlns="{S}" xmlns:r="{R}"><sheetData>{"".join(zeilen)}</sheetData>'
+                                 f'<worksheet xmlns="{S}" xmlns:r="{R}">{_xlsx_breiten(b)}<sheetData>{"".join(zeilen)}</sheetData>'
                                  f"</worksheet>"))
     wb = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{S}" xmlns:r="{R}"><sheets>'
           + "".join(f'<sheet name={quoteattr(namen[b.name])} sheetId="{i}" r:id="rId{i}"/>'

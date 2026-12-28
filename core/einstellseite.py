@@ -172,7 +172,7 @@ GRUPPEN: tuple[tuple, ...] = (
      ("privatschutz",)),
     ("ressourcen", "Speicher & Ressourcen", "gauge", "Was geladen ist, wer wie viel Speicher belegt – und Freigeben.",
      ("ressourcen",)),
-    ("office", "Nemi Office", "file", "Schreiben, Tabelle, Malen, Datenbank und Planer.", ("office",)),
+    ("office", "Nemi Office", "file", "Schreiben, Tabelle, Malen, Datenbank, Planer und Assistenz.", ("office",)),
     ("guthaben", "Guthaben", "spark", "Wie viele Bilder die Persönlichkeit dir von sich aus malen darf.",
      ("guthaben",)),
 )

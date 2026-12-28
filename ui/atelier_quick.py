@@ -19,6 +19,7 @@ from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QShortcu
 from PySide6.QtWidgets import QInputDialog, QMessageBox, QVBoxLayout, QWidget
 
 import atelier as AT
+import promptpakete as PP
 from design import FARBE
 from office_agent import FLUG_MS, PAUSE_MS, Geistzeiger
 
@@ -31,6 +32,9 @@ KLAPP_VON = {"breite": "format", "hoehe": "format", "seed": "format", "detail": 
 VORGABE = {"prompt": "", "negativ": "", "modell": "", "text": "", "vae": "", "sampler": "", "zeitplan": "",
            "schritte": 8, "cfg": 1.0, "shift": 1.0, "breite": 1024, "hoehe": 1024, "seed": -1, "detail": False,
            "gesicht": False, "figur": False, "detail_satz": ""}
+
+PAKETE_QML = [{"titel": p.titel, "wofuer": p.wofuer, "bausteine": [{"name": b.name, "satz": b.satz} for b in p.bausteine]}
+              for p in PP.PAKETE]
 
 
 def _url(pfad: str) -> str:
@@ -92,6 +96,7 @@ class Bruecke(QObject):
             "vorlagen_chips": sorted(self.vorlagen)[:AF.VORLAGEN_CHIPS], "vorlagen_alle": sorted(self.vorlagen),
             "vorlagen_liste": len(self.vorlagen) > AF.VORLAGEN_CHIPS, "vorlage": self._vorlage,
             "loras_chips": self.lora_chips(),
+            "bausteine_an": [b.name for b in PP.aktive(str(self.einst.get("prompt") or ""))],
             "loras_menue": [{"name": e["name"], "text": f"{e['name']}  ({float(e.get('staerke') or 0.8):g})",
                              "an": e["name"].lower() not in {c["name"].lower() for c in self.lora_chips()}}
                             for e in self.loras if e.get("motor", "krea") == motor],
@@ -118,6 +123,15 @@ class Bruecke(QObject):
 
     einstellungen = Property("QVariant", _hol_einst, notify=einstGeaendert)
     stand = Property("QVariant", _stand, notify=standGeaendert)
+    pakete = Property("QVariant", lambda self: PAKETE_QML, constant=True)
+
+    @Slot(str)
+    def baustein(self, name: str) -> None:
+        """Satz eines Prompt-Bausteins einsetzen oder herausnehmen."""
+        text, weg = PP.umschalten(str(self.einst.get("prompt") or ""), name)
+        self._prompt_setzen(text)
+        if weg:
+            self.melden(f"„{name}“ ersetzt: {', '.join(weg)}")
 
     def _neu(self) -> None:
         self.standGeaendert.emit()

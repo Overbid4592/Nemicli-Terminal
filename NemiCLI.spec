@@ -34,9 +34,6 @@ HIDDEN += ["ggufengine.models"]
 # LoRA-Motor (Coding-LoRA, getrennt vom GGUF-Motor)
 HIDDEN += ["loramotor"] + ["loramotor." + f.stem for f in sorted((ROOT / "loramotor").glob("*.py"))
                            if f.stem != "__init__"]
-# TensorRT-Zusatz (trtmotor); tensorrt_rtx kommt wie torch aus dem venv, das SDK legt der Nutzer ab
-HIDDEN += ["trtmotor"] + ["trtmotor." + f.stem for f in sorted((ROOT / "trtmotor").glob("*.py"))
-                          if f.stem != "__init__"]
 # Einrichtungs-Helfer: Gespräch und Gemma-Anbindung; Lernstoff/Training bleiben in der Werkstatt
 HIDDEN += ["einrichtungshelfer"] + ["einrichtungshelfer." + m for m in ("schema", "gespraech", "gemmahelfer")]
 EXCLUDES_HELFER = ["einrichtungshelfer." + m for m in ("daten", "daten_notfall", "gemmalernstoff")]
@@ -142,7 +139,6 @@ DATAS.append((str(_BUILD_TXT), "."))
 # Bewusst draußen: die schweren Bild-Pakete (siehe Kopf) und Bau-Werkzeug.
 EXCLUDES = [
     "torch", "torchvision", "torchaudio", "diffusers", "transformers",
-    "tensorrt_rtx",                                  # NVIDIA-Lizenz: nie mitliefern, kommt aus dem venv
     "numpy", "scipy", "cv2", "PIL", "safetensors", "accelerate",
     "tokenizers",                  # nur mit torch/transformers aus dem venv genutzt: dieselbe Fassung wie diese
     "matplotlib", "pandas", "IPython", "pytest", "setuptools", "pip",

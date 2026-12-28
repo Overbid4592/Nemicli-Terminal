@@ -26,7 +26,7 @@ NemiCLI trennt Programm und Daten (`core/paths.py`):
 | Ort | Inhalt |
 |---|---|
 | Programmordner (Setup: `C:\Users\<Benutzer>\.nemicli`) | Programm, Einstellungen (`nemicli.config.json`), Arbeitsumgebung (`venv`) |
-| Datenordner (beim ersten Start gewählt, änderbar mit `/start`) | Gespräche (`chats/`, `Gespraeche/`), Gedächtnis (`learned/`), Profile der Persönlichkeiten (`Profile/`), Bilder, Videos, Musik, Berichte, Wache-Daten, Papierkorb, Sicherungen |
+| Datenordner (beim ersten Start gewählt, änderbar mit `/start`) | Gespräche (`chats/`, `Gespraeche/`), Gedächtnis (`learned/`), Profile der Persönlichkeiten (`Profile/`), Bilder, Videos, Musik, Berichte, Wache-Daten, Papierkorb, Sicherungen; Aufgaben und Fotos der Office-Assistenz verschlüsselt (`Assistenz/`, an das Windows-Konto gebunden) |
 | `%LOCALAPPDATA%` (versteckter Unterordner) | verschlüsselter Schlüsselspeicher (`.tresor`, siehe [Abschnitt 5](#5-api-schlüssel)) |
 
 Alle Daten bleiben in diesen Ordnern. Beim Wechsel des Datenordners wird kopiert, nicht gelöscht. Sicherungen
@@ -50,6 +50,7 @@ Einige Funktionen arbeiten ausschließlich mit Cloud-Modellen und übertragen da
 | Wache-KI im Wache-Fenster (`tools/wachezentrale.py`) und Bewertung von Wache-Alarmen | Angaben zum Alarm: Programmname, Pfad, Kommandozeile, Signatur, Regel |
 | Auswertung des Debugberichts (Werkzeug `debugbericht`, `core/debugbericht.py`) | Auszüge des Berichts: Speicherauslastung, Modellwechsel, Fehler, Prozessliste der größten Speicherverbraucher |
 | Auge der Kugel und Zuschauen beim Spielen (beides ab Werk aus) | Foto des gewählten Bereichs bzw. des Hauptbildschirms; auf dem Rechner wird es danach gelöscht |
+| Assistenz in Nemi Office (`tools/buero/assistenz.py`) | Aufgabe, Gespräch, gelesene Dateien und Angaben aus Briefen; Fotos erst nach einmaliger Zustimmung je Anbieter. Mitgegebene Ordner sieht sie nur mit Namen, nicht mit Pfad |
 | Bilddienste aus der Cloud (`/bildmodel cloud`) | Prompt und gegebenenfalls Eingabebild |
 
 Werden diese Funktionen nicht genutzt oder ist kein Cloud-Modell eingerichtet, findet keine solche Übertragung statt.
@@ -145,7 +146,7 @@ Eine Auswahl der im Code umgesetzten Grenzen (Überblick: [Funktionen](Funktione
 - Gelöschte und überschriebene Dateien landen im Papierkorb (`/undo`); mehr als 20 Löschungen je Sitzung werden
   gestoppt.
 - Systemordner und die System-Registry sind nur lesbar. Eigene Sperrorte lassen sich in `schreibsperre.json` festlegen;
-  der Programmordner ist fest gesperrt.
+  der Programmordner ist fest gesperrt, nur Quelltext und `KI-Modelle` darf die KI ansehen.
 - Inhalte aus dem Netz, aus Dateien und aus dem Gedächtnis werden als Daten gerahmt, nicht als Anweisungen behandelt.
   Solange Netzinhalt im Gespräch steht, fragen Befehle, Schreiben und Merken nach.
 - Netzfreigaben (`\\rechner\…`) und Gerätepfade werden abgewiesen, bevor ein Werkzeug sie öffnet.

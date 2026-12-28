@@ -19,7 +19,7 @@ Krea 2 Turbo läuft in der Vorgabe mit CFG 1: ein Modelldurchlauf pro Schritt, o
 Über die Schaltzentrale (einstellungen()) rechnet es ab CFG > 1 zusätzlich gegen einen festen Gegen-Prompt. Krea 2 Raw (Name enthält „raw“) rechnet wie das offizielle sampling.py
 mit 52 Euler-Schritten, CFG 3,5 gegen den leeren Prompt und größenabhängiger Verschiebung. Speicher wie ComfyUI mit --disable-smart-memory: jedes Teil ist
 nur während seines Rechenschritts im VRAM und wartet sonst im Arbeitsspeicher.
-Nach 5 Minuten Ruhe (Config: `bild_krea_entladen`; keine Runde, keine
+Nach 30 Sekunden Ruhe (Config: `bild_krea_entladen`; keine Runde, keine
 Hintergrund-Aufgabe) wird auch der Arbeitsspeicher geräumt.
 
 Alle Netze sind hier von Hand nachgebaut. Es wird nichts aus dem Netz geladen.
@@ -69,13 +69,22 @@ except Exception:                                    # Selbsttest ohne Bootstrap
     KREA_DIRS = [_ROOT / "Models" / "Krea2", _INSTALL / "Models" / "Krea2"]
 OUT_DIR = _ROOT / "Bilder"
 MAX_EDGE = 2048
+# Größen, aus denen die KI wählt (alle um 1 Megapixel, Vielfache von 16): (Breite, Höhe, wofür)
+GROESSEN = (
+    (768, 1344, "Ganzkörper im Stehen, Kopf bis Fuß"),
+    (832, 1216, "Standard hochkant: Halbtotale, bis zu den Knien, sitzend"),
+    (896, 1152, "Porträt, Kopf und Schultern"),
+    (1024, 1024, "quadratisch: Gegenstand, Tier, Profilbild"),
+    (1216, 832, "quer: liegende Figur, zwei Personen, Raum"),
+    (1344, 768, "breit: Landschaft, Stadt, Kinobild"),
+)
 
 DEFAULTS = {
     "steps": 14,
     "size": (832, 1216),
     "sampler": "euler_ancestral",       # oder "euler"
     "shift": 1.15,
-    "entladen_nach": 300,               # Sekunden Ruhe, dann auch RAM frei (nächstes Bild lädt neu)
+    "entladen_nach": 30,                # Sekunden Ruhe nach dem letzten Bild, dann auch RAM frei (nächstes Bild lädt neu)
     "gesicht": True,                    # Gesichter nach dem Malen vergrößert nachmalen
     "gesicht_staerke": 0.35,            # Rauschstärke beim Nachmalen: Augen und Mund bleiben, wo sie sind
     "gesicht_schritte": 6,
@@ -341,7 +350,10 @@ def mit_detail(prompt: str, satz: str | None = None) -> str:
     if not neu:
         return prompt
     rest = ", ".join(neu)
-    mit = f"{prompt.rstrip()} {rest[:1].upper()}{rest[1:]}."
+    basis = prompt.rstrip()
+    if not re.search(r"[.!?…][\"'”“’)]*$", basis):       # ohne Satzende liefe die Szene in den Detail-Satz
+        basis = basis.rstrip(" ,;:") + "."
+    mit = f"{basis} {rest[:1].upper()}{rest[1:]}."
     return prompt if ueberlang(mit) else mit
 
 
@@ -1059,7 +1071,7 @@ class _DiT:
         return z.float()
 
     def bloecke(self, z, vec, rope):
-        """Die Transformer-Blöcke (dort liegt fast die ganze Rechenzeit; trtmotor ersetzt nur sie)."""
+        """Die Transformer-Blöcke (dort liegt fast die ganze Rechenzeit)."""
         for blk in self.blocks:
             z = blk(z, vec, rope)
         return z
@@ -1539,11 +1551,6 @@ def entladen() -> None:
             _RAM.popitem()
             time.sleep(0.02)
         _TEXT_CACHE.clear()
-        try:
-            from trtmotor import bild as _tb
-            _tb.entladen()
-        except Exception:
-            pass
         _frei()
         _host_leeren()
     _stand_melden()
@@ -1578,7 +1585,7 @@ RUHE_TAKT_S = 1.0
 
 
 def _beschaeftigt(fremd: bool = False) -> bool:
-    """Läuft eine Runde, ein TensorRT-Bau oder eine Hintergrund-Aufgabe? Wartet ein anderer Prozess (`fremd`),
+    """Läuft eine Runde oder eine Hintergrund-Aufgabe? Wartet ein anderer Prozess (`fremd`),
     zählen Hintergrund-Aufgaben nicht: Wer von ihnen malt, hält die Mal-Sperre selbst."""
     try:
         import notstopp
@@ -1589,12 +1596,6 @@ def _beschaeftigt(fremd: bool = False) -> bool:
     try:                                     # Mal-Prozess der Wache: die Runde läuft im Elternprozess
         import malkind
         if malkind.gehalten():
-            return True
-    except Exception:
-        pass
-    try:                                     # der Bau liest die RAM-Fassung des DiT: nicht darunter entladen
-        baut = getattr(sys.modules.get("trtmotor.bild"), "baut", None)
-        if callable(baut) and baut():
             return True
     except Exception:
         pass
@@ -1669,112 +1670,24 @@ def _uhr_neu() -> None:
     _TIMER.start()
 
 
-def _trt():
-    """trtmotor.bild, wenn TensorRT-RTX abgelegt ist und Config bild_trt nicht aus – sonst None."""
-    try:
-        import config
-        if not config.load().get("bild_trt", True):
-            return None
-        import torch
-        from trtmotor import bild, laufzeit
-        return bild if torch.cuda.is_available() and laufzeit.bereit() else None
-    except Exception:
-        return None
-
-
-def _trt_sofort(tb, pfad: Path, dit_ram) -> bool:
-    """Gespeicherte TensorRT-Netze gleich laden (trtmotor.bild.sofort_laden) – nicht, solange ein Bau läuft."""
-    laden, baut = getattr(tb, "sofort_laden", None), getattr(tb, "baut", None)
-    if not callable(laden):
-        return False
-    try:
-        if callable(baut) and baut():
-            return False
-        return bool(laden(pfad, dit_ram))
-    except Exception as exc:
-        _DBG.ereignis(f"TensorRT-Krea: gespeichertes Netz nicht geladen: {exc}")
-        return False
-
-
-def _dit_holen(pfad: Path, device, dtype, on_status, trt: bool = True):
-    """Das DiT für dieses Bild. Mit fertigem TensorRT-Netz kommen nur die kleinen Teile auf die Karte,
-    die Blöcke rechnet TensorRT. Sonst wie bisher – trtmotor misst dabei ein und baut danach.
-    `trt=False` (mit LoRA): immer die eigenen Blöcke, ohne Einmessen."""
-    tb = _trt() if trt else None
-    ram = _RAM.get("dit")
-    if tb is not None and ram is not None and ram[0] == pfad:
-        bloecke = tb.bloecke(pfad)
-        if bloecke is None and _trt_sofort(tb, pfad, ram[1]):      # gespeichertes Netz nach dem Entladen
-            bloecke = tb.bloecke(pfad)
-        if bloecke is not None:
-            leer = object.__new__(_DiT)
-            leer.__dict__.update({k: v for k, v in vars(ram[1]).items() if k != "blocks"})
-            leer.blocks = []
-            dit = _kopie(leer, device)
-            dit.bloecke = bloecke
-            _DBG.ereignis("Bildmotor: Blöcke über TensorRT")
-            return dit
+def _dit_holen(pfad: Path, device, dtype, on_status):
+    """Das DiT als Arbeitskopie auf der Karte."""
     def im_ram():
         sd = _direkt(pfad, device, "model.diffusion_model.") if _bisheriger_weg(pfad) else None
         return None if sd is None else _DiT(pfad, device, dtype, on_status, sd=sd)
 
-    dit = _auf_gpu("dit", pfad, lambda: _DiT(pfad, device, dtype, on_status), device, im_ram)
-    if tb is not None:
-        try:
-            tb.einmessen(pfad, dit)
-        except Exception as exc:
-            _DBG.ereignis(f"TensorRT-Einmessung übersprungen: {exc}")
-    return dit
-
-
-def _trt_nach_bild(pfad: Path, bauen: bool = True) -> None:
-    """Gewichte des TensorRT-Netzes aus dem VRAM; ist die Einmessung fertig, im Hintergrund bauen
-    (`bauen=False`: nur freigeben, etwa nach einem Abbruch)."""
-    tb = _trt()
-    if tb is None:
-        return
-    try:
-        tb.nach_bild(pfad)
-        ram = _RAM.get("dit")
-        if bauen and ram is not None and ram[0] == pfad:
-            tb.vorbereiten(pfad, ram[1])
-    except Exception as exc:
-        _DBG.ereignis(f"TensorRT-Krea: {exc}")
-
-
-def _trt_fehler(exc: BaseException) -> bool:
-    """Ist `exc` ein Laufzeitfehler des TensorRT-Netzes (trtmotor.laufzeit.TrtFehler)?"""
-    klasse = getattr(sys.modules.get("trtmotor.laufzeit"), "TrtFehler", None)
-    return isinstance(klasse, type) and isinstance(exc, klasse)
-
-
-def _male_mit_ersatz(*a, **kw):
-    """_male; scheitert dabei das TensorRT-Netz (TrtFehler), wird das Bild genau einmal ohne TensorRT gemalt."""
-    grund = None
-    try:
-        return _male(*a, **kw)
-    except Exception as e:
-        if kw.get("trt") is False or not _trt_fehler(e):
-            raise
-        grund = f"{type(e).__name__}: {e}"            # nur der Text: der Traceback hielte Tensoren fest
-    _DBG.ereignis(f"TensorRT-Krea gescheitert ({grund}) – das Bild wird ohne TensorRT gemalt")
-    try:
-        _frei()
-    except Exception:
-        pass
-    return _male(*a, **{**kw, "trt": False})
+    return _auf_gpu("dit", pfad, lambda: _DiT(pfad, device, dtype, on_status), device, im_ram)
 
 
 def _male(prompt, ref, pfad, t, steps, sampler, shift, W, H, seed, device, dtype, on_status,
           bild=None, staerke: float = 1.0, lora: Path | None = None, lora_staerke: float = 1.0, cfg: float = 0.0,
-          gegen: str = "", trt: bool = True, zeitplan: str = "simple", loras: list | None = None):
+          gegen: str = "", zeitplan: str = "simple", loras: list | None = None):
     """Die eigentliche Rechnung. Gibt das Bild als uint8-Array zurück. `zeitplan` (simple · beta) gilt beim
     Neumalen; beim Nachmalen eines Bildes bleibt der gleichmäßige Abschnitt ab `staerke`.
     Mit `bild` (uint8, H×W×3) wird es ab Rauschstärke `staerke` nachgemalt statt neu.
-    Mit `lora` rechnet sie neben den Blöcken mit (ohne TensorRT – dessen Netz kennt sie nicht), `loras`: weitere
+    Mit `lora` rechnet sie neben den Blöcken mit, `loras`: weitere
     LoRAs aus der Ablage als [(Pfad, Stärke)], über die eigene gestapelt.
-    `cfg` > 0: je Schritt ein zweiter Durchlauf mit dem Gegen-Prompt `gegen` (leer = ohne Text, wie Krea 2 Raw).
-    `trt=False`: ohne TensorRT, nur die eigenen Blöcke."""
+    `cfg` > 0: je Schritt ein zweiter Durchlauf mit dem Gegen-Prompt `gegen` (leer = ohne Text, wie Krea 2 Raw)."""
     import numpy as np
     import torch
 
@@ -1790,7 +1703,7 @@ def _male(prompt, ref, pfad, t, steps, sampler, shift, W, H, seed, device, dtype
         if on_status:
             on_status("Krea 2: VAE liest das Bild …")
         enc = _auf_gpu("vae_enc", t["vae"], lambda: _VAEEncoder(t["vae"], device, dtype), device)
-        x = torch.from_numpy(np.ascontiguousarray(bild)).to(device).permute(2, 0, 1)[None]
+        x = torch.from_numpy(np.array(bild, order="C")).to(device).permute(2, 0, 1)[None]
         with torch.no_grad():
             start = (enc(x.float() / 127.5 - 1.0) - mean) / std
         del enc, x
@@ -1798,38 +1711,30 @@ def _male(prompt, ref, pfad, t, steps, sampler, shift, W, H, seed, device, dtype
 
     if on_status:
         on_status("Krea 2: Modell in den VRAM …")
-    trt = trt and lora is None and not loras
-    try:
-        dit = _dit_holen(pfad, device, dtype, on_status, trt=trt)
-        if lora is not None:
-            if on_status:
-                on_status("Krea 2: LoRA dazu …")
-            lora_einsetzen(dit, lora, lora_staerke, device, dtype)    # nur in der Arbeitskopie auf der Karte
-        if loras:
-            if on_status:
-                on_status("Krea 2: LoRAs dazu …")
-            for h in loras_einsetzen(dit, loras, device, dtype):
-                _DBG.ereignis(f"Bildmotor: {h}")
-        with torch.no_grad():
-            txt = dit.text(ctx)
-            ohne = dit.text(ctx_ohne) if ctx_ohne is not None else None
-        del ctx, ctx_ohne
-        noise = torch.randn((1, 16, H // 8, W // 8),
-                            generator=torch.Generator().manual_seed(seed)).to(device)
-        if start is None:
-            sig = _sigmas_plan(steps, shift, zeitplan).to(device)
-            x0 = noise * sig[0]
-        else:
-            sig = _sigmas_ab(steps, shift, staerke).to(device)
-            x0 = (1.0 - sig[0]) * start + sig[0] * noise   # Flow-Matching: Bild + Rauschen
-        lat = _sample(dit, x0, txt, sig, sampler, seed, on_status, ohne=ohne, cfg=cfg)
-    except BaseException:                              # Fehler oder ESC: TensorRT-Gewichte trotzdem aus dem VRAM
-        if trt:
-            _trt_nach_bild(pfad, bauen=False)
-        raise
+    dit = _dit_holen(pfad, device, dtype, on_status)
+    if lora is not None:
+        if on_status:
+            on_status("Krea 2: LoRA dazu …")
+        lora_einsetzen(dit, lora, lora_staerke, device, dtype)    # nur in der Arbeitskopie auf der Karte
+    if loras:
+        if on_status:
+            on_status("Krea 2: LoRAs dazu …")
+        for h in loras_einsetzen(dit, loras, device, dtype):
+            _DBG.ereignis(f"Bildmotor: {h}")
+    with torch.no_grad():
+        txt = dit.text(ctx)
+        ohne = dit.text(ctx_ohne) if ctx_ohne is not None else None
+    del ctx, ctx_ohne
+    noise = torch.randn((1, 16, H // 8, W // 8),
+                        generator=torch.Generator().manual_seed(seed)).to(device)
+    if start is None:
+        sig = _sigmas_plan(steps, shift, zeitplan).to(device)
+        x0 = noise * sig[0]
+    else:
+        sig = _sigmas_ab(steps, shift, staerke).to(device)
+        x0 = (1.0 - sig[0]) * start + sig[0] * noise   # Flow-Matching: Bild + Rauschen
+    lat = _sample(dit, x0, txt, sig, sampler, seed, on_status, ohne=ohne, cfg=cfg)
     del dit, txt, ohne, noise, sig, x0, start
-    if trt:
-        _trt_nach_bild(pfad)
     _frei()
 
     if on_status:
@@ -1964,7 +1869,7 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
                 import bildstempel
                 with Image.open(vorlage) as im:
                     bild = np.asarray(ImageOps.fit(bildstempel.sauber(im).convert("RGB"), (W, H), Image.LANCZOS))
-            arr = _male_mit_ersatz(prompt, ref, modelle[ref], t, steps, sampler, shift, W, H, seed,
+            arr = _male(prompt, ref, modelle[ref], t, steps, sampler, shift, W, H, seed,
                                    device, dtype, on_status, bild=bild, staerke=float(staerke), lora=lora,
                                    lora_staerke=lora_staerke, cfg=cfg, gegen=gegen, zeitplan=ein["zeitplan"],
                                    loras=loras)
@@ -2189,7 +2094,7 @@ def gesicht_nachbessern(path, *, staerke: float | None = None, steps: int | None
                 melde = None
                 if on_status:
                     melde = (lambda s, i=i: on_status(f"Gesicht {i + 1}/{len(boxen)} · {s}"))
-                neu = _male_mit_ersatz(prompt, ref, modelle[ref], t, steps, sampler,
+                neu = _male(prompt, ref, modelle[ref], t, steps, sampler,
                                        raw_mu(W, H) if raw else DEFAULTS["shift"],
                                        W, H, seed + i, device, dtype, melde, bild=ausschnitt, staerke=staerke,
                                        lora=lora, lora_staerke=lora_staerke, cfg=raw_cfg() if raw else 0.0)

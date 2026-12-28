@@ -146,6 +146,11 @@ def ist_hell() -> bool:
     from kontrast import helligkeit
     return helligkeit(FARBE["grund"]) > 0.5
 
+# Sprechblasen im Chat der Kugel (dunkle Schemata): Grund, Rand und Name – gleiche Flächen wie im Terminal
+# (ui.GRUND_NUTZER, ui.GRUND_KI).
+BLASE_DU = ("#35383f", "#4a4e58", "#c9cdd6")
+BLASE_KI = ("#302d3d", "#454059", "#c4b5fd")
+
 RUND = {"klein": 8, "mittel": 12, "gross": 16}          # Ecken in px
 
 # Rolle: (Zeichen, Titel, Vorgabe in px). „fenster“ skaliert die ganze Oberfläche (Vorgabe 14 px = 10,5 pt).

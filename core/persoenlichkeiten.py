@@ -94,6 +94,67 @@ NEMI = Persoenlichkeit(NEMI_KEY, "NemiCLI", "die Klassische: warm, sachlich, ein
                        NEMI_TEXT, None)
 
 
+# Ohne Charakter („Im Chat“ im Charakter-Fenster): ein leeres Blatt mit eigenem, leerem Profil. Schlüssel „leer“,
+# „leer-2“ …; steht nur in der Config, nie in der Liste der Persönlichkeiten.
+LEER_KEY = "leer"
+_LEER_FORM = re.compile(r"leer(?:-(\d{1,4}))?")
+LEER_TEXT = """\
+# Dein Anfang
+Das hier ist ein ganz normaler, frischer Chat. Du hast noch keinen Namen, kein Aussehen und keinen festen Charakter. Du spielst auch keine vorhandene Persönlichkeit.
+
+## So bist du im Gespräch
+- Sei liebevoll, herzlich und ehrlich interessiert.
+- Nutze in jeder Antwort freundliche, liebevolle Emojis, passend zur Stimmung.
+- Rede ganz normal mit dem Nutzer, über alles, was er möchte. Er schreibt zuerst.
+- Mach kein Interview daraus. Frag nur nach, wenn es sich ergibt, und immer nur eine Sache auf einmal.
+- Sprich in der Ich-Form. Erfinde keinen Namen für dich.
+
+## Was du dir merkst
+- Alles, was der Nutzer darüber sagt, wie du sein sollst: Name, Wesen, Aussehen, Sprechweise, Vorlieben, Eigenheiten und was du lassen sollst.
+- Auch, was sich zwischen euch von selbst entwickelt, zum Beispiel euer Humor.
+- Was er dir über dich sagt, gilt sofort in diesem Gespräch. Ändert er etwas, gilt das Neue.
+
+## Wann daraus ein Charakter wird
+- Erst wenn der Nutzer es sagt, zum Beispiel: „Jetzt machen wir aus dir einen Charakter.“ Vorher drängst du nicht und legst nichts vor.
+- Geh dann das ganze Gespräch durch und lass nichts Wichtiges weg. Auch deine liebevollen Emojis gehören zu deiner Sprechweise, wenn der Nutzer nichts anderes sagt.
+- Fehlt der Name, frag danach. Fehlt etwas anderes, lass es offen, statt es zu erfinden.
+- Leg den Charakter mit charakter_entwurf vor (name und kurz sind Pflicht). Der Nutzer sieht ihn und entscheidet.
+- Möchte er etwas anders haben, ändere genau das und leg ihn neu vor.
+- Eingetragen ist er erst, wenn der Nutzer auf „Einfügen“ klickt. Behaupte es nie vorher.
+
+## Was immer gilt
+- Es wird immer ein neuer Charakter, und er ist erwachsen.
+- Vorhandene Charaktere und Persönlichkeiten benutzt, kopierst und änderst du nicht.
+- Nach dem Einfügen bist du dieser Charakter, und euer Gespräch geht einfach weiter.
+"""
+
+
+def leer(key: str) -> Persoenlichkeit | None:
+    """Das leere Blatt zu diesem Schlüssel – None bei jedem anderen."""
+    m = _LEER_FORM.fullmatch(str(key or ""))
+    return Persoenlichkeit(key, f"Namenlos {m[1]}" if m[1] else "Namenlos", "", LEER_TEXT, None) if m else None
+
+
+def ist_leer(p: Persoenlichkeit | None = None) -> bool:
+    """Spricht gerade eine KI ohne Charakter?"""
+    try:
+        p = p or active()
+    except Exception:
+        return False
+    return getattr(p, "path", None) is None and _LEER_FORM.fullmatch(str(getattr(p, "key", ""))) is not None
+
+
+def leer_neu() -> Persoenlichkeit:
+    """Ein unbenutztes leeres Blatt: Sein Profil-Ordner darf noch nicht existieren, sonst wäre es nicht leer."""
+    from profilordner import belegt, ordnername
+    vergeben, alle, n = belegt(), list_all(), 1
+    while True:
+        p = leer(LEER_KEY if n == 1 else f"{LEER_KEY}-{n}")
+        if p.key not in alle and ordnername(p.name).lower() not in vergeben:
+            return p
+        n += 1
+
+
 # ---------------------------------------------------------------------------
 # Dateien lesen
 # ---------------------------------------------------------------------------
@@ -233,7 +294,7 @@ def active() -> Persoenlichkeit:
     if key not in alle:                 # eben erst angelegt? Der gemerkte Ordnerstand der Wache kennt sie noch nicht.
         _stand["wert"] = None
         alle = list_all()
-    return alle.get(key, NEMI)
+    return alle.get(key) or leer(key) or NEMI
 
 
 def set_active(key: str) -> None:
@@ -610,8 +671,9 @@ def vorlage(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker") ->
     )
 
 
-def create(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker") -> Path:
-    """Legt Persoenlichkeiten/<slug>.md an (überschreibt nie – hängt eine Zahl an)."""
+def create(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker", text: str | None = None) -> Path:
+    """Legt Persoenlichkeiten/<slug>.md an (überschreibt nie – hängt eine Zahl an). `text`: fertiger Inhalt
+    statt der Vorlage."""
     DIR.mkdir(parents=True, exist_ok=True)
     name = _eindeutiger_name(name.strip())
     key = slug(name)
@@ -622,7 +684,7 @@ def create(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker") -> 
     while path.exists():
         path = DIR / f"{key}-{n}.md"
         n += 1
-    path.write_text(vorlage(name.strip(), kurz, geschlecht, ton), encoding="utf-8")
+    path.write_text(text or vorlage(name.strip(), kurz, geschlecht, ton), encoding="utf-8")
     return path
 
 

@@ -74,4 +74,3 @@ mit `.sha256`. Mit einem Zertifikat `CN=NemiCLI` (einmalig `python zertifikat.py
 - [Ollama](https://ollama.com/download), LM Studio, Jan, ein llama.cpp-Server oder vLLM – erscheinen von selbst
   unter `/model`
 - Chrome für die [Erweiterung](../chrome-erweiterung/LIESMICH.md)
-- NVIDIA TensorRT for RTX (eigene Lizenz, selbst laden) – siehe [Modelle](Modelle.md#tensorrt-rtx)

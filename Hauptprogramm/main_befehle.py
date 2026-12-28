@@ -965,6 +965,8 @@ async def switch_model(ref: str, backend, model, strength):
             where = f"lokal über die Reserve llama.cpp {llamareserve.aktiv()}"
         else:
             where = "lokal im eigenen Motor – das erste Laden dauert ein paar Sekunden"
+    elif M.split_ref(ref)[0] == "neutrino":
+        where = "lokal über fermion-research – die erste Antwort dauert, bis das Modell geladen ist"
     else:
         where = "in der Cloud"
     ui.success(f"Modell aktiv: {ref}  ({where})")
@@ -1157,12 +1159,39 @@ async def charakter_zentrale(ctx: "Ctx") -> None:
         ui.success("🎭 Das Charakter-Fenster öffnet sich: oben deine Charaktere, darunter Kern, Aussehen und mehr.")
 
 
+async def leerer_chat() -> None:
+    """/charakter chat: frischer Chat im Terminal mit einer KI ohne Charakter. Aus dem Gespräch entsteht einer
+    (charakter_entwurf). Ein angefangenes Gespräch ohne Charakter geht auf Wunsch weiter."""
+    import profilordner
+    offen = PS.leer(str(config.load().get("leer_offen") or ""))
+    if offen is not None and profilordner.ordner("Chats", offen.name, anlegen=False).is_dir():
+        wahl = await ask_confirm("Ihr habt schon angefangen. Wie soll es losgehen?",
+                                 [("neu", "🌱 Ganz neu anfangen"), ("weiter", "💬 Da weiter, wo ihr wart"),
+                                  ("x", "Abbrechen")])
+        if wahl == "x":
+            return
+        if wahl == "neu":
+            offen = None
+    else:
+        offen = None
+    p = offen or PS.leer_neu()
+    config.update(leer_offen=p.key)
+    PS.set_active(p.key)
+    if hasattr(ui.TUI, "clear"):
+        ui.TUI.clear()
+    _neuer_chat_nach_wechsel()
+    ui.info("🌱 Hier ist noch niemand. Schreib einfach los.")
+
+
 async def charakter_menu(arg: str) -> None:
     """/charakter <name | neu | bearbeiten | liste> – direkt setzen, neue anlegen, die aktive im
     Terminal bearbeiten oder das Menü im Terminal; ohne Zusatz öffnet der Aufrufer das Fenster."""
     arg = arg.strip()
     if arg.lower() in ("neu", "new", "anlegen", "+"):
         await neue_persoenlichkeit()
+        return
+    if arg.lower() == "chat":
+        await leerer_chat()
         return
     if arg.lower() == "bearbeiten":
         p = PS.active()
@@ -1223,15 +1252,16 @@ def model_completions() -> dict[str, str]:
 
 
 async def _einlesen_starten(ctx: "Ctx") -> None:
-    """/einlesen: den Einlese-Speicher jetzt abarbeiten; hat die GPU keinen Platz, wartet der Durchgang."""
+    """/einlesen: den Einlese-Speicher jetzt abarbeiten. Nur ein Bild, das gerade entsteht, oder ein voller
+    Grafikspeicher hält auf; dann startet der Durchgang gleich danach."""
     import einlesen
     token = await asyncio.to_thread(einlesen.stand)
     if token is None:
         ui.warn("Kein Embedding-Modell da – mit /embeddings eins wählen.")
         return
-    kann, grund = await asyncio.to_thread(memory.gpu_platz)
+    kann, grund = await asyncio.to_thread(_einlesen_frei)
     if not kann:
-        ui.info(f"📦 Gerade geht es nicht: {grund}. Der Speicher wartet und startet von selbst, sobald es geht.")
+        ui.info(f"📦 Vorgemerkt: {grund}. Das Einlesen startet gleich danach von selbst.")
         einlesen_vormerken(ctx.current_chat, gewuenscht=True)
         return
     ui.info(f"📦 {einlesen.kurz(token)} abgetrennt, wird jetzt eingelesen"

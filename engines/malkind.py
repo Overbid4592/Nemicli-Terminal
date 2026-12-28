@@ -286,7 +286,9 @@ def hauptprogramm(argv: list[str]) -> int:
             continue
         if gehalten():                           # Ruhezeit zählt erst nach der Runde
             zuletzt = time.monotonic()
-        if time.monotonic() - zuletzt > ruhe or not _lebt(eltern, eltern_start):
+        if not _lebt(eltern, eltern_start):
+            return 0
+        if time.monotonic() - zuletzt > ruhe:
             return 0
         if malsperre.fremd_will_malen():         # ruhende Gewichte sofort freigeben statt doppelt im Speicher
             _melden("Mal-Prozess endet: ein anderer Prozess will malen")

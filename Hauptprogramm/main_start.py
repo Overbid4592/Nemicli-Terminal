@@ -47,7 +47,7 @@ def _start_gruss(ctx: "Ctx") -> None:
     Chatverlauf). Hat der Nutzer schon losgeschrieben, entfällt er; ohne Modell oder bei Fehler ein Satz
     aus ihren eigenen Sprüchen. Config `start_gruss: false` schaltet ihn ab."""
     import startseite
-    if not config.load().get("start_gruss", True):
+    if not config.load().get("start_gruss", True) or PS.ist_leer():
         return
 
     def ersatz() -> None:
@@ -475,6 +475,7 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             ui.info("📚 Lese die Krea-Prompts aus den Bilder-Ordnern ein …")
             neu, gesamt = await asyncio.to_thread(promptbank.einlesen)
             ui.info("📚 Rechne die Vektoren (Gedächtnis-Modell) …")
+            await asyncio.to_thread(memory.pause_beenden)
             vektoren = await asyncio.to_thread(promptbank.vektorisieren, None, True, 100_000)
             ui.success(f"📚 Prompt-Bibliothek: {neu} neu eingelesen, {gesamt} Krea-Bilder gefunden, "
                        f"{vektoren} Vektoren gerechnet.")
@@ -1637,7 +1638,8 @@ def wache_lauf() -> int:
 
     async def _wecken(alarme, nachhaken: bool = False) -> str:
         name = PS.active().name
-        text = _wecker.auftrag_text(alarme, _zugang.speicher(), name, nachhaken)
+        # Datenbank im Nebenfaden: Während die Wache schreibt, wartet ein Lesen sekundenlang auf das Lock
+        text = await asyncio.to_thread(lambda: _wecker.auftrag_text(alarme, _zugang.speicher(), name, nachhaken))
         raus_hinweis = ""
         for _ in range(1 + ersatzbank.MAX_ERSATZ):      # herausgefiltert: der Ersatz übernimmt den Weckruf
             if (wahl := _weck_ref()) is None:
@@ -1669,8 +1671,10 @@ def wache_lauf() -> int:
         elif fehler:
             antwort = f"⚠️ {fehler}\n\n{antwort}"
         try:                                     # Stand NACH den Urteilen, nicht der vom Weckruf
-            sp = _zugang.speicher()
-            alarme = [sp.alarm(a.id) or a for a in alarme]
+            def nachlesen():
+                sp = _zugang.speicher()
+                return [sp.alarm(a.id) or a for a in alarme]
+            alarme = await asyncio.to_thread(nachlesen)
         except Exception:
             pass
         pfad = _ZP.bericht_pfad("Wache")

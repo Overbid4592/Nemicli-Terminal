@@ -47,7 +47,10 @@ try:
                   "text": _F["text"], "leise": _F["dim"], "gruen": _F["ok"], "gelb": _F["warn"],
                   "rot": _F["fehler"], "grau": _F["blass"]})
     _pt, _rolle_px = _D.groesse, _D.px
-    _DU_GRUND, _DU_RAND = _F["flaeche_hell"], _F["blase_a"]       # Blase des Nutzers im Farbschema
+    _DU, _KI = _D.BLASE_DU, _D.BLASE_KI                           # Grund, Rand, Name
+    if _D.ist_hell():
+        _DU = (_F["flaeche_hell"], _F["blase_a"], THEME["pink"])
+        _KI = (THEME["flaeche"], THEME["rand"], THEME["cyan"])
 except ImportError:
     _D = None
 
@@ -57,7 +60,7 @@ except ImportError:
     def _rolle_px(rolle: str) -> int:
         return 15
 
-    _DU_GRUND, _DU_RAND = "#241a33", "#4c1d95"
+    _DU, _KI = ("#35383f", "#4a4e58", "#c9cdd6"), ("#302d3d", "#454059", "#c4b5fd")
 
 def _rgba(hex_farbe: str, alpha: float) -> str:
     h = hex_farbe.lstrip("#")
@@ -72,20 +75,21 @@ QLabel#name {{ color: {THEME['cyan']}; font-size: {_pt(11):.1f}pt; font-weight: 
 QLabel#status {{ color: {THEME['leise']}; font-size: {_pt(9):.1f}pt; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: {THEME['flaeche3']}; border-radius: 4px; min-height: 24px; }}
+QScrollBar:vertical {{ background: transparent; width: 6px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {THEME['flaeche3']}; border-radius: 3px; min-height: 24px; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QFrame#blase_sie {{ background: {THEME['flaeche']}; border: 1px solid {THEME['rand']};
+QFrame#blase_sie {{ background: {_KI[0]}; border: 1px solid {_KI[1]};
                     border-radius: 16px; border-bottom-left-radius: 6px; }}
-QFrame#blase_du {{ background: {_DU_GRUND}; border: 1px solid {_DU_RAND};
+QFrame#blase_du {{ background: {_DU[0]}; border: 1px solid {_DU[1]};
                    border-radius: 16px; border-bottom-right-radius: 6px; }}
 QFrame#blase_hinweis {{ background: transparent; border: none; }}
 QFrame#blase_sie QLabel, QFrame#blase_du QLabel {{ background: transparent; border: none; }}
 QFrame#blase_sie QLabel#text {{ font-size: {_rolle_px('ki')}px; }}
 QFrame#blase_du QLabel#text {{ font-size: {_rolle_px('du')}px; }}
 QLabel#hinweis {{ color: {THEME['leise']}; font-size: {_pt(9):.1f}pt; font-style: italic; }}
-QLabel#wer_sie {{ color: {THEME['cyan']}; font-size: {_pt(8.5):.1f}pt; font-weight: bold; }}
-QLabel#wer_du {{ color: {THEME['pink']}; font-size: {_pt(8.5):.1f}pt; font-weight: bold; }}
+QLabel#wer_sie {{ color: {_KI[2]}; font-size: {_pt(8.5):.1f}pt; font-weight: bold; }}
+QLabel#wer_du {{ color: {_DU[2]}; font-size: {_pt(8.5):.1f}pt; font-weight: bold; }}
 QPlainTextEdit#eingabe {{ background: {THEME['flaeche2']}; border: 1px solid {THEME['rand']};
                           border-radius: 14px; padding: 8px 10px; selection-background-color: {THEME['cyan']}; }}
 QPlainTextEdit#eingabe:focus {{ border: 1px solid {THEME['cyan']}; }}

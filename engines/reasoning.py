@@ -20,6 +20,8 @@ BUDGETS = {"schnell": 4096, "low": 6144, "normal": 8192, "stark": 16384, "max": 
 UNKNOWN_BUDGET = 65536      # Deckel für Modelle ohne Denkstufen-Profil (Haupt-Agent)
 HELPER_BUDGET = 4096        # Helfer schreiben keine Romane – kurz helfen, Bericht abgeben
 EFFORTS = {"schnell": "low", "low": "low", "normal": "medium", "stark": "high", "max": "high"}
+NEUTRINO_EFFORTS = {"schnell": "none", "low": "none", "normal": "none", "stark": "medium", "max": "high"}
+NEUTRINO_BUDGET = 12288     # Denken und Antwort zusammen; der Rest des Kontexts gehört dem Gespräch
 # Ollama-Cloud-Modelle, die nur Denken an/aus kennen: die Stufen unterscheidet der gemeinsame Deckel für Denken
 # und Antwort (schnell denkt nicht, max lässt die volle Länge).
 AN_AUS_BUDGETS = {"schnell": 4096, "low": 6144, "normal": 8192, "stark": 16384, "max": UNKNOWN_BUDGET}
@@ -190,6 +192,8 @@ def profile(ref: str | None) -> str | None:
             return "ollama_cloud"
     if provider == "moonshot" and cloud_info(ollama_family(model)) is not None:
         return "moonshot"            # Kimi direkt beim Hersteller: dieselben Stufen, reasoning_effort oben
+    if provider == "neutrino":
+        return "neutrino"
     if provider in ("openai", "chatgpt"):
         # Offizielle datierte Snapshots derselben bekannten Modellfamilien (ChatGPT-Konto: dieselben Namen).
         if _openai_basis(model) in _OPENAI_MODELS:
@@ -234,6 +238,11 @@ def request_options(provider: str, model: str, strength: str | None,
             # ohne Angabe gilt ihr eigenes Maximum. Der kleine Helfer-Deckel passt überall.
             return {"max_tokens": HELPER_BUDGET} if helper else {}
         return {"max_tokens": HELPER_BUDGET if helper else UNKNOWN_BUDGET}
+    if kind == "neutrino":
+        # Stufen des Programms: none, low, medium, high. Ohne Denken hält das Modell eine Rolle am besten.
+        strength = normalize_strength(strength)
+        return {"max_tokens": HELPER_BUDGET if helper else min(BUDGETS[strength], NEUTRINO_BUDGET),
+                "reasoning_effort": "none" if helper else NEUTRINO_EFFORTS[strength]}
     if kind == "moonshot":
         # Ohne Deckel gilt das Maximum des Herstellers (131.072); temperature & Co. sind dort fest.
         opts = {"max_completion_tokens": CLOUD_HELPER_BUDGET} if helper else {}
@@ -310,6 +319,10 @@ def strength_menu(ref: str | None) -> dict[str, str]:
                 umfang = "Antwort bis 65.536"
             out[key] = f"{txt} · Kontext {ctx} Tokens · {umfang}"
         return out
+    if kind == "neutrino":
+        stufen = {"none": "Denken aus", "medium": "mittlere Denkstufe", "high": "hohe Denkstufe"}
+        return {key: f"{stufen[NEUTRINO_EFFORTS[key]]} · bis zu " + f"{min(b, NEUTRINO_BUDGET):,}".replace(",", ".")
+                + " Tokens" for key, b in BUDGETS.items()}
     if kind == "kimi":
         return {key: "Thinking an · bis zu " + f"{budget:,}".replace(",", ".")
                 + " Tokens für Denken und Antwort" for key, budget in BUDGETS.items()}

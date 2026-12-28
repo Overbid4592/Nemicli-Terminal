@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import re
+import sys
 import threading
 import time
 import weakref
@@ -989,7 +990,6 @@ def _motor_laden(name: str):
     _hilfskopf_anbinden(engine, datei)
     if experten_laden(name, engine):
         _DBG.ereignis("Experten-Lager: Zählung vom letzten Mal übernommen")
-    _trt_anbinden(engine, datei)
     _motor = (datei, _schluessel(name), engine)
     if _abbestellt != auftrag:                       # während des Ladens abgewählt: gleich wieder frei
         del engine
@@ -999,20 +999,6 @@ def _motor_laden(name: str):
     _leerlauf_starten()
     _lora_abgleich(engine, datei)
     return engine
-
-
-def _trt_anbinden(engine, datei) -> None:
-    """TensorRT-RTX abgelegt (Models/TensorRT-RTX): lange Prompts liest ein TensorRT-Netz, die Antwort
-    schreibt der GGUF-Motor (trtmotor.chat). Abschalten: Config trt_chat = false."""
-    if ist_fremd(engine) or not _config().get("trt_chat", True):
-        return
-    try:
-        from trtmotor import chat as TC
-        grund = TC.anbinden(engine, datei)
-        if grund:
-            _DBG.ereignis(f"TensorRT-Leser: {grund}")
-    except Exception as exc:
-        _DBG.ereignis(f"TensorRT-Leser nicht angebunden: {exc}")
 
 
 _ERGEBNIS = "Ergebnis von '"                 # Werkzeug-Ergebnisse stehen als Nachricht der Rolle user im Verlauf
@@ -1239,12 +1225,6 @@ def entladen(grund: str = "") -> None:
             datei, _, engine = _motor
             _motor = None
             try:
-                if not ist_fremd(engine):                # llama.cpp hat kein TensorRT-Netz (_trt_anbinden)
-                    from trtmotor import chat as TC
-                    TC.abbinden(engine)
-            except Exception:
-                pass
-            try:
                 experten_speichern(Path(datei).parent.name, engine)
             except Exception:                        # nur ein Vorteil fürs nächste Laden
                 pass
@@ -1345,6 +1325,8 @@ def _bild_beginnt() -> None:
         memory.gpu_freigeben()
     except Exception:
         pass
+    if (nt := sys.modules.get("neutrino")) is not None:
+        nt.bild_beginnt()                            # eigener Prozess: endet, startet mit der nächsten Frage neu
     engine = _motor[2] if _motor is not None else None
     if engine is None:
         return

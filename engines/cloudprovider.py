@@ -55,6 +55,9 @@ class Provider:
         if self.keyless:
             # Keyless-Anbieter sind lokal: nur „verfügbar", wenn der Dienst läuft.
             import providers
+            if self.id == "neutrino":               # startet erst mit der ersten Frage: eingerichtet zählt
+                import neutrino
+                return neutrino.vorhanden()
             return providers.ollama_reachable() if self.id == "ollama" else providers.lokal_erreichbar(self.list_url)
         return bool(self.key())
 

@@ -16,6 +16,7 @@ from PySide6.QtCore import Property, QBuffer, QIODevice, QObject, QUrl, Signal, 
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+import office_assistenz as AS
 import office_aussehen as OA
 import office_fenster as OF
 import office_sicherung as SI
@@ -155,6 +156,7 @@ class Bruecke(QObject):
     kopfGeaendert = Signal()
     startGeaendert = Signal()
     zuletztGeaendert = Signal()
+    assistenzGeaendert = Signal()
 
     def __init__(self, fenster):
         super().__init__()
@@ -164,6 +166,7 @@ class Bruecke(QObject):
         self.eintraege: list[dict] = []
         self.suche = ""
         self.rettung = ""
+        self._gesicht: tuple = (None, "")
         self._mal = _png_url(mal_icon(108))
         self._mal_klein = _png_url(mal_icon(32))
 
@@ -185,6 +188,18 @@ class Bruecke(QObject):
         return [{"app": app, "zeichen": z, "bild": self._mal if app == "malen" else "", "titel": t, "unter": u,
                  "von": APP_FARBEN[app][0], "bis": APP_FARBEN[app][1]} for z, t, u, app in KACHELN]
 
+    def _assistenz(self) -> dict:
+        p = getattr(self.fenster, "person", {})
+        g, bild = p.get("geschlecht", ""), (p.get("bild", ""), p.get("name", ""))
+        if bild != self._gesicht[0]:
+            self._gesicht = (bild, _png_url(AS.gesicht(*bild, 62)))
+        return {"titel": AS.rolle(g), "text": AS.einladung(g), "bild": self._gesicht[1]}
+
+    def _aufgaben(self) -> list:
+        return [AS.zeile(a) for a in getattr(self.fenster, "aufgaben", [])]
+
+    assistenz = Property("QVariant", _assistenz, notify=assistenzGeaendert)
+    aufgaben = Property("QVariant", _aufgaben, notify=assistenzGeaendert)
     kopf = Property("QVariant", _kopf, notify=kopfGeaendert)
     start = Property("QVariant", _start, notify=startGeaendert)
     zuletzt = Property("QVariant", _zuletzt, notify=zuletztGeaendert)
@@ -248,6 +263,18 @@ class Bruecke(QObject):
             f.oeffnen_dialog()
         elif app in ("schreiben", "tabelle", "malen", "datenbank"):
             f.neu(app)
+
+    @Slot()
+    def aufgabeGeben(self) -> None:  # noqa: N802
+        self.fenster.assistenz_oeffnen()
+
+    @Slot(str)
+    def aufgabeOeffnen(self, nr: str) -> None:  # noqa: N802
+        self.fenster.assistenz_oeffnen(nr)
+
+    @Slot(str)
+    def aufgabeLoeschen(self, nr: str) -> None:  # noqa: N802
+        self.fenster.aufgabe_loeschen(nr)
 
     @Slot(str)
     def suchen(self, text: str) -> None:
@@ -323,6 +350,9 @@ class StartQuick(QuickTeil):
 
     def name_setzen(self, name: str) -> None:
         self.bruecke.name_setzen(name)
+
+    def assistenz_neu(self) -> None:
+        self.bruecke.assistenzGeaendert.emit()
 
     def auffrischen(self) -> None:
         self.bruecke.auffrischen()

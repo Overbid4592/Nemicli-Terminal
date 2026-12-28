@@ -253,6 +253,8 @@ async def selbstentwurf_takt_lauf(ctx: "Ctx") -> bool:
     if backend is None or not LS.selbstentwurf_an() or sicherheit.vordergrund_grund():
         return False
     p = PS.active()
+    if PS.ist_leer(p):
+        return False
     if not LS.selbstentwurf_faellig(p.name) or not _selbstentwurf_darf(ref)[0]:
         return False
     async with TURN_LOCK:
@@ -2507,6 +2509,282 @@ async def start_buehne(ctx: "Ctx"):
     return bruecke
 
 
+class AssistenzDienst:
+    """🤝 Assistenz von Nemi Office: führt Aufgaben aus (buero/assistenz_lauf.py), auch wenn das Fenster zu ist.
+
+    Das Denken übernimmt das Cloud-Modell der Sitzung mit eigenem Backend neben dem Chat; mit einem lokalen Modell
+    teilt sie es sich mit dem Chat. Inhalte gehen weder ins Gedächtnis noch in Protokolle."""
+
+    FRIST = 600
+
+    def __init__(self):
+        self.ab = None
+        self.laeufe: dict[str, dict] = {}              # Aufgabe -> {"a", "macht", "faden"}
+        self.backends: dict[str, object] = {}
+        self.ctx = self.loop = self.senden = self.malen = self.sperre = None
+        self._halten: set = set()
+
+    def anbinden(self, ctx, loop, senden, malen) -> None:
+        if loop is not self.loop:
+            self.laeufe, self.backends, self.sperre = {}, {}, asyncio.Lock()
+        self.ctx, self.loop, self.senden, self.malen = ctx, loop, senden, malen
+
+    def annehmen(self, a: dict) -> None:
+        """Auftrag aus dem Fenster (Lese-Faden der Brücke)."""
+        self.loop.call_soon_threadsafe(lambda: self._planen(self._auftrag(a)))
+
+    def _planen(self, arbeit):
+        faden = self.loop.create_task(arbeit)
+        self._halten.add(faden)
+        faden.add_done_callback(self._halten.discard)
+        return faden
+
+    async def _auftrag(self, a: dict) -> None:
+        from buero import assistenz as A
+        from buero import unterlagen as U
+        art, nr = str(a.get("art") or ""), str(a.get("aufgabe") or "")
+        if self.ab is None or self.ab.ordner != A.standard_ordner():
+            self.ab = A.Ablage()
+        try:
+            if art == "stopp":
+                if nr in self.laeufe:
+                    self.laeufe[nr]["faden"].cancel()
+                return
+            if art == "liste":
+                await self._liste()
+                return
+            if art not in ("oeffnen", "senden", "weiter", "erlauben", "loeschen", "neu_anfangen"):
+                return
+            async with self.sperre:
+                if not self.ab.fach.belegen():
+                    self._hinweis(a, "Die Assistenz arbeitet gerade in einem anderen NemiCLI-Fenster.")
+                    return
+                try:
+                    if art == "neu_anfangen":
+                        self.ab.fach.freigeben()
+                        self.ab.neu_anfangen()
+                    self.ab.oeffnen()
+                    await getattr(self, f"_{art}")(a, nr)
+                finally:
+                    self._freigeben()
+            if art in ("loeschen", "neu_anfangen"):
+                await self._liste()
+        except U.Unlesbar as e:
+            self._hinweis(a, str(e), neu_anfangen=self.ab.fach.vorhanden() and self.ab.fach._schluessel is None)
+        except Exception as e:
+            self._hinweis(a, fehlertext.klar(e))
+
+    def _freigeben(self) -> None:
+        if not self.laeufe and self.ab is not None:
+            self.ab.fach.freigeben()
+
+    async def _nichts(self, _a: dict, _nr: str) -> None:
+        pass
+
+    _neu_anfangen = _nichts
+
+    def _hinweis(self, a: dict, text: str, **mehr) -> None:
+        self.senden({"art": "hinweis", "aufgabe": str(a.get("aufgabe") or ""), "marke": a.get("marke"), "text": text, **mehr})
+
+    def _zeigen(self, a: dict, marke=None) -> None:
+        from buero import assistenz as A
+        self.senden({"art": "aufgabe", "aufgabe": A.fuers_fenster(a), "kurz": A.kurz(a), "marke": marke,
+                     "macht": self.laeufe.get(a["id"], {}).get("macht", "")})
+
+    async def _liste(self) -> None:
+        from buero import unterlagen as U
+        alle = []
+        if self.ab.fach.vorhanden():
+            try:
+                alle = await asyncio.to_thread(self.ab.liste)
+            except U.Unlesbar:
+                pass                                   # gemeldet wird es beim Öffnen einer Aufgabe
+        verwaist = [z for z in alle if z["status"] == "laeuft" and z["id"] not in self.laeufe]
+        if verwaist and self.ab.fach.belegen():        # keine andere Sitzung arbeitet daran: unterbrochen
+            for z in verwaist:
+                z["status"] = "angehalten"
+            self._freigeben()
+        self.senden({"art": "liste", "aufgaben": [{**z, "macht": self.laeufe.get(z["id"], {}).get("macht", "")}
+                                                  for z in alle]})
+
+    def _holen(self, nr: str) -> dict:
+        if nr in self.laeufe:
+            return self.laeufe[nr]["a"]
+        a = self.ab.laden(nr)
+        if a["status"] == "laeuft":
+            a["status"] = "angehalten"
+        return a
+
+    async def _oeffnen(self, _a: dict, nr: str) -> None:
+        self._zeigen(self._holen(nr))
+
+    async def _loeschen(self, _a: dict, nr: str) -> None:
+        if nr not in self.laeufe:
+            self.ab.loeschen(nr)
+
+    async def _senden(self, a: dict, nr: str) -> None:
+        import base64
+        from buero import assistenz as A
+        aufgabe = self._holen(nr) if nr else self.ab.neu(PS.active().name)
+        text, namen, fehlt = str(a.get("text") or "").strip()[:50_000], [], []
+        for roh in [p for p in a.get("dateien") or [] if isinstance(p, str)][:50]:
+            p = Path(roh)
+            try:
+                if not roh.startswith(("\\\\", "//")) and p.is_absolute() and p.is_dir():
+                    namen.append(await asyncio.to_thread(A.ordner_dazu, aufgabe, p))
+                    continue
+                if roh.startswith(("\\\\", "//")) or not p.is_absolute() or not p.is_file():
+                    raise A.Abgelehnt(f"„{p.name}“ ist nicht auf diesem PC")
+                namen.append(await asyncio.to_thread(A.anhang_dazu, self.ab, aufgabe, p))
+            except (A.Abgelehnt, OSError) as e:
+                fehlt.append(str(e) if isinstance(e, A.Abgelehnt) else f"„{p.name}“: {fehlertext.klar(e)}")
+        for b in [b for b in a.get("bilder") or [] if isinstance(b, str)][:10]:
+            try:
+                daten = base64.b64decode(b, validate=True)
+                A.foto_jpeg(daten, 200)
+                namen.append(A.anhang_daten(self.ab, aufgabe, "Bild.jpg", daten, "bild"))
+            except ValueError as e:
+                fehlt.append(str(e))
+        if not text and not namen:
+            self._hinweis(a, "\n".join(fehlt) or "Da kam nichts an.")
+            return
+        aufgabe["gespraech"].append({"von": "du", "text": text, "anhaenge": namen, "hinweis": " · ".join(fehlt),
+                                     "zeit": A.jetzt()})
+        self.ab.speichern(aufgabe)
+        self._starten(aufgabe, a.get("marke"))
+
+    async def _weiter(self, _a: dict, nr: str) -> None:
+        self._starten(self._holen(nr))
+
+    async def _erlauben(self, a: dict, nr: str) -> None:
+        kennung = str(a.get("anbieter") or "")
+        if kennung and kennung == self._anbieter(await asyncio.to_thread(self._foto_ref))[0]:
+            config.update(unterlagen_erlaubt=sorted({*(config.load().get("unterlagen_erlaubt") or []), kennung}))
+        self._starten(self._holen(nr))
+
+    # Modelle
+    def _foto_ref(self) -> str | None:
+        """Eigene Wahl, sonst das aktive oder ein anderes eingestelltes Cloud-Modell, das Bilder sieht."""
+        import ersatzbank
+        import wachezentrale
+        cfg, raus = config.load(), set(ersatzbank.rausgeflogen())
+        for ref in (cfg.get("unterlagen_modell"), cfg.get("model"), *ersatzbank.liste(), wachezentrale.modell(cfg)):
+            if isinstance(ref, str) and ersatzbank.ist_cloud(ref) and ref not in raus and _modell_sieht(ref):
+                return ref
+        return None
+
+    @staticmethod
+    def _anbieter(ref: str | None) -> tuple[str, str]:
+        kennung = M.split_ref(ref)[0] if ref else ""
+        return kennung, getattr(P.get(kennung), "label", "") or kennung
+
+    @staticmethod
+    def _erlaubt(kennung: str) -> bool:
+        return bool(kennung) and kennung in (config.load().get("unterlagen_erlaubt") or [])
+
+    async def _backend(self, ref: str):
+        if ref not in self.backends:
+            self.backends[ref] = await cloud_backend(ref)
+        return self.backends[ref]
+
+    async def _fragen(self, ref: str | None, prompt: str, system: str, mehr: bool) -> tuple[str, bool]:
+        from buero import frage as BF
+
+        async def los(b) -> tuple[str, bool]:
+            if callable(getattr(type(b), "ask_arbeit", None)):
+                return await (b.ask_arbeit(prompt, system, mehr=True) if mehr else b.ask_arbeit(prompt, system))
+            return await b.ask_once(prompt, system), False
+        if ref is not None:
+            antwort, gekuerzt = await asyncio.wait_for(los(await self._backend(ref)), self.FRIST)
+        else:
+            async with TURN_LOCK:
+                antwort, gekuerzt = await los(self.ctx.backend)
+        return BF.antwort_sauber(antwort), bool(gekuerzt)
+
+    async def _foto(self, ref: str | None, daten: bytes, frage: str) -> str:
+        import base64
+        from buero import assistenz as A
+        from buero import assistenz_lauf as AL
+        from buero import frage as BF
+        kennung = self._anbieter(ref)[0]
+        if ref is None:
+            raise RuntimeError("Zum Lesen von Fotos brauche ich ein Cloud-Modell, das Bilder sehen kann. "
+                               "Im Terminal wählst du mit /model eins aus.")
+        if not self._erlaubt(kennung):
+            raise AL.ErlaubnisFehlt("Fotos noch nicht freigegeben")
+        roh = base64.b64encode(await asyncio.to_thread(A.foto_jpeg, daten)).decode("ascii")
+        teil = ({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": roh}}
+                if kennung == "anthropic" else {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{roh}"}})
+        b = await self._backend(ref)
+        return BF.antwort_sauber(await asyncio.wait_for(
+            b.ask_messages("", [{"role": "user", "content": [{"type": "text", "text": frage}, teil]}]), 180))
+
+    # Lauf
+    def _starten(self, a: dict, marke=None) -> None:
+        if a["id"] in self.laeufe:                     # sie arbeitet schon: das Neue nimmt sie gleich mit
+            self._zeigen(a, marke)
+            return
+        a.update(status="laeuft", fehler="", wer=PS.active().name)
+        self.laeufe[a["id"]] = {"a": a, "macht": "fängt an …", "faden": None}
+        self._zeigen(a, marke)
+        self.laeufe[a["id"]]["faden"] = self._planen(self._laufen(a))
+
+    async def _laufen(self, a: dict) -> None:
+        import debugbericht as _DBG
+        import ersatzbank
+        import profilordner
+        import webfetch
+        from buero import assistenz_lauf as AL
+        start, frage = time.monotonic(), None
+
+        def melden(aufgabe: dict, was: str) -> None:
+            if aufgabe["id"] in self.laeufe:
+                self.laeufe[aufgabe["id"]]["macht"] = was
+            self._zeigen(aufgabe)
+        try:
+            foto_ref = await asyncio.to_thread(self._foto_ref)
+            kennung, anbieter = self._anbieter(foto_ref)
+            aktiv = getattr(self.ctx, "model", None) or config.load().get("model")
+            ref = aktiv if isinstance(aktiv, str) and ersatzbank.ist_cloud(aktiv) else (
+                foto_ref if self._erlaubt(kennung) else None)
+            if ref is None and not hasattr(self.ctx.backend, "ask_once"):
+                raise RuntimeError("Kein Modell verbunden. Im Terminal wählst du mit /model eins aus.")
+            a["modell"] = ref or getattr(self.ctx, "model", "") or "lokal"
+            p = PS.active()
+            rolle = {"m": "der Assistent", "n": "die Assistenz"}.get(PS.geschlecht(p), "die Assistentin")
+            zugang = AL.Zugang(fragen=lambda t, s, mehr: self._fragen(ref, t, s, mehr),
+                               foto=lambda daten, f: self._foto(foto_ref, daten, f), malen=self.malen,
+                               suchen=webfetch.search, seite=lambda u, teil: webfetch.fetch_ergebnis(u, teil)[0],
+                               melden=melden)
+            await AL.Lauf(self.ab, a, profilordner.ordner("Office"), zugang,
+                          AL.system(p.name, getattr(p, "kurz", ""), rolle, getattr(p, "text", ""))).laufen()
+            _DBG.ereignis(f"Office-Assistenz: fertig · {ref or 'lokal'} · {time.monotonic() - start:.0f} s", speicher=False)
+        except asyncio.CancelledError:
+            a["status"] = "angehalten"
+        except AL.ErlaubnisFehlt:
+            a["status"] = "angehalten"
+            frage = {"art": "erlauben", "aufgabe": a["id"], "anbieter": kennung, "name": anbieter}
+        except Exception as e:
+            _DBG.ereignis(f"Office-Assistenz: abgebrochen – {type(e).__name__}", speicher=False)
+            a["status"] = "fehler"
+            a["fehler"] = ("Das Modell hat zu lange nicht geantwortet." if isinstance(e, asyncio.TimeoutError)
+                           else fehlertext.klar(e))
+        finally:
+            self.laeufe.pop(a["id"], None)
+            try:
+                self.ab.speichern(a)
+            except Exception as e:
+                a["fehler"] = a.get("fehler") or f"Das ließ sich nicht speichern: {fehlertext.klar(e)}"
+            if not self.sperre.locked():
+                self._freigeben()
+            self._zeigen(a)
+            if frage:
+                self.senden(frage)
+
+
+ASSISTENZ = AssistenzDienst()
+
+
 async def start_office(ctx: "Ctx"):
     """Brücke zu Nemi Office (/office): Stand senden und Fragen der Seitenleiste mit dem Modell der Sitzung
     beantworten. Das Fenster setzt Antworten nur auf Klick ins Dokument; hier wird nichts geschrieben."""
@@ -2531,6 +2809,7 @@ async def start_office(ctx: "Ctx"):
     def stand(_a: dict | None = None) -> None:
         p = PS.active()
         senden("stand", name=p.name, ordner=str(profilordner.ordner("Office")), gesichter=gesichter(),
+               geschlecht=PS.geschlecht(p),
                modell=bool(ctx.backend is not None and hasattr(ctx.backend, "ask_once")))
 
     async def fragen_ki(prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
@@ -2572,7 +2851,7 @@ async def start_office(ctx: "Ctx"):
 
     malen_lock = asyncio.Lock()
 
-    async def malen(nr: int, prompt: str, *, size=None, vorlage: str | None = None,
+    async def malen(nr: int | None, prompt: str, *, size=None, vorlage: str | None = None,
                     staerke: float | None = None) -> tuple[bool, str, str]:
         """Ein Bild für das Dokument malen – ohne TURN_LOCK: das Terminal bleibt frei (die GPU teilt paint selbst ein,
         ein lokales Sprachmodell wartet solange im RAM). `vorlage`/`staerke`: umzeichnen (Krea 2).
@@ -2592,8 +2871,9 @@ async def start_office(ctx: "Ctx"):
                     return False, hinweis, ""
         except Exception:
             pass
-        senden("status", id=nr, text=("zeichnet die Leinwand um …" if vorlage else "malt das Bild …")
-               + " (das Terminal bleibt frei)")
+        if nr is not None:
+            senden("status", id=nr, text=("zeichnet die Leinwand um …" if vorlage else "malt das Bild …")
+                   + " (das Terminal bleibt frei)")
         async with malen_lock:
             pfad = await asyncio.to_thread(lambda: imagegen.paint(prompt, size=size, vorlage=vorlage, staerke=staerke))
         return True, f"Gemalt: {Path(pfad).name}", str(pfad)
@@ -2824,7 +3104,11 @@ async def start_office(ctx: "Ctx"):
         vorlese_nr[0] += 1
         stimme.stopp()
 
+    ASSISTENZ.anbinden(ctx, loop, lambda ev: bruecke is not None and bruecke.senden({"t": "assistenz", **ev}),
+                       lambda prompt: malen(None, prompt))
+
     handlers = {"stand": stand, "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp,
+                "assistenz": ASSISTENZ.annehmen,
                 "vorlesen": lambda a: asyncio.run_coroutine_threadsafe(vorlesen(str(a.get("text") or "")), loop),
                 "vorlesen_stopp": vorlesen_stopp}
     bruecke = gui_bruecke.GuiBruecke(loop, handlers)
@@ -5331,6 +5615,18 @@ async def start_charaktere(ctx: "Ctx"):
             senden("fehler", text=f"{zeile}: {fehlertext.klar(e)}")
         liste()
 
+    async def chatten(_a: dict) -> None:
+        """💬 Im Chat: frischer Chat im Terminal mit einer KI ohne Charakter."""
+        if not ki_bereit():
+            return
+        if TURN_LOCK.locked():
+            senden("fehler", text="Die KI ist gerade beschäftigt – gleich noch einmal klicken.")
+            return
+        senden("chat_laeuft")                    # zuerst Platz machen: Im Terminal kann eine Frage kommen
+        async with TURN_LOCK:
+            await handle_line(ctx, "/charakter chat")
+        liste()
+
     async def kopie(a: dict) -> None:
         try:
             async with TURN_LOCK:
@@ -5370,6 +5666,7 @@ async def start_charaktere(ctx: "Ctx"):
         "start": lambda a: loop.call_soon_threadsafe(start, a),
         "liste": lambda a: loop.call_soon_threadsafe(liste, a),
         "aktion": lambda a: plane(aktion(a)),
+        "chatten": lambda a: plane(chatten(a)),
         "kopie": lambda a: plane(kopie(a)),
         "loeschen": lambda a: plane(loeschen(a)),
         "vorschlaege": lambda a: plane(vorschlaege(a)),
@@ -5438,7 +5735,7 @@ def _sprueche_im_hintergrund(ctx: "Ctx | None" = None) -> None:
     schreibt sie sie jetzt im Hintergrund (ein kurzer Aufruf). Beim nächsten Gruß
     spricht dann sie – nicht ein fester Spruchzettel."""
     ctx = ctx or AKTIVER_CTX
-    if ctx is None or ctx.backend is None or mascot.hat_sprueche():
+    if ctx is None or ctx.backend is None or PS.ist_leer() or mascot.hat_sprueche():
         return
 
     async def _lauf():
@@ -5499,6 +5796,8 @@ async def make_backend(ref: str, carry: list | None, strength: str = M.DEFAULT_S
 
     if provider != "gguf" and "gguflokal" in sys.modules:
         sys.modules["gguflokal"].entladen()          # anderes Modell: VRAM freigeben
+    if provider != "neutrino" and "neutrino" in sys.modules:
+        await asyncio.to_thread(sys.modules["neutrino"].stoppen, "Modellwechsel")
     if provider == "anthropic":
         backend = await cloud_backend(ref, strength)
     elif provider == "gguf":
@@ -5540,12 +5839,19 @@ def _cloud_backend_bauen(ref: str, strength: str):
     if not prov.available():
         if prov.kind == "chatgpt":
             raise RuntimeError("Das ChatGPT-Konto ist nicht (mehr) angemeldet – /model chatgpt anmelden.")
+        if provider == "neutrino":
+            import neutrino
+            raise RuntimeError(f"Neutrino-2 ist nicht eingerichtet: {neutrino.GEWICHTE} und venv/ mit fermion-research "
+                               f"gehören nach {neutrino.ordner()}.")
         raise RuntimeError(f"Kein Key für {prov.label} – {prov.env} in der .env setzen.")
     # OpenAI über die Responses API (empfohlen; Config openai_api = "chat" nimmt Chat Completions),
     # das ChatGPT-Konto geht nur so
     if provider == "chatgpt" or (provider == "openai" and config.load().get("openai_api", "responses") != "chat"):
         from openai_responses import ResponsesChat
         return ResponsesChat(provider, model_id, strength=strength)
+    if provider == "neutrino":
+        from neutrinochat import NeutrinoChat
+        return NeutrinoChat(model_id, strength=strength)
     from cloud import CloudChat
     return CloudChat(provider, model_id, strength=strength)
 
@@ -5601,6 +5907,7 @@ QUELLEN_ALLE_S = 900.0     # so oft liest er auch Berichte, Wissen und Bilder
 TAKT_PRUEF_S = 30.0        # so oft schaut der Takt nach, ob er fällig ist
 SPEICHER_PRUEF_S = 3.0     # so oft zeigt der Balken beim Einlesen den neuen Füllstand
 EINLESEN_PRUEF_S = 30.0    # so oft schaut ein wartender Durchgang, ob es jetzt geht
+EINLESEN_WUNSCH_S = 1.0    # … wenn der Nutzer ihn will
 EINLESEN_PAUSE_S = 60.0    # frühestens so lange nach einem Durchgang der nächste
 EINLESEN_FEHLER_S = 1800.0 # nach einem misslungenen Durchgang
 SPEICHER_MELDEN_TOKEN = 5000   # ab so viel Bewegung steht der Füllstand im Debugbericht
@@ -5661,36 +5968,70 @@ def einlesen_vormerken(chat_id=None, gewuenscht: bool = False) -> None:
         _BIB["einlesen"] = asyncio.create_task(_einlesen_warten())
 
 
+def _sprachmodell_geladen() -> bool:
+    lokal, neutrino = sys.modules.get("gguflokal"), sys.modules.get("neutrino")
+    return (lokal is not None and lokal._motor is not None) or (neutrino is not None and neutrino.laeuft())
+
+
+def _einlesen_frei() -> tuple[bool, str]:
+    """Kann ein gewünschter Durchgang jetzt starten? Ein lokales Sprachmodell macht dafür Platz (_einlesen_laufen)."""
+    import hintergrund
+    if (e := hintergrund.gpu_belegt()) is not None:
+        return False, f"auf der Grafikkarte läuft gerade „{e['titel']}“"
+    kann, grund = memory.gpu_platz(gewuenscht=True)
+    if not kann and not memory.wird_gemalt() and _sprachmodell_geladen():
+        return True, ""
+    return kann, grund
+
+
+async def _einlesen_schlafen() -> None:
+    """Bis zum nächsten Nachsehen; ein Wunsch des Nutzers weckt sofort."""
+    ende = time.monotonic() + EINLESEN_PRUEF_S
+    while True:
+        await asyncio.sleep(EINLESEN_WUNSCH_S)
+        if _BIB["gewuenscht"] or time.monotonic() >= ende:
+            return
+
+
 async def _einlesen_warten() -> None:
-    """Startet den Durchgang, sobald keine Runde und kein Bild läuft und die GPU Platz hat. Wartet es länger,
-    erfährt die KI einmal davon."""
+    """Startet den Durchgang, sobald keine Runde und kein Bild läuft und die GPU Platz hat. Ein gewünschter wartet
+    nur auf ein entstehendes Bild oder Platz (_einlesen_frei). Wartet es länger, erfährt die KI einmal davon."""
     import einlesen
     import lernschleife as LS
-    seit, gemeldet = time.monotonic(), False
+    seit, gemeldet, frei = time.monotonic(), False, 0
     while True:
-        token = await asyncio.to_thread(einlesen.stand)
+        try:
+            token = await asyncio.to_thread(einlesen.stand)
+        except Exception as e:                # Datenbank kurz belegt: der Auftrag bleibt bestehen
+            _einlesen_bericht(f"Einlesen wartet, Füllstand nicht lesbar: {e}")
+            await _einlesen_schlafen()
+            continue
         if token is None or not (token >= einlesen.AUTO_AB or _BIB["gewuenscht"]):
             _BIB["gewuenscht"] = False
             return
         if _BIB["task"] is not None and not _BIB["task"].done():
             return                            # läuft schon; speicher_pruefen schaut danach wieder nach
-        grund = "der letzte Versuch ist gerade erst vorbei"
-        if time.monotonic() >= _BIB["nicht_vor"]:
+        kann, grund = False, "der letzte Versuch ist gerade erst vorbei"
+        if _BIB["gewuenscht"]:
+            kann, grund = await asyncio.to_thread(_einlesen_frei)
+            frei = frei + 1 if kann else 0
+            kann = frei >= 2                  # zweimal frei: nicht in die Lücke zwischen zwei Bildern einer Serie
+        elif time.monotonic() >= _BIB["nicht_vor"]:
             kann, grund = await asyncio.to_thread(memory.gpu_platz)
             if kann and _beschaeftigt(ui.TUI):
                 kann, grund = False, "gerade läuft eine Antwort oder ein Bild"
-            if kann:
-                _BIB["anlass"] = "Auftrag" if _BIB["gewuenscht"] else "voll"
-                _BIB["gewuenscht"] = False
-                ui.info(f"📦 {einlesen.kurz(token)} abgetrennt, wird jetzt auf der GPU eingelesen. Was ab jetzt "
-                        "dazukommt, sammelt der nächste Speicher.")
-                await bibliothekar(_BIB["chat"], alles=True)
-                return
+        if kann:
+            _BIB["anlass"] = "Auftrag" if _BIB["gewuenscht"] else "voll"
+            _BIB["gewuenscht"] = False
+            ui.info(f"📦 {einlesen.kurz(token)} abgetrennt, wird jetzt auf der GPU eingelesen. Was ab jetzt "
+                    "dazukommt, sammelt der nächste Speicher.")
+            await bibliothekar(_BIB["chat"], alles=True)
+            return
         if not gemeldet and time.monotonic() - seit >= einlesen.MELDEN_NACH_S:
             gemeldet = True
             ui.info(f"📦 Der Einlese-Speicher wartet: {grund}. Er startet von selbst, sobald es geht.")
             LS.melden(einlesen.hinweis(token, grund), PS.active().key)
-        await asyncio.sleep(EINLESEN_PRUEF_S)
+        await _einlesen_schlafen()
 
 
 def _vormerken(chat_id) -> None:
@@ -5721,6 +6062,20 @@ def _chat_jetzt(ctx) -> bool:
     return bool(getattr(ctx.backend, "weggefallen", None))
 
 
+def _einlesen_laufen(chat_id, alles: bool, on_status, erzwingen: bool, gewuenscht: bool) -> dict:
+    """Der Lauf mit Modell. Belegt bei einem Auftrag ein lokales Sprachmodell den Grafikspeicher, geht es so lange
+    in den RAM."""
+    import bibkind
+    if not gewuenscht or not _sprachmodell_geladen() or memory.gpu_platz(gewuenscht=True)[0]:
+        return bibkind.laufen(chat_id, alles, on_status, erzwingen)
+    import gguflokal
+    with gguflokal.gpu_fuer_bild():
+        kann, grund = memory.gpu_platz(gewuenscht=True)
+        if not kann:
+            return {"n": 0, "err": f"{grund} – versuch es gleich noch einmal", "mit_vektor": 0, "neu": 0}
+        return bibkind.laufen(chat_id, alles, on_status, erzwingen)
+
+
 def _bibliothekar_lauf(chat_id, alles: bool, on_status, erzwingen: bool = False) -> dict:
     """Blockierend (im Thread), Ergebnis wie after_turn. Sammeln braucht kein Modell und läuft hier; mit Modell
     rechnet ein eigener Prozess (bibkind)."""
@@ -5737,7 +6092,7 @@ def _bibliothekar_lauf(chat_id, alles: bool, on_status, erzwingen: bool = False)
         _BIB["anlass"] = None
     vorher = _stand_oder_none()
     _einlesen_bericht(f"Einlesen startet ({anlass}), Füllstand {_token_text(vorher)} Token")
-    res = bibkind.laufen(chat_id, alles, on_status, erzwingen)
+    res = _einlesen_laufen(chat_id, alles, on_status, erzwingen, gewuenscht=alles and anlass != "voll")
     ergebnis = (f"{time.monotonic() - jetzt:.0f} s ({anlass}): Füllstand {_token_text(vorher)} → "
                 f"{_token_text(_stand_oder_none())} Token, {res.get('neu', 0)} Brocken neu, {res.get('mit_vektor', 0)} "
                 "mit Vektor" + (f", Fehler: {res['err']}" if res.get("err") else ""))

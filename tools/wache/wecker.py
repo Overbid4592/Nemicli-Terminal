@@ -556,7 +556,7 @@ class Wecker:
             self.geweckt += 1
             if self.letzter_bericht.startswith("❌"):     # niemand erreichbar – nachfragen hilft nicht
                 return
-            liegen = self._ohne_urteil(alarme)
+            liegen = await asyncio.to_thread(self._ohne_urteil, alarme)
             if liegen:
                 # Einmal nachfragen; was danach offen bleibt, sieht der Nutzer im Tray.
                 _weckruf_merken([a.id for a in liegen])

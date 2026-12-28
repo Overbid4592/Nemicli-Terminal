@@ -298,7 +298,7 @@ Item {
                         spacing: 10
                         Titel { text: "Deine Charaktere" }
                         Klein { Layout.fillWidth: true
-                                text: "Ein Klick macht einen Charakter aktiv – er spricht ab der nächsten Nachricht. ➕ Neu: von der KI erfinden lassen oder selbst erschaffen." }
+                                text: "Ein Klick macht einen Charakter aktiv – er spricht ab der nächsten Nachricht. ➕ Neu: von der KI erfinden lassen oder selbst erschaffen. 💬 Im Chat: ohne Charakter anfangen, er entsteht beim Reden." }
                         GridView {
                             id: figurRaster
                             readonly property int spalten: Math.max(1, Math.floor(width / cellWidth))

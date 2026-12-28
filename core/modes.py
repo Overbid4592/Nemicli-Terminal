@@ -71,7 +71,7 @@ READ_TOOLS = {
     "dateien_suchen", "inhalt_suchen",
     "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
     "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "skill_laden", "bilder_suchen", "medien_suchen",
-    "prompt_suchen",
+    "prompt_suchen", "prompt_pakete",
     # Browser-Hand: die offene Seite im Chrome-Tab nur ansehen
     "browser_ansehen",
     # feste Systemabfragen (systemabfrage.py) + Zeitplan ansehen
@@ -320,7 +320,7 @@ def decide(action: dict, needs_confirm: bool) -> str:
         return "run"
     if _spontan_gesperrt(action):      # freier Moment: Grafikkarte nur für Bilder, und nur mit genug Speicher
         return "block"
-    if tool == "menue_oeffnen":        # das Menü IST die Rückfrage: der Nutzer wählt selbst
+    if tool in ("menue_oeffnen", "charakter_entwurf"):   # das Menü IST die Rückfrage: der Nutzer wählt selbst
         return "run"
     # Coding-Assistent an: Dateiaktionen außerhalb des Projekts sieht der Nutzer
     # in jedem Modus, auch Auto – so driftet die KI nicht unbemerkt ab. Fragen

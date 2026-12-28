@@ -949,6 +949,8 @@ def _coding_an() -> bool:
 # je links, waagrecht, Kreuzung, rechts). Der Titel steht auf der leeren oberen Kante.
 LEISTE = Box("    \n▎  ▎\n▎  ▎\n▎   \n▎   \n▎   \n▎   \n    \n")
 
+NUTZER_LEISTE = Box("▎   \n▎   \n▎   \n▎   \n▎   \n▎   \n▎   \n▎   \n")
+
 # Feste Farbe je Persönlichkeit, aus ihrem Namen abgeleitet – gleicher Name, gleiche Farbe.
 PERSONA_FARBEN = ["#41e0d0", "#8b7cff", "#f472b6", "#fbbf24", "#4ade80", "#60a5fa", "#fb923c", "#c084fc"]
 
@@ -957,6 +959,19 @@ def persona_farbe(name: str | None = None) -> str:
     import zlib
     name = (name if name is not None else persona_name()).strip().lower()
     return PERSONA_FARBEN[zlib.crc32(name.encode("utf-8")) % len(PERSONA_FARBEN)]
+
+
+# Hintergrund der geschriebenen Nachrichten: Gespräch hebt sich so von Werkzeugen und Meldungen ab, die keinen
+# haben. Dunkel und entsättigt, damit helle Schrift lesbar bleibt und nichts blendet.
+GRUND_NUTZER = "#35383f"
+GRUND_KI = "#302d3d"
+GRUND_KI_SACHLICH = "#293540"      # Coding-Assistent und NemiCLI ohne eigene Persönlichkeit
+
+
+def nutzer_block(text: str):
+    """Nachricht des Nutzers im Verlauf: über die ganze Breite hinterlegt, mit Leiste links (ohne Markup)."""
+    zeile = Text(f"❯ {text}", style="user")
+    return Panel(zeile, box=NUTZER_LEISTE, border_style="accent", style=f"on {GRUND_NUTZER}", padding=(0, 1, 0, 1))
 
 
 def assistant_panel(text: str):
@@ -972,6 +987,7 @@ def assistant_panel(text: str):
         NemiMarkdown(text or " ", code_theme=code_theme_name()),
         title=titel, title_align="left",
         box=LEISTE, border_style=rahmen, padding=(0, 1, 0, 1),
+        style=f"on {GRUND_KI_SACHLICH if _coding_an() or name.strip().lower() == APP_NAME.lower() else GRUND_KI}",
     )
 
 
@@ -1484,6 +1500,24 @@ def action_request(desc: str, confirm: bool, kopf: str | None = None, risiko: bo
     return Klapp(_chip("⚙", "accent", erste, rest), panel)
 
 
+def entwurf_panel(titel: str, zeilen: list[tuple[str, str, str]], warnung: str = ""):
+    """Vergleich alt/neu eines Charakter-Entwurfs: (Bereich, „+“ | „-“, Text), vollständig."""
+    tab = Table(box=None, show_header=False, padding=(0, 1), expand=True)
+    tab.add_column(width=14, overflow="fold")
+    tab.add_column(ratio=1, overflow="fold")
+    vorher = None
+    for bereich, zeichen, text in zeilen:
+        if vorher is not None and bereich != vorher:
+            tab.add_row("", "")
+        tab.add_row(Text(bereich if bereich != vorher else "", style="accent"),
+                    Text(f"{'+' if zeichen == '+' else '−'} {text}", style="ok" if zeichen == "+" else "err"))
+        vorher = bereich
+    teile = [Text(warnung + "\n", style="warn")] if warnung else []
+    return Panel(Group(*teile, tab, Text("\n+ neu   − fällt weg", style="muted")),
+                 title=Text(f"🌱 {titel}", style="tool"), title_align="left", box=ROUNDED, border_style="accent.rand",
+                 padding=(0, 1))
+
+
 def subagent_panel(idx: int, rolle: str, task: str, result: str):
     """Panel für den Bericht eines Helfer-Agenten (Rolle im Titel)."""
     preview = result if len(result) <= 1500 else result[:1500] + "\n… (gekürzt)"
@@ -1879,7 +1913,7 @@ def helfer_sagt(name: str, text: str) -> None:
 
 def nutzer_sagt(text: str) -> None:
     """Antwort des Nutzers im Verlauf, wie eine gesendete Nachricht (ohne Markup)."""
-    console.print(Text(f"  ❯ {text}", style="user"))
+    console.print(nutzer_block(text))
 
 
 def success(msg: str) -> None:

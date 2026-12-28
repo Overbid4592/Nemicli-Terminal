@@ -1243,14 +1243,10 @@ class Engine:
             from .models.common import GraphDecoder
             for decoder in self._objekte(GraphDecoder):  # aufgenommene Graphs zeigen auf VRAM-Adressen – alle,
                 decoder.leeren()                         # auch die MTP-Vorschläge (qwen35 _mtp_graph)
-            if (leser := getattr(self.model, "schnell", None)) is not None:
-                leser.parken()                          # TensorRT-Leser: Gewichte aus dem VRAM
             punkte = _Pruefpunkte(self)
             try:
                 self._moved = _umziehen((self.model, punkte), _im_vram, to_ram)
             except BaseException:                    # nichts verschoben: das Modell bleibt auf der GPU
-                if leser is not None:
-                    leser.aufwecken()
                 release_pinned_memory()
                 raise
             punkte.zurueck(self)
@@ -1281,8 +1277,6 @@ class Engine:
                 raise
             punkte.zurueck(self)
             self._moved = None
-            if (leser := getattr(self.model, "schnell", None)) is not None:
-                leser.aufwecken()
             for lager in self._lager():              # die Slots haben neue Adressen bekommen
                 lager.verankern()
             torch.cuda.synchronize()
@@ -1298,7 +1292,7 @@ class Engine:
     def leeren(self) -> None:
         """Gibt allen Speicher frei, den die Engine hält (VRAM, pinned RAM, Datei-Views), auch während anderer Code
         das Engine-Objekt noch referenziert – das In-Process-Gegenstück zum Beenden eines Runner-Prozesses.
-        Aufgenommene Graphs werden verworfen, der TensorRT-Leser wird abgehängt, und jeder von der Engine
+        Aufgenommene Graphs werden verworfen, und jeder von der Engine
         erreichbare Tensor wird durch einen leeren Platzhalter ersetzt. Die Engine ist danach nicht mehr
         nutzbar."""
         if self.geleert:
@@ -1312,8 +1306,6 @@ class Engine:
                 decoder.leeren()
         if (hilfskopf_weg := getattr(self.model, "hilfskopf_weg", None)) is not None:
             hilfskopf_weg()                          # schließt die GGUF-Datei des Hilfskopfs
-        if getattr(self.model, "schnell", None) is not None:
-            self.model.schnell = None
         leer = torch.empty(0, device="meta")
         for wurzel in (self.model, getattr(self, "vision", None)):
             if wurzel is not None:

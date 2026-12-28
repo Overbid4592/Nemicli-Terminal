@@ -640,8 +640,7 @@ class Screen:
         self.invalidate()
 
     def _echo_user(self, text: str) -> None:
-        from rich.text import Text
-        ui.console.print(Text(f"  ❯ {text}", style="user"))
+        ui.console.print(ui.nutzer_block(text))
 
     # -- Eingabe abschicken ------------------------------------------------
     def _submit(self) -> None:

@@ -137,6 +137,12 @@ FIGUR_FUNDE = {
 }
 
 
+def aussehen_worte(szene: str) -> list[str]:
+    """Körpermerkmale, die eine Szene beschreibt (Haare, Augen, Haut, Tattoo, Figur, Alter), ohne Doppelte."""
+    return list(dict.fromkeys(" ".join(m.group(0).split()).lower()
+                              for m in _FIGUR_AUSSEHEN.finditer(_ohne_zitate(szene))))
+
+
 def figur_pruefen(szene: str, fw: str) -> list[tuple[str, str]]:
     """Funde einer Szene, in der sich die Figur selbst malt (`fw`: She · He · They). Nicht für die Ich-Sicht."""
     text = _ohne_zitate(szene)
@@ -148,8 +154,7 @@ def figur_pruefen(szene: str, fw: str) -> list[tuple[str, str]]:
             wort=" ".join(m.group(0).split()), fw=fw, ist=f"{fw} {'are' if fw == 'They' else 'is'}")))
     if (m := _FIGUR_ICH.search(text)):
         funde.append(("figur_ich", FIGUR_FUNDE["figur_ich"].format(wort=m.group(0), fw=fw)))
-    worte = list(dict.fromkeys(" ".join(m.group(0).split()).lower() for m in _FIGUR_AUSSEHEN.finditer(text)))
-    if worte:
+    if (worte := aussehen_worte(szene)):
         funde.append(("figur_aussehen", FIGUR_FUNDE["figur_aussehen"].format(
             worte=", ".join(f"„{w}“" for w in worte[:4]))))
     if (n := len(_WORT.findall(text))) > FIGUR_MAX_WOERTER:

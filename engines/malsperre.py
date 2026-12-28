@@ -151,6 +151,11 @@ def fremd_will_malen() -> bool:
     return bool(fremde())
 
 
+def malt_gerade() -> bool:
+    """Entsteht in diesem Moment ein Bild, hier oder in einem anderen Prozess? Ruhende Gewichte zählen nicht."""
+    return _tiefe > 0 or bool(_fremde_marken(("malt",)))
+
+
 def fremde_halter() -> list[int]:
     """PIDs anderer Prozesse, deren Bildmodell noch im Arbeitsspeicher liegt."""
     return [pid for _, pid in _fremde_marken(("haelt",))]
