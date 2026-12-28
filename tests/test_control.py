@@ -40,7 +40,7 @@ class Terminal(_Config):
             self.assertTrue(C.im_terminal(n), n)
         for n in ("/theme", "/bild", "/wache", "/help"):
             self.assertFalse(C.im_terminal(n), n)
-        self.assertEqual([b for b, _ in C.vorschlaege("/")], ["/control", *C.FAVORITEN_VORGABE])
+        self.assertEqual([b for b, _ in C.vorschlaege("/")], ["/control", "/einlesen", *C.FAVORITEN_VORGABE])
         self.assertEqual([b for b, _ in C.vorschlaege("/mo")], ["/model"])
         self.assertEqual(C.vorschlaege("/theme"), [])
 
@@ -58,7 +58,7 @@ class Terminal(_Config):
         self.assertIn("/bild", [b for b, _ in C.vorschlaege("/bild")])
         self.cfg[C.FAVORITEN_SCHALTER] = []
         C.terminal_modus_setzen("favoriten")
-        self.assertEqual([b for b, _ in C.vorschlaege("/")], ["/control"])
+        self.assertEqual([b for b, _ in C.vorschlaege("/")], ["/control", "/einlesen"])
 
     def test_aliasse_und_hinweis(self):
         C.favorit_setzen("/charakter", True)

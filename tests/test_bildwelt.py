@@ -301,13 +301,13 @@ class Serie(unittest.TestCase):
         import actions
         self.A = actions
 
-    def malen(self, a, paint):
+    def malen(self, a, paint, gesicht=None):
         import imagegen
         A = self.A
         with mock.patch.object(imagegen, "missing_reason_aktiv", return_value=None), \
                 mock.patch.object(imagegen, "modell_aufloesen", return_value=(None, "")), \
                 mock.patch.object(imagegen, "paint", side_effect=paint), \
-                mock.patch.object(imagegen, "gesicht_nachbessern", return_value=None), \
+                mock.patch.object(imagegen, "gesicht_nachbessern", gesicht or mock.Mock(return_value=None)), \
                 mock.patch.object(A, "_schmied_vor", return_value=""), \
                 mock.patch.object(A, "_schmied_merken"), \
                 mock.patch.object(A.os, "startfile", create=True):
@@ -328,6 +328,27 @@ class Serie(unittest.TestCase):
         self.assertIn("bild1.png", res.text)
         self.assertIn("bild2.png", res.text)
         self.assertIn("2/4", res.text)
+
+    def test_esc_beim_gesicht_behaelt_das_fertige_bild(self):
+        import imagegen
+        import notstopp
+        for varianten, stand in ((["a", "b", "c"], "1/3"), (["a"], "1/1")):
+            gemalt = []
+
+            def paint(prompt, gemalt=gemalt, **kw):
+                gemalt.append(prompt)
+                return f"bild{len(gemalt)}.png"
+
+            def gesicht(*a, **kw):
+                raise notstopp.Abgebrochen()
+
+            g = mock.Mock(side_effect=gesicht)
+            res = self.malen({"varianten": varianten}, paint, gesicht=g)
+            self.assertIn("bild1.png", res.text)
+            self.assertIn(stand, res.text)
+            self.assertIn("Gesicht nicht nachgemalt", res.text)
+            self.assertEqual(len(varianten) > 1, "Bild 2–3" in res.text)
+            self.assertEqual(["a"], gemalt)
 
     def test_esc_beim_ersten_bild_bricht_ab(self):
         import notstopp

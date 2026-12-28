@@ -124,7 +124,7 @@ class Fenster(unittest.TestCase):
         self.assertEqual(0, self.st["seite"])
         self.assertEqual([{"op": "start"}, {"op": "liste"}], self.lt.gesendet[:2])
         figuren = self.b.figurenListe
-        self.assertEqual(4, len(figuren))                                            # drei + ➕ Neu
+        self.assertEqual(5, len(figuren))                                            # drei + ➕ Neu + 💬 Im Chat
         self.assertTrue(figuren[1]["aktiv"])
         self.assertTrue(figuren[3]["neu"])
         self.assertIn("PersonA", self.st["kopf"])
@@ -140,6 +140,16 @@ class Fenster(unittest.TestCase):
         self.assertEqual({"op": "aktion", "was": "aktivieren", "key": "personb"}, self.lt.gesendet[-1])
         self.b.figurKlick(3)
         self.assertEqual(CQ.SEITEN.index("start"), self.st["seite"])
+
+    def test_im_chat_startet_das_gespraech(self):
+        self.assertEqual("Im Chat", self.b.figurenListe[4]["titel"])
+        self.b.figurKlick(4)
+        self.assertEqual({"op": "chatten"}, self.lt.gesendet[-1])
+        with mock.patch.object(self.f, "showMinimized") as klein:
+            self.lt.ereignis.emit({"t": "fehler", "text": "beschäftigt"})
+            klein.assert_not_called()                                                # Fenster bleibt, Meldung sichtbar
+            self.lt.ereignis.emit({"t": "chat_laeuft"})
+            klein.assert_called_once()
 
     def test_knoepfe(self):
         self.b.knopf("sperre")

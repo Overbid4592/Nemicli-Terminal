@@ -78,7 +78,7 @@ class BaukastenGegenTransformers(unittest.TestCase):
             os.unlink(pfad)
 
     def test_langes_stueck_wird_geteilt(self):
-        """Ein Stück über prefill_chunk (der TensorRT-Leser nahm es nicht) rechnet der Baukasten in Teilen –
+        """Ein Stück über prefill_chunk rechnet der Baukasten in Teilen –
         gleiche Logits, Bild-Zeilen landen im richtigen Teil."""
         import gguf_testbau as B
         from unittest.mock import patch

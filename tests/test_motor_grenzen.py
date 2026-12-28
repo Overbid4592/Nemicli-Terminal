@@ -73,51 +73,6 @@ class VollerGrafikspeicher(unittest.TestCase):
         self.assertIn("/kontext", G.OOM_MELDUNG)
 
 
-class TensorRtSignatur(unittest.TestCase):
-    """Ohne gültige NVIDIA-Signatur der DLL wird nichts geladen und nichts installiert."""
-
-    def setUp(self):
-        import os
-        import tempfile
-        from trtmotor import laufzeit
-        self.L = laufzeit
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.sdk = Path(self.tmp.name)
-        (self.sdk / "bin").mkdir()
-        (self.sdk / "bin" / "tensorrt_rtx_1_0.dll").write_bytes(b"x")
-        alt = dict(laufzeit._zustand)
-        laufzeit._zustand.clear()
-        self.addCleanup(lambda: (laufzeit._zustand.clear(), laufzeit._zustand.update(alt)))
-        for p in (patch.object(laufzeit, "sdk_ordner", return_value=self.sdk),
-                  patch.object(laufzeit, "_signatur_pruefen", return_value=True),
-                  patch.object(os, "name", "nt"),
-                  patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")})):
-            p.start()
-            self.addCleanup(p.stop)
-
-    def test_unsigniert_abgelehnt(self):
-        from wache import herkunft
-        with patch.object(herkunft, "signatur", return_value={"status": "NotSigned", "signierer": "",
-                                                              "gueltig": False}), \
-                patch.object(self.L, "_selbst_installieren") as installieren:
-            self.assertIsNone(self.L.laden())
-        installieren.assert_not_called()
-        self.assertIn("nicht gültig von NVIDIA signiert", self.L._zustand["grund"])
-
-    def test_fremder_signierer_abgelehnt(self):
-        from wache import herkunft
-        with patch.object(herkunft, "signatur", return_value={"status": "Valid", "signierer": "Beispiel GmbH",
-                                                              "gueltig": True}):
-            self.assertIn("Beispiel GmbH", self.L.signatur_fehler(self.sdk))
-
-    def test_nvidia_signiert_geht_weiter(self):
-        from wache import herkunft
-        with patch.object(herkunft, "signatur", return_value={"status": "Valid", "signierer": "NVIDIA Corporation",
-                                                              "gueltig": True}):
-            self.assertIsNone(self.L.signatur_fehler(self.sdk))
-
-
 class Modellkopf(unittest.TestCase):
     def test_verschwundene_datei(self):
         with patch.object(G, "modelle", return_value={"weg": Path("gibt-es-nicht-1234.gguf")}):

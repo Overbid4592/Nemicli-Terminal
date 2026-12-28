@@ -408,7 +408,7 @@ class Sitzung(unittest.TestCase):
         ablage.start()
         self.addCleanup(ablage.stop)
         ns = {"asyncio": asyncio, "time": time, "Path": Path, "TURN_LOCK": asyncio.Lock(),
-              "fenster_gesichter": lambda: {},
+              "fenster_gesichter": lambda: {}, "ASSISTENZ": mock.MagicMock(),
               "PS": types.SimpleNamespace(active=lambda: types.SimpleNamespace(name="Test", kurz=""))}
         exec(compile(modul, "main_dienste.py", "exec"), ns)
         return ns["start_office"]

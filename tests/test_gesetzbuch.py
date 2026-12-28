@@ -110,7 +110,7 @@ class Anleitung(_Db):
 
     def test_erinnerung_bei_jeder_nachricht(self):
         quelle = main_quelle.text()
-        self.assertIn("user_text += gesetzbuch.erinnerung()", quelle)
+        self.assertIn("user_text += gesetzbuch.erinnerung(antwort=antwort_vorher)", quelle)
 
 
 class Schreibschutz(_Db):

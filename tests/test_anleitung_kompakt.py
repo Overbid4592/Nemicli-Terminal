@@ -144,7 +144,7 @@ class SchlankCloudTests(unittest.TestCase):
 
     def test_cloud_motoren_schicken_schlank(self):
         cloud_src = (ROOT / "engines" / "cloud.py").read_text(encoding="utf-8")
-        self.assertIn("schlank = not self._lokal and persona.anleitung_schlank()", cloud_src)
+        self.assertIn("schlank = not self._lokal and (self.kompakter_prompt or persona.anleitung_schlank())", cloud_src)
         self.assertIn("kompakt_fuer_lokal=self._lokal or schlank", cloud_src)
         chat_src = (ROOT / "engines" / "chat.py").read_text(encoding="utf-8")
         self.assertIn("schlank = persona.anleitung_schlank()", chat_src)
@@ -180,6 +180,13 @@ class TextTests(unittest.TestCase):
             text = persona._figur_hinweis()
         self.assertIn("full-coverage foundation", text)
         self.assertIn("ausdrücklich eine feste Figur", text)
+
+    def test_nichts_doppelt_und_schmied_nur_wenn_an(self):
+        for modus, da in (("an", True), ("aus", False)):
+            with patch("promptschmied.modus", return_value=modus):
+                text = persona._figur_hinweis()
+            self.assertIn("Nichts doppelt", text)
+            self.assertEqual(da, "Der Prompt-Schmied schickt" in text)
 
     def test_absaetze_beim_richtigen_werkzeug(self):
         self.assertNotIn("Video-Motor", persona.werkzeug_anleitung("vorschau_schliessen"))

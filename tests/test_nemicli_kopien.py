@@ -1,4 +1,4 @@
-"""Offline-Tests: Jede NemiCLI-Kopie (Quelltext oder exe) ist für die KI komplett gesperrt.
+"""Offline-Tests: In NemiCLI-Kopien (Quelltext oder exe) sind nur Quelltext und Prüfsummen ansehbar, ändern nie.
 
 python -m unittest discover -s tests -p test_nemicli_kopien.py
 """
@@ -96,6 +96,63 @@ class KennzeichenTests(_Basis):
         frei = self.tmp / "frei"                            # self.tmp selbst enthält das Register (gesperrt)
         frei.mkdir()
         self.assertEqual(frei, actions.befehl_ordner(frei))
+
+
+class AnsehenTests(_Basis):
+    """Positivliste in Kopien: Quelltext und SHA256SUMS.txt; alles andere und jedes Ändern bleiben zu."""
+
+    def setUp(self):
+        super().setUp()
+        self.quelle = _quelltext(self.tmp / "NemiCli")
+        self.exe = self.tmp / "inst"
+        (self.exe / "NemiCLIT2").mkdir(parents=True)
+        (self.exe / "NemiCLI.exe").write_bytes(b"MARKE")
+        self.offen = [self.quelle / "core" / "persona.py", self.quelle / "main.py", self.exe / "SHA256SUMS.txt",
+                      self.exe / "chrome-erweiterung" / "manifest.json"]
+        self.zu = [self.quelle / n for n in (
+            ".env", "core/.env", "core/textbaustein.py", "Einstellungen/nemicli.config.json", ".git/config",
+            "Profile/example/example.json", "Persoenlichkeiten/example/example.md", "learned/notiz.md",
+            "KI-Modelle/KI-Chat/config.json", "notiz.md")] + [self.exe / "NemiCLIT2" / "x.py", self.exe / "NemiCLI.exe"]
+        for p in self.offen + self.zu:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("MARKE = 1\n", encoding="utf-8")
+
+    @staticmethod
+    def _text(e):
+        return e if isinstance(e, str) else e.text
+
+    def test_lesen(self):
+        for p in self.offen:
+            self.assertIn("MARKE", self._text(actions._datei_lesen({"pfad": str(p)})), p)
+        for p in self.zu:
+            self.assertNotIn("MARKE", self._text(actions._datei_lesen({"pfad": str(p)})), p)
+
+    def test_auflisten_und_suchen_zeigen_nur_offenes(self):
+        for wurzel in (self.quelle, self.exe):
+            for text in (self._text(actions._ordner_auflisten({"pfad": str(wurzel)})),
+                         self._text(actions._dateien_suchen({"pfad": str(wurzel), "muster": "*"})),
+                         self._text(actions._inhalt_suchen({"pfad": str(wurzel), "muster": "MARKE"}))):
+                for name in (".env", "Einstellungen", "Profile", "learned", "KI-Modelle", "notiz.md", "NemiCLIT2",
+                             "textbaustein"):
+                    self.assertNotIn(name, text)
+        self.assertIn("SHA256SUMS.txt", self._text(actions._ordner_auflisten({"pfad": str(self.exe)})))
+
+    def test_umwege_bleiben_zu(self):
+        for name in (r"core\..\.env", r"core\..\Einstellungen\nemicli.config.json", r"core\.env .", "main.py:strom"):
+            self.assertFalse(actions._eigenes_ansehen(f"{self.quelle}\\{name}"), name)
+
+    def test_aendern_bleibt_gesperrt(self):
+        for p in self.offen:
+            for e in (actions._datei_schreiben({"pfad": str(p), "inhalt": "x"}), actions._loeschen({"pfad": str(p)}),
+                      actions._verschieben({"von": str(p), "nach": str(self.tmp / "weg.txt")}),
+                      actions._datei_kopieren({"von": str(p), "nach": str(self.tmp / "kopie.txt")})):
+                self.assertIn("Fehler", self._text(e), p)
+            self.assertEqual("MARKE = 1\n", p.read_text(encoding="utf-8"))
+            self.assertIn("darfst du ansehen", actions._read_guard(str(p)))          # Meldung nennt den Weg
+
+    def test_sperre_des_nutzers_geht_vor(self):
+        with patch.object(actions, "_sperrliste", lambda: {"pfade_absolut": [str(self.quelle)]}):
+            self.assertFalse(actions._eigenes_ansehen(str(self.quelle / "main.py")))
 
 
 class RegisterTests(_Basis):

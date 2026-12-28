@@ -1,9 +1,16 @@
 """LLMON-Chatformat: Erkennung, Blockaufbau, Werkzeug-Ergebnisse als data-Block, feste Kennungen."""
 import re
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace as NS
 
-from ggufengine.chat import LLMON_ZEICHEN, ChatFormatter, Message, detect_format
+ROOT = Path(__file__).resolve().parents[1]
+for _d in ("core", "engines", "tools", "ui"):         # spät geladene Module, auch wenn die Datei allein läuft
+    if str(ROOT / _d) not in sys.path:
+        sys.path.append(str(ROOT / _d))
+
+from ggufengine.chat import LLMON_ZEICHEN, ChatFormatter, Message, detect_format  # noqa: E402
 
 SPEZ = ["<|open|>", "<|close|>", "<|open_end|>", "<|.|>", "<|:|>", "<|end_of_text|>",
         "<tool_response>", "</tool_response>"]

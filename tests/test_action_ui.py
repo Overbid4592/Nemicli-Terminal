@@ -20,6 +20,9 @@ from rich.console import Console
 
 
 ROOT = Path(__file__).resolve().parents[1]
+for _d in ("core", "engines", "tools", "ui"):         # spät geladene Module, auch wenn die Datei allein läuft
+    if str(ROOT / _d) not in sys.path:
+        sys.path.append(str(ROOT / _d))
 
 
 def load_source(name, relative):

@@ -15,6 +15,7 @@ for _d in ("", "core", "engines", "tools", "ui"):
     if str(ROOT / _d) not in sys.path:
         sys.path.insert(0, str(ROOT / _d))
 
+import numpy                                           # noqa: E402, F401 – vor patch.dict(sys.modules) laden
 from PIL import Image                                  # noqa: E402
 
 import bildstempel                                     # noqa: E402

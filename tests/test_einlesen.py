@@ -1,11 +1,13 @@
 """Einlese-Speicher: Balken (Farbe, Füllung, Aufschrift), GPU-Platz, Werkzeug und Befehl."""
+import asyncio
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-for sub in ("core", "engines", "tools", "ui"):
+for sub in ("", "core", "engines", "tools", "ui"):
     p = str(ROOT / sub)
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -13,7 +15,9 @@ for sub in ("core", "engines", "tools", "ui"):
 import actions      # noqa: E402
 import commands     # noqa: E402
 import einlesen     # noqa: E402
+import hintergrund  # noqa: E402
 import indexdb      # noqa: E402
+import main as MD   # noqa: E402
 import memory       # noqa: E402
 import modes        # noqa: E402
 import pricing      # noqa: E402
@@ -130,8 +134,35 @@ class GpuPlatz(unittest.TestCase):
                 self.assertTrue(memory.gpu_platz()[0])             # nicht messbar: versuchen
 
     def test_beim_malen_nicht(self):
-        with mock.patch.object(memory, "gpu_pause", return_value=True):
-            self.assertFalse(memory.gpu_platz()[0])
+        with mock.patch.object(memory, "wird_gemalt", return_value=True):
+            for gewuenscht in (False, True):
+                self.assertEqual(memory.gpu_platz(gewuenscht), (False, "gerade wird gemalt"))
+
+    def test_nach_dem_bild_haelt_die_ruhezeit_nur_den_automatischen_lauf_auf(self):
+        with mock.patch.object(memory, "gpu_pause", return_value=True), \
+                mock.patch.object(memory, "wird_gemalt", return_value=False), \
+                mock.patch.object(memory, "gpu_budget_mb", return_value=4096):
+            self.assertEqual(memory.gpu_platz(gewuenscht=True), (True, ""))
+            kann, grund = memory.gpu_platz()
+        self.assertFalse(kann)
+        self.assertNotIn("gemalt", grund)
+
+    def test_wird_gemalt_nur_waehrend_ein_bild_entsteht(self):
+        import malsperre
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(malsperre, "ordner", lambda: Path(tmp)):
+            self.assertFalse(memory.wird_gemalt())
+            with malsperre.halten():
+                self.assertTrue(memory.wird_gemalt())
+            self.assertFalse(memory.wird_gemalt())
+
+    def test_pause_beenden(self):
+        with mock.patch.object(memory, "_gpu_pause_bis", float("inf")):
+            with mock.patch.object(memory, "wird_gemalt", return_value=True):
+                memory.pause_beenden()
+                self.assertTrue(memory.gpu_pause())
+            with mock.patch.object(memory, "wird_gemalt", return_value=False):
+                memory.pause_beenden()
+                self.assertFalse(memory.gpu_pause())
 
 
 class NurGpu(unittest.TestCase):
@@ -188,6 +219,86 @@ class Befehl(unittest.TestCase):
         self.assertIn("/einlesen", namen)
         self.assertNotIn("/embeddingtimer", namen)
         self.assertNotIn("/embeddingtimer", commands.menue_befehle())
+
+    def test_immer_im_terminal(self):
+        with mock.patch.object(commands, "_cfg", return_value={"befehle_terminal": "favoriten", "befehle_favoriten": []}):
+            self.assertTrue(commands.im_terminal("/einlesen"))
+
+
+class AufWunsch(unittest.TestCase):
+    """/einlesen läuft auch direkt nach einem Bild, neben einer Antwort und nach einem Fehlversuch."""
+
+    def setUp(self):
+        self.laeufe, self.meldungen, self.malt = [], [], [False]
+
+        async def bibliothekar(chat_id=None, alles=False, **k):
+            self.laeufe.append((chat_id, alles))
+        for p in (mock.patch.object(MD, "bibliothekar", bibliothekar),
+                  mock.patch.object(MD.ui, "info", self.meldungen.append),
+                  mock.patch.object(MD.ui, "TUI", mock.Mock(busy=True, _practicing=False)),
+                  mock.patch.object(MD, "EINLESEN_WUNSCH_S", 0.01),
+                  mock.patch.object(einlesen, "stand", return_value=43_000),
+                  mock.patch.object(hintergrund, "gpu_belegt", return_value=None),
+                  mock.patch.object(memory, "gpu_pause", return_value=True),
+                  mock.patch.object(memory, "wird_gemalt", lambda: self.malt[0]),
+                  mock.patch.object(memory, "gpu_budget_mb", return_value=4096),
+                  mock.patch.dict(MD._BIB, {"task": None, "einlesen": None, "gewuenscht": False,
+                                            "nicht_vor": float("inf"), "anlass": None, "chat": None})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_direkt_nach_dem_bild(self):
+        asyncio.run(MD._einlesen_starten(mock.Mock(current_chat=5)))
+        self.assertEqual(self.laeufe, [(5, True)])
+        self.assertFalse(any("Vorgemerkt" in m for m in self.meldungen))
+
+    def test_waehrend_eines_bildes_startet_es_danach(self):
+        self.malt[0] = True
+
+        async def ablauf():
+            await MD._einlesen_starten(mock.Mock(current_chat=5))
+            await asyncio.sleep(0.1)
+            self.assertEqual(self.laeufe, [])
+            self.malt[0] = False
+            await asyncio.wait_for(MD._BIB["einlesen"], 5)
+        asyncio.run(ablauf())
+        self.assertEqual(self.laeufe, [(5, True)])
+        self.assertIn("gerade wird gemalt", self.meldungen[0])
+
+    def test_ohne_wunsch_bleibt_die_ruhezeit(self):
+        async def ablauf():
+            MD.einlesen_vormerken(5)
+            with mock.patch.object(einlesen, "stand", return_value=einlesen.AUTO_AB):
+                await asyncio.sleep(0.1)
+            MD._BIB["einlesen"].cancel()
+        asyncio.run(ablauf())
+        self.assertEqual(self.laeufe, [])
+
+    def test_belegte_datenbank_verliert_den_auftrag_nicht(self):
+        async def ablauf():
+            with mock.patch.object(einlesen, "stand", side_effect=[OSError("database is locked"), 43_000, 43_000]):
+                MD.einlesen_vormerken(5, gewuenscht=True)
+                await asyncio.wait_for(MD._BIB["einlesen"], 5)
+        asyncio.run(ablauf())
+        self.assertEqual(self.laeufe, [(5, True)])
+
+    def test_lokales_sprachmodell_macht_platz(self):
+        import contextlib
+        frei, folge = [False], []
+
+        @contextlib.contextmanager
+        def gpu_fuer_bild():
+            frei[0] = True
+            folge.append("in den RAM")
+            yield
+            folge.append("zurück")
+        lokal = mock.Mock(_motor=("m", "g", object()), gpu_fuer_bild=gpu_fuer_bild)
+        with mock.patch.dict(sys.modules, {"gguflokal": lokal}), \
+                mock.patch.object(memory, "gpu_budget_mb", lambda: 4096 if frei[0] else 200), \
+                mock.patch("bibkind.laufen", lambda *a: folge.append("Lauf") or {"n": 1}):
+            self.assertTrue(MD._einlesen_frei()[0])
+            self.assertEqual(MD._einlesen_laufen(5, True, None, False, gewuenscht=True), {"n": 1})
+        self.assertEqual(folge, ["in den RAM", "Lauf", "zurück"])
 
 
 if __name__ == "__main__":

@@ -169,9 +169,9 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        vertrauen=NS(darf=lambda a: False, bereich=lambda a: None),     # siehe test_vertrauen
                        _ABGELEHNT_TEXT=("Aktion '{tool}' wurde vom Nutzer ABGELEHNT. "
                                         "Führe sie nicht aus und frage, wie es weitergehen soll."),
-                       PS=NS(active=lambda: NS(name="Test", key="test")),
+                       PS=NS(active=lambda: NS(name="Test", key="test"), ist_leer=lambda *_: False),
                        lernschleife=NS(hinweise_abholen=lambda wer: ""), _neuigkeiten=lambda wer: "",
-                       kiwertung=NS(notiz_abholen=lambda: ""), gesetzbuch=NS(erinnerung=lambda: ""),
+                       kiwertung=NS(notiz_abholen=lambda: ""), gesetzbuch=NS(erinnerung=lambda **_k: ""),
                        _stimme_stopp=lambda: None, _vorlesen_auto=lambda text: None,
                        _voice_an=lambda: False, _kurzfassung=lambda text: text, _LETZTE_ANTWORT=[""],
                        _bilder_aus_ergebnis=keine_bilder, _bild_vorschau=lambda *a, **k: None,
@@ -192,7 +192,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        _abbruch_taste=lambda: self.taste(), _stopp_taste=lambda: False,
                        ersatzbank=NS(abholen=lambda: None, wechsel_offen=lambda: False,
                                      sperre=lambda *a, **k: False, MELDUNG="herausgefiltert"),
-                       indexdb=NS(unterbrechen=lambda: None), persona=NS(runde_beginnt=lambda t: None),
+                       indexdb=NS(unterbrechen=lambda: None), persona=NS(runde_beginnt=lambda t: None, mal_vorschlag=lambda text: ''),
                        plan=NS(runde_neu=lambda: False, marke=lambda: None, aktuell=lambda: None,
                                verwerfen=lambda: None,
                                abhaken_nach=lambda act, ok: False, text_fuer_modell=lambda: "", runden_hinweis=lambda: "",

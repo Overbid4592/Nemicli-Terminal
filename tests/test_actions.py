@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-for _sub in ("tools", "core"):                     # skillwaechter (reset_taint) & Co. zur Laufzeit
+for _sub in ("tools", "core", "engines"):                     # skillwaechter (reset_taint) & Co. zur Laufzeit
     if str(ROOT / _sub) not in sys.path:
         sys.path.append(str(ROOT / _sub))
 

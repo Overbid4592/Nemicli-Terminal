@@ -146,6 +146,8 @@ class Startseite(unittest.TestCase):
         self.assertEqual(ziel["Einstellungen"], "/control")
         self.assertNotIn("/einstellungen", {c.name for c in C.COMMAND_LIST})
         self.assertTrue(C.im_terminal("/einstellungen"))
+        # handle_line merkt sich die Sitzung als Absender neuer Notizen; der Platzhalter darf nicht bleiben
+        self.addCleanup(MB._LETZTER_CTX.__setitem__, 0, MB._LETZTER_CTX[0])
         for zeile in ("/einstellungen", "/control"):
             with mock.patch.object(MB, "_befehl_ausfuehren", new=mock.AsyncMock(return_value=None)) as lauf, \
                  mock.patch.object(MB.stats, "record_command"), \

@@ -295,10 +295,10 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("hell", self.cfg["bild_stempel_design"])
         self.assertEqual("kennzeichnung", ev["id"])
         self.bruecke.ereignisse.clear()
-        self.bruecke.handlers["einstellung_setzen"]({"id": "kennzeichnung", "werte": {"bild_trt": False}})
+        self.bruecke.handlers["einstellung_setzen"]({"id": "kennzeichnung", "werte": {"bild_eigener_prozess": False}})
         hinweis = await self.warten("hinweis")
         self.assertIn("gehört nicht", hinweis["text"])
-        self.assertNotIn("bild_trt", self.cfg)
+        self.assertNotIn("bild_eigener_prozess", self.cfg)
 
 
 if __name__ == "__main__":

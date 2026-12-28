@@ -95,19 +95,6 @@ class KreaNachEsc(unittest.TestCase):
         frei.assert_called()
         uhr.assert_called_once()
 
-    @unittest.skipIf(torch is None, "torch fehlt")
-    def test_male_gibt_tensorrt_gewichte_nach_esc_frei(self):
-        dit = mock.Mock()
-        dit.text.return_value = torch.zeros(1)
-        with mock.patch.object(krea, "_text_einbetten", return_value=torch.zeros(1)), \
-                mock.patch.object(krea, "_dit_holen", return_value=dit), \
-                mock.patch.object(krea, "_sample", side_effect=notstopp.Abgebrochen), \
-                mock.patch.object(krea, "_trt_nach_bild") as nach:
-            with self.assertRaises(notstopp.Abgebrochen):
-                krea._male("p", "k2", Path("m"), {"text": None, "vae": None}, 8, "euler", 1.0, 256, 256, 1,
-                           "cpu", torch.float32, None)
-        nach.assert_called_once_with(Path("m"), bauen=False)
-
 
 class KreaGrenzen(unittest.TestCase):
     """B-10, B-13, B-16: Schritte begrenzt, Gegen-Prompt des Aufrufs, Kante beim Nachmalen."""
@@ -218,76 +205,6 @@ class KreaRam(unittest.TestCase):
             leeren.assert_not_called()
             krea._auf_gpu("dit", Path("b"), bauen, "meta")
             leeren.assert_called_once()
-
-
-class TensorRT(unittest.TestCase):
-    """Schnittstelle zu trtmotor: laufender Bau zählt als beschäftigt, TrtFehler -> einmal ohne TensorRT."""
-
-    def test_bau_haelt_die_ruheuhr_an(self):
-        leer = types.SimpleNamespace(laufend=lambda: [])
-        for baut, erwartet in ((True, True), (False, False)):
-            with mock.patch.dict(sys.modules, {"trtmotor.bild": types.SimpleNamespace(baut=lambda b=baut: b),
-                                               "hintergrund": leer}), \
-                    mock.patch.object(notstopp, "runde_laeuft", return_value=False):
-                self.assertEqual(erwartet, krea._beschaeftigt())
-        with mock.patch.dict(sys.modules, {"trtmotor.bild": types.SimpleNamespace(), "hintergrund": leer}), \
-                mock.patch.object(notstopp, "runde_laeuft", return_value=False):
-            self.assertFalse(krea._beschaeftigt())                 # ältere Fassung ohne baut()
-
-    def _tb(self, baut: bool, laedt: bool):
-        stand = {"netz": None}
-        tb = types.SimpleNamespace(
-            baut=lambda: baut,
-            bloecke=lambda pfad: stand["netz"],
-            sofort_laden=mock.Mock(side_effect=lambda pfad, ram: stand.update(netz="trt-bloecke" if laedt else None)
-                                   or laedt),
-            einmessen=mock.Mock())
-        return tb
-
-    def test_gespeichertes_netz_wird_sofort_geladen(self):
-        ram = object.__new__(krea._DiT)
-        ram.dtype, ram.blocks = None, ["block"]
-        krea._RAM["dit"] = (Path("m"), ram)
-        self.addCleanup(krea._RAM.clear)
-        tb = self._tb(baut=False, laedt=True)
-        with mock.patch.object(krea, "_trt", return_value=tb), mock.patch.object(krea, "_auf_gpu") as eigen:
-            dit = krea._dit_holen(Path("m"), "cpu", None, None)
-        self.assertEqual("trt-bloecke", dit.bloecke)
-        self.assertEqual([], dit.blocks)                           # die Blöcke kommen nicht auf die Karte
-        eigen.assert_not_called()
-        tb = self._tb(baut=True, laedt=True)                       # Bau läuft: nicht dazwischen laden
-        with mock.patch.object(krea, "_trt", return_value=tb), \
-                mock.patch.object(krea, "_auf_gpu", return_value="eigen"):
-            self.assertEqual("eigen", krea._dit_holen(Path("m"), "cpu", None, None))
-        tb.sofort_laden.assert_not_called()
-        tb = self._tb(baut=False, laedt=False)                     # nichts gespeichert: wie bisher
-        with mock.patch.object(krea, "_trt", return_value=tb), \
-                mock.patch.object(krea, "_auf_gpu", return_value="eigen"):
-            self.assertEqual("eigen", krea._dit_holen(Path("m"), "cpu", None, None))
-        tb.einmessen.assert_called_once()
-
-    def test_trtfehler_einmal_ohne_tensorrt(self):
-        class TrtFehler(RuntimeError):
-            pass
-        laufzeit = types.SimpleNamespace(TrtFehler=TrtFehler)
-        with mock.patch.dict(sys.modules, {"trtmotor.laufzeit": laufzeit}), mock.patch.object(krea, "_frei"):
-            with mock.patch.object(krea, "_male", side_effect=[TrtFehler("Netz"), "bild"]) as male:
-                self.assertEqual("bild", krea._male_mit_ersatz(1, 2, cfg=0.0))
-            self.assertEqual(2, male.call_count)
-            self.assertIs(False, male.call_args.kwargs["trt"])
-            with mock.patch.object(krea, "_male", side_effect=[TrtFehler("a"), TrtFehler("b")]) as male:
-                with self.assertRaisesRegex(TrtFehler, "b"):
-                    krea._male_mit_ersatz(1)
-            self.assertEqual(2, male.call_count)                   # genau einmal wiederholt
-            with mock.patch.object(krea, "_male", side_effect=ValueError("anders")) as male:
-                with self.assertRaises(ValueError):
-                    krea._male_mit_ersatz(1)
-            self.assertEqual(1, male.call_count)
-        with mock.patch.dict(sys.modules, {"trtmotor.laufzeit": types.SimpleNamespace()}), \
-                mock.patch.object(krea, "_male", side_effect=RuntimeError("x")) as male:
-            with self.assertRaises(RuntimeError):
-                krea._male_mit_ersatz(1)                           # ohne TrtFehler-Klasse: wie bisher
-            self.assertEqual(1, male.call_count)
 
 
 class Bildmotoren(unittest.TestCase):

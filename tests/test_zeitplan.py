@@ -14,6 +14,9 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+for _d in ("core", "engines", "tools", "ui"):         # spät geladene Module, auch wenn die Datei allein läuft
+    if str(ROOT / _d) not in sys.path:
+        sys.path.append(str(ROOT / _d))
 
 
 def load():

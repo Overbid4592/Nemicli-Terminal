@@ -92,6 +92,36 @@ class OhneAussehen(unittest.TestCase):
         self.assertEqual(("x. y.", 0), charakter.ohne_aussehen("x. y.", None))
 
 
+class DoppeltBeschrieben(unittest.TestCase):
+    """Aussehen und Kleidung mitten im Szenensatz: gemeldet, nicht gestrichen."""
+    KERN = "an adult woman with long black hair, blue eyes and a small star tattoo on her shoulder"
+    OUTFIT = "a flowing red evening dress, glossy yellow high heels"
+
+    def test_merkmal_und_kleidung(self):
+        szene = ("A photograph of her in a flowing red evening dress with a neckline showing the star tattoo on her "
+                 "shoulder. She wears bright yellow heels and spins, warm light, 50mm photo.")
+        self.assertEqual(["tattoo", "dress", "heels"], charakter.doppelt_beschrieben(szene, self.KERN, self.OUTFIT))
+
+    def test_handlung_und_neues_zaehlen_nicht(self):
+        for szene in ("She smooths her dress and laughs, warm light on her hair.",
+                      "She buckles a heel on the edge of the bed, lamp light.",
+                      "She holds a blue dress against the window, soft light.",
+                      "She laughs, a man with a piercing stands behind her."):
+            self.assertEqual([], charakter.doppelt_beschrieben(szene, self.KERN, self.OUTFIT), szene)
+
+    def test_merkmal_im_outfit(self):
+        self.assertEqual(["tattoo"], charakter.doppelt_beschrieben(
+            "She spins, warm light.", self.KERN, "a black top with a neckline showing the star tattoo"))
+
+    def test_hinweis_laesst_die_szene_stehen(self):
+        d = charakter._sauber(FIGUR | {"kern": self.KERN})
+        szene = "She spins on a stage, her neckline showing the star tattoo, warm light."
+        neu, hinweis = actions._ohne_doppelt(szene, d, self.OUTFIT)
+        self.assertEqual(szene, neu)
+        self.assertIn("„tattoo“", hinweis)
+        self.assertEqual("", actions._ohne_doppelt("She spins on a stage, warm light.", d, self.OUTFIT)[1])
+
+
 class Malen(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -148,7 +178,7 @@ class Malen(unittest.TestCase):
         res, auf = self.malen({"prompt": "a woman with a chestnut ponytail and a red streak and blue eyes "
                                          "reading in a cafe"})
         self.assertIn("🧍 Figur automatisch dazu", str(res))
-        self.assertIn("Dein Aussehen steht schon im Kern", str(res))
+        self.assertIn("das steht schon im Kern", str(res))
         self.assertIn("reading in a cafe", auf[0][0])
 
     def test_serie_je_bild_und_hinweis(self):

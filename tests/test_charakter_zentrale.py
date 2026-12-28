@@ -143,6 +143,19 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("PersonA", KERN, False, 0, []), (a["name"], a["kern"], a["gesperrt"], a["vorher"],
                                                           a["kleidung"]))
 
+    async def test_im_chat_oeffnet_den_leeren_chat(self):
+        self.bruecke.handlers["chatten"]({})                       # kein Modell: Hinweis statt Chat
+        await self.letztes("fehler")
+        self.assertEqual([], self.zeilen)
+        self.bruecke = await self.main.start_charaktere(NS(backend=NS(ask_once=None)))
+        self.bruecke.handlers["chatten"]({"text": "untergeschoben"})
+        await self.letztes("liste")
+        self.assertEqual(["/charakter chat"], self.zeilen)
+        async with self.main.TURN_LOCK:                            # die KI arbeitet: nichts umstellen
+            self.bruecke.handlers["chatten"]({})
+            await self.letztes("fehler")
+        self.assertEqual(["/charakter chat"], self.zeilen)
+
     async def test_knoepfe_laufen_als_befehle(self):
         for was, zeile in (("kern_sperren", "/kern sperren"), ("kopf", "/charakter kopf"),
                            ("datei", "/charakter oeffnen"), ("bearbeiten", "/charakter bearbeiten")):

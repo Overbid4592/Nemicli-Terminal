@@ -54,6 +54,11 @@ class Eintragen(_Ordner):
         e = E.lesen()[0]
         self.assertEqual(("zuschauen", "Beispielspiel", ""), (e["wo"], e["spiel"], e["frage"]))
 
+    def test_eintrag_liegt_nie_in_der_zukunft(self):
+        jetzt = 1_700_000_000.1239
+        E.eintragen("kugel", "Frage", "Antwort", jetzt=jetzt)
+        self.assertLessEqual(E.lesen()[-1]["zeit"], jetzt)
+
     def test_je_persoenlichkeit_getrennt(self):
         E.eintragen("kugel", "Hallo", "Hi", jetzt=JETZT, name="PersonA")
         self.assertEqual([], E.lesen(name="PersonB"))

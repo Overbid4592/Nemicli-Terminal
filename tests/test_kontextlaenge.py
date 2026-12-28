@@ -225,8 +225,8 @@ class AufteilungTests(unittest.TestCase):
         self.assertTrue(all(p.keyless for p in P.LOKAL.values()))
         self.assertFalse(any(p.keyless for p in CP.CLOUD.values()))
         self.assertEqual(len(CP.CLOUD), 38)                       # 37 mit API-Schlüssel + ChatGPT-Konto
-        self.assertEqual(list(P.PROVIDERS)[-8:], ["lmstudio", "jan", "llamacpp", "vllm", "gpt4all", "koboldcpp",
-                                                  "textgen", "ollama"])
+        self.assertEqual(list(P.PROVIDERS)[-9:], ["lmstudio", "jan", "llamacpp", "vllm", "gpt4all", "koboldcpp",
+                                                  "textgen", "neutrino", "ollama"])
         for pid, port in (("gpt4all", 4891), ("koboldcpp", 5001), ("textgen", 5000)):
             self.assertEqual(P.LOKAL[pid].list_url, f"http://127.0.0.1:{port}/v1/models")
         for name in ("Provider", "KEY_URLS", "_parse_models", "_chat", "status_text", "cloud_name_vision",

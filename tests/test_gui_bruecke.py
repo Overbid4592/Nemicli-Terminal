@@ -8,7 +8,9 @@ from multiprocessing.connection import Client
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "ui"))
+for _d in ("core", "engines", "tools", "ui"):         # spät geladene Module, auch wenn die Datei allein läuft
+    if str(ROOT / _d) not in sys.path:
+        sys.path.append(str(ROOT / _d))
 
 import gui_bruecke  # noqa: E402
 

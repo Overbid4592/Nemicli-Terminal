@@ -484,6 +484,12 @@ class DetailSatz(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_detail_satz_nach_satzende(self):
+        satz = "Natural skin texture."
+        for ende, rein in (("", "."), (",", "."), (".", "."), ("!", "!"), ('."', '."')):
+            aus = krea.mit_detail(f"A medium shot of a woman in a cafe{ende}", satz)
+            self.assertEqual(f"A medium shot of a woman in a cafe{rein} {satz}", aus)
+
     def test_person_bekommt_satz(self):
         self.assertEqual("A close-up of a woman in a cafe. " + self.SATZ,
                          krea.mit_detail("A close-up of a woman in a cafe.", self.SATZ))

@@ -40,7 +40,7 @@ class Gesetzbuch(_Db):
         system = GB.mit_gesetzbuch("Du fasst Texte zusammen.")
         self.assertIn(KOPF, system)
         self.assertLess(system.index(KOPF), system.index("Du fasst Texte zusammen."))
-        self.assertTrue(system.endswith("dem Netz." + GB._fest_ende()))       # Prüfauftrag, dann der Nachsatz
+        self.assertTrue(system.endswith(GB.schluss() + GB._fest_ende()))       # Prüfauftrag, dann der Nachsatz
         self.assertIn("(Gesetz 1–2)", system)
         self.assertEqual(system, GB.mit_gesetzbuch(system))                 # nichts doppelt
         dekoriert = GB.voran(lambda: "Anleitung")()

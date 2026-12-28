@@ -439,7 +439,7 @@ class EntladenTests(unittest.TestCase):
                 patch.object(G, "_frei_vram", return_value=None), patch.object(G, "sieht", return_value=False), \
                 patch.object(G, "verteilen", return_value=G.Verteilung(16, None, None, 8192, None)), \
                 patch.object(G, "experten_laden", return_value=False), patch.object(G, "experten_speichern"), \
-                patch.object(G, "_trt_anbinden"), patch.object(G, "_leerlauf_starten"), \
+                patch.object(G, "_leerlauf_starten"), \
                 patch.object(G, "_lora_abgleich"), \
                 patch.dict(sys.modules, {"ggufengine": types.SimpleNamespace(Engine=Engine)}):
             try:
@@ -514,7 +514,7 @@ class LeerenTests(unittest.TestCase):
         e = Engine.__new__(Engine)
         e.device = torch.device("cpu")
         lin = Linear(torch.ones(4, 4))
-        e.model = types.SimpleNamespace(graph=None, schicht=lin, caches=[torch.zeros(3)], schnell=object())
+        e.model = types.SimpleNamespace(graph=None, schicht=lin, caches=[torch.zeros(3)])
         e.vision = None
         e._checkpoint = (2, [1, 2], [torch.zeros(2)])
         e.n_ctx = 4096
@@ -522,7 +522,6 @@ class LeerenTests(unittest.TestCase):
         self.assertTrue(e.geleert)
         self.assertEqual(lin.w.device.type, "meta")       # auch über ein Objekt des Motors erreichbar
         self.assertEqual(e.model.caches[0].device.type, "meta")
-        self.assertIsNone(e.model.schnell)                 # TensorRT-Leser abgehängt
         self.assertIsNone(e._checkpoint)
         self.assertEqual(e.n_ctx, 4096)                    # Angaben ohne Tensor bleiben
         e.leeren()                                         # zweimal schadet nicht
