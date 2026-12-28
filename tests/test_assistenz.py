@@ -171,10 +171,66 @@ class Export(Basis):
         for t in ("420,78", "Erika", "Testgasse", "DE89", "example.com", "R-2026-1184"):
             self.assertNotIn(t, zu)
         self.assertIn("17.12.2026", zu)
+        akte = {"belege": [], "angaben": {"1.1": {"notiz": "Geheime Notiz", "kontakt": {"telefon": {"wert": "0999 1", "brief": ""}}}}}
+        self.assertEqual(AE.verdecken("Geheime Notiz 0999 1", U.privates(akte)), f"{AE.VERDECKT} {AE.VERDECKT}")
         self.assertIn("&lt;b&gt;", AE.als_html(self.a))
 
 
 class Ablauf(Basis):
+    def test_zweite_rechnung_notiz_und_trennen(self):
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "offen": "50", "datum": "01.12.2026"}
+        for n, w in (("a.jpg", b"foto1"), ("b.jpg", b"foto2")):
+            A.anhang_daten(self.ab, self.a, n, w, "bild")
+        self.laufen(['{"tool": "notiz", "id": "1.2", "text": "angerufen"}\n{"tool": "notiz", "id": "9.9", "text": "x"}\n'
+                     '{"tool": "trennen", "beleg": 2}', "Fertig."],
+                    [json.dumps(r), json.dumps({**r, "offen": "80", "datum": "05.12.2026"})])
+        self.assertEqual([v["ok"] for v in self.a["verlauf"]], [True, False, True])
+        akte = self.ab.akte()
+        a = U.auswerten(akte["belege"], angaben=akte["angaben"])
+        self.assertEqual([(p["kennung"], p["offen"], p["notiz"], p["pruefen"]) for p in a["posten"]],
+                         [("1.1", 5000, "", []), ("1.2", 8000, "angerufen", [])])
+
+    def test_rechnungen_legt_nur_der_nutzer_zusammen(self):
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "offen": "50", "datum": "01.12.2026"}
+        for n, w in (("a.jpg", b"foto1"), ("b.jpg", b"foto2")):
+            A.anhang_daten(self.ab, self.a, n, w, "bild")
+        self.a["gespraech"].append({"von": "du", "text": "Trag die bitte ein."})
+        zu = {"tool": "zuordnen", "beleg": 2, "zu_beleg": 1}
+        self.laufen([json.dumps(zu), json.dumps({**zu, "nutzer_sagt": "gehören zusammen"}), "Gehören sie zusammen?"],
+                    [json.dumps(r), json.dumps({**r, "offen": "80", "datum": "05.12.2026"})])
+        self.assertEqual([v["ok"] for v in self.a["verlauf"]], [False, False])
+        self.assertEqual(U.auswerten(self.ab.akte()["belege"])["offen"], 13000)
+        self.a["gespraech"].append({"von": "du", "text": "Ja, die gehören zusammen!"})
+        self.laufen([json.dumps({**zu, "nutzer_sagt": "die gehören zusammen"}), "Gut."])
+        self.assertEqual(U.auswerten(self.ab.akte()["belege"])["offen"], 8000)
+
+    def test_nur_der_neueste_stand_steht_im_auftrag(self):
+        A.anhang_daten(self.ab, self.a, "a.jpg", b"foto", "bild")
+        self.laufen(['{"tool": "akte"}\n{"tool": "berichtigen", "beleg": 1, "feld": "telefon", "wert": "0111 11"}',
+                     '{"tool": "berichtigen", "beleg": 1, "feld": "telefon", "wert": "0222 22"}', "Gut."], [json.dumps(MAHNUNG)])
+        letzter = self.prompts[-1]
+        self.assertEqual(letzter.count("telefon 0222 22"), 1)
+        self.assertNotIn("telefon 0111 11", letzter)
+        self.assertGreater(letzter.index("<stand>"), letzter.index("</schritte>"))
+
+    def test_blockkopf_ohne_striche_und_titel(self):
+        self.assertEqual(A.aktionen_teilen('Mach ich.aktion\n{"tool": "titel", "titel": "Liste"}\naktion\n{"tool": "dateien"}'),
+                         ("Mach ich.", [{"tool": "titel", "titel": "Liste", "text": "Liste"}, {"tool": "dateien"}]))
+
+    def test_leere_antwort_ist_kein_ende(self):
+        self.laufen(["", '<aktion>\n{"tool": "dateien"}\n</aktion>', "Das ist alles."])
+        self.assertEqual([g["text"] for g in self.a["gespraech"] if g["von"] == "ki"], ["Das ist alles."])
+        self.assertIn("war leer", self.prompts[1])
+
+    def test_eingebaute_aufrufe_der_cloud_gehen_nicht_verloren(self):
+        from types import SimpleNamespace as N
+
+        import cloud
+        ruf = N(function=N(name="notiz", arguments='{"id": "1.1", "text": "x"}'))
+        text = "Mach ich." + cloud._native_aufrufe(N(tool_calls=[ruf]))
+        self.assertEqual(A.aktionen_teilen(text), ("Mach ich.", [{"tool": "notiz", "id": "1.1", "text": "x"}]))
+        self.assertEqual(cloud._native_aufrufe(N(tool_calls=None)), "")
+
     def test_aufrufmarken_nie_im_gespraech(self):
         self.laufen(['Ich schaue nach.<tool_call>{"tool": "dateien"}</tool_call>', "<tool_call>kaputt", "Fertig."])
         self.assertEqual([g["text"] for g in self.a["gespraech"] if g["von"] == "ki"], ["Ich schaue nach.", "Fertig."])

@@ -63,8 +63,12 @@ WERKZEUGE = {
     "seite": (("url",), 'liest eine Internetseite aus den Suchtreffern; optional "teil": 2'),
     "akte": ((), "zeigt alle bisher gelesenen Briefe, Rechnungen und Überweisungen mit gerechnetem Stand"),
     "berichtigen": (("beleg", "feld", "wert"), "korrigiert einen gelesenen Beleg, wenn der Nutzer es sagt"),
-    "zuordnen": (("beleg", "zu_beleg"), "Beleg gehört zur selben Forderung wie ein anderer"),
+    "zuordnen": (("beleg", "zu_beleg"), "Beleg gehört zur selben Forderung wie ein anderer. Bei zwei Rechnungen nur, wenn der "
+                                        'Nutzer das sagt: "nutzer_sagt" ist dann sein Satz, wörtlich'),
+    "trennen": (("beleg",), "Brief ist eine eigene Forderung und gehört zu keiner anderen"),
     "weglegen": (("beleg",), "Beleg zählt nicht mehr mit"),
+    "notiz": (("id", "text"), 'schreibt eine Notiz zu einer Forderung (id aus dem Stand, z. B. "2.1") in Excel-Liste und '
+                              'Datenbank; "ersetzen": true statt anhängen'),
 }
 
 
@@ -212,7 +216,13 @@ class Abgelehnt(ValueError):
 
 def aktionen_teilen(antwort: str) -> tuple[str, list[dict]]:
     """(Text für den Nutzer, Aktionen in Reihenfolge)."""
-    return UK.antwort_teilen(antwort, WERKZEUGE, 12)
+    text, aktionen = UK.antwort_teilen(antwort, WERKZEUGE, 12)
+    for x in aktionen:
+        if x["tool"] == "titel" and "text" not in x and x.get("titel"):
+            x["text"] = x["titel"]
+    if aktionen:                                           # Kopf eines Blocks ohne seine Striche
+        text = re.sub(r"(?m)(?:^|(?<=[.!?:…]))[ \t]*aktion[ \t]*$", "", text).strip()
+    return text, aktionen
 
 
 def datei_marke(pfad: Path) -> str:
@@ -542,18 +552,44 @@ class Werkstatt:
         return "Gemerkt.", ""
 
     def akte(self, _x: dict) -> tuple[str, str]:
-        belege = self.ablage.akte()["belege"]
-        return (U.uebersicht_text(belege) if belege else "Noch keine Briefe gelesen."), "🗂 Bisherige Briefe angesehen"
+        belege = (akte := self.ablage.akte())["belege"]
+        self.a["stand"] = bool(belege)
+        return (U.uebersicht_text(belege, angaben=akte.get("angaben")) if belege else "Noch keine Briefe gelesen."), "🗂 Bisherige Briefe angesehen"
+
+    def _vom_nutzer(self, satz) -> bool:
+        k = U._kern(satz)
+        return len(k) >= 2 and any(k in U._kern(g["text"]) for g in self.a["gespraech"] if g["von"] == "du")
 
     def _beleg(self, x: dict) -> tuple[str, str]:
         akte = self.ablage.akte()
+        if x["tool"] == "zuordnen" and not self._vom_nutzer(x.get("nutzer_sagt")):
+            b, ziel = (UK.finden(akte["belege"], x[f]) for f in ("beleg", "zu_beleg"))
+            if b and ziel and b["art"] == ziel["art"] == "rechnung" and not U._selber_brief(b, {"belege": [ziel]}):
+                raise Abgelehnt("Das sind zwei Rechnungen mit anderem Betrag oder Datum. Zusammengelegt würde nur eine zählen. Frag "
+                                "den Nutzer; sagt er, sie gehören zusammen, gib seinen Satz als nutzer_sagt mit")
         if (grund := UK.ausfuehren(akte["belege"], x)) is not None:
             raise Abgelehnt(grund)
         self.ablage.akte_speichern(akte)
         self.a["briefe"] = True
-        return "Geändert.\n" + U.uebersicht_text(akte["belege"]), "✏️ Angaben berichtigt"
+        return "Geändert.\n" + U.uebersicht_text(akte["belege"], angaben=akte.get("angaben")), "✏️ Angaben berichtigt"
 
-    berichtigen = zuordnen = weglegen = _beleg
+    berichtigen = zuordnen = trennen = weglegen = _beleg
+
+    def notiz(self, x: dict) -> tuple[str, str]:
+        akte = self.ablage.akte()
+        angaben = akte.setdefault("angaben", {})
+        U.kennungen_festhalten(akte["belege"])
+        p = next((p for p in U.auswerten(akte["belege"], angaben=angaben)["posten"] if re.sub(r"(?i)^\s*id\s*", "", str(x["id"])).strip() in p["kennungen"]), None)
+        if p is None:
+            raise Abgelehnt(f"Die ID {x['id']} gibt es nicht")
+        text = L._glatt(x["text"])
+        neu = text if x.get("ersetzen") is True else "\n".join(z for z in (p["notiz"], text) if z)
+        for k in p["kennungen"]:
+            angaben.get(k, {}).pop("notiz", None)
+        angaben.setdefault(p["kennung"], {})["notiz"] = neu[:L.MAX_NOTIZ]
+        self.ablage.akte_speichern(akte)
+        self.a["briefe"] = True
+        return "Notiert.", f"📝 Notiz bei {p['kennung']} eingetragen"
 
     def ausfuehren(self, x: dict) -> tuple[bool, str, str]:
         """(geklappt, Text für die KI, Schritt für den Nutzer)"""
@@ -574,15 +610,16 @@ class Werkstatt:
         alt = (akte.get("listen") or {}).get("marken") or {}
         if not alt and not U.auswerten(akte["belege"])["posten"]:
             return []
-        marken, hinweise = L.schreiben(self.ablage.ordner / L.ORDNER, akte["belege"], alt)
+        vorher = als_json(akte)
+        marken, hinweise = L.schreiben(self.ablage.ordner / L.ORDNER, akte["belege"], alt, angaben=akte.setdefault("angaben", {}))
         neu = [n for n in marken if marken[n] != alt.get(n)]
-        if marken != alt:
-            akte["listen"] = {"marken": marken}
+        akte["listen"] = {"marken": marken}
+        if als_json(akte) != vorher:
             self.ablage.akte_speichern(akte)
         for n in (L.XLSX, L.NEMIDB):
-            if (p := self.ablage.ordner / L.ORDNER / n).is_file():
+            if (neu or self.a.get("briefe")) and (p := self.ablage.ordner / L.ORDNER / n).is_file():
                 self.merken(p)
-        text = {L.XLSX: "📊 Excel-Liste der Gläubiger aktualisiert", L.NEMIDB: "🗃 Adresse und Bankdaten in der Datenbank"}
+        text = {L.XLSX: "📊 Excel-Liste der Gläubiger aktualisiert", L.NEMIDB: "🗃 Datenbank der Gläubiger aktualisiert"}
         return [text[n] for n in neu] + hinweise
 
 

@@ -60,6 +60,42 @@ class Zusammen(unittest.TestCase):
             p = a["posten"][0]
             self.assertEqual((p["rate"], p["termin"], p["kontakt"]["iban"][:4]), (5000, "2027-01-04", "DE89"))
 
+    def test_zwei_rechnungen_ohne_nummer_zaehlen_beide(self):
+        def r(offen, datum, nummer="", art="rechnung"):
+            return {"art": art, "absender": "Beispiel GmbH", "offen": offen, "datum": datum, "aktenzeichen": nummer}
+        erste = r("50", "01.12.2026")
+        for folge, soll, pruefen in (
+                ([erste, r("80", "05.12.2026")], 13000, 1), ([erste, r("80", "05.12.2026", "R-1002")], 13000, 1),
+                ([r("50", "01.12.2026", "R-1001"), r("80", "05.12.2026")], 13000, 1),
+                ([r("50", "01.12.2026", "R-1001"), r("80", "05.12.2026", "R-1002")], 13000, 0),
+                ([erste, r("50", "05.12.2026")], 10000, 1), ([erste, erste], 5000, 0), ([erste, r("50", "")], 5000, 0),
+                ([erste, r("55", "15.12.2026", art="mahnung")], 5500, 0), ([erste, r("150", "15.12.2026", art="mahnung")], 15000, 1),
+                ([erste, r("80", "05.12.2026"), r("80", "15.12.2026", art="mahnung")], 13000, 1),
+                ([r("50", "01.11.2026", "V-7000"), r("60", "01.12.2026", "V-7000")], 6000, 1),
+                ([{**r("50", "01.12.2026", "R-1001"), "bezug": "K-5555"}, {**r("80", "05.12.2026", "R-1002"), "bezug": "K-5555"}], 13000, 0)):
+            a = U.auswerten(belege(*folge), HEUTE)
+            self.assertEqual((a["offen"], sum("Bitte prüfen" in U.kontakt_hinweis(p) for p in a["posten"])), (soll, pruefen), folge)
+
+    def test_kennung_bleibt_fuer_immer(self):
+        r = {**MAHNUNG, "art": "rechnung", "aktenzeichen": ""}
+        b = belege(r, PLAN, {**r, "offen": "80", "datum": "05.12.2026"})
+
+        def ids():
+            return [(p["kennung"], p["offen"]) for p in U.auswerten(b, HEUTE)["posten"]]
+        self.assertEqual(ids(), [("1.1", 42078), ("1.2", 8000), ("2.1", 160000)])
+        U.kennungen_festhalten(b)
+        b.append({**U.beleg({**r, "offen": "7", "datum": "01.01.2026"}, eingang="2026-12-20"), "nr": 4})     # älter als alle
+        self.assertEqual(ids(), [("1.1", 42078), ("1.2", 8000), ("1.3", 700), ("2.1", 160000)])
+        U.kennungen_festhalten(b)
+        self.assertIsNone(K.ausfuehren(b, {"tool": "weglegen", "beleg": 4}))
+        self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 3, "zu_beleg": 1}))
+        self.assertEqual([k for k, _o in ids()], ["1.1", "2.1"])
+        self.assertIsNone(K.ausfuehren(b, {"tool": "trennen", "beleg": 3}))
+        p = U.auswerten(b, HEUTE)["posten"][1]
+        self.assertEqual((p["kennung"], p["offen"], U.kontakt_hinweis(p)), ("1.2", 8000, ""))
+        b.append({**U.beleg({**r, "offen": "9", "datum": "19.12.2026"}, eingang="2026-12-20"), "nr": 5})
+        self.assertEqual(ids()[2], ("1.4", 900))                              # die 1.3 wird nicht neu vergeben
+
     def test_verschiedenes_bleibt_getrennt(self):
         r = {**MAHNUNG, "art": "rechnung"}
         self.assertEqual(len(U.auswerten(belege(r, {**r, "aktenzeichen": "R-2026-2222"}))["posten"]), 2)
@@ -183,34 +219,149 @@ class Listen(unittest.TestCase):
         self.assertEqual((hinweise, sorted(p.name for p in self.d.iterdir())), ([], sorted([L.XLSX, L.NEMIDB])))
         m = ablage.tabelle_laden(self.d / L.XLSX)
         m.berechnen()
-        self.assertEqual([x.name for x in m.blaetter], ["Übersicht", "Adresse und Bank", "Belege"])
+        self.assertEqual([x.name for x in m.blaetter], ["Übersicht", "Adresse und Bank", "Belege", "ID 1", "ID 2"])
         u, k = m.blaetter[:2]
-        self.assertEqual((m.anzeige(u, 1, 3), m.anzeige(u, 3, 2), m.anzeige(u, 3, 3)), ("370,78 €", "286,45 €", "1.970,78 €"))
-        self.assertEqual(m.anzeige(u, 2, 5), "01.02.2027")
-        zeile = [m.wert(k, 1, s) for s in range(10)]
-        self.assertEqual((zeile[2], zeile[3], zeile[6], zeile[9]),
+        self.assertEqual((m.anzeige(u, 1, 4), m.anzeige(u, 3, 3), m.anzeige(u, 3, 4)), ("370,78 €", "286,45 €", "1.970,78 €"))
+        self.assertEqual((m.anzeige(u, 2, 0), m.anzeige(u, 2, 6)), ("2.1", "01.02.2027"))
+        eins = m.blatt("ID 1")
+        self.assertEqual([m.anzeige(eins, z, 0) for z in range(7)], ["ID", "1.1", "", "", "Nr.", "1", "3"])
+        zeile = [m.wert(k, 1, s) for s in range(11)]
+        self.assertEqual((zeile[3], zeile[4], zeile[7], zeile[10]),
                          ("Musterweg 1, 12345 Musterstadt", "0123456", IBAN, "=1+1"))
-        self.assertEqual(k.breiten[2], 300)
+        self.assertEqual(k.breiten[3], 300)
         kopf, erste, *_ = self._db()
         d = dict(zip(kopf, erste))
         self.assertEqual((d["IBAN"], d["Noch offen"], d["Verwendungszweck"]), (IBAN, "370,78", "=1+1"))
 
-    def test_aktualisieren_und_eigene_fassung(self):
-        marken, _ = L.schreiben(self.d, belege(KONTO), {}, HEUTE)
-        vorher = (self.d / L.XLSX).stat().st_mtime_ns
-        self.assertEqual(L.schreiben(self.d, belege(KONTO), marken, HEUTE), (marken, []))
-        self.assertEqual((self.d / L.XLSX).stat().st_mtime_ns, vorher)
-        offen = D.Datenbank.oeffnen(self.d / L.NEMIDB)                        # ein Reiter zeigt sie gerade
-        marken, h = L.schreiben(self.d, belege(KONTO, PLAN), marken, HEUTE)
-        self.assertEqual((h, offen.anzahl()), ([], 2))
-        offen.eintrag_setzen(1, {"Hinweis": "von Hand"})
-        neu, h = L.schreiben(self.d, belege(KONTO), marken, HEUTE)
+    def _tab(self, aendern):
+        """Die Excel-Liste öffnen, ändern und speichern: aendern(Mappe, Blatt suchen, Zelle finden)."""
+        m = ablage.tabelle_laden(self.d / L.XLSX)
+
+        def setze(blatt, kennung, spalte, text):
+            b = m.blatt(blatt)
+            s = next(s for (z, s) in b.zellen if z == 0 and m.anzeige(b, 0, s) == spalte)
+            z = next(z for (z, s0) in b.zellen if s0 == 0 and m.anzeige(b, z, 0) == kennung)
+            m.setzen(b, z, s, "'" + text if text else "")
+        aendern(setze)
+        ablage.tabelle_speichern(self.d / L.XLSX, m)
+
+    def _stand(self):
+        """{ID: {Spalte: Text}} aus Excel und Datenbank; beide müssen gleich sein."""
+        x = {k: {w.split("|")[1]: v for w, v in f.items() if w.startswith("Adresse") or w == "Übersicht|Notiz"}
+             for k, f in L._xlsx_lesen(self.d / L.XLSX)["zeilen"].items()}
+        kopf, *rest = self._db()
+        d = {z[kopf.index("ID")]: {n: L._glatt(v) for n, v in zip(kopf, z) if n in L.FREI} for z in rest if z[kopf.index("ID")]}
+        self.assertEqual(x, d)
+        return d
+
+    def test_abgleich_in_beide_richtungen(self):
+        b, an = belege(KONTO, PLAN), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self.assertEqual(L.schreiben(self.d, b, m, HEUTE, an), (m, []))       # nichts zu tun
+        self._tab(lambda setze: (setze("Übersicht", "1.1", "Notiz", "angerufen"), setze("ID 2", "2.1", "Telefon", "0999 1")))
+        db = D.Datenbank.oeffnen(self.d / L.NEMIDB)                           # ein Reiter zeigt sie gerade
+        self.addCleanup(db.schliessen)
+        db.feld_dazu("Ordner", "text")
+        db.eintrag_setzen(1, {"Bank": "Neue Bank", "Ordner": "blau"})
+        db.eintrag_dazu({"Gläubiger": "eigener Eintrag"})
+        m, h = L.schreiben(self.d, b, m, HEUTE + dt.timedelta(1), an)
+        self.assertEqual(h, ["🔄 2 Änderungen aus der Excel-Liste übernommen", "🔄 1 Änderung aus der Datenbank übernommen"])
+        s = self._stand()
+        self.assertEqual((s["1.1"]["Notiz"], s["1.1"]["Bank"], s["2.1"]["Telefon"]), ("angerufen", "Neue Bank", "0999 1"))
+        kopf, eins, zwei, drei = self._db()
+        self.assertEqual((eins[kopf.index("Ordner")], eins[kopf.index("Bearbeitet am")], drei[kopf.index("Gläubiger")]),
+                         ("blau", "21.12.2026", "eigener Eintrag"))
+        self.assertIn("angerufen", U.uebersicht_text(b, HEUTE, an))
+        self.assertEqual(len(list(self.d.iterdir())), 2)
+        self.assertEqual(L.schreiben(self.d, b, m, HEUTE + dt.timedelta(2), an), (m, []))      # „Bearbeitet am“ bleibt stehen
+
+    def test_beide_geaendert_verliert_nichts(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self._tab(lambda setze: (setze("Übersicht", "1.1", "Notiz", "aus Excel"), setze("Adresse und Bank", "1.1", "Telefon", "111"),
+                                 setze("Adresse und Bank", "1.1", "IBAN", IBAN[:-1] + "1")))
+        db = D.Datenbank.oeffnen(self.d / L.NEMIDB)
+        db.eintrag_setzen(1, {"Notiz": "aus der Datenbank", "Telefon": "222"})
+        db.schliessen()
+        m, h = L.schreiben(self.d, b, m, HEUTE, an)
+        s = self._stand()["1.1"]
+        self.assertEqual((s["Telefon"], s["IBAN"]), ("222", IBAN))
+        self.assertTrue(all(x in s["Notiz"] for x in ("aus Excel", "aus der Datenbank", "Telefon vorher: 111")), s["Notiz"])
+        self.assertTrue(any("Prüfziffer" in x for x in h))
+
+    def test_alte_fassung_gespeichert_holt_nichts_zurueck(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        alt = (self.d / L.XLSX).read_bytes()                                  # so steht sie noch in einem offenen Fenster
+        db = D.Datenbank.oeffnen(self.d / L.NEMIDB)
+        db.eintrag_setzen(1, {"Notiz": "wichtig"})
+        db.schliessen()
+        m, _ = L.schreiben(self.d, b, m, HEUTE, an)
+        (self.d / L.XLSX).write_bytes(alt)
+        self._tab(lambda setze: setze("Adresse und Bank", "1.1", "Bank", "Andere Bank"))
+        m, _ = L.schreiben(self.d, b, m, HEUTE, an)
+        s = self._stand()["1.1"]
+        self.assertEqual((s["Notiz"], s["Bank"]), ("wichtig", "Andere Bank"))
+
+    def test_neuerer_brief_schlaegt_eigene_angabe(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self._tab(lambda setze: setze("Übersicht", "1.1", "Notiz", "bleibt") or setze("ID 1", "1.1", "Telefon", "777"))
+        m, _ = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual(self._stand()["1.1"]["Telefon"], "777")
+        b.append({**belege({**KONTO, "datum": "18.12.2026", "telefon": "888"})[0], "nr": 2})
+        m, _ = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual((self._stand()["1.1"]["Telefon"], self._stand()["1.1"]["Notiz"]), ("888", "bleibt"))
+        self.assertIn("„777“", U.uebersicht_text(b, HEUTE, an))
+
+    def test_telefon_gilt_fuer_alle_rechnungen_des_glaeubigers(self):
+        r = {**KONTO, "art": "rechnung"}
+        b, an = belege(r, {**r, "aktenzeichen": "R-2026-2000", "offen": "10"}, {**r, "absender": "Muster AG", "aktenzeichen": "M-9000"}), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self._tab(lambda setze: setze("ID 1", "1.2", "Telefon", "777") or setze("ID 1", "1.2", "Bank", "B2"))
+        L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual([(k, z["Telefon"], z["Bank"]) for k, z in sorted(self._stand().items())],
+                         [("1.1", "777", "Musterbank"), ("1.2", "777", "B2"), ("2.1", "0123 456", "Musterbank")])
+
+    def test_betrag_von_hand_bleibt_als_eigene_fassung(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self._tab(lambda setze: setze("Übersicht", "1.1", "Noch offen", "1") or setze("Übersicht", "1.1", "Notiz", "bar"))
+        db = D.Datenbank.oeffnen(self.d / L.NEMIDB)
+        db.eintrag_setzen(1, {"Noch offen": "2"})
+        db.schliessen()
+        m, h = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual((sum("daneben" in x for x in h), len(list(self.d.iterdir()))), (2, 4))
+        self.assertEqual(self._stand()["1.1"]["Notiz"], "bar")
+        kopf, eins = self._db()
+        self.assertEqual(eins[kopf.index("Noch offen")], "420,78")
+
+    def test_liste_ohne_ids_wird_umgestellt(self):
+        b = belege(KONTO, PLAN)
+        self.d.mkdir()
+        m = L.Mappe()
+        m.setzen(m.blaetter[0], 0, 0, "Gläubiger")
+        ablage.tabelle_speichern(self.d / L.XLSX, m)
+        db = D.Datenbank.anlegen(self.d / L.NEMIDB, name="Gläubiger")
+        db.feld_dazu("Gläubiger", "text")
+        db.eintrag_dazu({"Gläubiger": "Beispiel GmbH"})
+        db.schliessen()
+        marken = {n: {"stand": "alt", "datei": L._marke(self.d / n)} for n in (L.XLSX, L.NEMIDB)}
+        _m, h = L.schreiben(self.d, b, marken, HEUTE, {})
+        self.assertEqual((h, len(list(self.d.iterdir())), sorted(self._stand()), len(self._db())), ([], 2, ["1.1", "2.1"], 3))
+        self.assertEqual(self._db()[0][:2], ["ID", "Gläubiger"])
+
+    def test_gesperrte_datei_wird_spaeter_nachgeholt(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        b += [{**belege(PLAN)[0], "nr": 2}]
+        echt = Path.replace
+        with mock.patch.object(Path, "replace", lambda p, z: (_ for _ in ()).throw(PermissionError()) if z.name == L.XLSX else echt(p, z)):
+            m, h = L.schreiben(self.d, b, m, HEUTE, an)
         self.assertTrue(any("gerade offen" in x for x in h))
-        self.assertEqual(offen.anzahl(), 2)
-        offen.schliessen()
-        neu, h = L.schreiben(self.d, belege(KONTO), neu, HEUTE)
-        self.assertEqual((len(h), len(list(self.d.iterdir()))), (1, 3))
-        self.assertEqual(len(self._db()), 2)
+        self._tab(lambda setze: setze("Übersicht", "1.1", "Notiz", "spät"))
+        m, h = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual((self._stand()["1.1"]["Notiz"], len(self._stand()), len(list(self.d.iterdir()))), ("spät", 2, 2))
 
 
 class Ki(unittest.TestCase):
@@ -232,7 +383,7 @@ class Ki(unittest.TestCase):
                   {"tool": "zuordnen", "beleg": 1, "zu_beleg": 1}):
             self.assertTrue(K.ausfuehren(b, a), a)
         self.assertEqual(U.auswerten(b, HEUTE)["offen"], 42078)
-        self.assertIsNone(K.ausfuehren(b, {"tool": "weglegen", "beleg": 1}))
+        self.assertIsNone(K.ausfuehren(b, {"tool": "weglegen", "beleg": "Beleg 1"}))
         self.assertEqual(U.auswerten(b, HEUTE)["posten"], [])
 
 

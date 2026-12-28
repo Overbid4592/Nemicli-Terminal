@@ -441,7 +441,7 @@ class AssistenzSeite(QWidget):
                 import atomar
                 from version import VERSION
                 text = AE.als_markdown(a, VERSION)
-                atomar.text_schreiben(pfad, AE.verdecken(text, ab.akte()["belege"]) if art == "md-verdeckt" else text)
+                atomar.text_schreiben(pfad, AE.verdecken(text, U.privates(ab.akte())) if art == "md-verdeckt" else text)
             self._hinweis = (f"💾 Gesichert als „{Path(pfad).name}“. Die Datei ist nicht verschlüsselt.", False)
         except (OSError, U.Unlesbar) as e:
             self._hinweis = (f"Das ließ sich nicht sichern: {klar(e)}", False)

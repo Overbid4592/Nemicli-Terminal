@@ -10,7 +10,8 @@ import re
 from buero import unterlagen as U
 
 MAX_AKTIONEN = 6
-WERKZEUGE = {"berichtigen": ("beleg", "feld", "wert"), "zuordnen": ("beleg", "zu_beleg"), "weglegen": ("beleg",)}
+WERKZEUGE = {"berichtigen": ("beleg", "feld", "wert"), "zuordnen": ("beleg", "zu_beleg"), "trennen": ("beleg",),
+             "weglegen": ("beleg",)}
 
 LESEN = """Lies dieses Dokument genau. Antworte nur mit JSON, ohne weiteren Text:
 {"art": "rechnung" | "mahnung" | "ratenplan" | "ueberweisung" | "brief" | "sonstiges",
@@ -63,7 +64,7 @@ def gelesen(antwort: str) -> dict | None:
     return None
 
 
-_AUFRUF_RESTE = re.compile(r"<function=[^>]*>.*?</function>|<\|?/?(?:tool_calls?|function|arg_key|arg_value)\|?>", re.S | re.I)
+_AUFRUF_RESTE = re.compile(r"<function=[^>]*>.*?</function>|<\|?/?(?:tool_calls?|aktion|function|arg_key|arg_value)\|?>", re.S | re.I)
 
 
 def ohne_aufrufreste(text: str) -> str:
@@ -95,23 +96,33 @@ def antwort_teilen(antwort: str, werkzeuge=None, hoechstens: int = MAX_AKTIONEN)
     return re.sub(r"\n{3,}", "\n\n", sauber).strip(), aktionen[:hoechstens]
 
 
+def finden(belege: list[dict], nr) -> dict | None:
+    """Ein Beleg nach Nummer, auch „Beleg 2“."""
+    kern = re.fullmatch(r"(?i)\s*(?:beleg|nr\.?|#)?\s*(\d+)\s*", str(nr))
+    return next((b for b in belege if kern and b["nr"] == int(kern[1]) and not b.get("weg")), None)
+
+
 def ausfuehren(belege: list[dict], aktion: dict) -> str | None:
     """Eine Aktion auf die Belege anwenden. Rückgabe: Grund, wenn sie nicht geht."""
     fehlt = [f for f in WERKZEUGE.get(aktion.get("tool"), ("tool",)) if f not in aktion]
     if fehlt:
         return f"es fehlt: {', '.join(fehlt)}"
-
-    def finden(nr) -> dict | None:
-        return next((b for b in belege if str(b["nr"]) == str(nr).strip() and not b.get("weg")), None)
-    if (b := finden(aktion["beleg"])) is None:
+    if (b := finden(belege, aktion["beleg"])) is None:
         return f"Beleg {aktion['beleg']} gibt es nicht"
     if aktion["tool"] == "berichtigen":
         return U.berichtigen(b, str(aktion["feld"]), aktion["wert"])
     if aktion["tool"] == "weglegen":
         b["weg"] = True
         return None
-    ziel = finden(aktion["zu_beleg"])
+    if aktion["tool"] == "trennen":
+        if not U.fordert(b):
+            return f"Beleg {b['nr']} ist keine Forderung"
+        b["eigen"] = True
+        b.pop("gehoert_zu", None)
+        return None
+    ziel = finden(belege, aktion["zu_beleg"])
     if ziel is None or ziel is b or not U.fordert(ziel):
         return f"Beleg {aktion['zu_beleg']} ist keine Forderung, zu der etwas gehören kann"
     b["gehoert_zu"] = ziel["nr"]
+    b.pop("eigen", None)
     return None

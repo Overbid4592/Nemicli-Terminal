@@ -65,6 +65,13 @@ def _als_aktionen(aufrufe: dict[int, list[str]]) -> str:
     return raus
 
 
+def _native_aufrufe(nachricht) -> str:
+    """tool_calls einer fertigen Antwort als ```aktion-Blöcke: im eingebauten Format des Modells gingen sie sonst verloren."""
+    return _als_aktionen({i: [getattr(getattr(c, "function", None), "name", None) or "",
+                              getattr(getattr(c, "function", None), "arguments", None) or ""]
+                          for i, c in enumerate(getattr(nachricht, "tool_calls", None) or [])})
+
+
 def _zeiten_melden(zeiten: list[tuple[str, float]]) -> None:
     try:
         import debugbericht
@@ -428,7 +435,7 @@ class CloudChat:
         )
         if not r.choices:
             raise RuntimeError("Der Anbieter hat keine Antwort geliefert (leere Auswahl).")
-        text = r.choices[0].message.content or ""
+        text = (r.choices[0].message.content or "") + _native_aufrufe(r.choices[0].message)
         grund = getattr(r.choices[0], "finish_reason", None)
         if grund == "content_filter" and not text:
             raise RuntimeError(FILTER_TEXT)
@@ -448,12 +455,7 @@ class CloudChat:
             **reasoning.request_options(self.provider_id, self.model_id,
                                         self.strength, helper=True),
         )
-        text = (r.choices[0].message.content or "") if r.choices else ""
-        rufe = getattr(r.choices[0].message, "tool_calls", None) if r.choices else None
-        if rufe:                                     # im eingebauten Format des Modells: sonst ginge der Aufruf verloren
-            text += _als_aktionen({i: [getattr(getattr(c, "function", None), "name", None) or "",
-                                       getattr(getattr(c, "function", None), "arguments", None) or ""]
-                                   for i, c in enumerate(rufe)})
+        text = (r.choices[0].message.content or "") + _native_aufrufe(r.choices[0].message) if r.choices else ""
         if r.choices and getattr(r.choices[0], "finish_reason", None) == "length":
             text = (text.rstrip() + "\n\n[System] Antwort abgeschnitten – Tokenbudget erreicht. "
                     "Fasse dich kürzer.")

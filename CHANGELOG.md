@@ -18,9 +18,18 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 | 🎭 Charaktere | 11.75 · 11.73 · 11.72 · 11.71 · 11.54 · 11.49 · 11.43 |
 | 🖥 Terminal und Bedienung | 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
 | 🔧 Werkzeuge und Helfer | 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
-| 🖇 Office und Chrome | 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
+| 🖇 Office und Chrome | 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.83 – 28.12.2026: Feste IDs, Excel und Datenbank verbunden
+
+- **Zwei Rechnungen, zwei Einträge:** Mehrere Rechnungen eines Absenders zählten nur einmal, wenn eine Nummer fehlte. Die Summe war dann zu niedrig. Jetzt zählt jede, und bei Zweifeln steht „Bitte prüfen“ dabei.
+- **Feste IDs:** Jeder Eintrag bekommt eine Nummer, zum Beispiel 2.1, und behält sie für immer. In der Excel-Liste hat jede ID ein eigenes Blatt.
+- **Abgleich:** Notiz, Adresse und Bankdaten lassen sich in der Excel-Liste oder in der Datenbank ändern. Mit der nächsten Nachricht an die Assistenz steht es in beiden. Wurde beides geändert, bleiben beide Angaben erhalten.
+- **Notiz und „Bearbeitet am“:** Die Assistenz schreibt auf Wunsch eine Notiz zu einer Rechnung. Das Datum setzt das Programm.
+- **Zusammenlegen nur auf Ansage:** Zwei verschiedene Rechnungen fasst die KI nur zusammen, wenn der Nutzer es sagt.
+- **Zuverlässiger mit vielen Modellen:** Aufrufe im eingebauten Format eines Cloud-Modells gehen nicht mehr verloren, und die KI sieht nur noch den neuesten Stand.
 
 ### 11.82 – 28.12.2026: Ratenpläne zählen nur einmal
 

@@ -13,6 +13,9 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("11.83", "🔢 Gläubiger mit fester ID, Excel und Datenbank verbunden",
+     "Jede Rechnung hat eine feste ID wie 2.1 und zählt einzeln, auch ohne Rechnungsnummer. Notiz, Adresse und Bankdaten "
+     "lassen sich in der Excel-Liste oder in der Datenbank ändern; die nächste Nachricht an die Assistenz gleicht beide ab."),
     ("11.82", "🧮 Ratenpläne zählen nur einmal",
      "Einzeln fotografierte Seiten eines Ratenplans ergeben eine Forderung, auch wenn Name oder Nummer darauf verschieden "
      "stehen. Die Listen berichtigen sich mit der nächsten Nachricht an die Assistenz."),

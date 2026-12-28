@@ -6,6 +6,9 @@ selbst etwas: Unlesbares bleibt liegen und wird gemeldet.
 
 Rechnung: Gespeichert werden nur die Belege. Offene und bezahlte Beträge rechnet `auswerten` jedes Mal neu daraus aus,
 in ganzen Cent. Die KI liest vor, gerechnet und geprüft wird hier.
+
+Kennung: Jede Forderung heißt „2.1“ – vorn der Gläubiger, hinten seine Forderung. Sie steht an den Belegen, bleibt für
+immer gleich und wird nie neu vergeben. An ihr hängen Notiz und von Hand geänderte Kontaktdaten (`angaben`).
 """
 from __future__ import annotations
 
@@ -33,7 +36,10 @@ FORDERUNG = ("rechnung", "mahnung", "ratenplan")
 GELD_FELDER = ("offen", "gesamt", "gezahlt", "betrag", "rate")
 DATUM_FELDER = ("datum", "faellig", "antwort_bis")
 KONTAKT_FELDER = ("anschrift", "telefon", "email", "kontoinhaber", "iban", "bic", "bank", "zweck")
+KONTAKT_NAMEN = dict(zip(KONTAKT_FELDER, ("Anschrift", "Telefon", "E-Mail", "Kontoinhaber", "IBAN", "BIC", "Bank",
+                                          "Verwendungszweck")))
 TEXT_FELDER = ("empfaenger", "absender", "aktenzeichen", "bezug", "betreff", "inhalt", *KONTAKT_FELDER)
+MEHR_CENT = 4000               # nennt ein Brief ohne Nummer so viel mehr, kann es eine zweite Rechnung sein
 KREUZ_TAGE = 14                # Zahlung kurz vor einem Brief: dort oft noch nicht berücksichtigt
 
 
@@ -374,7 +380,101 @@ def _naechste_rate(start: str | None, heute: _dt.date) -> str | None:
     return None
 
 
-def auswerten(belege: list[dict], heute: _dt.date | None = None) -> dict:
+def _selber_brief(b: dict, p: dict) -> bool:
+    """Passt der Beleg nach Betrag (bei Rechnungen auch nach Datum) zu einem Brief dieser Forderung? Was fehlt, spricht nicht dagegen."""
+    def gleich(f: str, x: dict) -> bool:
+        return None in (b.get(f), x.get(f)) or b[f] == x[f]
+    if b["art"] != "rechnung":
+        return any(b.get("offen") and b["offen"] == x.get("offen") for x in p["belege"])
+    return any(gleich("offen", x) and gleich("datum", x) for x in p["belege"])
+
+
+def _andere_rechnung(b: dict, p: dict) -> bool:
+    """Eine Rechnung mit eigener Nummer: Eine gemeinsame Kunden- oder Vertragsnummer macht sie nicht zur selben."""
+    k = _kern(b["aktenzeichen"])
+    return bool(k) and b["art"] == "rechnung" and any(
+        x["art"] == "rechnung" and _kern(x["aktenzeichen"]) and _kern(x["aktenzeichen"]) != k for x in p["belege"]) and not any(
+        _kern(x["aktenzeichen"]) == k for x in p["belege"])
+
+
+def _zuordnen(b: dict, posten: list[dict]) -> tuple[dict | None, dict | None, str]:
+    """(Forderung, zu der der Beleg gehört; Forderung, mit der er verwechselt sein könnte; Grund dafür)."""
+    nummern = _nummern(b)
+    if (p := next((q for q in posten if nummern & q["nummern"] and not _andere_rechnung(b, q)), None)) is not None:
+        neu = b["art"] == "rechnung" and any(x["art"] == "rechnung" for x in p["belege"]) and not _selber_brief(b, p)
+        return p, p if neu else None, "nummer"
+    gleich = [q for q in posten if _name(q["name"]) and _name(q["name"]) == _name(b["absender"])]
+    offen = [q for q in gleich if not (nummern and q["nummern"])]
+    passt = [q for q in offen if _selber_brief(b, q)]
+    if len(passt) == 1:
+        return passt[0], None, ""
+    if len(gleich) == 1 and offen and b["art"] != "rechnung":
+        bisher = max((x["offen"] for x in offen[0]["belege"] if x.get("offen")), default=None)
+        mehr = bool(bisher and b.get("offen") and b["offen"] - bisher > MEHR_CENT)
+        return offen[0], offen[0] if mehr else None, "mehr"
+    return None, offen[0] if offen else None, "neu"
+
+
+def _teile(kennung) -> tuple[int, int] | None:
+    m = re.fullmatch(r"(\d{1,6})\.(\d{1,6})", str(kennung or ""))
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def _kennungen(posten: list[dict], belege: list[dict]) -> None:
+    """Jeder Forderung ihre Kennung geben: die an ihren Belegen notierte, sonst die nächste freie."""
+    vergeben: set[tuple[int, int]] = set()
+    benutzt = {k for b in belege if (k := _teile(b.get("kennung")))}
+    namen = [(k[0], b["absender"]) for b in belege if (k := _teile(b.get("kennung"))) and fordert(b)]
+    for p in posten:
+        eigene = sorted((bool(b.get("gehoert_zu")), k) for b in p["belege"] if fordert(b) and (k := _teile(b.get("kennung"))))
+        p["kennungen"] = [f"{a}.{b}" for _z, (a, b) in eigene]
+        k = next((k for _z, k in eigene if k not in vergeben), None)
+        p["kennung"] = k
+        vergeben |= {k} if k else set()
+    for p in posten:
+        if p["kennung"] is None:
+            alle = benutzt | vergeben
+            vorn = next((n for n, name in namen if _verwandt(name, p["name"])), None) or max((a for a, _b in alle), default=0) + 1
+            p["kennung"] = (vorn, max((b for a, b in alle if a == vorn), default=0) + 1)
+            vergeben.add(p["kennung"])
+        namen.append((p["kennung"][0], p["name"]))
+    posten.sort(key=lambda p: p["kennung"])
+    for p in posten:
+        p["kennung"] = f"{p['kennung'][0]}.{p['kennung'][1]}"
+        p["kennungen"] = list(dict.fromkeys([p["kennung"], *p["kennungen"]]))
+
+
+def kennungen_festhalten(belege: list[dict]) -> None:
+    """Die Kennungen an den Belegen notieren, damit sie auch bei neuen Briefen gleich bleiben."""
+    for p in auswerten(belege)["posten"]:
+        briefe = [b for b in p["belege"] if fordert(b)]
+        fremd = all(b.get("kennung") != p["kennung"] for b in briefe)
+        for b in briefe:
+            if fremd or not b.get("kennung"):
+                b["kennung"] = p["kennung"]
+
+
+def privates(akte: dict) -> list[dict]:
+    """Die Belege und, in derselben Form, was der Nutzer selbst eingetragen hat: nichts davon gehört nach außen."""
+    return akte["belege"] + [{f: w["wert"] for f, w in (a.get("kontakt") or {}).items()} for a in (akte.get("angaben") or {}).values()] + [
+        {"anschrift": a["notiz"]} for a in (akte.get("angaben") or {}).values() if a.get("notiz")]
+
+
+def _angaben_dazu(p: dict, angaben: dict) -> None:
+    """Notiz und von Hand geänderte Kontaktdaten. Nennt ein neuerer Brief etwas anderes, gilt der Brief."""
+    p["aus_brief"], p["ersetzt"] = dict(p["kontakt"]), {}
+    alle = [a for k in p["kennungen"] if (a := angaben.get(k))]
+    p["notiz"] = "\n".join(dict.fromkeys(z for a in alle for z in str(a.get("notiz") or "").splitlines() if z.strip()))
+    for f in KONTAKT_FELDER:
+        if (w := next((a["kontakt"][f] for a in alle if f in (a.get("kontakt") or {})), None)) is None:
+            continue
+        if w["brief"] == p["aus_brief"][f]:
+            p["kontakt"][f] = w["wert"]
+        elif w["wert"] and w["wert"] != p["aus_brief"][f]:
+            p["ersetzt"][f] = w["wert"]
+
+
+def auswerten(belege: list[dict], heute: _dt.date | None = None, angaben: dict | None = None) -> dict:
     """{"posten", "offen", "geschafft", "ohne_posten", "unklar", "doppelt", "vielleicht_gleich"} aus allen Belegen.
     Betrachtet werden nur Belege ohne `weg`; ein Posten ist eine Forderung (Gläubiger und Aktenzeichen)."""
     heute = heute or _dt.date.today()
@@ -388,17 +488,15 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None) -> dict:
 
     forderungen = [b for b in aktiv if fordert(b)]
     for b in sorted(forderungen, key=lambda b: bool(b.get("gehoert_zu"))):
-        nummern = _nummern(b)
-        p = zu.get(b.get("gehoert_zu"))
-        p = p or next((q for q in posten if nummern & q["nummern"]), None)
-        if p is None and not b.get("gehoert_zu"):
-            gleich = [q for q in posten if _name(q["name"]) and _name(q["name"]) == _name(b["absender"])]
-            if len(gleich) == 1 and not (nummern and gleich[0]["nummern"]):
-                p = gleich[0]
+        p, fraglich, grund = zu.get(b.get("gehoert_zu")), None, ""
+        if p is None and not b.get("eigen"):
+            p, fraglich, grund = _zuordnen(b, posten)
         if p is None:
-            p = {"name": b["absender"] or "Ohne Namen", "nummern": set(), "belege": [], "aktenzeichen": ""}
+            p = {"name": b["absender"] or "Ohne Namen", "nummern": set(), "belege": [], "aktenzeichen": "", "pruefen": []}
             posten.append(p)
-        p["nummern"] |= nummern
+        if fraglich is not None:
+            p["pruefen"].append((b["nr"], fraglich, grund))
+        p["nummern"] |= _nummern(b)
         dazu(p, b)
 
     _zusammenlegen(posten, zu)
@@ -417,6 +515,8 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None) -> dict:
             treffer = [q for q in posten if any(n in text for n in q["nummern"])]
             if not treffer and len(n := _name(b["absender"])) >= 4:
                 treffer = [q for q in posten if (m := _name(q["name"])) and len(m) >= 4 and (n in m or m in n)]
+            if len(treffer) > 1:                           # mehrere Rechnungen: genau der Betrag einer davon entscheidet
+                treffer = [q for q in treffer if any(x.get("offen") == b.get("betrag") for x in q["belege"] if fordert(x))]
             p = treffer[0] if len(treffer) == 1 else None
         if p is None:
             ohne.append(b["nr"])
@@ -425,6 +525,11 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None) -> dict:
 
     for p in posten:
         _posten_rechnen(p, heute)
+    _kennungen(posten, belege)
+    for p in posten:
+        _angaben_dazu(p, angaben or {})
+        p["pruefen"] = [(nr, q["kennung"], grund) for nr, q, grund in p["pruefen"]
+                        if any(q is x for x in posten) and (q is not p or grund != "neu")]
     gleich = [(a["name"], b["name"]) for i, a in enumerate(posten) for b in posten[i + 1:]
               if a["offen"] and a["offen"] == b["offen"]]
     return {"posten": posten, "offen": sum(p["offen"] or 0 for p in posten),
@@ -441,19 +546,22 @@ def _zusammenlegen(posten: list[dict], zu: dict[int, dict]) -> None:
     def plan(p: dict) -> bool:
         return any(b["art"] == "ratenplan" for b in p["belege"])
 
+    def eigen(p: dict) -> bool:
+        return any(b.get("eigen") for b in p["belege"])
+
     def verbinden(p: dict, q: dict) -> None:
         p["belege"] += q["belege"]
         p["nummern"] |= q["nummern"]
         zu.update({b["nr"]: p for b in q["belege"]})
-        posten.remove(q)
+        posten[:] = [x for x in posten if x is not q]
 
     for q in list(posten):
         ziele = [p for p in posten if p is not q and betrag(p) and betrag(p) == betrag(q) and (plan(p) or plan(q))
-                 and _verwandt(p["name"], q["name"])]
+                 and _verwandt(p["name"], q["name"]) and not eigen(p) and not eigen(q)]
         if ziele:
             verbinden(ziele[0], q)
     for q in list(posten):
-        if betrag(q) is None and not q["nummern"]:
+        if betrag(q) is None and not q["nummern"] and not eigen(q):
             ziele = [p for p in posten if p is not q and _verwandt(p["name"], q["name"])]
             if len(ziele) == 1:
                 verbinden(ziele[0], q)
@@ -515,12 +623,19 @@ def kontakt_hinweis(p: dict) -> str:
     if p["konto_neu"]:
         teile.append("Im neuesten Brief steht ein anderes Konto als vorher. Vor dem Zahlen kurz nachfragen, mit einer "
                      "Telefonnummer aus einem älteren Brief.")
-    return " ".join(teile)
+    for f, wert in p["ersetzt"].items():
+        teile.append(f"{KONTAKT_NAMEN[f]}: Ein neuerer Brief nennt etwas anderes als deine Angabe „{iban_text(wert) if f == 'iban' else wert}“.")
+    for _nr, k, grund in p["pruefen"]:
+        teile.append({"neu": f"Bitte prüfen: Ist das eine eigene Rechnung oder gehört sie zu {k}?",
+                      "nummer": "Bitte prüfen: Mehrere Rechnungen haben dieselbe Nummer. Gezählt wird nur die neueste.",
+                      "mehr": "Bitte prüfen: Der neueste Brief nennt deutlich mehr als vorher. Vielleicht ist es eine zweite "
+                              "Rechnung."}[grund])
+    return " ".join(dict.fromkeys(teile))
 
 
-def uebersicht_text(belege: list[dict], heute: _dt.date | None = None) -> str:
+def uebersicht_text(belege: list[dict], heute: _dt.date | None = None, angaben: dict | None = None) -> str:
     """Der gerechnete Stand als Text für die KI."""
-    a = auswerten(belege, heute)
+    a = auswerten(belege, heute, angaben)
     z = [f"Zusammen noch offen: {euro(a['offen'])} · schon geschafft: {euro(a['geschafft'])}"]
     for p in a["posten"]:
         teile = [f"offen {euro(p['offen'])}", f"geschafft {euro(p['geschafft'])}"]
@@ -533,7 +648,9 @@ def uebersicht_text(belege: list[dict], heute: _dt.date | None = None) -> str:
         k = {**p["kontakt"], "iban": iban_text(p["kontakt"]["iban"])}
         teile += [f"{f} {w}" for f, w in k.items() if w]
         teile += [kontakt_hinweis(p)] if kontakt_hinweis(p) else []
-        z.append(f"- {p['name']}: " + ", ".join(teile))
+        teile += [f"Notiz des Nutzers: „{' / '.join(p['notiz'].splitlines())}“"] if p["notiz"] else []
+        teile += ["Belege " + ", ".join(str(b["nr"]) for b in p["belege"])]
+        z.append(f"- ID {p['kennung']} {p['name']}: " + ", ".join(teile))
     z.append("Belege:")
     for b in belege:
         if b.get("weg"):

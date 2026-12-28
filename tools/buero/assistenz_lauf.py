@@ -6,6 +6,7 @@ eine angehaltene oder abgebrochene Aufgabe dort weitergeht, wo sie war.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import shutil
 from dataclasses import dataclass
@@ -71,9 +72,14 @@ def system(name: str, kurz: str, rolle: str, art: str = "") -> str:
             "Briefe, Rechnungen, Überweisungen:\n"
             "- Fotos davon liest das Programm vorher; der Stand unten ist gerechnet. Beträge, Termine, Anschrift und "
             "Bankverbindung nimmst du nur daraus, nie aus dem Kopf.\n"
-            "- Die Excel-Liste und die Datenbank der Gläubiger schreibt das Programm selbst. Leg dafür keine eigenen an.\n"
+            "- Die Excel-Liste und die Datenbank der Gläubiger schreibt das Programm selbst. Leg dafür keine eigenen an. Der "
+            "Nutzer darf dort Notizen, Adressen und Bankdaten ändern; das Programm gleicht beide Dateien ab.\n"
+            "- Jede Forderung hat eine feste ID, z. B. 2.1: vorn der Gläubiger, hinten die Rechnung. Nenne sie mit. Was der "
+            "Nutzer sich zu einer Forderung merken will, trägst du mit notiz ein.\n"
             "- Steht im Stand, dass zwei Einträge dieselbe Forderung sein könnten, vergleich die Belege: Gehören sie "
-            "zusammen, nimm zuordnen, sonst frag kurz. Nichts darf doppelt zählen.\n"
+            "zusammen, nimm zuordnen, sonst frag kurz. Zwei Rechnungen legst du nie von selbst zusammen. Nichts darf doppelt zählen und keine Rechnung darf fehlen.\n"
+            "- Steht dort „Bitte prüfen“, sag es dem Nutzer und frag. Ist es eine eigene Rechnung, nimm trennen; gehört sie "
+            "dazu, nimm zuordnen.\n"
             "- Raten und Fristen trägst du in den Planer ein (Raten: wiederholung monatlich), mit Erinnerung.\n"
             "- Kein Vorwurf, kein Druck; sag zuerst, was schon geschafft ist. Ob eine Forderung zu Recht besteht, "
             "entscheidest du nicht; bei Streit oder Post vom Gericht nennst du eine kostenlose Schuldnerberatung.\n\n"
@@ -90,6 +96,9 @@ def system(name: str, kurz: str, rolle: str, art: str = "") -> str:
 
 def _kuerzen(t: str, grenze: int) -> str:
     return t if len(t) <= grenze else t[:grenze] + " … (gekürzt)"
+
+
+STAND_WERKZEUGE = ("akte", "berichtigen", "zuordnen", "trennen", "weglegen")
 
 
 def prompt(a: dict, stand: str = "") -> str:
@@ -117,15 +126,16 @@ def prompt(a: dict, stand: str = "") -> str:
         z.append("Mitgegebene Ordner, zum Ansehen und Lesen freigegeben: " + ", ".join(o["name"] for o in a["ordner"]))
     if a["dateien"]:
         z.append("Dateien dieser Aufgabe: " + ", ".join(Path(d["pfad"]).name for d in a["dateien"]))
-    if stand:
-        z.append(f"<stand>\n{stand}\n</stand>")
     if verlauf := a["verlauf"][-SCHRITTE_MAX:]:
         z.append("<schritte>")
         for i, v in enumerate(verlauf):
             voll = len(verlauf) - i <= VOLL
             z.append(f"{_kuerzen(A.als_json(v['aktion']), 4_000 if voll else KURZ)}\n→ {'' if v['ok'] else 'ging nicht: '}"
-                     + _kuerzen(v["text"], A.ERGEBNIS_MAX if voll else KURZ))
+                     + ("steht im Stand unten" if stand and v["ok"] and v["aktion"].get("tool") in STAND_WERKZEUGE else
+                        _kuerzen(v["text"], A.ERGEBNIS_MAX if voll else KURZ)))      # ein früherer Stand wäre überholt
         z.append("</schritte>")
+    if stand:
+        z.append(f"<stand> (gerade gerechnet; gilt vor allem, was oben steht)\n{stand}\n</stand>")
     z.append("Mach mit der Aufgabe weiter: entweder Werkzeuge oder deine Antwort.")
     return "\n".join(z)
 
@@ -215,7 +225,7 @@ class Lauf:
         was = str(x["text"] if name == "suchen" else x["url"]).strip()
         if self.netz >= MAX_NETZ:
             return False, "Genug gesucht. Arbeite mit dem, was da ist.", ""
-        if (grund := A.netz_grund(was, A.geheimes(self.ab.akte()["belege"]))) is not None:
+        if (grund := A.netz_grund(was, A.geheimes(U.privates(self.ab.akte())))) is not None:
             return False, f"Nicht gesucht: {grund}. Formuliere es allgemein.", ""
         self.netz += 1
         if name == "suchen":
@@ -253,7 +263,7 @@ class Lauf:
             ok, text, schritt = False, f"{type(e).__name__}: {str(e)[:300]}", ""
         self.a["verlauf"] = (self.a["verlauf"] + [{"aktion": x, "ok": ok, "text": text[:A.ERGEBNIS_MAX]}])[-SCHRITTE_MAX:]
         self.schritt(schritt if ok else "")
-        if ok and name in ("berichtigen", "zuordnen", "weglegen"):
+        if ok and name in ("berichtigen", "zuordnen", "trennen", "weglegen", "notiz"):
             self._listen()
 
     def _hinweis(self, text: str) -> None:
@@ -267,20 +277,20 @@ class Lauf:
         a, mehr, nachgefragt = self.a, False, 0
         a["status"] = "laeuft"
         self.schritt("")
-        if a.get("briefe"):
-            self._listen()                                 # auf dem Stand der heutigen Rechnung
+        with contextlib.suppress(*(() if a.get("briefe") else (Exception,))):      # ein Gespräch ohne Briefe hängt nicht daran
+            self._listen()                                 # Änderungen aus Excel und Datenbank holen, beide abgleichen
         for runde in range(MAX_RUNDEN):
             await self._fotos_lesen()
             gesehen = self._offene_worte()
             self.z.melden(a, "denkt nach …")
-            stand = U.uebersicht_text(self.ab.akte()["belege"]) if a.get("briefe") else ""
+            stand = U.uebersicht_text((akte := self.ab.akte())["belege"], angaben=akte.get("angaben")) if a.get("briefe") or a.get("stand") else ""
             if runde == MAX_RUNDEN - 2:
                 self._hinweis("Komm jetzt zum Schluss und sag, was fertig ist und was fehlt.")
             antwort, gekuerzt = await self.z.fragen(prompt(a, stand), self.system, mehr)
             text, aktionen = A.aktionen_teilen(antwort)
             mehr = mehr or gekuerzt
             if runde == 0 and aktionen and text and not gekuerzt:      # ihr kurzer Satz zum Anfang
-                a["gespraech"].append({"von": "ki", "text": _kuerzen(text, 600), "wer": a["wer"], "dateien": [], "zeit": A.jetzt()})
+                a["gespraech"].append({"von": "ki", "text": _kuerzen(text.split("\n\n")[0], 300), "wer": a["wer"], "dateien": [], "zeit": A.jetzt()})
             for x in aktionen:
                 await self._ausfuehren(x)
             if gekuerzt or (not aktionen and re.search(r'"tool"\s*:|<\|?tool_call|<function=', antwort)):
@@ -289,6 +299,11 @@ class Lauf:
                     raise RuntimeError("Die Antworten der KI waren mehrmals unvollständig")
                 self._hinweis("Deine Antwort war abgeschnitten oder der Aufruf unlesbar. Ausgeführt ist nur, was hier "
                               "steht. Mach kleiner weiter, mit gültigem JSON.")
+                continue
+            if not aktionen and not text and nachgefragt < 3:
+                nachgefragt += 1
+                self._hinweis("Deine Antwort war leer, es ist nichts passiert. Ruf die Werkzeuge als ```aktion-Block auf oder "
+                              "antworte dem Nutzer.")
                 continue
             if aktionen:
                 nachgefragt = 0
