@@ -324,6 +324,9 @@ def beschreiben(f: dict) -> str:
     if f.get("fuellung") and not f.get("farbe"):
         c = ""
     fuell = f"{' ' if c else ''}gefüllt {_farbname(f['fuellung'])}" if f.get("fuellung") else ""
+    if f.get("verlauf"):
+        v = f["verlauf"]
+        fuell = f"{' ' if c else ''}Verlauf {_farbname(v['von'])}→{_farbname(v['nach'])}"
     r = lambda v: int(round(v))                                                 # noqa: E731
     if art in ("linie", "pfeil"):
         return f"{art.capitalize()} {c} {r(f['dicke'])} px von ({r(f['von'][0])},{r(f['von'][1])}) nach " \
@@ -332,9 +335,6 @@ def beschreiben(f: dict) -> str:
         return f"{art.capitalize()} {c}{fuell} bei ({r(f['x'])},{r(f['y'])}) {r(f['b'])}×{r(f['h'])}"
     if art == "kreis":
         return f"Kreis {c}{fuell} Mitte ({r(f['x'])},{r(f['y'])}) r {r(f['r'])}"
-    if f.get("verlauf"):
-        v = f["verlauf"]
-        fuell = f"{' ' if c else ''}Verlauf {_farbname(v['von'])}→{_farbname(v['nach'])}"
     if art in ("polygon", "strich", "kurve"):
         xs = [p[0] for p in f["punkte"]]
         ys = [p[1] for p in f["punkte"]]

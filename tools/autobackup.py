@@ -3,9 +3,10 @@ autobackup.py - Einmal am Tag von selbst: das Kleine und Wichtige, überschriebe
 
 Gesichert wird, was NemiCLI über den Nutzer und sich selbst weiß und nicht neu erzeugen kann:
 Gedächtnis (learned/), Profile (Charakter, Erinnerungen, Skills, Lehren), Persönlichkeiten,
-Agenten, Skills, Zeitplan, die kleinen Dateien der Wache samt Erinnerungen und die Config.
+Agenten, Skills, Zeitplan, die Assistenz von Nemi Office (verschlüsselt, wie sie daliegt), die
+kleinen Dateien der Wache samt Erinnerungen und die Config.
 Nicht dabei: Bilder, Videos, Ton, Modelle, Datenbanken (Chats haben ihre eigene Sicherung,
-der Such-Index lässt sich neu rechnen) und jede Datei über MAX_DATEI.
+der Such-Index lässt sich neu rechnen) und jede Datei über MAX_DATEI (außer im Fach der Assistenz).
 
 Ablage im Backup-Ordner, im selben Format wie /backup (Zip + .sha256, BACKUP.json, SHA256SUMS):
   NemiCLI_auto_aktuell.zip   der neueste Stand
@@ -43,7 +44,8 @@ SPERRE_ALT_S = 30 * 60              # ältere Sperre: der Prozess ist abgestürz
 MAX_DATEI = 20 * 1024 * 1024
 EINBRUCH_AB = 10                    # erst ab so vielen Notizen auf einen Einbruch achten
 
-DATEN_ORDNER = ("learned", "Profile", "Persoenlichkeiten", "Agenten", "Skills", "Zeitplan", "Ideenkasten")
+DATEN_ORDNER = ("learned", "Profile", "Persoenlichkeiten", "Agenten", "Skills", "Zeitplan", "Ideenkasten", "Assistenz")
+FACH_ENDUNG = ".nfach"              # verschlüsselte Unterlagen: auch große Fotos gibt es nur dort
 _AUS_ENDUNGEN = {
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".heic", ".mp4", ".webm", ".mkv", ".mov",
     ".avi", ".mp3", ".wav", ".ogg", ".flac", ".gguf", ".safetensors", ".onnx", ".pt", ".bin", ".ckpt",
@@ -117,7 +119,7 @@ def sammeln() -> tuple[list[backup.Datei], list[str]]:
                                 config.stat().st_mtime))
     dateien = []
     for d in roh:
-        if (d.pfad.suffix.lower() in _AUS_ENDUNGEN or d.groesse > MAX_DATEI
+        if (d.pfad.suffix.lower() in _AUS_ENDUNGEN or (d.groesse > MAX_DATEI and d.pfad.suffix.lower() != FACH_ENDUNG)
                 or d.pfad.name.lower().endswith(("-wal", "-shm", "-journal"))):   # Begleitdateien von SQLite
             continue
         dateien.append(d)
@@ -320,6 +322,6 @@ def status_text() -> str:
         zeilen.append("   ⚠ Angehalten: " + d["angehalten"])
     elif d.get("fehler") and isinstance(d["fehler"], str):
         zeilen.append("   ⚠ Letzter Versuch fehlgeschlagen: " + d["fehler"])
-    zeilen.append("   Was: Gedächtnis, Profile, Persönlichkeiten, Agenten, Skills, Zeitplan, Wache-Erinnerungen, "
-                  "Config – ohne Bilder, Videos, Modelle und Datenbanken. Jetzt: /backup auto jetzt")
+    zeilen.append("   Was: Gedächtnis, Profile, Persönlichkeiten, Agenten, Skills, Zeitplan, Assistenz, "
+                  "Wache-Erinnerungen, Config – ohne Bilder, Videos, Modelle und Datenbanken. Jetzt: /backup auto jetzt")
     return "\n".join(zeilen)

@@ -66,11 +66,11 @@ def _zeitpunkt(text: str) -> tuple[_dt.datetime, bool]:
     return _dt.datetime.combine(_dt.date.fromisoformat(text), _dt.time()), True
 
 
-def _monat_plus(d: _dt.date, n: int) -> _dt.date | None:
-    """Gleicher Tag n Monate später; None, wenn es den Tag in dem Monat nicht gibt (31. im April)."""
+def _monat_plus(d: _dt.date, n: int) -> _dt.date:
+    """Gleicher Tag n Monate später; fehlt er in dem Monat (31. im April), der letzte Tag. Eine Rate fällt so nie aus."""
     m = d.month - 1 + n
     j, m = d.year + m // 12, m % 12 + 1
-    return _dt.date(j, m, d.day) if d.day <= calendar.monthrange(j, m)[1] else None
+    return _dt.date(j, m, min(d.day, calendar.monthrange(j, m)[1]))
 
 
 def _tage(start: _dt.date, regel: str, von: _dt.date, bis: _dt.date):
@@ -97,20 +97,13 @@ def _tage(start: _dt.date, regel: str, von: _dt.date, bis: _dt.date):
         while True:
             d = _monat_plus(start, n)
             n += 1
-            if d is None:
-                if n > 1200:
-                    return
-                continue
             if d > bis:
                 return
             if d >= von:
                 yield d
     elif regel == "jaehrlich":
         for j in range(max(start.year, von.year), bis.year + 1):
-            try:
-                d = start.replace(year=j)
-            except ValueError:                 # 29. Februar außerhalb von Schaltjahren
-                continue
+            d = _monat_plus(start, (j - start.year) * 12)
             if von <= d <= bis:
                 yield d
 
@@ -169,7 +162,9 @@ class Planer(SqlDatei):
                 raus["beginn"], raus["ende"] = tag.isoformat(), ""
             else:
                 raus["beginn"] = f"{tag.isoformat()}T{von}"
-                raus["ende"] = f"{tag.isoformat()}T{bis}" if bis and bis > von else ""
+                nachts = bool(bis) and bis < von and ("bis" in felder or bool(alt_ende and alt_ende.date() > alt_start.date()))
+                ende = tag + _dt.timedelta(days=1) if nachts else tag       # Ende nach Mitternacht
+                raus["ende"] = f"{ende.isoformat()}T{bis}" if bis and (bis > von or nachts) else ""
             raus["erinnert"] = ""
         for feld, grenze in (("ort", MAX_TITEL), ("notiz", MAX_NOTIZ)):
             if feld in felder:

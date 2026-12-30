@@ -145,6 +145,8 @@ def einstellungen() -> dict:
         if k == "grenzen" and isinstance(v, dict):
             e["grenzen"].update(v)
         elif k in STANDARD:
+            if v in ("True", "False") and isinstance(STANDARD[k], bool):    # als Text gespeicherter Schalter
+                v = v == "True"
             e[k] = v
     return e
 
@@ -399,6 +401,7 @@ def letzte_rueckgaengig(speicher, motor=None, wer: str = "Nutzer") -> str:
     try:
         # Gemerkt ist str(list): als Python-Literal lesen – Subjekte mit Apostroph stehen dort in "…".
         alt = ast.literal_eval(j["alt"]) if liste else \
+            str(j["alt"]).strip().lower() in ("true", "1", "an") if j["was"] in SCHALTER else \
             (float(j["alt"]) if j["was"] == "schwelle" else
              int(j["alt"]) if j["was"] in ("cooldown", "pruefen_ab") else j["alt"])
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):

@@ -62,6 +62,7 @@ def _fresh() -> dict:
         "modes": {},                # "auto": turns
         "hours": [0] * 24,          # aktivste Tageszeit (nach Nachrichten)
         "weekdays": [0] * 7,        # Mo=0 … So=6
+        "pages": {},                # Controllcenter je Monat: {"2026-12": {"system": 4}}
     }
 
 
@@ -185,6 +186,30 @@ def record_command(cmd: str) -> None:
         _touch()
     except Exception:
         pass
+
+
+def record_page(seite: str) -> None:
+    """Eine Seite des Controllcenters, die der Nutzer selbst geöffnet hat."""
+    try:
+        monat = _load()["pages"].setdefault(datetime.now().strftime("%Y-%m"), {})
+        monat[seite] = monat.get(seite, 0) + 1
+        _touch()
+    except Exception:
+        pass
+
+
+def page_counts() -> dict[str, float]:
+    """Nutzung je Seite: dieser Monat ganz, der vorige halb – alte Gewohnheiten verblassen."""
+    try:
+        jetzt = datetime.now()
+        vorher = f"{jetzt.year - (jetzt.month == 1)}-{(jetzt.month - 2) % 12 + 1:02d}"
+        raus: dict[str, float] = {}
+        for monat, gewicht in ((jetzt.strftime("%Y-%m"), 1.0), (vorher, 0.5)):
+            for seite, n in (_load()["pages"].get(monat) or {}).items():
+                raus[seite] = raus.get(seite, 0.0) + n * gewicht
+        return raus
+    except Exception:
+        return {}
 
 
 def record_turn(model: str | None, persona: str | None, mode: str | None,

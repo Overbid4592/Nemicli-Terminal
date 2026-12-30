@@ -195,6 +195,8 @@ class Mappe:
                 return t
         if ist_formel(roh):
             return anzeige_wert(self.wert(blatt, zeile, spalte))
+        if len(roh) > 15 and re.fullmatch(r"-?\d*,\d+(?:e[+-]\d+)?", roh):   # aus Dateien in voller Genauigkeit: gerundet zeigen
+            return anzeige_wert(self.wert(blatt, zeile, spalte))
         return roh[1:] if roh.startswith("'") else roh
 
     # -- Berechnen -------------------------------------------------------------------------
@@ -399,7 +401,7 @@ def _bezuege_aendern(roh: str, eigenes_blatt: str, fn, bereich_fn=None) -> str:
                     break
                 m = re.fullmatch(r"(\$?)[A-Za-z]{1,3}(\$?)\d{1,7}", st)
                 d1, d2 = (m.group(1), m.group(2)) if m else ("", "")
-                neu.append(f"{d1}{F.spalte_name(s2)}{d2}{z2 + 1}")
+                neu.append(f"{d1}{F.spalte_name(s2)}{d2}{min(z2 + 1, F.MAX_ZEILE)}")     # ganze Spalte bleibt gültig
                 if blatt:
                     blatt = bl
             if weg:

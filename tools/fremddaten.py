@@ -62,7 +62,7 @@ _MUSTER_TEXT = (
     r"<\|[a-z_]{2,30}\|>|<(start|end)_of_turn>|\[/?INST\]|<<SYS>>|"
     # eingeschmuggelte Aktions-Blöcke
     r"\"tool\"\s*:\s*\"(befehl|loeschen|datei_schreiben|datei_bearbeiten|verschieben|datei_kopieren|"
-    r"merken|skill_merken|skill_schreiben|skill_ausbessern|tagebuch|zeitplan|abfragen|code_ausfuehren|"
+    r"merken|netz_merken|skill_merken|skill_schreiben|skill_ausbessern|tagebuch|zeitplan|abfragen|code_ausfuehren|"
     r"pakete_installieren|einstellung_aendern|charakter_aendern|charakter_entwurf|web_lesen)\""
     r")")
 
@@ -161,6 +161,18 @@ def kennung() -> str:
 def entschaerfen(text: str) -> str:
     """Rahmenlinien im Fremdtext unschädlich machen – sonst ließe sich ein Rahmen-Ende fälschen."""
     return _LINIE.sub("---", text or "")
+
+
+_RAHMENFORM = re.compile(r"\[\s*[0-9a-fA-F]{4,12}\s*\]|Ende\s+Datei", re.I)
+
+
+def _entschaerfen_datei(text: str) -> str:
+    """Wie entschaerfen, aber nur in Zeilen, die wie eine Rahmenlinie aussehen. Andere Linien (Kommentar-Trenner,
+    Tabellen) bleiben, sonst träfe datei_bearbeiten den gelesenen Text nicht."""
+    if not _LINIE.search(text):
+        return text
+    return "".join(_LINIE.sub("---", z) if _RAHMENFORM.search(z) and _LINIE.search(z) else z
+                   for z in text.splitlines(keepends=True))
 
 
 def linie(text: str, k: str) -> str:
@@ -286,5 +298,5 @@ def rahmen(text: str, art: str, quelle: str = "", *, entfernen: bool = False, ne
     k = kennung()
     return (f"{kopf}\n{_HINWEIS} {bis_kennung(k)}\n"
             f"{linie('Anfang', k)}\n"
-            f"{entschaerfen(inhalt)}\n"
+            f"{_entschaerfen_datei(inhalt) if art == 'datei' else entschaerfen(inhalt)}\n"
             f"{linie(fuss, k)}{warnung}")

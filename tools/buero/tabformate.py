@@ -9,6 +9,7 @@ import contextlib
 import csv
 import html
 import io
+import math
 import posixpath
 import re
 import zipfile
@@ -34,7 +35,10 @@ def _text_eingabe(t: str) -> str:
 
 
 def _zahl_eingabe(v: float) -> str:
-    return F.zahl_text(v)
+    """Zahl aus einer Datei in voller Genauigkeit (die Anzeige rundet)."""
+    if not math.isfinite(v) or (v == int(v) and abs(v) < 1e15):
+        return F.zahl_text(v)
+    return repr(v).replace(".", ",")
 
 
 # ---------------------------------------------------------------------------
@@ -188,9 +192,11 @@ def _ods_eingabe(c) -> str | None:
             return text                                      # „12,50 €“, „12 %“ so lassen, wie angezeigt
         return _zahl_eingabe(v)
     if art == "date":
-        d = (c.get(_O + "date-value") or "")[:10]
-        if (dt := F.datum_aus_text(d)) is not None:
-            return F.zahl_text(dt)
+        d = c.get(_O + "date-value") or ""
+        if (dt := F.datum_aus_text(d[:10])) is not None:
+            uhr = re.match(r"T(\d\d):(\d\d)(?::(\d\d))?", d[10:])
+            sek = sum(int(x or 0) * f for x, f in zip(uhr.groups(), (3600, 60, 1), strict=True)) if uhr else 0
+            return F.zeit_text(dt + sek / 86400, tag=True) if sek else F.zahl_text(dt)
         return text or None
     if art == "boolean":
         return "WAHR" if (c.get(_O + "boolean-value") or "").lower() == "true" else "FALSCH"
@@ -441,12 +447,31 @@ S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PR = "http://schemas.openxmlformats.org/package/2006/relationships"
 _S, _R, _PR = f"{{{S}}}", f"{{{R}}}", f"{{{PR}}}"
-_DATUM_IDS = set(range(14, 23)) | {27, 30, 36, 45, 46, 47, 50, 57}
+_ZEITART_IDS = dict.fromkeys((14, 15, 16, 17, 27, 30, 36, 50, 57), "datum") | {22: "beides"} \
+    | dict.fromkeys((18, 19, 20, 21, 45, 47), "zeit") | {46: "dauer"}
 
 
-def _ist_datumsformat(code: str) -> bool:
-    ohne = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", code.lower())
-    return bool(re.search(r"[dy]", ohne)) or (bool(re.search(r"m", ohne)) and not re.search(r"[0#]", ohne))
+def _zeitart(code: str) -> str:
+    """Zahlenformat einer Zelle: "datum", "zeit", "dauer" ([h]:mm, zählt über 24 Stunden), "beides" oder ""."""
+    code = re.sub(r'"[^"]*"|\\.', "", code.lower())
+    ohne = re.sub(r"\[[^\]]*\]", "", code)
+    if re.search(r"\[(?:h+|m+|s+)\]", code):
+        return "dauer"
+    uhr = bool(re.search(r"[hs]", ohne)) and (":" in ohne or not re.search(r"[0#]", ohne))
+    if re.search(r"[dy]", ohne):
+        return "beides" if uhr else "datum"
+    if uhr:
+        return "zeit"
+    return "datum" if "m" in ohne and not re.search(r"[0#]", ohne) else ""
+
+
+def _tageszahl_eingabe(v: float, art: str) -> str:
+    """Excel-Tageszahl als Eingabe: Datum, Uhrzeit oder beides; ohne Zeitanteil bleibt ein Datum ein Datum."""
+    if art == "dauer" or (art == "zeit" and v < 366):
+        return F.zeit_text(v)
+    if art == "datum" or round(v * 86400) % 86400 == 0:
+        return F.zahl_text(F.Datum(int(v)))
+    return F.zeit_text(v, tag=True)
 
 
 def _si_text(si) -> str:
@@ -506,7 +531,7 @@ def xlsx_lesen(pfad) -> Mappe:
                 rels[r.get("Id") or ""] = r.get("Target") or ""
         texte = [_si_text(si) for si in p.xml("xl/sharedStrings.xml").findall(_S + "si")] \
             if p.hat("xl/sharedStrings.xml") else []
-        datum_xf: set[int] = set()
+        datum_xf: dict[int, str] = {}
         xf_format: dict[int, dict] = {}
         if p.hat("xl/styles.xml"):
             st = p.xml("xl/styles.xml")
@@ -526,8 +551,8 @@ def xlsx_lesen(pfad) -> Mappe:
                         fid = int(xf.get("numFmtId") or 0)
                     except ValueError:
                         continue
-                    if fid in _DATUM_IDS or (fid in eigene and _ist_datumsformat(eigene[fid])):
-                        datum_xf.add(i)
+                    if (zeitart := _ZEITART_IDS.get(fid) or _zeitart(eigene.get(fid, ""))):
+                        datum_xf[i] = zeitart
         m = Mappe([])
         blaetter = wb.find(_S + "sheets")
         for sh in (blaetter.findall(_S + "sheet") if blaetter is not None else []):
@@ -612,7 +637,7 @@ def _xlsx_zellformate(st) -> dict[int, dict]:
     return raus
 
 
-def _xlsx_blatt(wurzel, m: Mappe, b: Blatt, texte: list[str], datum_xf: set[int],
+def _xlsx_blatt(wurzel, m: Mappe, b: Blatt, texte: list[str], datum_xf: dict[int, str],
                 xf_format: dict[int, dict] | None = None) -> None:
     geteilt: dict[str, tuple[str, int, int]] = {}
     for c in wurzel.iterfind(f"{_S}cols/{_S}col"):
@@ -671,8 +696,9 @@ def _xlsx_blatt(wurzel, m: Mappe, b: Blatt, texte: list[str], datum_xf: set[int]
                     xf = int(c.get("s") or 0)
                 except ValueError:
                     xf = 0
-                if xf in datum_xf and 0 < zahl < 2_958_466:
-                    m.setzen(b, z, s, F.zahl_text(F.Datum(int(zahl))))
+                zeitart = datum_xf.get(xf, "")
+                if zeitart and 0 < zahl < 2_958_466 or (zeitart in ("zeit", "dauer") and zahl == 0):
+                    m.setzen(b, z, s, _tageszahl_eingabe(zahl, zeitart))
                 else:
                     m.setzen(b, z, s, _zahl_eingabe(zahl))
 

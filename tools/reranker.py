@@ -217,7 +217,7 @@ def nachsortieren(frage: str, treffer: list[dict]) -> list[dict]:
             return treffer
         finally:
             _zuletzt = time.monotonic()
-    _nachlauf()
+            _nachlauf()                    # auch nach einem Fehler: das geladene Modell wird sonst nie freigegeben
     if len(werte) < len(vorn):
         _melden(f"Reranker: Zeitgrenze {RERANK_BUDGET_S:.0f} s – {len(werte)} von {len(vorn)} Treffern bewertet")
         vorn, rest = vorn[:len(werte)], vorn[len(werte):] + rest

@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 TAKT_S = 0.3
+STILL_S = 15 * 60                    # so lange darf der Kindprozess ohne Meldung und ohne Rechenzeit stehen
 ENV = "NEMICLI_BIBKIND"
 
 _lock = threading.Lock()
@@ -101,6 +102,32 @@ def _status_lesen(p: Path, schon: int, on_status) -> int:
     return len(zeilen)
 
 
+class _Lebenszeichen:
+    """Hängt das Kind? Erst, wenn es STILL_S lang weder etwas meldet noch rechnet – ein langer Lauf ohne Meldung
+    verbraucht Prozessorzeit und bleibt unberührt. Ohne psutil gibt es keine Frist."""
+
+    def __init__(self, pid: int):
+        self.rechenzeit = self.meldungen = 0
+        self.seit = time.monotonic()
+        try:
+            import psutil
+            self.prozess = psutil.Process(pid)
+        except Exception:
+            self.prozess = None
+
+    def haengt(self, meldungen: int) -> bool:
+        if self.prozess is None:
+            return False
+        try:
+            zeiten = self.prozess.cpu_times()
+        except Exception:
+            return False
+        rechenzeit = zeiten.user + zeiten.system
+        if meldungen != self.meldungen or rechenzeit - self.rechenzeit >= 1.0:
+            self.meldungen, self.rechenzeit, self.seit = meldungen, rechenzeit, time.monotonic()
+        return time.monotonic() - self.seit > STILL_S
+
+
 def laufen(chat_id, alles: bool, on_status, erzwingen: bool = False) -> dict:
     """Ein Bibliothekar-Lauf mit Modell (blockierend, für einen Thread): im Kindprozess, sonst hier."""
     if not aktiv():
@@ -123,11 +150,17 @@ def laufen(chat_id, alles: bool, on_status, erzwingen: bool = False) -> dict:
         indexdb.SIGNAL_DATEI = o / "unterbrechen"
         _melden(f"Bibliothekar im eigenen Prozess (PID {kind.pid})")
         erg, schon = o / "ergebnis.json", 0
+        leben = _Lebenszeichen(kind.pid)
         try:
             while not erg.exists():
                 schon = _status_lesen(o / "status.txt", schon, on_status)
                 if kind.poll() is not None and not erg.exists():
                     return {"n": 0, "err": f"eigener Prozess unerwartet beendet (Code {kind.returncode})",
+                            "mit_vektor": 0, "neu": 0}
+                if leben.haengt(schon):
+                    kind.kill()
+                    _melden(f"Bibliothekar: eigener Prozess hängt (PID {kind.pid}) – beendet")
+                    return {"n": 0, "err": f"eigener Prozess hing {STILL_S // 60} Minuten – beendet",
                             "mit_vektor": 0, "neu": 0}
                 time.sleep(TAKT_S)
             _status_lesen(o / "status.txt", schon, on_status)

@@ -38,22 +38,69 @@ def belegt() -> set[str]:
         return set()
 
 
+# Sicherungen außerhalb des Profil-Ordners: Backup/Charaktere/<name><Endung>.json (charakter, charakter_entwurf,
+# selbstentwurf). Fehlt das Original, wird es daraus wiederhergestellt – sie müssen dem Profil deshalb folgen.
+SICHERUNG_ORDNER = ("Backup", "Charaktere")
+_SICHERUNG_ENDUNGEN = ("", "_kern", "_entwurf_vorher", "_selbstentwurf")
+SICHERUNG_BEISEITE = "Sicherung"            # Unterordner im beiseitegelegten Profil
+
+
+def sicherungen(name: str) -> list[Path]:
+    """Vorhandene Sicherungen einer Persönlichkeit in Backup/Charaktere."""
+    ort, stamm = wurzel().parent.joinpath(*SICHERUNG_ORDNER), ordnername(name).lower()
+    return [p for e in _SICHERUNG_ENDUNGEN if (p := ort / f"{stamm}{e}.json").is_file()]
+
+
 def beiseitelegen(name: str) -> Path | None:
-    """Profile/<Name>/ als _geloescht_<Name>_<Zeit> umbenennen statt löschen: Chats, Bilder und
-    Eigenes bleiben erhalten, eine spätere gleichnamige Persönlichkeit erbt nichts davon.
-    Rückgabe: der neue Ort, None wenn es keinen Ordner gab oder er gerade nicht umzubenennen ist."""
-    alt = wurzel() / ordnername(name)
-    if not alt.is_dir():
-        return None
-    basis = f"_geloescht_{alt.name}_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
-    ziel, n = alt.with_name(basis), 2
+    """Profile/<Name>/ als _geloescht_<Name>_<Zeit> umbenennen statt löschen, die Sicherungen aus Backup/Charaktere
+    kommen mit hinein: Chats, Bilder und Eigenes bleiben erhalten, eine spätere gleichnamige Persönlichkeit erbt
+    nichts davon. Rückgabe: der neue Ort, None wenn es nichts gab oder der Ordner gerade nicht umzubenennen ist."""
+    alt, ziel = wurzel() / ordnername(name), _beiseite_ziel(name)
+    if alt.is_dir():
+        try:
+            alt.rename(ziel)
+        except OSError:                     # Datei noch offen: Ordner bleibt (neue Namen weichen ihm aus)
+            return None
+    return sicherungen_beiseite(name, ziel)
+
+
+def _beiseite_ziel(name: str) -> Path:
+    basis = f"_geloescht_{ordnername(name)}_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
+    ziel, n = wurzel() / basis, 2
     while ziel.exists():
-        ziel, n = alt.with_name(f"{basis}_{n}"), n + 1
-    try:
-        alt.rename(ziel)
-    except OSError:                         # Datei noch offen: Ordner bleibt (neue Namen weichen ihm aus)
-        return None
+        ziel, n = wurzel() / f"{basis}_{n}", n + 1
     return ziel
+
+
+def sicherungen_beiseite(name: str, ziel: Path | None = None) -> Path | None:
+    """Nur die Sicherungen einer Persönlichkeit nach `ziel`/Sicherung verschieben (Vorgabe: neuer
+    _geloescht_-Ordner). Rückgabe: `ziel`, None wenn es dort nichts gibt."""
+    ziel = ziel or _beiseite_ziel(name)
+    for p in sicherungen(name):
+        try:
+            ort = ziel / SICHERUNG_BEISEITE
+            ort.mkdir(parents=True, exist_ok=True)
+            p.rename(ort / p.name)
+        except OSError:                     # gesperrt: PS.create versucht es vor dem nächsten gleichen Namen erneut
+            continue
+    return ziel if ziel.is_dir() else None
+
+
+def dateien_umbenennen(alt: str, neu: str) -> None:
+    """Nach dem Umbenennen: Charakter- und Kern-Datei im mitgezogenen Profil-Ordner und die Sicherungen tragen den
+    Namen im Dateinamen und bekommen den neuen. Vorhandenes wird nie überschrieben."""
+    a, n = ordnername(alt).lower(), ordnername(neu).lower()
+    if a == n:
+        return
+    for ort, endungen in ((wurzel() / ordnername(neu), ("", "_kern")),
+                          (wurzel().parent.joinpath(*SICHERUNG_ORDNER), _SICHERUNG_ENDUNGEN)):
+        for e in endungen:
+            quelle, ziel = ort / f"{a}{e}.json", ort / f"{n}{e}.json"
+            try:
+                if quelle.is_file() and not ziel.exists():
+                    quelle.rename(ziel)
+            except OSError:
+                continue
 
 
 def aktiv() -> str:

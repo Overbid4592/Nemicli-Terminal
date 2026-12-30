@@ -18,7 +18,9 @@ Lesende Werkzeuge laufen ohne Nachfrage, verändernde immer erst nach "Ja".
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import difflib
+import fnmatch
 
 try:
     import debugbericht as _DBG
@@ -478,9 +480,17 @@ def _daten_bereiche() -> list[Path]:
         return []
     try:
         # „Models“ nicht: dort sucht NemiCLI Modelle (früherer Ort) – ein untergeschobenes Modell würde geladen
-        return _saubere_pfade([Path(paths.DATEN) / n for n in paths.DATEN_INHALT if n not in _MODELL_ORDNER_ALT])
+        return _saubere_pfade([Path(paths.DATEN) / n for n in paths.DATEN_INHALT if n not in _MODELL_ORDNER_ALT]
+                              + _entpackt_im_programm())
     except Exception:
         return []
+
+
+def _entpackt_im_programm() -> list[Path]:
+    """Entpackt/, solange die Daten im Programm-Ordner liegen – die KI soll Ausgepacktes lesen können. Liegen sie
+    woanders, gilt dort ohnehin keine Programm-Sperre."""
+    import paths
+    return [Path(paths.DATEN) / "Entpackt"] if Path(paths.DATEN) == Path(paths.INSTALL) else []
 
 
 _MODELL_ORDNER_ALT = ("Models", "ModelGGUF", "Vision", "Sinne", "LoRA")   # LoRA: Bild-LoRAs werden geladen
@@ -643,7 +653,10 @@ def _liegt_unter(path: str, bases: list[Path], kopien: bool = False) -> Path | N
     frei = _daten_bereiche()
     for p in ks:
         # Die Daten des Nutzers stechen die Sperre - siehe _daten_bereiche().
-        if any(_unter(p, f) for f in frei):
+        if (treffer := next((f for f in frei if _unter(p, f)), None)) is not None:
+            # Entpackt kann eine NemiCLI-Kopie enthalten; die bleibt gesperrt wie anderswo auch.
+            if kopien and treffer.name == "Entpackt" and (kopie := _kopie_von(p)) is not None:
+                return kopie
             continue
         for base in bases:
             if _unter(p, base):
@@ -981,11 +994,12 @@ def _fremder_eintrag(b: _PersBereiche, wurzel: Path, eintrag: str) -> bool:
 
 # Im Daten-Ordner, aber keiner einzelnen Persönlichkeit zugeordnet: Gedächtnis-Datenbanken (nur über die
 # gedaechtnis_*-Werkzeuge mit ihren Filtern), gemeinsame Mitschriften aller Persönlichkeiten, Exporte anderer.
-_DB_NAME = re.compile(r"(?i)\.(db|sqlite3?)(?:$|[-.~])")
+_DB_NAME = re.compile(r"(?i)(?:\.(db|sqlite3?)(?:$|[-.~])|^wissensnetz\.json)")
 _EXPORT_ENDUNG = ".nemicli.json"
 GEDAECHTNIS_MELDUNG = ("Fehler: 🔒 Gesperrt – die Gedächtnis-Datenbanken (learned/*.db) liest du nur mit "
                        "gedaechtnis_suchen und gedaechtnis_lesen, neue Notizen gehen über merken, die CVE-Liste "
-                       "über cve_suchen, die Prompt-Bibliothek über prompt_suchen. Verweigert: {pfad}")
+                       "über cve_suchen, die Prompt-Bibliothek über prompt_suchen, das Wissensnetz über netz_suchen und "
+                       "netz_merken. Verweigert: {pfad}")
 MITSCHRIFT_MELDUNG = ("Fehler: 🔒 Gesperrt – Gespraeche/ im Daten-Ordner hält Mitschriften aller Persönlichkeiten. "
                       "Deine eigenen liegen in deinem Profil (Profile/<du>/Gespraeche). Verweigert: {pfad}")
 BACKUP_MELDUNG = ("Fehler: 🔒 Gesperrt – Backup/ im Daten-Ordner hält Sicherungen aller Persönlichkeiten. Anlegen "
@@ -1326,7 +1340,7 @@ def _befehl_persoenlichkeiten(norm: str, roh: str) -> str | None:
             "gezielt in einem Unterordner (z. B. Bilder) oder nimm dateien_suchen/inhalt_suchen.")
 
 
-_GEDAECHTNIS_DATEIEN = re.compile(r"(?<![\w$-])(memory\.db|index\.sqlite|coding_sammlung\.db)(?![\w-])")
+_GEDAECHTNIS_DATEIEN = re.compile(r"(?<![\w$-])(memory\.db|index\.sqlite|coding_sammlung\.db|wissensnetz\.json)(?![\w-])")
 _TOKEN = r"[^\s\"';|,()]*"
 
 
@@ -2243,27 +2257,75 @@ def _such_ende(gestoppt: str) -> str:
     return f"\n\n(Suche nicht vollständig: {gestoppt} – Ordner oder Muster enger fassen.)" if gestoppt else ""
 
 
-def _dateien_suchen(a: dict) -> str | ActionResult:
-    base = Path(a.get("pfad", "."))
+def _such_dateien(base: Path, muster: str, ende: float, stand: dict):
+    """Dateien unter `base`, die zu `muster` passen (Bedeutung wie Path.rglob); ist `base` selbst eine Datei, nur sie.
+    Zeitgrenze und ESC gelten je Eintrag, nicht je Treffer – ein seltenes Muster liefe sonst über die ganze
+    Festplatte. Der Grund für ein vorzeitiges Ende steht in stand["grund"]."""
+    einfach = "**" not in muster and not re.search(r"[\\/]", muster)
+
+    def passt(name: str, rel) -> bool:
+        return fnmatch.fnmatch(name, muster) if einfach else rel().full_match("**/" + muster)
+
+    def schluss() -> bool:
+        if time.monotonic() > ende:
+            stand["grund"] = f"nach {SUCHE_ZEIT_S:.0f} s abgebrochen"
+        elif _esc():
+            stand["grund"] = "mit ESC abgebrochen"
+        return bool(stand["grund"])
+
+    if base.is_file():
+        if passt(base.name, lambda: Path(base.name)) and not schluss():
+            yield base
+        return
+    stapel = [str(base)]
+    while stapel and not schluss():
+        ordner, unter = stapel.pop(), []
+        try:
+            with os.scandir(ordner) as eintraege:
+                for e in eintraege:
+                    if schluss():
+                        return
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            unter.append(e.path)
+                            continue
+                    except OSError:
+                        continue
+                    p = Path(e.path)
+                    if passt(e.name, lambda: p.relative_to(base)):
+                        yield p
+        except OSError:                                # Zugriff verweigert, Ordner inzwischen weg
+            pass
+        stapel += reversed(unter)
+
+
+def _such_start(a: dict) -> Path | ActionResult:
+    base = Path(a.get("pfad") or ".")
     if (blocked := _read_guard(str(base), eigenes=True)):
         return ActionResult(blocked, ok=False)
-    muster = a.get("muster", "*")
-    treffer, gestoppt, ende = [], "", time.monotonic() + SUCHE_ZEIT_S
-    for p in base.rglob(muster):
-        if time.monotonic() > ende:
-            gestoppt = f"nach {SUCHE_ZEIT_S:.0f} s abgebrochen"
-            break
-        if _esc():
-            gestoppt = "mit ESC abgebrochen"
-            break
+    if not base.exists():
+        return ActionResult(f"Fehler: {base} gibt es nicht – nichts durchsucht.", ok=False)
+    return base
+
+
+def _dateien_suchen(a: dict) -> str | ActionResult:
+    base = _such_start(a)
+    if isinstance(base, ActionResult):
+        return base
+    muster = str(a.get("muster") or "*")
+    if Path(muster).anchor:
+        return ActionResult("Fehler: 'muster' ist ein Dateimuster wie *.txt – der Ordner gehört ins Feld 'pfad'.",
+                            ok=False)
+    treffer, stand, ende = [], {"grund": ""}, time.monotonic() + SUCHE_ZEIT_S
+    for p in _such_dateien(base, muster, ende, stand):
         if p.is_file() and not _skip_system(p, base):
             treffer.append(str(p))
             if len(treffer) >= SUCHE_TREFFER_MAX:     # nicht erst den ganzen Baum ablaufen
-                gestoppt = f"die ersten {SUCHE_TREFFER_MAX} Treffer"
+                stand["grund"] = f"die ersten {SUCHE_TREFFER_MAX} Treffer"
                 break
     if not treffer:
-        return "Keine Dateien gefunden." + _such_ende(gestoppt)
-    return fremddaten.rahmen(_cut("\n".join(treffer)), "suche", muster) + _such_ende(gestoppt)
+        return "Keine Dateien gefunden." + _such_ende(stand["grund"])
+    return fremddaten.rahmen(_cut("\n".join(treffer)), "suche", muster) + _such_ende(stand["grund"])
 
 
 def _web_lesen(a: dict) -> ActionResult:
@@ -2320,27 +2382,24 @@ def _such_muster(muster: str):
 
 
 def _inhalt_suchen(a: dict) -> str | ActionResult:
-    base = Path(a.get("pfad", "."))
-    if (blocked := _read_guard(str(base), eigenes=True)):
-        return ActionResult(blocked, ok=False)
+    base = _such_start(a)
+    if isinstance(base, ActionResult):
+        return base
     muster = str(a["muster"])
     if len(muster) > SUCHE_MUSTER_MAX:
         return ActionResult(f"Fehler: Suchmuster zu lang ({len(muster)} Zeichen, höchstens {SUCHE_MUSTER_MAX}).",
                             ok=False)
-    glob = a.get("glob", "*")
+    glob = "*" if base.is_file() else str(a.get("glob") or "*")      # eine genannte Datei wird immer durchsucht
+    if Path(glob).anchor:
+        return ActionResult("Fehler: 'glob' ist ein Dateimuster wie *.txt – der Ordner gehört ins Feld 'pfad'.",
+                            ok=False)
     try:
         suche = _such_muster(muster)
     except Exception as e:                         # re.error bzw. regex.error (erbt nur von Exception)
         return ActionResult(f"Fehler: ungültiges Suchmuster: {e}", ok=False)
-    out, gestoppt, gross, geheim, ende = [], "", 0, 0, time.monotonic() + SUCHE_ZEIT_S
+    out, stand, gross, geheim, ende = [], {"grund": ""}, 0, 0, time.monotonic() + SUCHE_ZEIT_S
     netz = False
-    for p in base.rglob(glob):
-        if time.monotonic() > ende:
-            gestoppt = f"nach {SUCHE_ZEIT_S:.0f} s abgebrochen"
-            break
-        if _esc():
-            gestoppt = "mit ESC abgebrochen"
-            break
+    for p in _such_dateien(base, glob, ende, stand):
         if not p.is_file() or _skip_system(p, base):
             continue
         if zugangsdaten(str(p)):                        # Schlüssel und Passwörter landen nie in Suchtreffern
@@ -2363,52 +2422,97 @@ def _inhalt_suchen(a: dict) -> str | ActionResult:
             if len(out) > vorher and not netz and fremddaten.aus_dem_netz(p):
                 netz = True                                # Treffer aus einer heruntergeladenen Datei
         except TimeoutError:
-            gestoppt = f"nach {SUCHE_ZEIT_S:.0f} s abgebrochen (das Muster ist sehr aufwendig)"
+            stand["grund"] = f"nach {SUCHE_ZEIT_S:.0f} s abgebrochen (das Muster ist sehr aufwendig)"
             break
         except Exception:
             continue
         if len(out) >= SUCHE_TREFFER_MAX:
-            gestoppt = f"die ersten {SUCHE_TREFFER_MAX} Treffer"
+            stand["grund"] = f"die ersten {SUCHE_TREFFER_MAX} Treffer"
             break
     hinweis = (f"\n({gross} Datei(en) über {INHALT_DATEI_MAX // 2**20} MB nicht durchsucht.)" if gross else "")
     if geheim:
         hinweis += f"\n({geheim} Datei(en) mit Zugangsdaten übersprungen – lesen nur einzeln mit Rückfrage.)"
     if not out:
-        return "Keine Treffer." + hinweis + _such_ende(gestoppt)
+        return "Keine Treffer." + hinweis + _such_ende(stand["grund"])
     if netz:
         fremdinhalt()
     return (fremddaten.rahmen(_cut("\n".join(out)), "suche", muster, netz=netz)
-            + hinweis + _such_ende(gestoppt))
+            + hinweis + _such_ende(stand["grund"]))
 
 
 # ---------------------------------------------------------------------------
 # Verändernde Werkzeuge (immer mit Nachfrage)
 # ---------------------------------------------------------------------------
 
+def _datei_bytes(text: str) -> bytes | ActionResult:
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError as e:
+        return ActionResult(f"Fehler: Der Text enthält an Stelle {e.start} ein ungültiges Zeichen (halbes "
+                            "Ersatzzeichenpaar). Nichts geändert – das Zeichen direkt schreiben, nicht als \\u-Code.",
+                            ok=False)
+
+
+def _datei_ersetzen(pfad, daten: bytes) -> None:
+    """Neue Dateien entstehen atomar. Vorhandene werden an Ort und Stelle überschrieben: Ein Austausch verlöre
+    Zugriffsrechte, Verknüpfung und die Herkunftsmarke aus dem Netz. Scheitert das, kommt der alte Inhalt zurück."""
+    ziel = Path(pfad)
+    if not os.path.lexists(ziel):
+        from atomar import bytes_schreiben
+        bytes_schreiben(ziel, daten)
+        return
+    alt = ziel.read_bytes() if ziel.stat().st_size <= snapshot.MAX_KOPIE_BYTES else None
+    with open(ziel, "r+b", buffering=0) as f:                 # kürzt nicht schon beim Öffnen
+        try:
+            _alles_schreiben(f, daten)
+        except OSError:
+            if alt is not None:
+                f.seek(0)
+                _alles_schreiben(f, alt)
+            raise
+
+
+def _alles_schreiben(f, daten: bytes) -> None:
+    rest = memoryview(daten)
+    while rest:
+        rest = rest[f.write(rest):]
+    f.truncate()
+
+
 def _datei_schreiben(a: dict) -> str | ActionResult:
     p = a["pfad"]
     if (blocked := _guard(p)):
         return ActionResult(blocked, ok=False)
     inhalt = a.get("inhalt", "")
+    if not isinstance(inhalt, str):
+        return ActionResult("Fehler: 'inhalt' muss Text sein (in Anführungszeichen, auch bei JSON). Nichts geändert.",
+                            ok=False)
+    # Zeilenenden des Systems; ein \r\n im Inhalt ergäbe sonst \r\r\n
+    daten = _datei_bytes(inhalt.replace("\r\n", "\n").replace("\n", os.linesep))
+    if isinstance(daten, ActionResult):
+        return daten
+    war_da = Path(p).is_file()
     eigene = not Path(p).exists() or vertrauen.ist_eigene(p)
-    kopie = snapshot.sichern(p, "datei_schreiben") if Path(p).is_file() else None
+    kopie = snapshot.sichern(p, "datei_schreiben") if war_da else None
     Path(p).parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(inhalt)
+    _datei_ersetzen(p, daten)
     _ki_datei_merken(p)
     if eigene:
         vertrauen.eigene_merken(p)
     check = _sofortcheck(p, inhalt)
     _sammeln(p, "schreiben", "", inhalt, check, kopie)
-    return f"Datei geschrieben: {p} ({len(inhalt)} Zeichen)" + _undo_hinweis(kopie) + check
+    return f"Datei geschrieben: {p} ({len(inhalt)} Zeichen)" + _undo_hinweis(kopie, war_da) + check
 
 
 def _datei_bearbeiten(a: dict) -> str | ActionResult:
     p = a["pfad"]
     if (blocked := _guard(p)):
         return ActionResult(blocked, ok=False)
-    suchen = a["suchen"].replace("\r\n", "\n")
-    ersetzen = a.get("ersetzen", "").replace("\r\n", "\n")
+    suchen, ersetzen = a["suchen"], a.get("ersetzen", "")
+    if not isinstance(suchen, str) or not isinstance(ersetzen, str):
+        return ActionResult("Fehler: 'suchen' und 'ersetzen' müssen Text sein (in Anführungszeichen). Nichts geändert.",
+                            ok=False)
+    suchen, ersetzen = suchen.replace("\r\n", "\n"), ersetzen.replace("\r\n", "\n")
     if not suchen:
         return ActionResult("Fehler: 'suchen' ist leer. Nichts geändert – für neuen Inhalt datei_schreiben nutzen.",
                             ok=False)
@@ -2433,14 +2537,17 @@ def _datei_bearbeiten(a: dict) -> str | ActionResult:
         text = re.sub(r"\r?\n".join(map(re.escape, suchen.split("\n"))), _ersatz, original)
     else:
         text = text.replace(suchen, ersetzen)
+    daten = _datei_bytes(text.replace("\n", "\r\n") if crlf and not gemischt else text)
+    if isinstance(daten, ActionResult):
+        return daten
     kopie = snapshot.sichern(p, "datei_bearbeiten")
-    Path(p).write_text(text, encoding="utf-8", newline="" if gemischt else "\r\n" if crlf else "\n")
+    _datei_ersetzen(p, daten)
     _ki_datei_merken(p)
     if eigene:
         vertrauen.eigene_merken(p)
     check = _sofortcheck(p, text)
     _sammeln(p, "bearbeiten", suchen, ersetzen, check, kopie)
-    return f"Datei bearbeitet: {p} ({n}× ersetzt)" + _undo_hinweis(kopie) + check
+    return f"Datei bearbeitet: {p} ({n}× ersetzt)" + _undo_hinweis(kopie, True) + check
 
 
 def _sammeln(pfad, art: str, vorher: str, nachher: str, check: str, kopie: str | None) -> None:
@@ -2485,15 +2592,20 @@ def _ordner_erstellen(a: dict) -> str | ActionResult:
     return f"Ordner erstellt: {p}"
 
 
+ENDZIEL_ZEIT_S = 120.0            # so lange prüft Verschieben/Kopieren die Ziele der einzelnen Dateien
+
+
 def _endziel_sperre(quelle: Path, ziel: Path) -> str | None:
     """Sperrgrund für die Orte, die wirklich entstehen: in einen Ordner hinein heißt das Ziel
     ziel/quelle.name, bei Ordnern jede einzelne Datei darin – Sperren gelten auch für Dateien."""
     if (grund := _guard(str(ziel))):
         return grund
     if quelle.is_dir():
-        for i, p in enumerate(quelle.rglob("*")):
-            if i >= 5000:
-                break
+        ende = time.monotonic() + ENDZIEL_ZEIT_S
+        for p in quelle.rglob("*"):
+            if _esc() or time.monotonic() > ende:         # ungeprüft wandert nichts in einen Sperrbereich
+                return (f"Fehler: {quelle} enthält so viele Dateien, dass sich ihre Ziele nicht alle prüfen ließen "
+                        "(Zeitgrenze oder ESC). Nichts verschoben oder kopiert – nimm kleinere Unterordner.")
             if p.name.casefold() == ".siegel":        # Siegel wandern mit; am Ziel setzt eigenbereich sie neu
                 continue
             if (grund := _guard(str(ziel / p.relative_to(quelle)))):
@@ -2511,9 +2623,10 @@ def _verschieben(a: dict) -> str | ActionResult:
         return ActionResult(blocked, ok=False)
     # Wird am Ziel eine Datei überschrieben? Die vorher sichern – die Quelle
     # selbst geht nicht verloren, sie liegt danach am neuen Ort.
-    kopie = snapshot.sichern(nach, "verschieben") if Path(nach).is_file() else None
+    war_da = Path(nach).is_file()
+    kopie = snapshot.sichern(nach, "verschieben") if war_da else None
     shutil.move(von, nach)
-    return f"Verschoben/umbenannt: {von} → {nach}" + _undo_hinweis(kopie)
+    return f"Verschoben/umbenannt: {von} → {nach}" + _undo_hinweis(kopie, war_da)
 
 
 def _verknuepfung_darin(ordner: Path) -> Path | None:
@@ -2551,10 +2664,11 @@ def _datei_kopieren(a: dict) -> str | ActionResult:
                                 "sieht. Kopier gezielt einzelne Dateien.", ok=False)
         shutil.copytree(quelle, ziel)
         return f"Ordner kopiert: {quelle} → {ziel} ({n} Dateien)"
-    kopie = snapshot.sichern(str(ziel), "datei_kopieren") if ziel.is_file() else None
+    war_da = ziel.is_file()
+    kopie = snapshot.sichern(str(ziel), "datei_kopieren") if war_da else None
     ziel.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(quelle, ziel)
-    return f"Kopiert: {quelle} → {ziel}" + _undo_hinweis(kopie)
+    return f"Kopiert: {quelle} → {ziel}" + _undo_hinweis(kopie, war_da)
 
 
 # Dateiarten, die `oeffnen` an das Standardprogramm gibt: Anzeigen, nicht Ausführen.
@@ -2603,13 +2717,21 @@ def _loeschen(a: dict) -> str | ActionResult:
         else:
             os.remove(p)
     sicherheit.zaehle_loeschung(anzahl)
+    if kopie and os.path.lexists(p):              # etwas darin ist geöffnet: die Kopie ist vollständig, der Rest liegt noch da
+        return ActionResult(f"Ordner nur teilweise gelöscht: In {p} ist noch etwas geöffnet oder gesperrt, dieser Rest "
+                            "liegt weiter dort. Der ganze Ordner ist im Papierkorb gesichert, /undo stellt ihn wieder "
+                            "her. Schließ das Programm, das ihn benutzt, dann lässt sich der Rest löschen.", ok=False)
     was = f"Ordner gelöscht: {p} ({anzahl} Dateien)" if war_ordner else f"Datei gelöscht: {p}"
     rest = f" Löschungen diese Sitzung: {sicherheit.geloescht()} von {sicherheit.loesch_limit()}."
     return was + (_undo_hinweis(kopie) if kopie else " (endgültig – kein Undo)") + rest
 
 
-def _undo_hinweis(kopie: str | None) -> str:
-    return " – alter Stand im Papierkorb, /undo stellt ihn wieder her." if kopie else ""
+def _undo_hinweis(kopie: str | None, ueberschrieben: bool = False) -> str:
+    """`ueberschrieben`: es gab vorher einen Stand – fehlt dann die Sicherung, muss das Ergebnis es sagen."""
+    if kopie:
+        return " – alter Stand im Papierkorb, /undo stellt ihn wieder her."
+    return (" – ⚠ kein Undo möglich: Der alte Stand ließ sich nicht sichern (Datei zu groß, Speicher voll oder "
+            "sie liegt im Papierkorb). Sag das dem Nutzer.") if ueberschrieben else ""
 
 
 # Mögliche Feld-Namen für den Befehl (Modelle tippen sich gern mal – siehe auch
@@ -2733,6 +2855,7 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
     nebenher = hintergrund.AKTUELL.get()
     stopp = nebenher["halt"] if nebenher is not None else _BEFEHL_STOPP
     beginn = time.monotonic()
+    vorbei = threading.Event()               # Befehl zu Ende: was jetzt noch kommt, gehört keinem Ergebnis mehr
     if nebenher is None:
         ki_terminal.start(anzeige or " ".join(argv), str(ordner))
 
@@ -2740,6 +2863,8 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
         groesse = 0
         try:
             for zeile in strom:
+                if vorbei.is_set():                   # nur leeren, damit das gestartete Programm nicht blockiert
+                    continue
                 if nebenher is None:
                     ki_terminal.ausgabe(zeile, fehler=ziel is teile["err"])
                 groesse += len(zeile)
@@ -2777,17 +2902,22 @@ def _powershell(argv: list[str], ordner: Path, timeout: float | None = None, anz
                 raise subprocess.TimeoutExpired(argv, timeout or 0, output="".join(teile["out"]),
                                                 stderr="".join(teile["err"]))
             time.sleep(0.1)
+        frist = time.monotonic() + 5                 # ein gestartetes Programm kann die Leitungen geerbt haben
         for t in leser:
-            t.join(timeout=5)
+            t.join(timeout=max(0.0, frist - time.monotonic()))
+        vorbei.set()
         if nebenher is None:
             ki_terminal.ende(p.returncode, time.monotonic() - beginn)
         return SimpleNamespace(returncode=p.returncode, stdout="".join(teile["out"]),
                                stderr="".join(teile["err"]))
     finally:
+        vorbei.set()
         prozessbindung.loesen(bindung)
         if nebenher is None:
             _BEFEHL_STATUS.update(start=None, zeilen=[])
-        for rohr in (p.stdout, p.stderr):            # auch nach Abbruch: Leitungen nicht offen liegen lassen
+        for t, rohr in zip(leser, (p.stdout, p.stderr)):   # auch nach Abbruch: Leitungen nicht offen liegen lassen
+            if t.is_alive():                         # close() wartete auf den Leser, also bis das Programm endet;
+                continue                             # die Leitung schließt sich mit dem Faden
             try:
                 rohr.close()
             except (OSError, ValueError):
@@ -3003,13 +3133,33 @@ _LESE_NATIV = frozenset("""
 netstat ipconfig tasklist whoami systeminfo arp getmac
 driverquery nvidia-smi hostname ver query route netsh powercfg tzutil where.exe reg
 """.split())
+# Geprüft wird _nativ_text: ohne .exe und ohne Anführungszeichen um einzelne Wörter. Schalter nehmen die Programme mit
+# / und mit -; wo die lesenden Schalter überschaubar sind, stehen nur sie als erlaubt da.
+_REST = r"[^;|&\r\n]*"                                  # bis zum Ende dieses Befehls
+_NETSH_ZEIGT = (r"(?:\s+(?:advfirewall|firewall|consec|mainmode|monitor|interface|int|ip|ipv4|ipv6|tcp|udp|portproxy|"
+                r"teredo|6to4|isatap|httpstunnel|wlan|lan|mbn|winhttp|http|winsock|dnsclient|namespace|branchcache|"
+                r"bridge|ras|trace))*\s+show\b(?!" + _REST + r"(?:\s[/-][fru]\b|\b(?:key|file|filename)\s*=))")
 _NATIV_VERBOTEN = re.compile(
-    r"(?i)\b(ipconfig\s+/(release|renew|flushdns|registerdns|setclassid)|"
-    r"arp\s+-[ds]\b|route\s+(add|delete|change)\b|"
-    r"netsh\b(?![^;|\n]*\bshow\b)|powercfg\s+/(?!q|l|a\b|devicequery)|"
-    r"tzutil\s+/s|reg\s+(?!query\b)\w+|"
-    r"nvidia-smi\s+-(?!-query|-format|-list-gpus|-help|-version|q\b|L\b|h\b))"
+    r"(?i)\b(?:"
+    r"ipconfig\b(?=" + _REST + r"\s[/-](?!(?:all|allcompartments|displaydns|showclassid)\b|\?))|"
+    r"arp\b(?=" + _REST + r"\s[/-][ds]\b)|"
+    r"route\b(?=" + _REST + r"\s(?:add|delete|change|[/-][fp])\b)|"
+    r"netsh\b(?!" + _NETSH_ZEIGT + r")|"
+    r"powercfg\b(?=[ \t]+[a-z]|" + _REST + r"\s[/-](?!(?:q|query|l|list|a|availablesleepstates|getactivescheme|"
+    r"devicequery|aliases|waketimers|requests|lastwake)\b|\?))|"
+    r"tzutil\b(?=" + _REST + r"\s[/-]s)|reg\s+(?!query\b)\w+|"
+    r"(?:tasklist|systeminfo|driverquery|getmac)\b(?=" + _REST + r"\s[/-][sup]\b)|"   # fragt einen anderen Rechner ab
+    r"nvidia-smi\b(?=" + _REST + r"[\s,]-(?!-query|-format|-list-gpus|-help|-version|-id\b|-display\b|[qlhidx]\b))"
+    r")"
 )
+_NATIV_WORT = re.compile(r"[\"']([\w./?:-]+)[\"']")
+_NATIV_EXE = re.compile(r"(?i)\b(" + "|".join(re.escape(n.removesuffix(".exe")) for n in sorted(_LESE_NATIV)) + r")\.exe\b")
+
+
+def _nativ_text(cmd: str) -> str:
+    """Schreibweisen, die für das Programm dasselbe bedeuten, auf eine bringen."""
+    return _NATIV_EXE.sub(r"\1", _NATIV_WORT.sub(r"\1", cmd))
+
 
 # Konstrukte, die ein reiner Lese-Befehl nicht braucht.
 _NICHT_LESEND = re.compile(
@@ -3159,7 +3309,7 @@ def _nur_lesend(cmd: str) -> str | None:
         return (f"'{wort}' ist kein Lese-Befehl, den ich kenne. Erlaubt sind Cmdlets mit "
                 "Get/Test/Measure/Select/Sort/Where/Format/Compare/Resolve/Convert… und "
                 "diese Programme: " + ", ".join(sorted(_LESE_NATIV)) + ".")
-    if (m := _NATIV_VERBOTEN.search(roh)):
+    if (m := _NATIV_VERBOTEN.search(_nativ_text(roh))):
         return f"'{m.group(0).strip()}' verändert etwas – das ist keine Abfrage."
     return None
 
@@ -3199,6 +3349,8 @@ _MODULNAME = re.compile(r"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$")
 def _sandbox_ergebnis(e, lauf: Path, timeout: int, was: str = "Ausgeführt") -> ActionResult:
     if e.zeit_ueberschritten:
         kopf = f"Zeitüberschreitung nach {timeout} s – Lauf beendet."
+    elif e.abgebrochen:
+        kopf = "Vom Nutzer abgebrochen (Esc). Nicht von selbst neu starten – frag, wie es weitergehen soll."
     else:
         kopf = f"Exitcode {e.code}."
     teile = [p for p in (e.ausgabe.strip(), e.fehler.strip()) if p]
@@ -3279,8 +3431,9 @@ def _paket_installieren(a: dict) -> ActionResult:
     pakete = a.get("pakete") or a.get("paket") or []
     if isinstance(pakete, str):
         pakete = pakete.replace(",", " ").split()
+    _BEFEHL_STOPP.clear()                            # ESC (notstopp.ausloesen) beendet den Lauf
     try:
-        e = sandbox.pakete_installieren([str(p) for p in pakete][:20])
+        e = sandbox.pakete_installieren([str(p) for p in pakete][:20], stopp=_BEFEHL_STOPP)
     except sandbox.SandboxFehler as exc:
         return ActionResult(f"Fehler: Sandbox – {exc}", ok=False)
     return _sandbox_ergebnis(e, sandbox.ARBEIT / sandbox.PAKETE_ORDNER, 300, "Installiert")
@@ -3382,6 +3535,25 @@ def _gedaechtnis_suchen(a: dict) -> ActionResult:
         return ActionResult(agentrag.suchen(a), ok=None)
     except Exception as e:
         return ActionResult(f"Gedächtnis nicht durchsuchbar: {e}", ok=False)
+
+
+def _netz_suchen(a: dict) -> ActionResult:
+    """Wissensnetz: verknüpfte Notizen, die Nutzer und KIs teilen (wissensnetz.py)."""
+    import wissensnetz
+    try:
+        text, ok = wissensnetz.werkzeug_suchen(a)
+    except Exception as e:
+        return ActionResult(f"Wissensnetz nicht lesbar: {e}", ok=False)
+    return ActionResult(text, ok=ok)
+
+
+def _netz_merken(a: dict) -> ActionResult:
+    import wissensnetz
+    try:
+        text, ok = wissensnetz.werkzeug_merken(a)
+    except Exception as e:
+        return ActionResult(f"Nicht ins Wissensnetz aufgenommen: {e}", ok=False)
+    return ActionResult(text, ok=ok)
 
 
 def _cve_suchen(a: dict) -> ActionResult:
@@ -3646,6 +3818,10 @@ def _merken(a: dict) -> str:
     kind = a.get("art") or a.get("kind") or "fakt"
     if (grund := memory.verdaechtig(str(text))):
         return ActionResult(f"Nicht gemerkt: {grund}.", ok=False)
+    alt = str(a.get("ersetzt") or "").strip().lstrip("#")
+    if alt.isdigit() and (a.get("art") or a.get("kind")) not in memory.KINDS:
+        # ohne (gültige) Art behält ein ersetzter Eintrag seine bisherige
+        kind = next((e.get("kind") for e in memory.all_entries() if str(e.get("id")) == str(int(alt))), None) or kind
     detail, detail_hinweis, detail_neu = None, "", False
     if a.get("details") or a.get("name"):              # zweite Stufe: Details in eigener Markdown-Datei
         detail = memory.detail_name(str(a.get("name") or "") or " ".join(str(text).split()[:4]))
@@ -3667,7 +3843,6 @@ def _merken(a: dict) -> str:
         if detail_neu:
             memory._detail_wegraeumen(detail)
 
-    alt = str(a.get("ersetzt") or "").strip().lstrip("#")
     if alt.isdigit():
         e = memory.ersetzen(int(alt), text, kind, detail=detail)
         if e is None:
@@ -3695,8 +3870,8 @@ def _merken(a: dict) -> str:
 
 def _pdf_target(path: str) -> Path:
     """Derselbe endgültige Dateiname wie in pdfgen.markdown_to_pdf."""
-    target = Path(path)
-    return target if target.suffix.lower() == ".pdf" else target.with_suffix(".pdf")
+    from pdfgen import ziel_pfad
+    return ziel_pfad(path)
 
 
 def _pdf_inhalt(a: dict):
@@ -3712,17 +3887,19 @@ def _pdf_erstellen(a: dict) -> str | ActionResult:
     titel = a.get("titel") or a.get("title") or ""
     if not pfad:
         return ActionResult("Fehler: kein Ziel-Pfad (Feld 'pfad', z.B. bericht.pdf).", ok=False)
-    if not inhalt.strip():
+    if not isinstance(inhalt, str) or not inhalt.strip():
         return ActionResult("Fehler: kein Inhalt (Feld 'inhalt' mit Markdown).", ok=False)
     pfad = str(_pdf_target(pfad))
     if (blocked := _guard(pfad)):
         return ActionResult(blocked, ok=False)
+    war_da = Path(pfad).is_file()
+    kopie = snapshot.sichern(pfad, "pdf_erstellen") if war_da else None
     try:
         out = pdfgen.markdown_to_pdf(inhalt, pfad, titel=titel)
     except Exception as e:
         return ActionResult(f"Fehler beim PDF-Erstellen: {e}", ok=False)
     groesse = Path(out).stat().st_size
-    return f"PDF erstellt ✅  {out}  ({groesse} Bytes)"
+    return f"PDF erstellt ✅  {out}  ({groesse} Bytes)" + _undo_hinweis(kopie, war_da)
 
 
 def _ml_status(a: dict) -> str:
@@ -3950,7 +4127,8 @@ def _bild_malen(a: dict) -> str | ActionResult:
     if not prompt:
         return ActionResult("Fehler: kein Prompt. Feld 'prompt' mit der Bildbeschreibung füllen.", ok=False)
     import vonsichaus
-    if vonsichaus.in_runde() and not (frei := vonsichaus.bild_erlaubt())[0]:   # mehrere Bilder in einem Zug
+    spontan = vonsichaus.in_runde()
+    if spontan and not (frei := vonsichaus.bild_erlaubt())[0]:   # mehrere Bilder in einem Zug
         return ActionResult(f"Nicht gemalt: {frei[1]}.", ok=False)
     if (reason := imagegen.missing_reason_aktiv()):
         return ActionResult("Fehler: Der Bild-Motor kann gerade nicht malen. " + reason, ok=False)
@@ -4029,7 +4207,7 @@ def _bild_malen(a: dict) -> str | ActionResult:
     _BILD_STATUS["msg"] = None                   # Balken beenden
     text += _schmied_hinweis([prompt_ki], schmied_figur)
 
-    if vonsichaus.in_runde():                    # Überraschung: erscheint an der Kugel und im Chat, kein eigenes Fenster
+    if spontan:                                  # Überraschung: erscheint an der Kugel und im Chat, kein eigenes Fenster
         vonsichaus.bild_merken(path)
         return text
     try:
@@ -4254,10 +4432,11 @@ def _bild_serie(a: dict) -> ActionResult:
         return erg
     fertig, fehler, n = erg["fertig"], erg["fehler"], len(varianten)
     kopf = ("Serie mit ESC angehalten 🎨⏹" if erg.get("abgebrochen") else
+            "Serie vorzeitig beendet 🎨" if erg.get("angehalten") and not fehler else
             "Serie fertig 🎨✅" if fertig and not fehler else
             "Serie teilweise fertig 🎨⚠" if fertig else "Serie gescheitert 🎨❌")
     text = (f"{kopf} {len(fertig)}/{n} Bilder, Seed {erg['seed']}{erg['hinweis']}:\n"
-            + "\n".join(fehler + [f"  {p}" for p in fertig])       # Fehler zuerst: kurze Meldungen schneiden hinten ab
+            + "\n".join(fehler + ([erg["angehalten"]] if erg.get("angehalten") else []) + [f"  {p}" for p in fertig])  # Fehler zuerst: kurze Meldungen schneiden hinten ab
             + erg["gesicht_hinweis"] + erg["figur_hinweis"] + _schmied_hinweis(szenen, schmied_figur))
     if a.get("raster") not in (None, "", False, "nein", "false") and fertig:
         text += _serie_raster(fertig, a.get("raster"))
@@ -4502,6 +4681,9 @@ def _bild_bewerten(a: dict) -> str | ActionResult:
             import promptbank
             if p.is_file() and promptbank.urteil(p, urteil, warum):
                 gelernt = True
+                if urteil == "gut":
+                    import wissensnetz
+                    wissensnetz.bildtechnik(prompt)
         except Exception:
             pass
     schmied = ("" if gelernt is False else " 🔨 Prompt-Schmied und Prompt-Bibliothek lernen mit." if gelernt
@@ -4542,8 +4724,15 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
     seed, steps = _zahl("seed"), _zahl("steps")
     modell, hinweis = imagegen.modell_aufloesen(a.get("model"))
     n, je_variante, fehler, gesicht_hinweis, auto, lora_hinweise = len(varianten), [], [], "", [], []
-    zu_lang, abgebrochen = [], False
+    zu_lang, abgebrochen, angehalten = [], False, ""
+    spontan = vonsichaus.in_runde()
     for i, v in enumerate(varianten, 1):
+        if spontan and not (frei := vonsichaus.bild_erlaubt())[0]:      # vor jedem Bild: Guthaben, Spiel, Speicher
+            angehalten = f"Ab Bild {i} nicht gemalt: {frei[1]}"
+            if not any(je_variante):
+                _BILD_STATUS["msg"] = None
+                return ActionResult(f"Nicht gemalt: {frei[1]}.", ok=False)
+            break
         v = v if isinstance(v, dict) else {"prompt": str(v)}
         felder = {k: a.get(k) for k in ("figur", "neues_gesicht", "sicht")} | v
         szene = str(v.get("prompt") or v.get("szene") or "").strip()
@@ -4582,7 +4771,7 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
                 gesicht_hinweis = f"\nGesicht nachbessern übersprungen: {e}"
             _schmied_merken([roh, pfad], szene, a.get("_schmied_vorher") or "")
             je_variante.append(pfad)
-            if vonsichaus.in_runde():
+            if spontan:
                 vonsichaus.bild_merken(pfad)
             elif anzeigen:
                 try:
@@ -4606,7 +4795,7 @@ def _serie_bilder(a: dict, varianten: list, anzeigen: bool) -> dict | ActionResu
             break
     _BILD_STATUS["msg"] = None
     return {"fertig": [p for p in je_variante if p], "je_variante": je_variante, "fehler": fehler, "seed": seed,
-            "hinweis": hinweis, "gesicht_hinweis": gesicht_hinweis, "abgebrochen": abgebrochen,
+            "hinweis": hinweis, "gesicht_hinweis": gesicht_hinweis, "abgebrochen": abgebrochen, "angehalten": angehalten,
             "figur_hinweis": _auto_hinweis("; ".join(auto), "".join(lora_hinweise))
             + "".join(lora_hinweise) + _kuerzung(zu_lang)}
 
@@ -5654,6 +5843,10 @@ def _erinnern(a: dict) -> str | ActionResult:
             return "Keine offenen Erinnerungen."
         return "Offene Erinnerungen:\n" + "\n".join(f"- {ER.zeile(d)}" for d in offen)
     selbst = _erinnerung_an_sich(a)
+    import vonsichaus
+    if selbst and vonsichaus.in_runde():                 # ihr Wecker läuft als normaler Auftrag, ohne Guthaben-Regel
+        return ActionResult("Nicht angelegt: Einen Wecker für dich selbst stellst du nur im Gespräch mit dem Nutzer, "
+                            "nicht im freien Moment.", ok=False)
     try:
         alle = ER.abstand_aus(a["alle"]) if a.get("alle") not in (None, "") else 0
         zeit = ER.zeit_aus(a.get("in_minuten"), a.get("um"))
@@ -5721,19 +5914,21 @@ def _stimme_probe(a: dict) -> str | ActionResult:
         seed = int(a["seed"]) if str(a.get("seed") or "").strip() else random.randint(1, 99_999)
         st = {"beschreibung": beschreibung, "seed": seed, "sprache": str(a.get("sprache") or "german")}
         s.stopp()
-        wav = s.erzeugen(satz[:400], st)
-        if not len(wav):
-            return ActionResult("Die Probe blieb stumm – Beschreibung oder Satz anders formulieren.", ok=False)
-        hoehe = s.stimmhoehe(wav)
-        s.probe_merken(beschreibung, seed, hoehe, st["sprache"])
-        if (grund := s.sperre(hoehe)):
-            return ActionResult(f"🚫 Hz-Sperre – Probe NICHT abgespielt: {grund}", ok=False)
-        import profilordner
-        ziel = profilordner.ordner("Stimme") / f"probe_{time.strftime('%Y-%m-%d_%H-%M-%S')}_seed{seed}.wav"
-        s.wav_schreiben(wav, ziel)
-        dauer = len(wav) / s.ABTASTRATE
-        s.abspielen(ziel, dauer)
-        s.nach_dem_sprechen()                        # Knopf-Modus: Modell sofort wieder weg
+        try:
+            wav = s.erzeugen(satz[:400], st)
+            if not len(wav):
+                return ActionResult("Die Probe blieb stumm – Beschreibung oder Satz anders formulieren.", ok=False)
+            hoehe = s.stimmhoehe(wav)
+            s.probe_merken(beschreibung, seed, hoehe, st["sprache"])
+            if (grund := s.sperre(hoehe)):
+                return ActionResult(f"🚫 Hz-Sperre – Probe NICHT abgespielt: {grund}", ok=False)
+            import profilordner
+            ziel = profilordner.ordner("Stimme") / f"probe_{time.strftime('%Y-%m-%d_%H-%M-%S')}_seed{seed}.wav"
+            s.wav_schreiben(wav, ziel)
+            dauer = len(wav) / s.ABTASTRATE
+            s.abspielen(ziel, dauer)
+        finally:
+            s.nach_dem_sprechen()                    # Knopf-Modus: Modell sofort wieder weg, auch ohne Ton
         return (f"🔊 Probe gespielt: {dauer:.1f} s, Stimmhöhe ≈ {hoehe:.0f} Hz, Seed {seed}. Gespeichert: {ziel}\n"
                 if hoehe else f"🔊 Probe gespielt: {dauer:.1f} s, Seed {seed}. Gespeichert: {ziel}\n") + \
                ("Frag den Nutzer, wie sie klingt. Gefällt sie: stimme_festlegen mit derselben Beschreibung und "
@@ -5907,6 +6102,8 @@ ACTIONS: dict[str, dict] = {
     "prompt_pakete":    {"func": _prompt_pakete,    "confirm": False, "felder": []},
     "medien_suchen":    {"func": _medien_suchen,    "confirm": False, "felder": []},
     "gedaechtnis_lesen":  {"func": _gedaechtnis_lesen,  "confirm": False, "felder": ["ref"]},
+    "netz_suchen":      {"func": _netz_suchen,      "confirm": False, "felder": []},
+    "netz_merken":      {"func": _netz_merken,      "confirm": False, "felder": ["titel", "text"]},
     "gedaechtnis_aufraeumen": {"func": _gedaechtnis_aufraeumen, "confirm": False, "felder": []},
     "atelier_oeffnen":  {"func": _atelier_oeffnen,  "confirm": False, "felder": []},
     "gedaechtnis_einlesen": {"func": _gedaechtnis_einlesen, "confirm": False, "felder": []},
@@ -6071,19 +6268,22 @@ def _zaunreste_weg(text: str) -> str:
 
 
 # Windows-Pfade im JSON: Modelle schreiben gern "C:\Users\…" mit EINEM Backslash.
-# In JSON ist \U kein gültiges Escape – json.loads würfe. Reparatur in Stufen: erst ungültige Escapes verdoppeln (\U → \\U), dann zur
-# Not alle Backslashes. Gültige Escapes wie \n bleiben dabei Zeilenumbrüche –
-# in einem Pfad-Feld ("C:\neu\temp") wären das aber falsche Steuerzeichen,
-# deshalb werden sie DORT anschließend zurück in Backslash + Buchstabe gedreht:
+# In JSON ist \U kein gültiges Escape – json.loads würfe. Reparatur in Stufen: erst nur die ungültigen Escapes
+# verdoppeln (\U → \\U; ein schon richtiges \\U bleibt), dann den Backslash am Ende eines Pfads ("C:\temp\").
+# Nie alle Backslashes: Das machte aus Zeilenumbrüchen im Inhalt die Zeichen \ und n, und so käme er in die Datei.
+# Gültige Escapes wie \n bleiben dabei Zeilenumbrüche – in einem Pfad-Feld ("C:\neu\temp") wären das aber falsche
+# Steuerzeichen, deshalb werden sie DORT anschließend zurück in Backslash + Buchstabe gedreht:
 # ein Windows-Pfad enthält nie ein Steuerzeichen.
-_UNGUELTIGES_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+_UNGUELTIGES_ESCAPE = re.compile(r'(\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))|\\')      # Gruppe 1: gültig, bleibt
+_PFAD_ENDE = re.compile(r'("(?:pfad|von|nach|ziel|quelle|path|ordner)"\s*:\s*"[^"\r\n]*?(?<!\\)(?:\\\\)*\\)"(?=\s*[,}])')
 _PFAD_FELDER = ("pfad", "von", "nach", "ziel", "quelle", "path", "ordner")
 _STEUER_ZURUECK = {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f"}
 
 
 def _json_reparieren(roh: str):
     """json.loads mit Backslash-Reparatur – None, wenn es gar nicht geht."""
-    for kandidat in (roh, _UNGUELTIGES_ESCAPE.sub(r"\\\\", roh), roh.replace("\\", "\\\\")):
+    verdoppelt = _UNGUELTIGES_ESCAPE.sub(lambda m: m.group(1) or "\\\\", roh)
+    for kandidat in (roh, verdoppelt, _PFAD_ENDE.sub(r'\1\\"', verdoppelt)):
         try:
             return json.loads(kandidat)
         except json.JSONDecodeError:
@@ -6169,7 +6369,10 @@ def _invoke_aktion(m: re.Match) -> dict | None:
     params = list(_PARAMETER.finditer(rumpf))
     if params:
         for p in params:
-            obj.setdefault(p.group("name"), _parameter_wert(p.group("wert"), p.group("attr")))
+            feld, wert = p.group("name"), p.group("wert")
+            # Dateiinhalte bleiben Text, auch wenn sie wie JSON oder eine Zahl aussehen
+            obj.setdefault(feld, wert.strip() if feld in ("inhalt", "suchen", "ersetzen", "code")
+                           else _parameter_wert(wert, p.group("attr")))
         return obj
     rest = rumpf.strip()
     if not rest:
@@ -6372,11 +6575,11 @@ def _holt_aus_dem_netz(action: dict) -> bool:
         return bool(_NETZ_CODE.search(text + " " + str(action.get("modul") or "")))
     return False
 SKILL_AENDERN = {"skill_schreiben", "skill_ausbessern"}      # Prüffenster nur mit /skills selbst aus; sonst Skill-Wächter
-_MEMORY_TOOLS = {"merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", "selbstentwurf", "lieblingsbild", "profilbild", "kugel_motive",
+_MEMORY_TOOLS = {"merken", "netz_merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", "selbstentwurf", "lieblingsbild", "profilbild", "kugel_motive",
                  "gedaechtnis_aufraeumen", "gedaechtnis_einlesen", "bild_bewerten"}
 # Werkzeuge, die Privates zeigen. Kam in derselben Runde Text aus dem Netz, fragt jede weitere
 # Anfrage nach draußen – über Suchworte oder Adressen könnten sonst Daten hinausgelangen.
-_PRIVAT_LESEN = {"datei_lesen", "ordner_auflisten", "dateien_suchen", "inhalt_suchen", "gedaechtnis_suchen",
+_PRIVAT_LESEN = {"datei_lesen", "ordner_auflisten", "dateien_suchen", "inhalt_suchen", "gedaechtnis_suchen", "netz_suchen",
                  "bilder_suchen", "medien_suchen", "prompt_suchen",
                  "gedaechtnis_lesen", "bild_ansehen", "bild_fragen", "bild_protokoll", "bildschirm_ansehen",
                  "debugbericht",
@@ -6673,12 +6876,18 @@ def _describe(action: dict) -> str:
         filter_ = " · ".join(f"{k} {g(k)}" for k in ("quelle", "seit", "bis") if g(k))
         mehr = g("fragen")
         mehr = mehr.split("|") if isinstance(mehr, str) else (mehr if isinstance(mehr, list) else [])
-        frage = " | ".join([g("frage", "?")] + [str(f) for f in mehr if str(f).strip()])
+        frage = " | ".join([str(g("frage", "?"))] +[str(f) for f in mehr if str(f).strip()])
         return (f"Gedächtnis durchsuchen:  {frage}" + ("  (mit Vermutung)" if g("vermutung") else "")
                 + (f"  ({filter_})" if filter_ else ""))
     if t == "gedaechtnis_lesen": return f"Gedächtnis lesen:  {g('ref', '?')}" + (f"  (ab {g('ab')})" if g("ab") else "")
     if t == "gedaechtnis_einlesen":
         return "Einlese-Speicher abarbeiten 📦"
+    if t == "netz_suchen":
+        return f"Wissensnetz durchsuchen:  {g('frage') or '#' + str(g('nr', '?'))}"
+    if t == "netz_merken":
+        inhalt = " ".join(str(g("text", "")).split())
+        return (f"Ins Wissensnetz:  {g('titel', '?')}\n    {inhalt if len(inhalt) <= 300 else inhalt[:299] + '…'}"
+                + _taint_hinweis())
     if t == "atelier_oeffnen":
         return "Krea-Atelier öffnen 🎨"
     if t == "gedaechtnis_aufraeumen":
@@ -6696,7 +6905,7 @@ def _describe(action: dict) -> str:
     if t == "wetter":           return f"Wetter abrufen:  {g('ort', '?')}"
     if t == "recherche":        return f"Recherche:  {g('frage', '?')}" + (f"  (Tiefe {g('tiefe')})" if g("tiefe") else "")
     if t == "datei_schreiben":
-        inhalt = g("inhalt", "")
+        inhalt = str(g("inhalt", ""))                  # die KI kann auch eine Zahl oder null schicken
         vorschau = (inhalt[:80] + "…") if len(inhalt) > 80 else inhalt
         return f"Datei schreiben:  {g('pfad', '?')}\n    Inhalt: {vorschau!r}"
     if t == "datei_bearbeiten":
@@ -6704,8 +6913,7 @@ def _describe(action: dict) -> str:
                 f"    ersetze {g('suchen', '?')!r}\n    durch   {g('ersetzen', '')!r}")
     if t == "ordner_erstellen": return f"Ordner anlegen:  {g('pfad', '?')}"
     if t == "pdf_erstellen":
-        inhalt = g("inhalt", "")
-        return f"PDF erstellen:  {g('pfad', '?')}  ({len(inhalt)} Zeichen Markdown)"
+        return f"PDF erstellen:  {g('pfad', '?')}  ({len(str(_pdf_inhalt(action)))} Zeichen Markdown)"
     if t == "verschieben":      return f"Verschieben:  {g('von', '?')} → {g('nach', '?')}"
     if t == "datei_kopieren":   return f"Kopieren:  {g('von', '?')} → {g('nach', '?')}"
     if t == "oeffnen":          return f"Öffnen:  {g('pfad', '?')}"
@@ -6831,7 +7039,7 @@ def _describe(action: dict) -> str:
             return ("Backup 💾: automatische Sicherung jetzt – Gedächtnis, Profile, Persönlichkeiten → "
                     "Backup/NemiCLI_auto_aktuell.zip" + (" (trotz Warnung)" if _wahr(g("ganz")) else ""))
         if art == "teil":
-            return f"Backup 💾: Teil – Bilder, Persönlichkeiten, Profile → Backup/ ({weise})"
+            return f"Backup 💾: Teil – Bilder, Persönlichkeiten, Profile, Assistenz → Backup/ ({weise})"
         mit = "mit Modellen" if _wahr(g("modelle")) else "ohne Modelle"
         return f"Backup 💾: vollständig – Daten-Ordner und Programm ({mit}) → Backup/ ({weise})"
     if t == "backup_liste":     return "Backups prüfen 🔍" if _wahr(g("pruefen")) else "Backups ansehen 💾"
@@ -6973,13 +7181,23 @@ async def run(action: dict) -> ActionResult:
         if isinstance(result, ActionResult) and ersatzbank.ist_sperre(result.text, result.ok):
             ersatzbank.sperre()
         if isinstance(result, ActionResult):
-            return result
+            return _ohne_surrogate(result)
         # Unsere einfachen Werkzeuge liefern nur auf ihrem Erfolgsweg Text.
         # Fehler und Quellen ohne Erfolgsstatus liefern explizit ActionResult.
         if isinstance(result, str):
-            return ActionResult(result, ok=True)
+            return _ohne_surrogate(ActionResult(result, ok=True))
         return ActionResult("Fehler: Werkzeug lieferte kein gültiges Ergebnis.", ok=False)
     except notstopp.Abgebrochen:
         return ActionResult(f"⏹ '{tool}' mit ESC abgebrochen – was schon fertig war, bleibt.", ok=False)
     except Exception as e:
-        return ActionResult(f"Fehler bei '{tool}': {e}", ok=False)
+        return _ohne_surrogate(ActionResult(f"Fehler bei '{tool}': {e}", ok=False))
+
+
+def _ohne_surrogate(result: ActionResult) -> ActionResult:
+    """Windows-Namen können einzelne Surrogate enthalten; Tokenizer und Cloud nehmen sie nicht an. Nur der Text für
+    das Modell wird gesäubert – `bilder` sind Pfade, mit denen weitergearbeitet wird."""
+    if not isinstance(result.text, str) or result.text.isascii():
+        return result
+    from wache.zeichen import sauber
+    text = sauber(result.text)
+    return result if text == result.text else dataclasses.replace(result, text=text)

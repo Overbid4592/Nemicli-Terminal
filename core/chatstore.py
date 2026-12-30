@@ -100,10 +100,14 @@ def _verbinden(ort: Path, anlegen: bool = True) -> sqlite3.Connection | None:
             return None
         ort.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(str(pfad), timeout=10)
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA synchronous=NORMAL")
-    c.executescript(_SCHEMA)
-    _uebernehmen(c, ort)
+    try:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.executescript(_SCHEMA)
+        _uebernehmen(c, ort)
+    except BaseException:
+        c.close()                                               # offen bliebe die Datei für reparieren() gesperrt
+        raise
     return c
 
 
@@ -199,15 +203,21 @@ def _schreiben(c: sqlite3.Connection, chat_id: int, messages: list, prompts: lis
 
 
 def _ort_von(chat_id: int) -> Path | None:
+    fehler = None
     for ort in _orte():
-        c = _verbinden(ort, anlegen=False)
-        if c is None:
-            continue
         try:
-            if c.execute("SELECT 1 FROM chats WHERE id=?", (int(chat_id),)).fetchone():
-                return ort
-        finally:
-            c.close()
+            c = _verbinden(ort, anlegen=False)
+            if c is None:
+                continue
+            try:
+                if c.execute("SELECT 1 FROM chats WHERE id=?", (int(chat_id),)).fetchone():
+                    return ort
+            finally:
+                c.close()
+        except sqlite3.Error as e:
+            fehler = e
+    if fehler is not None:                  # der Chat kann in der unlesbaren liegen: nicht als „gibt es nicht“ melden
+        raise fehler
     return None
 
 
@@ -227,18 +237,46 @@ def dateien() -> list[Path]:
     return [db_pfad(o) for o in _orte() if db_pfad(o).exists()]
 
 
-def next_id() -> int:
-    """Die nächste freie Chat-Nummer (über alle Persönlichkeiten und die gemeinsamen Chats)."""
-    hoechste = 0
-    for ort in _alle_orte():
-        c = _verbinden(ort, anlegen=False)
-        if c is None:
-            continue
+_HOECHSTE = "SELECT COALESCE(MAX(id), 0) FROM chats"
+_MELDUNGEN: list[str] = []     # Reparaturen beim Zählen – beim_start() gibt sie aus
+
+
+def _hoechste_nummer(ort: Path) -> int:
+    """Höchste Chat-Nummer an einem Ort. Eine beschädigte Datenbank wird erst aus ihrer Sicherung geholt. Bleibt
+    sie unlesbar, zählt die Sicherung – eine einzelne Datenbank hält die anderen nie auf."""
+    for versuch in range(2):
         try:
-            hoechste = max(hoechste, c.execute("SELECT COALESCE(MAX(id), 0) FROM chats").fetchone()[0])
+            c = _verbinden(ort, anlegen=False)
+            if c is None:
+                return 0
+            try:
+                return int(c.execute(_HOECHSTE).fetchone()[0])
+            finally:
+                c.close()
+        except (sqlite3.Error, OSError):
+            if versuch:
+                break
+            try:
+                meldung = reparieren(ort)
+            except (sqlite3.Error, OSError) as e:
+                meldung = f"Chat-Datenbank nicht reparierbar: {e}"
+            if meldung:
+                _MELDUNGEN.append(meldung if ort == ordner() else f"{_name(ort)}: {meldung}")
+    if not backup_pfad(ort).exists():
+        return 0
+    try:
+        c = sqlite3.connect(str(backup_pfad(ort)), timeout=10)
+        try:
+            return int(c.execute(_HOECHSTE).fetchone()[0])
         finally:
             c.close()
-    return hoechste + 1
+    except sqlite3.Error:
+        return 0
+
+
+def next_id() -> int:
+    """Die nächste freie Chat-Nummer (über alle Persönlichkeiten und die gemeinsamen Chats)."""
+    return max(map(_hoechste_nummer, _alle_orte()), default=0) + 1
 
 
 def _title_from(prompts: list[str]) -> str:
@@ -271,8 +309,8 @@ def im_kontext() -> list:
 def zusammenfuehren(alt: list, neu: list) -> list:
     """Gespeicherter Verlauf + neuer: Setzt `neu` ein aufgeräumtes Ende von `alt` fort
     (die ersten Nachrichten von `neu` = die letzten von `alt`) oder ist `neu` ein Stück
-    daraus (letzte Runde zurückgenommen), bleibt der ausgelagerte Anfang erhalten.
-    Sonst (Verlauf geändert, anderer Chat) gilt `neu`."""
+    daraus (letzte Runde zurückgenommen), bleibt der ausgelagerte Anfang erhalten – auch wenn
+    einzelne Nachrichten inzwischen anders lauten. Ohne gemeinsame Nachricht (anderer Chat) gilt `neu`."""
     i = _versatz(alt, neu)
     return neu if i is None else alt[:i] + neu
 
@@ -287,7 +325,31 @@ def _versatz(alt: list, neu: list) -> int | None:
         rest = len(alt) - i
         if (rest <= len(neu) and alt[i:] == neu[:rest]) or alt[i:i + len(neu)] == neu:
             return i
-    return None
+    return _aehnlicher_versatz(alt, neu)
+
+
+def _aehnlicher_versatz(alt: list, neu: list) -> int | None:
+    """Verschiebung mit den meisten gleichen Nachrichten: Der Kontext kann geladene Nachrichten geändert haben
+    (zeichensperre, geänderte letzte Runde). Bei Gleichstand die hintere – sie behält mehr vom Anfang."""
+    stellen: dict[str, list[int]] = {}
+    for i, z in enumerate(alt):
+        stellen.setdefault(str(z), []).append(i)
+    treffer: dict[int, int] = {}
+    for j, z in enumerate(neu):
+        for i in stellen.get(str(z), ()):
+            treffer[i - j] = treffer.get(i - j, 0) + 1
+    if not treffer:
+        return None
+    return max(0, max(treffer, key=lambda v: (treffer[v], v)))
+
+
+def _anschliessen(basis: list[str], zeilen: list[str]) -> list[str]:
+    """Eigener gespeicherter Stand + Kontext. Passt keine Nachricht zusammen, kommt der Kontext dahinter:
+    Der gespeicherte Teil ist dann ausgelagert und darf nicht verschwinden."""
+    zeilen = _bilder_behalten(basis, zeilen)
+    if basis and _versatz(basis, zeilen) is None:
+        return basis + zeilen
+    return zusammenfuehren(basis, zeilen)
 
 
 def _bildlos(zeile: str, ersatz: str) -> str:
@@ -355,10 +417,10 @@ def save(chat_id: int, messages: list, prompts: list[str], model: str, stand: st
         try:
             alt = _gespeichert(c, chat_id)
             eigen = _EIGEN.get(_eigen_schluessel(ort, chat_id))
-            ergebnis = zusammenfuehren(alt, _bilder_behalten(alt, zeilen))     # gleiche Nachricht = gleiche Zeile
+            ergebnis = (_anschliessen(alt, zeilen) if alt == eigen          # gleiche Nachricht = gleiche Zeile
+                        else zusammenfuehren(alt, _bilder_behalten(alt, zeilen)))
             if alt and alt != eigen and ergebnis[:len(alt)] != alt:
-                basis = eigen or []                 # eigener Stand: ausgelagerter Anfang bleibt dabei
-                ergebnis = zusammenfuehren(basis, _bilder_behalten(basis, zeilen))
+                ergebnis = _anschliessen(eigen or [], zeilen)     # eigener Stand: ausgelagerter Anfang bleibt dabei
                 chat_id = _naechste_id(c, ort)      # gleiche Datenbank: Bild-Verweise bleiben gültig
                 alt = []
             _schreiben(c, chat_id, [], prompts, model, datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -378,19 +440,9 @@ def save(chat_id: int, messages: list, prompts: list[str], model: str, stand: st
 
 def _naechste_id(c: sqlite3.Connection, ort: Path) -> int:
     """Wie next_id, aber die eigene Datenbank über die offene Verbindung `c` (sie hält die Schreibsperre)."""
-    hoechste = int(c.execute("SELECT COALESCE(MAX(id), 0) FROM chats").fetchone()[0])
     eigen = db_pfad(ort)
-    for o in _alle_orte():
-        if db_pfad(o) == eigen:
-            continue
-        andere = _verbinden(o, anlegen=False)
-        if andere is None:
-            continue
-        try:
-            hoechste = max(hoechste, andere.execute("SELECT COALESCE(MAX(id), 0) FROM chats").fetchone()[0])
-        finally:
-            andere.close()
-    return hoechste + 1
+    return max(int(c.execute(_HOECHSTE).fetchone()[0]),
+               *(_hoechste_nummer(o) for o in _alle_orte() if db_pfad(o) != eigen), 0) + 1
 
 
 def _bild(c: sqlite3.Connection, h: str) -> str | None:
@@ -431,7 +483,10 @@ def list_chats() -> list[dict]:
     """Alle gespeicherten Chats (neueste zuerst), als Meta-Dicts."""
     out = []
     for ort in _orte():
-        c = _verbinden(ort, anlegen=False)
+        try:
+            c = _verbinden(ort, anlegen=False)
+        except sqlite3.Error:                    # die andere Datenbank bleibt sichtbar
+            continue
         if c is None:
             continue
         try:
@@ -592,11 +647,14 @@ AUTO_STUNDEN = 24              # die Kugel sichert im Vollbild, wenn die letzte 
 
 def beim_start() -> str | None:
     """Gesundheit der Chat-Datenbank der aktiven Persönlichkeit; beschädigt: Sicherung zurückholen.
-    Rückgabe: Meldung für den Nutzer oder None."""
+    Rückgabe: Meldung für den Nutzer (auch zu Datenbanken, die next_id reparieren musste) oder None."""
     try:
-        return reparieren()
+        eigene_meldung = reparieren()
     except Exception as e:
-        return f"Chat-Datenbank nicht prüfbar: {e}"
+        eigene_meldung = f"Chat-Datenbank nicht prüfbar: {e}"
+    meldungen = [*_MELDUNGEN, *([eigene_meldung] if eigene_meldung else [])]
+    _MELDUNGEN.clear()
+    return "\n".join(dict.fromkeys(meldungen)) or None
 
 
 def faellig(ort: Path | None = None, stunden: float = SICHERN_TAGE * 24) -> bool:

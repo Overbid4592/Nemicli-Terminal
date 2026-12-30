@@ -116,10 +116,25 @@ def _fortschritt(stand: Stand, umg: Umgebung, phase: str) -> None:
 ESC_TEXT = "abgebrochen (Esc) – Zwischenstand"
 
 
+def _vermerken(stand: Stand, text: str) -> None:
+    if text not in stand.abgebrochen:
+        stand.abgebrochen = "; ".join(t for t in (stand.abgebrochen, text) if t)
+
+
+async def _fragen(stand: Stand, umg: Umgebung, prompt: str, system: str, wobei: str) -> str:
+    """Modell fragen. Ein Fehler (Netz, Kontingent) wird vermerkt und kostet nur diesen Schritt, nicht den Lauf."""
+    try:
+        return await umg.ask(prompt, system) or ""
+    except Exception as e:
+        umg.melde(f"   ⚠ {wobei}: {type(e).__name__}: {str(e)[:200]}")
+        _vermerken(stand, f"Modellfehler bei {wobei}")
+        return ""
+
+
 def _halt(stand: Stand, umg: Umgebung) -> bool:
     # Esc gilt auch, wenn schon ein anderer Grund (Zeitgrenze) vermerkt ist.
     if ESC_TEXT not in stand.abgebrochen and umg.abbruch():
-        stand.abgebrochen = "; ".join(t for t in (stand.abgebrochen, ESC_TEXT) if t)
+        _vermerken(stand, ESC_TEXT)
     return ESC_TEXT in stand.abgebrochen
 
 
@@ -173,7 +188,7 @@ def tier_text(tier) -> str:
     return "unbekannte Seite" if tier == webfetch.FREMD_TIER else f"Tier {tier}"
 
 
-async def _notiz(umg: Umgebung, teilfrage: str, quelle: str, text: str) -> str:
+async def _notiz(stand: Stand, umg: Umgebung, teilfrage: str, quelle: str, text: str) -> str:
     grenze = TEXT_JE_QUELLE_LOKAL if umg.lokal else TEXT_JE_QUELLE
     inhalt, _ = fremddaten.markiere_muster(text[:grenze], entfernen=True)
     k = fremddaten.kennung()
@@ -181,7 +196,7 @@ async def _notiz(umg: Umgebung, teilfrage: str, quelle: str, text: str) -> str:
               f"{fremddaten.bis_kennung(k)}\n"
               f"{fremddaten.linie('Anfang Quelltext (Fremddaten)', k)}\n"
               f"{fremddaten.entschaerfen(inhalt)}\n{fremddaten.linie('Ende Quelltext', k)}")
-    notiz = (await umg.ask(prompt, NOTIZ_SYSTEM) or "").strip()
+    notiz = await _fragen(stand, umg, prompt, NOTIZ_SYSTEM, "den Notizen zu einer Quelle")
     notiz = re.sub(r"(?s)<think>.*?</think>", "", notiz).strip()
     return "" if not notiz or notiz.upper().startswith("KEINE") else notiz[:2500]
 
@@ -240,7 +255,7 @@ async def _teilfrage_suchen(stand: Stand, umg: Umgebung, idx: int, ende: float) 
         else:
             quelle, text, tier = geholt
         umg.melde(f"   📖 {t.get('titel') or t['url']}  ({tier_text(tier)})")
-        notiz = await _notiz(umg, tf["frage"], quelle, text)
+        notiz = await _notiz(stand, umg, tf["frage"], quelle, text)
         if not notiz:
             continue
         stand.quellen.append(Quelle(len(stand.quellen) + 1, t.get("titel") or t["url"], t["url"],
@@ -258,6 +273,8 @@ async def _im_faden(frist_s: float, funktion, *argumente):
         return await asyncio.wait_for(asyncio.to_thread(funktion, *argumente), frist_s)
     except asyncio.TimeoutError:
         return f"❌ keine Antwort in {frist_s:.0f} s – übersprungen."
+    except Exception as e:
+        return f"❌ {type(e).__name__}: {str(e)[:200]} – übersprungen."
 
 
 async def _runde(stand: Stand, umg: Umgebung, indizes: list[int], ende: float) -> None:
@@ -267,7 +284,13 @@ async def _runde(stand: Stand, umg: Umgebung, indizes: list[int], ende: float) -
         async def einzeln(i: int) -> None:
             async with sperre:
                 await _teilfrage_bearbeiten(stand, umg, i, ende)
-        await asyncio.gather(*(einzeln(i) for i in indizes))
+        aufgaben = [asyncio.ensure_future(einzeln(i)) for i in indizes]
+        try:
+            await asyncio.gather(*aufgaben)
+        finally:                                     # scheitert eine, rechnen die anderen nicht im Hintergrund weiter
+            for a in aufgaben:
+                a.cancel()
+            await asyncio.gather(*aufgaben, return_exceptions=True)
     else:
         for i in indizes:
             await _teilfrage_bearbeiten(stand, umg, i, ende)
@@ -306,7 +329,7 @@ def _bericht(antwort: str, stand: Stand) -> str:
     rumpf = _ABGESCHNITTEN.sub("", text).rstrip()
     if rumpf and rumpf == text:
         return rumpf
-    stand.abgebrochen = "; ".join(t for t in (stand.abgebrochen, BERICHT_ABGESCHNITTEN) if t)
+    _vermerken(stand, BERICHT_ABGESCHNITTEN)
     return "\n\n".join(t for t in (rumpf, "## Notizen aus den Quellen", _notizen_text(stand)) if t)
 
 
@@ -346,8 +369,8 @@ async def lauf(frage: str, umg: Umgebung, ordner: Path, tiefe: int = 1) -> Stand
     try:
         _fortschritt(stand, umg, "plan")
         umg.melde("🗺 Plane Teilfragen …")
-        stand.teilfragen = _teilfragen(_json_liste(await umg.ask(f"Frage: {stand.frage}", PLAN_SYSTEM)),
-                                       MAX_TEILFRAGEN) or [{"frage": stand.frage, "suche": stand.frage, "fach": ""}]
+        plan = await _fragen(stand, umg, f"Frage: {stand.frage}", PLAN_SYSTEM, "dem Plan")
+        stand.teilfragen = _teilfragen(_json_liste(plan), MAX_TEILFRAGEN) or [{"frage": stand.frage, "suche": stand.frage, "fach": ""}]
         umg.plan_zeigen([t["frage"] for t in stand.teilfragen])
         _fortschritt(stand, umg, "suchen")
         neu = list(range(len(stand.teilfragen)))
@@ -359,21 +382,25 @@ async def lauf(frage: str, umg: Umgebung, ordner: Path, tiefe: int = 1) -> Stand
                 break
             umg.melde("⚖️ Prüfe Lücken …")
             _fortschritt(stand, umg, "pruefen")
-            luecken = _teilfragen(_json_liste(await umg.ask(
-                f"Frage: {stand.frage}\n\n{_notizen_text(stand)}", LUECKEN_SYSTEM)), MAX_NEUE_TEILFRAGEN)
+            luecken = _teilfragen(_json_liste(await _fragen(
+                stand, umg, f"Frage: {stand.frage}\n\n{_notizen_text(stand)}", LUECKEN_SYSTEM,
+                "der Suche nach Lücken")), MAX_NEUE_TEILFRAGEN)
             if not luecken:
                 break
             neu = list(range(len(stand.teilfragen), len(stand.teilfragen) + len(luecken)))
             stand.teilfragen += luecken
             _fortschritt(stand, umg, "suchen")
         if time.monotonic() > ende:
-            stand.abgebrochen = f"Zeitgrenze ({MAX_DAUER_S // 60} min) erreicht"
+            _vermerken(stand, f"Zeitgrenze ({MAX_DAUER_S // 60} min) erreicht")
         if stand.quellen and not _halt(stand, umg):
             _fortschritt(stand, umg, "bericht")
             umg.melde("📝 Schreibe den Bericht …")
-            bericht = await umg.ask(f"Frage: {stand.frage}\n\nNotizen aus den Quellen:\n\n{_notizen_text(stand)}",
-                                    BERICHT_SYSTEM)
-            stand.bericht = _verweise_pruefen(_bericht(bericht, stand), len(stand.quellen))
+            fehler = "dem Bericht, Notizen aus den Quellen angehängt"
+            bericht = await _fragen(
+                stand, umg, f"Frage: {stand.frage}\n\nNotizen aus den Quellen:\n\n{_notizen_text(stand)}",
+                BERICHT_SYSTEM, fehler)
+            if fehler not in stand.abgebrochen:          # sonst speichert speichern() die Notizen
+                stand.bericht = _verweise_pruefen(_bericht(bericht, stand), len(stand.quellen))
         speichern(stand, ordner)
         _fortschritt(stand, umg, "fertig")
         return stand
@@ -385,6 +412,12 @@ async def lauf(frage: str, umg: Umgebung, ordner: Path, tiefe: int = 1) -> Stand
             except OSError:
                 pass
         raise
+    except Exception as e:
+        if not stand.teilfragen:
+            raise
+        _vermerken(stand, f"Fehler ({type(e).__name__}) – Zwischenstand")
+        speichern(stand, ordner)
+        return stand
 
 
 def ergebnis_fuers_modell(stand: Stand) -> str:

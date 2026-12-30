@@ -62,6 +62,9 @@ def _gruppen(wert) -> list[list[tuple[str, list[str], list]]]:
             if set(mods) & {"i", "m", "s"} and "re" not in mods:
                 raise Unbekannt("Modifikator i/m/s nur mit re")
             liste = werte if isinstance(werte, list) else [werte]
+            if feld == "ParentImage" and liste and (any if "all" in mods else all)(
+                    _braucht_ordner(w, mods) for w in liste):
+                raise Unbekannt("ParentImage mit Ordner (die Wache kennt vom Elternprozess nur den Namen)")
             teile.append((feld, mods, [_vergleicher(w, mods) for w in liste]))
         gruppen.append(teile)
     return gruppen
@@ -106,6 +109,19 @@ def _feldwert(feld: str, e, originalname) -> str:
     if feld == "OriginalFileName":
         return originalname(e.exe) if e.exe else ""
     return ""
+
+
+def _braucht_ordner(soll, mods: list[str]) -> bool:
+    """Kann der Wert nur auf einen ganzen Pfad passen? Verglichen wird mit „\\name.exe“ (siehe _feldwert)."""
+    if soll is None:
+        return False
+    text = str(soll)
+    if "re" in mods:
+        return text.count("\\\\") > 1
+    kern = text.replace("\\\\", "\\").strip("*")
+    if "startswith" in mods and kern and not kern.startswith("\\"):
+        return not text.startswith("*")
+    return "\\" in kern.removeprefix("\\") or ":" in kern
 
 
 def _windash(wert: str) -> list[str]:
@@ -204,8 +220,8 @@ def _vergleicher(soll, mods: list[str]):
         rx = _regex_modul()
         try:
             muster = rx.compile(soll, flags) if rx is not None else re.compile(soll, flags)
-        except Exception:
-            return lambda ist: False
+        except Exception as e:                        # träfe nie – und machte aus einem „not“ immer einen Treffer
+            raise Unbekannt(f"ungültiger Ausdruck ({type(e).__name__})") from e
         if rx is None:
             return lambda ist: muster.search(ist) is not None
 

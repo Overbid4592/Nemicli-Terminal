@@ -73,11 +73,28 @@ class Bild:
 
 @dataclass
 class Tabelle:
-    zeilen: list[list[list[Absatz]]] = field(default_factory=list)   # Zeile -> Zelle -> Absätze
+    zeilen: list[list[list[Absatz | Bild]]] = field(default_factory=list)   # Zeile -> Zelle -> Absätze und Bilder
 
     @property
     def spalten(self) -> int:
         return max((len(z) for z in self.zeilen), default=0)
+
+
+def zelle_text(zelle: list) -> str:
+    return " ".join(a.text for a in zelle if isinstance(a, Absatz))
+
+
+def zelle_aus_bloecken(bloecke: list) -> list[Absatz | Bild]:
+    """Inhalt einer Tabellenzelle; eine Tabelle in der Zelle wird zu Textzeilen, ihre Bilder folgen."""
+    zelle: list[Absatz | Bild] = []
+    for b in bloecke:
+        if isinstance(b, (Absatz, Bild)):
+            zelle.append(b)
+        elif isinstance(b, Tabelle):
+            for z in b.zeilen:
+                zelle.append(Absatz([Lauf(" | ".join(zelle_text(c) for c in z))]))
+                zelle += [x for c in z for x in c if isinstance(x, Bild)]
+    return zelle
 
 
 @dataclass
@@ -120,7 +137,7 @@ class Dokument:
                 teile.append(b.text)
             elif isinstance(b, Tabelle):
                 for z in b.zeilen:
-                    teile.append("\t".join(" ".join(a.text for a in zelle) for zelle in z))
+                    teile.append("\t".join(zelle_text(zelle) for zelle in z))
         return "\n".join(teile)
 
 
@@ -278,6 +295,16 @@ def nach_html(dok: Dokument) -> tuple[str, dict[str, Bild]]:
         while offen and offen[-1][1] > bis:
             teile.append(f"</{offen.pop()[0]}>")
 
+    def bild_html(b: Bild) -> str:
+        if b.endung not in BILD_ENDUNGEN:
+            return ""
+        name = f"{BILD_SCHEMA}:{len(bilder) + 1}"
+        bilder[name] = b
+        masse = ""
+        if b.breite_pt > 0 and b.hoehe_pt > 0:          # pt -> px bei 96 dpi
+            masse = f' width="{round(b.breite_pt * 4 / 3)}" height="{round(b.hoehe_pt * 4 / 3)}"'
+        return f'<p><img src="{name}"{masse}></p>'
+
     for b in dok.bloecke:
         if isinstance(b, Absatz) and b.liste:
             tag = "ol" if b.liste == "zahl" else "ul"
@@ -299,16 +326,12 @@ def nach_html(dok: Dokument) -> tuple[str, dict[str, Bild]]:
         elif isinstance(b, Tabelle):
             zeilen = []
             for z in b.zeilen:
-                zellen = "".join("<td>" + ("".join(_absatz_html(a) for a in zelle) or "<br>") + "</td>" for zelle in z)
+                zellen = "".join("<td>" + ("".join(bild_html(a) if isinstance(a, Bild) else _absatz_html(a)
+                                                   for a in zelle) or "<br>") + "</td>" for zelle in z)
                 zeilen.append(f"<tr>{zellen}</tr>")
             teile.append('<table border="1" cellspacing="0" cellpadding="4">' + "".join(zeilen) + "</table>")
-        elif isinstance(b, Bild) and b.endung in BILD_ENDUNGEN:
-            name = f"{BILD_SCHEMA}:{len(bilder) + 1}"
-            bilder[name] = b
-            masse = ""
-            if b.breite_pt > 0 and b.hoehe_pt > 0:      # pt -> px bei 96 dpi
-                masse = f' width="{round(b.breite_pt * 4 / 3)}" height="{round(b.hoehe_pt * 4 / 3)}"'
-            teile.append(f'<p><img src="{name}"{masse}></p>')
+        elif isinstance(b, Bild):
+            teile.append(bild_html(b))
     listen_schliessen()
     papier = farbe_sauber(dok.papier)
     kopf = f'<body bgcolor="{papier}">' if papier else "<body>"

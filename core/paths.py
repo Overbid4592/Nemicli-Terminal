@@ -213,9 +213,8 @@ def asset(name: str) -> Path:
 _DIRS = ("Bilder", "chats", "learned", "learned/snippets", "learned/skills", "NemiSandbox", "Befehle",
          "Gespraeche", "Wissen")
 
-# Alles, was beim Umzug in einen neuen Daten-Ordner MITKOMMT - Ordner und
-# einzelne Dateien. reich.py arbeitet diese Liste ab; was es nicht gibt, wird
-# übersprungen.
+# Daten des Nutzers im Daten-Ordner - Ordner und einzelne Dateien. Sie kommen
+# beim Umzug mit (UMZUG_INHALT); was es nicht gibt, wird übersprungen.
 #
 # Was hier NICHT steht, bleibt bewusst beim Programm, weil es zur Installation
 # gehört und nicht zum Nutzer: .env, nemicli.config.json, .git, .runtime,
@@ -225,6 +224,10 @@ DATEN_INHALT = ("chats", "Gespraeche", "learned", "Bilder", "Models",
                 "NemiSandbox", "Persoenlichkeiten", "Agenten", "Skills", "Profile", "Befehle",
                 "Vorschläge", "Zeitplan", "Berichte", "Wissen", "Papierkorb", "Wache", "Apps",
                 "Charaktergalerie", "Ideenkasten", "Doku", "Export", "LoRA", ".cli_history")
+
+# Umzugsliste für reich.py. Die zusätzlichen Ordner stehen nicht in DATEN_INHALT, weil diese Liste zugleich
+# festlegt, wo die KI arbeiten darf.
+UMZUG_INHALT = DATEN_INHALT + ("Assistenz", "Entpackt", "Debugbericht")
 
 _BEFEHLE_README = """\
 === Hier landen Hilfs-Skripte (.ps1) ===

@@ -183,6 +183,16 @@ def _ausfuehren(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
                           creationflags=uvsetup._NOWIN)
 
 
+def _aendern(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+    """Installieren/Entfernen: Zeitüberschreitung oder Startfehler zählt als Fehlschlag, damit der Rückweg läuft."""
+    try:
+        return _ausfuehren(cmd, timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 1, "", f"nach {timeout // 60} Minuten nicht fertig – abgebrochen")
+    except OSError as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
 def _veraltet() -> list[dict]:
     """[{name, version, latest_version}] – leer, wenn PyPI nicht erreichbar ist."""
     try:
@@ -359,7 +369,7 @@ def torch_tauschen(plan: dict, vorher: Optional[dict] = None, melden: Callable[[
     kann = kann or torch_kann
     vorher = vorher if vorher is not None else kann(plan.get("dazu", []))
     melden("🔥 lade und installiere PyTorch (rund 3 GB) …")
-    r = _ausfuehren(_pip("install") + list(plan["pakete"]) + ["--index-url", plan["index"]], 3600)
+    r = _aendern(_pip("install") + list(plan["pakete"]) + ["--index-url", plan["index"]], 3600)
     if r.returncode != 0:
         nachher = kann(plan.get("dazu", []))
         if not torch_verloren(vorher, nachher):
@@ -373,7 +383,7 @@ def torch_tauschen(plan: dict, vorher: Optional[dict] = None, melden: Callable[[
             return True, f"PyTorch {plan['pakete'][0].split('==', 1)[1]} läuft (Karte: {'ja' if nachher.get('cuda') else 'nein'})."
         fehler = "fehlt danach: " + ", ".join(verloren)
     melden("↩ hole die alte PyTorch-Fassung zurück …")
-    z = _ausfuehren(_pip("install") + list(plan["alt"]) + ["--index-url", plan["alt_index"]], 3600)
+    z = _aendern(_pip("install") + list(plan["alt"]) + ["--index-url", plan["alt_index"]], 3600)
     if z.returncode == 0 and not torch_verloren(vorher, kann(plan.get("dazu", []))):
         return False, f"Neue PyTorch-Fassung zurückgenommen ({fehler}) – die alte läuft wieder."
     return False, (f"Neue PyTorch-Fassung defekt ({fehler}), und die alte kam nicht sauber zurück. Im venv-Fenster "
@@ -589,7 +599,7 @@ def _installieren(eintraege: list[Eintrag], probe: bool = False) -> tuple[list[E
     probe=True: nur durchrechnen (--dry-run), nichts ändern."""
     def versuch(teil):
         cmd = _pip("install") + (["--dry-run"] if probe else []) + _mit_basis([e.installieren_als for e in teil])
-        r = _ausfuehren(cmd, 3600)
+        r = _aendern(cmd, 3600)
         return r.returncode == 0, (r.stderr or "") + (r.stdout or "")
     ok, text = versuch(eintraege)
     if ok:
@@ -644,6 +654,13 @@ def _laedt(name: str, site: Path) -> str:
 
 
 def einspielen(auswahl: list[Eintrag], on_status=None) -> dict:
+    """_einspielen unter der Installations-Sperre – zwei Prozesse ändern das venv nie zugleich (RuntimeError, wenn
+    schon eine Installation läuft)."""
+    with uvsetup.install_sperre():
+        return _einspielen(auswahl, on_status)
+
+
+def _einspielen(auswahl: list[Eintrag], on_status=None) -> dict:
     """Installiert, was frei ist, entfernt Schadpakete, prüft danach mit einem Import-Test und
     holt bei Bruch die alte Version zurück; Gesperrtes wandert (geprüft) nach AUSSTEHEND.
     Rückgabe: {"jetzt", "spaeter", "neustart", "entfernt": [Namen],
@@ -677,7 +694,7 @@ def einspielen(auswahl: list[Eintrag], on_status=None) -> dict:
     for e in weg:
         if on_status:
             on_status(f"entferne {e.name} …")
-        r = _ausfuehren(_pip("uninstall") + ([] if uvsetup.UV_EXE.is_file() else ["-y"]) + [e.name], 600)
+        r = _aendern(_pip("uninstall") + ([] if uvsetup.UV_EXE.is_file() else ["-y"]) + [e.name], 600)
         (entfernt.append(e) if r.returncode == 0 else abgelehnt.append((e, _kurz(r.stderr or r.stdout))))
     vorher = {e.name: _laedt(e.name, site) for e in torch + rest if e.installiert} if site else {}
     if rest:
@@ -692,7 +709,7 @@ def einspielen(auswahl: list[Eintrag], on_status=None) -> dict:
         for e in torch + rest:
             fehler = _laedt(e.name, site)
             if fehler and e.installiert and not vorher.get(e.name):
-                _ausfuehren(_pip("install") + _mit_basis([f"{e.name}=={e.installiert}"]), 3600)
+                _aendern(_pip("install") + _mit_basis([f"{e.name}=={e.installiert}"]), 3600)
                 zurueck.append((e, fehler))
     if spaeter:
         if on_status:

@@ -165,7 +165,13 @@ def _html(p: Path, inhalt: str) -> list[str]:
                 pass
     gesucht = set(re.findall(r"getElementById\(\s*['\"]([\w-]+)['\"]\s*\)", js))
     gesucht |= set(re.findall(r"querySelector(?:All)?\(\s*['\"]#([\w-]+)['\"]\s*\)", js))
-    for i in sorted(gesucht - h.ids):
+    # IDs, die das JS selbst anlegt: id="…" im erzeugten HTML, .id = '…', setAttribute('id', '…')
+    angelegt = set(re.findall(r"(?<![\w-])id\s*=\s*\\?[\"'`]([\w-]+)\\?[\"'`]", js))
+    angelegt |= set(re.findall(r"setAttribute\(\s*['\"`]id['\"`]\s*,\s*['\"`]([\w-]+)['\"`]", js))
+    anfang = tuple(re.findall(r"(?<![\w-])id\s*=\s*\\?[\"'`]([\w-]+)\$\{", js))      # id="zeile-${i}"
+    for i in sorted(gesucht - h.ids - angelegt):
+        if anfang and i.startswith(anfang):
+            continue
         funde.append(f"Das JS sucht die ID '{i}', im HTML gibt es sie nicht")
     return funde
 
@@ -196,7 +202,7 @@ def _klammern(inhalt: str, arten: str, js: bool) -> list[str]:
         elif js and c == "/" and _regex_moeglich(inhalt, i):
             j, klasse = i + 1, False                   # regulärer Ausdruck: /\(/g, /[)]/ …
             while j < n and inhalt[j] != "\n":
-                if inhalt[j] == "\\":
+                if inhalt[j] == "\\" and inhalt[j + 1:j + 2] != "\n":
                     j += 2
                     continue
                 if inhalt[j] == "[":
@@ -206,14 +212,28 @@ def _klammern(inhalt: str, arten: str, js: bool) -> list[str]:
                 elif inhalt[j] == "/" and not klasse:
                     break
                 j += 1
+            # Ohne Ende auf der Zeile war es kein regulärer Ausdruck: nur den Schrägstrich übergehen.
+            i = j + 1 if j < n and inhalt[j] == "/" else i + 1
+            continue
+        elif js and (c == "`" or (c == "}" and stapel and stapel[-1][0] == "${")):
+            # Template-String: beginnt mit ` oder geht nach dem } eines ${…} weiter; darin darf wieder einer stehen.
+            if c == "}":
+                stapel.pop()
+            j = i + 1
+            while j < n and inhalt[j] != "`" and not inhalt.startswith("${", j):
+                j += 2 if inhalt[j] == "\\" else 1
+            zeile += inhalt.count("\n", i, min(j, n))
+            if inhalt.startswith("${", j):
+                stapel.append(("${", zeile))
+                j += 1
             i = j + 1
             continue
-        elif c in "\"'" or (js and c == "`"):
+        elif c in "\"'":
             j = i + 1
             while j < n and inhalt[j] != c:
                 if inhalt[j] == "\\":
                     j += 1
-                elif inhalt[j] == "\n" and c != "`":
+                elif inhalt[j] == "\n":
                     break
                 j += 1
             zeile += inhalt.count("\n", i, min(j, n))
@@ -238,6 +258,8 @@ def _regex_moeglich(inhalt: str, i: int) -> bool:
     """Beginnt an Stelle i ein regulärer Ausdruck? Ja nach Operator, Klammer auf, Komma, Zeilenanfang
     oder return/typeof/case – nach Namen, Zahlen und ) ] ist / eine Division."""
     k = i - 1
+    if k >= 0 and inhalt[k] == "<":                   # </tag> (JSX), kein Ausdruck
+        return False
     while k >= 0 and inhalt[k].isspace():
         k -= 1
     if k < 0 or inhalt[k] in "(,=:[!&|?{};+-*%<>~^":

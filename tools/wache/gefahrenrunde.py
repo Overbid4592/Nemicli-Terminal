@@ -24,7 +24,7 @@ import re
 import threading
 import time
 import urllib.parse
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import ORDNER
@@ -355,37 +355,46 @@ def server_funde() -> list[dict]:
 
 # ---------------------------------------------------------------- Runde
 
+QUELLEN = ("kev", "pakete", "server")
+
+
+def _offene_quellen(s: dict, jetzt: float) -> set[str]:
+    """Quellen, deren letzter Erfolg TAKT_S her ist (ältere Stände kennen nur einen gemeinsamen)."""
+    je = s.get("quellen") or dict.fromkeys(QUELLEN, s.get("erfolg"))
+    return {q for q in QUELLEN if jetzt - float(je.get(q) or 0) >= TAKT_S}
+
+
 def faellig(jetzt: float | None = None) -> bool:
     jetzt = time.time() if jetzt is None else jetzt
     s = _lesen(STAND_DATEI, {})
-    return jetzt - float(s.get("erfolg") or 0) >= TAKT_S and jetzt - float(s.get("versuch") or 0) >= VERSUCH_S
+    return bool(_offene_quellen(s, jetzt)) and jetzt - float(s.get("versuch") or 0) >= VERSUCH_S
 
 
 def runde(get=None, pruefen=None, jetzt: float | None = None, erzwingen: bool = False, pause=time.sleep) -> dict:
     """Einmal am Tag (TAKT_S): KEV aktualisieren, Pakete und KI-Server prüfen. {} wenn nicht fällig. Fehler einer
-    Quelle stehen im Ergebnis; die anderen laufen trotzdem, der alte Stand bleibt."""
+    Quelle stehen im Ergebnis; die anderen laufen trotzdem, der alte Stand bleibt. Eine gescheiterte Quelle ist nach
+    VERSUCH_S allein wieder dran."""
     jetzt = time.time() if jetzt is None else jetzt
     if not erzwingen and not faellig(jetzt):
         return {}
     s = _lesen(STAND_DATEI, {})
+    offen = set(QUELLEN) if erzwingen else _offene_quellen(s, jetzt)
+    je = dict(s.get("quellen") or dict.fromkeys(QUELLEN, s.get("erfolg") or 0))
     s["versuch"] = jetzt
     _schreiben(STAND_DATEI, s)
     erg: dict = {"zeit": jetzt, "fehler": []}
-    try:
-        erg["kev"] = kev_aktualisieren(get, jetzt, pause=pause)
-    except Exception as exc:
-        erg["fehler"].append(f"KEV/NVD: {type(exc).__name__}: {str(exc)[:200]}")
-    try:
-        erg["pakete"] = pakete_pruefen(pruefen, jetzt=jetzt)
-    except Exception as exc:
-        erg["fehler"].append(f"Pakete/OSV: {type(exc).__name__}: {str(exc)[:200]}")
-    try:
-        erg["server"] = server_aktualisieren(get, jetzt)
-    except Exception as exc:
-        erg["fehler"].append(f"KI-Server/GitHub: {type(exc).__name__}: {str(exc)[:200]}")
-    if "kev" in erg or "pakete" in erg or "server" in erg:
-        s["erfolg"] = jetzt
-    s["letzte"] = erg
+    for q, name, holen in (("kev", "KEV/NVD", lambda: kev_aktualisieren(get, jetzt, pause=pause)),
+                           ("pakete", "Pakete/OSV", lambda: pakete_pruefen(pruefen, jetzt=jetzt)),
+                           ("server", "KI-Server/GitHub", lambda: server_aktualisieren(get, jetzt))):
+        if q not in offen:
+            continue
+        try:
+            erg[q] = holen()
+            je[q] = s["erfolg"] = jetzt
+        except Exception as exc:
+            erg["fehler"].append(f"{name}: {type(exc).__name__}: {str(exc)[:200]}")
+    s["quellen"] = je
+    s["letzte"] = {**{q: w for q, w in (s.get("letzte") or {}).items() if q in QUELLEN and q not in offen}, **erg}
     _schreiben(STAND_DATEI, s)
     return erg
 

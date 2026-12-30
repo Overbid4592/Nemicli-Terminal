@@ -41,6 +41,10 @@ SCHUTZ, FIREWALL, ZERTIFIKAT, KONTO, FREIGABE, GERAET, ERWEITERUNG, UDP = (
     "schutz", "firewall", "zertifikat", "konto", "freigabe", "geraet", "erweiterung", "udp")
 ARTEN = (SCHUTZ, FIREWALL, ZERTIFIKAT, KONTO, FREIGABE, GERAET, ERWEITERUNG, UDP)
 
+# Getrennt gelesene Teile (inventar.bereich): scheitert einer, bleiben seine Einträge im Bestand stehen
+BEREICHE = {"schutz:programme", "schutz:firewall", "schutz:schalter", "schutz:netz", "konto:konten", "konto:admins",
+            FIREWALL, ZERTIFIKAT, FREIGABE, GERAET, ERWEITERUNG, UDP}
+
 HOCH, MITTEL, KEINE = "hoch", "mittel", "keine"
 ALLE_NETZE = ("0.0.0.0", "::")
 DYNAMISCH_AB = 49152                      # Windows vergibt Ports ab hier selbst und wechselnd
@@ -233,7 +237,11 @@ def firewall_regel(roh: str, quelle: str) -> Eintrag | None:
     app = os.path.expandvars(eins("App"))
     dienst, paket = eins("Svc"), eins("PFN")
     proto = _PROTOKOLL.get(eins("Protocol"), eins("Protocol") or "alle Protokolle")
-    ports = ",".join(f.get("LPort", [])) or "alle Ports"
+    einzeln = ",".join(f.get("LPort", []))
+    bereiche = [w for k, werte in f.items() if k.startswith("LPort2_") for w in werte]     # „5000-5010“
+    ports = ",".join(f.get("LPort", []) + bereiche) or "alle Ports"
+    if any(re.fullmatch(r"[01]-65535", b) for b in bereiche):
+        ports = "alle Ports"
     profile = ",".join(sorted(f.get("Profile", []))) or "alle Profile"
     entfernt = ",".join(f.get("RA4", []) + f.get("RA6", [])) or "alle Adressen"
     router = "Router-Durchgang" if eins("Edge").upper() == "TRUE" else (
@@ -245,8 +253,9 @@ def firewall_regel(roh: str, quelle: str) -> Eintrag | None:
     detail = " · ".join(t for t in (f"{proto} {ports}" if proto.startswith(("TCP", "UDP")) else proto,
                                     wer, profile, f"von {entfernt}" if entfernt != "alle Adressen" else "",
                                     router) if t)
+    # Portbereiche stehen nicht in der Kennung: sonst gälten bereits erfasste Regeln einmal als neu
     kennung = "|".join((quelle, eins("Name"), _VERSION.sub(r"\\*", app.lower()), dienst.lower(), paket.lower(),
-                        proto, ports, profile, entfernt, router))
+                        proto, einzeln or "alle Ports", profile, entfernt, router))
     offen = (not app and not dienst and not paket and ports == "alle Ports" and entfernt == "alle Adressen"
              and not proto.startswith("ICMP"))
     if eins("Edge").upper() == "TRUE" and not paket:
@@ -559,9 +568,11 @@ def udp_ports() -> list[Eintrag]:
 
 # ---------------------------------------------------------------- alles
 
-def scan(fehler: list[str] | None = None) -> list[Eintrag]:
-    """Alle Teile; ein scheiternder Teil landet in `fehler`, die übrigen laufen weiter."""
+def scan(fehler: list[str] | None = None, gescheitert: set[str] | None = None) -> list[Eintrag]:
+    """Alle Teile; ein scheiternder Teil landet in `fehler` und sein Bereich in `gescheitert`, die übrigen laufen
+    weiter."""
     fehler = fehler if fehler is not None else []
+    gescheitert = gescheitert if gescheitert is not None else set()
     if winreg is None:
         return []
     out: list[Eintrag] = []
@@ -570,22 +581,29 @@ def scan(fehler: list[str] | None = None) -> list[Eintrag]:
         programme = schutzprogramme()
     except Exception as exc:
         fehler.append(f"Schutzprogramme: {exc!r}")
+        gescheitert.add("schutz:programme")
     out += programme
     fremde = any(e.name == "Firewall-Produkt" for e in programme)
-    teile = [("Firewall", lambda: firewall_profile(fremde) + firewall_regeln()), ("Schalter", schalter),
-             ("Zertifikate", zertifikate), ("Freigaben", freigaben), ("Geräte", geraete),
-             ("Erweiterungen", erweiterungen), ("UDP", udp_ports)]
-    for label, fn in teile:
+    teile = [("Firewall", lambda: firewall_profile(fremde), "schutz:firewall"),
+             ("Firewall-Regeln", firewall_regeln, FIREWALL), ("Schalter", schalter, "schutz:schalter"),
+             ("Zertifikate", zertifikate, ZERTIFIKAT), ("Freigaben", freigaben, FREIGABE),
+             ("Geräte", geraete, GERAET), ("Erweiterungen", erweiterungen, ERWEITERUNG), ("UDP", udp_ports, UDP)]
+    for label, fn, teil in teile:
         try:
             out += fn()
         except Exception as exc:
             fehler.append(f"{label}: {exc!r}")
+            gescheitert.add(teil)
+    ps = {"netz": "schutz:netz", "konten": "konto:konten", "admins": "konto:admins"}
     try:
         daten = _powershell()
-        for teil in ("netz", "konten", "admins"):
+        for teil, name in ps.items():
             if daten.get(f"{teil}_fehler"):
                 fehler.append(f"{teil}: {str(daten[f'{teil}_fehler'])[:200]}")
+            if teil not in daten:                          # Fehler oder gar keine Antwort
+                gescheitert.add(name)
         out += netz_und_konten(daten)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except Exception as exc:
         fehler.append(f"Netzwerk-Typ/Konten: {exc!r}")
+        gescheitert.update(ps.values())
     return out

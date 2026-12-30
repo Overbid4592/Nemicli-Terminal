@@ -22,6 +22,7 @@ WAS ES BEWUSST NICHT TUT
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -54,11 +55,39 @@ def inhalt(quelle: Path | None = None) -> list[tuple[str, int]]:
     """Was im Quell-Ordner liegt und mitkäme - [(name, bytes), ...]."""
     quelle = quelle or paths.DATEN
     raus = []
-    for name in paths.DATEN_INHALT:
+    for name in paths.UMZUG_INHALT:
         p = quelle / name
         if p.exists():
             raus.append((name, _groesse(p)))
     return raus
+
+
+# Gehören zum Programm bzw. entstehen von selbst neu – beim Umzug nicht als „bleibt zurück“ nennen.
+_OHNE_HINWEIS = {".env", "nemicli.config.json", "Einstellungen", "Cache"}
+
+
+def bleibt_zurueck(quelle: Path | None = None) -> list[str]:
+    """Was im Quell-Ordner liegt und NICHT mitkommt, z. B. Backup. Liegen die Daten beim Programm, zählt nur
+    Backup – alles andere dort gehört zur Installation."""
+    quelle = quelle or paths.DATEN
+    try:
+        if quelle.resolve() == paths.INSTALL.resolve():
+            return ["Backup"] if (quelle / "Backup").exists() else []
+        return sorted(p.name for p in quelle.iterdir()
+                      if p.name not in paths.UMZUG_INHALT and p.name not in _OHNE_HINWEIS)
+    except OSError:
+        return []
+
+
+def ziel_aus(wahl: str) -> Path:
+    """Eingabe aus dem Fenster als voller Pfad – aufgelöst wie beim Start (paths._daten_root), sonst zeigte
+    ein relativer Pfad nach dem Neustart woanders hin. "" heißt: beim Programm."""
+    return Path(os.path.expandvars(wahl)).expanduser().resolve() if wahl else paths.INSTALL.resolve()
+
+
+def zieht_um(ziel: Path) -> bool:
+    """Liegen die Daten bisher woanders als in `ziel`?"""
+    return Path(paths.DATEN).resolve() != ziel.resolve()
 
 
 # ===========================================================================
@@ -201,6 +230,17 @@ def pruefe_ziel(ziel: Path) -> str | None:
     return None
 
 
+def _alte_journale_beiseite(von: Path, nach: Path) -> None:
+    """SQLite-Journale (-wal/-shm) eines früheren Stands am Ziel umbenennen: Neben der neu kopierten Datenbank
+    würde SQLite sie auf diese anwenden und sie beschädigen."""
+    if not nach.is_dir():
+        return
+    for muster in ("*-wal", "*-shm"):
+        for alt in list(nach.rglob(muster)):
+            if alt.is_file() and not (von / alt.relative_to(nach)).exists():
+                alt.replace(alt.with_name(alt.name + ".alt"))
+
+
 def umziehen(ziel: Path, quelle: Path | None = None, melde=None) -> list[str]:
     """Kopiert die Daten nach `ziel`. Das Original bleibt liegen.
 
@@ -221,6 +261,7 @@ def umziehen(ziel: Path, quelle: Path | None = None, melde=None) -> list[str]:
         sag(f"kopiere {name} ({lesbare_groesse(vorher)}) …")
         try:
             if von.is_dir():
+                _alte_journale_beiseite(von, nach)
                 shutil.copytree(von, nach, dirs_exist_ok=True)
             else:
                 nach.parent.mkdir(parents=True, exist_ok=True)

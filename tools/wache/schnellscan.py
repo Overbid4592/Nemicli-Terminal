@@ -45,7 +45,7 @@ def stand_lesen() -> dict:
 def _stand_schreiben(z: dict) -> None:
     tmp = STAND.with_suffix(f".{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(z, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(z), encoding="utf-8")
         for versuch in range(5):
             try:
                 os.replace(tmp, STAND)
@@ -292,7 +292,7 @@ def bericht_schreiben(start: float, ende: float, e: dict) -> Path:
         z += ["", "## Nicht erfasst", ""] + [f"- {f}" for f in e["fehler"]]
     BERICHTE.mkdir(parents=True, exist_ok=True)
     pfad = BERICHTE / f"Schnellscan_{time.strftime('%Y-%m-%d_%H%M%S', time.localtime(start))}.md"
-    pfad.write_text("\n".join(z) + "\n", encoding="utf-8")
+    pfad.write_text("\n".join(z) + "\n", encoding="utf-8", errors="backslashreplace")
     return pfad
 
 

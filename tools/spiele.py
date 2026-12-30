@@ -236,14 +236,16 @@ class SpieleServer:
 
             def do_POST(self):
                 parsed = urlparse(self.path)
-                if not token_ok(parsed, self.headers):
-                    self._send(403); return
                 try:
                     n = int(self.headers.get("Content-Length", 0) or 0)
                 except ValueError:
                     n = 0
+                # erst lesen, dann ablehnen: ungelesene Daten lassen Windows die Verbindung vor der Antwort abbrechen
+                roh = self.rfile.read(n) if 0 < n <= 200_000 else b""
+                if not token_ok(parsed, self.headers):
+                    self._send(403); return
                 try:
-                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if 0 < n <= 200_000 else {}
+                    data = json.loads(roh.decode("utf-8") or "{}")
                 except Exception:
                     data = {}
                 if parsed.path == "/zug":

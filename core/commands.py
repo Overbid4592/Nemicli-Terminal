@@ -313,7 +313,7 @@ COMMAND_LIST: list[Cmd] = [
         "(sitzt, winkt, denkt nach, prüft, arbeitet, freut sich, Herz, grinst, neugierig, döst) für die Figur rechts "
         "im eigenen Terminal-Fenster (Persoenlichkeiten/<Name>/Figur/, /terminal figur an|aus). `/kugel impuls an`: ab und an (alle 1–3 h) ein freier Moment – "
         "sie entscheidet selbst, ob sie etwas sagt, malt oder still bleibt; das steht auch im NemiCLI-Chat, und schaust "
-        "du nicht hin, kommt ein Hinweis neben der Uhr. Malen nur, wenn mehr als 5 GB Grafikspeicher frei sind. `/kugel ankommen` (Vorgabe an): kommst du nach "
+        "du nicht hin, kommt ein Hinweis neben der Uhr. Malen nur mit Guthaben und genug freiem Grafikspeicher (Controllcenter › Guthaben, Vorgabe 11 GB). `/kugel ankommen` (Vorgabe an): kommst du nach "
         "mindestens 3 Stunden zurück, gibt es vielleicht eine Begrüßung an der Kugel. `/kugel leben` (Vorgabe an): "
         "sie schläft, wenn du weg bist, gähnt nachts und morgens, freut sich übers Streicheln (Maus kreisen, langsam "
         "drüberstreichen), kichert beim Anstupsen (Rechtsklick), wird schwindelig, wenn man wild hin und her fährt, "
@@ -412,7 +412,7 @@ COMMAND_LIST: list[Cmd] = [
     Cmd("/backup", "Backup 💾: Teil (Bilder, Persönlichkeiten, Profile) oder vollständig – Zip mit SHA-256, danach Nachträge · auspacken",
         "[teil · voll · voll modelle · … ganz · auto [jetzt] · pruefen · auspacken <name> · datei <pfad> · ordner]",
         "💾 Sichert als Zip mit .sha256 daneben in den Ordner Backup/ im Daten-Ordner. 'teil' = Bilder, "
-        "Persönlichkeiten, Profile. 'voll' = ganzer Daten-Ordner und Programm (ohne venv, Cache, Modelle); "
+        "Persönlichkeiten, Profile, Assistenz. 'voll' = ganzer Daten-Ordner und Programm (ohne venv, Cache, Modelle); "
         "'voll modelle' auch mit Modelldateien (sehr groß). Gibt es schon ein volles Backup derselben Art "
         "(höchstens 30 Tage alt), entsteht ein Nachtrag mit nur dem, was seitdem neu oder geändert ist; "
         "'ganz' sichert trotzdem alles neu. 'auspacken <name>' stellt in einen neuen Ordner wieder her "
@@ -548,7 +548,7 @@ COMMAND_LIST: list[Cmd] = [
         "[oberflaeche|ki|du|terminal] <px> · zurück",
         "🔠 Ohne Zusatz: erst die Rolle wählen, dann die Größe (✔️ = so ist es gerade). Rollen: 🪟 oberflaeche "
         "(die ganzen Fenster, Vorgabe 14 px), 🤖 ki (nur die Antworten der KI, Vorgabe 15 px), 💬 du (deine "
-        "Nachrichten, Vorgabe 15 px), 🖥 terminal (das eigene Terminal-Fenster, Vorgabe 15 px, ab dem nächsten "
+        "Nachrichten, Vorgabe 15 px), 🖥 terminal (das eigene Terminal-Fenster, Vorgabe 16 px, ab dem nächsten "
         "Start). Beispiele: '/schriftgröße ki 18' – nur die KI größer; '/schriftgröße 16' – alles größer; "
         "'/schriftgröße zurück' – alles auf die Vorgabe. Gilt in Desktop-Fenster, Kugel, Charakter-, Musik- und "
         "Store-Fenster; neue Nachrichten sofort, schon offene Fenster beim nächsten Öffnen."),
@@ -767,6 +767,9 @@ COMMAND_LIST: list[Cmd] = [
         "📊 Zeigt, womit der Kontext gefüllt ist – wie /context bei Claude Code. 📘 anleitung schlank (Vorgabe) | "
         "voll: Cloud-Modelle bekommen die Anleitung schlank wie lokale – Werkzeug-Zeilen, die Details passend zur "
         "Runde (Stichworte, benutzte Werkzeuge) oder per anleitung_lesen –, mit voll alles bei jeder Nachricht. "
+        "📇 Wissenskarten (Testphase, Vorgabe aus) schaltet der Nutzer im Nemi Controllcenter unter Chat & KI oder in "
+        "den Einstellungen des Fensters: NemiCLI legt dann zur Nachricht passende Werkzeug-Karten dazu. "
+        "🕸 Wissensnetz (gleiche Stelle, Vorgabe an): Notizen, die der Nutzer und alle KIs teilen, mit Sternenkarte. "
         "Beim lokalen Modell "
         "stellt es außerdem ein, wie viele Token es hält (Vorgabe max: so viel, wie das Modell kann – "
         "mit 🦙 so viel, wie in den Grafikspeicher passt). Ist er nach einer Antwort zu drei "
@@ -1224,7 +1227,7 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
     ],
     "/backup": [
         ("", "💾 Vorhandene Backups", None),
-        ("teil", "🖼 Teilbackup: Bilder, Persönlichkeiten, Profile", None),
+        ("teil", "🖼 Teilbackup: Bilder, Persönlichkeiten, Profile, Assistenz", None),
         ("voll", "📦 Vollständig: Daten-Ordner und Programm (ohne Modelle)", None),
         ("voll modelle", "🧱 Vollständig mit Modellen (sehr groß)", None),
         ("teil ganz", "🖼 Teilbackup ganz neu statt Nachtrag", None),

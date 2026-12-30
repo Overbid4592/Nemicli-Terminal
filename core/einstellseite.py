@@ -165,6 +165,7 @@ GRUPPEN: tuple[tuple, ...] = (
     ("kugel", "Kugel", "spark", "Was die Kugel auf dem Desktop von selbst tut.", ("/kugel",)),
     ("modell", "Modell & Gedächtnis", "database", "Kontext, Gedächtnis-Modell und Konten.",
      ("/kontext", "/embeddings", "/model")),
+    ("wissen", "Wissenskarten", "database", "Kurze Karten, die der KI beim passenden Werkzeug helfen.", ("wissen",)),
     ("system", "Netz & System", "plug", "Fremde Seiten, Windows und Berichte.", ("/web", "/kontextmenue", "/debug")),
     ("bilder", "Bilder", "image", "Gilt ab dem nächsten Bild.", ("bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren")),
     ("freigaben", "Freigaben", "check", "Was die KI allein darf und wo sie dich fragt.", ("freigaben",)),

@@ -203,7 +203,7 @@ def install_venv(on_status=None) -> str:
 
 
 def torch_befehl() -> str:
-    """pip-Befehl für torch auf DIESER Grafikkarte (NVIDIA: CUDA-Bau, AMD: DirectML)."""
+    """pip-Befehl für torch auf DIESER Grafikkarte (NVIDIA: CUDA-Bau, sonst CPU-Bau)."""
     gpu = S.gpu_info()
     cap = syscheck.compute_cap() if gpu.get("vendor") == "nvidia" else ""
     return syscheck.torch_plan(gpu, cap)["cmd"]

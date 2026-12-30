@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape, quoteattr
 from buero.sicher import MAX_BILD, FormatFehler, Paket
 from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, BILD_ENDUNGEN,
                               BESCHRIFTUNG_FARBE, aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber,
-                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
+                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber, zelle_aus_bloecken)
 
 MONO = ("mono", "consolas", "courier", "lucida console")
 CODE_HG = "#f2f2f4"
@@ -204,6 +204,8 @@ class _Leser:
                         self._bloecke(item, ziel, (stil, art), tiefe)
             elif k.tag == TB + "table":
                 ziel.append(self._tabelle(k))
+            elif k.tag == D + "frame":                # an der Seite verankert
+                self._bild(k, ziel)
             elif k.tag in (T + "section", T + "index-body", T + "table-of-content"):
                 self._bloecke(k, ziel, liste, ebene)
 
@@ -257,19 +259,24 @@ class _Leser:
                 a.laeufe.append(Lauf(k.tail, link=link, **_fmt(fmt)))
 
     def _bild(self, frame, bilder: list) -> None:
-        img = frame.find(D + "image")
-        if img is None:
+        """Bild oder Textfeld eines Rahmens; der Inhalt eines Textfelds folgt als eigene Absätze."""
+        kasten = frame.find(D + "text-box")
+        if kasten is not None:
+            self._bloecke(kasten, bilder, None, 0)
             return
-        href = img.get(XL + "href") or ""
-        if not href or "://" in href or href.startswith(("/", "\\")):   # nur Teile aus dem Paket
-            return
-        pfad = posixpath.normpath(href.lstrip("./"))
-        try:
-            daten = self.p.roh(pfad, MAX_BILD)
-        except FormatFehler:
-            return
-        if (art := bild_endung(daten)):
-            bilder.append(Bild(daten, art, laenge_pt(frame.get(SVG + "width")), laenge_pt(frame.get(SVG + "height"))))
+        for img in frame.findall(D + "image"):              # mehrere = dasselbe Bild in verschiedenen Formaten
+            href = img.get(XL + "href") or ""
+            if not href or "://" in href or href.startswith(("/", "\\")):   # nur Teile aus dem Paket
+                continue
+            pfad = posixpath.normpath(href.lstrip("./"))
+            try:
+                daten = self.p.roh(pfad, MAX_BILD)
+            except FormatFehler:
+                continue
+            if (art := bild_endung(daten)):
+                bilder.append(Bild(daten, art, laenge_pt(frame.get(SVG + "width")),
+                                   laenge_pt(frame.get(SVG + "height"))))
+                return
 
     def _tabelle(self, tbl) -> Tabelle:
         t = Tabelle()
@@ -280,13 +287,13 @@ class _Leser:
                     continue
                 inhalt: list = []
                 self._bloecke(c, inhalt, None, 0)
-                absaetze = [b for b in inhalt if isinstance(b, Absatz)]
+                absaetze = zelle_aus_bloecken(inhalt)
                 try:
                     n = max(1, min(64, int(c.get(TB + "number-columns-repeated") or 1)))
                 except ValueError:
                     n = 1
                 zellen.extend([absaetze] * n)
-            while zellen and not any(a.text for a in zellen[-1]):
+            while zellen and not any(isinstance(a, Bild) or a.text for a in zellen[-1]):
                 zellen.pop()
             t.zeilen.append(zellen)
         while t.zeilen and not t.zeilen[-1]:
@@ -387,12 +394,12 @@ class _Schreiber:
             self.absatz_stile[schluessel] = f"P{len(self.absatz_stile) + 1}"
         return self.absatz_stile[schluessel]
 
-    def bild(self, b: Bild) -> str:
+    def bild(self, b: Bild, max_breite_pt: float = 450.0) -> str:
         if b.endung not in BILD_ENDUNGEN:
             return ""
         name = f"Pictures/bild{len(self.bilder) + 1}.{'jpg' if b.endung == 'jpeg' else b.endung}"
         self.bilder.append((name, b.daten))
-        breite, hoehe = bild_masse_pt(b)
+        breite, hoehe = bild_masse_pt(b, max_breite_pt)
         return (f'<text:p text:style-name="Standard"><draw:frame draw:name="Bild{len(self.bilder)}" '
                 f'text:anchor-type="as-char" svg:width="{breite:.2f}pt" svg:height="{hoehe:.2f}pt">'
                 f'<draw:image xlink:href="{name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>'
@@ -405,7 +412,8 @@ class _Schreiber:
             zellen = []
             for i in range(spalten):
                 absaetze = z[i] if i < len(z) else []
-                inhalt = "".join(self.absatz(a) for a in absaetze) or '<text:p text:style-name="Standard"/>'
+                inhalt = "".join(self.bild(a, 450 / spalten) if isinstance(a, Bild) else self.absatz(a)
+                                 for a in absaetze) or '<text:p text:style-name="Standard"/>'
                 zellen.append(f'<table:table-cell table:style-name="Zelle" office:value-type="string">{inhalt}'
                               f"</table:table-cell>")
             zeilen.append("<table:table-row>" + "".join(zellen) + "</table:table-row>")

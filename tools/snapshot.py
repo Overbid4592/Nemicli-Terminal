@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import time
 from datetime import datetime
 from pathlib import Path
@@ -63,12 +64,77 @@ def _zielname(original: Path) -> Path:
     return ziel
 
 
-def _eintragen(eintrag: dict) -> None:
+def _eintragen(eintrag: dict) -> bool:
+    """False, wenn der Index nicht schreibbar ist – /undo kennt die Sicherung dann nicht."""
     try:
         with open(_index(), "a", encoding="utf-8") as f:
             f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
+        return True
+    except (OSError, UnicodeError):
+        return False
+
+
+def _eintrag(original: Path, kopie: Path, werkzeug: str, art: str, ziel: str) -> bool:
+    try:                                 # Kopie und Umbenennung behalten die alte Änderungszeit –
+        os.utime(kopie, None)            # aufraeumen() soll ab HEUTE zählen
     except OSError:
         pass
+    return _eintragen({"zeit": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "werkzeug": werkzeug,
+                       "original": ziel, "kopie": str(kopie), "art": art, "ordner": kopie.is_dir()})
+
+
+def _wegwerfen(pfad: Path) -> None:
+    """Entfernt so viel wie möglich; schreibgeschützte Einträge werden dafür freigegeben."""
+    def frei(fn, p, _fehler):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            fn(p)
+        except OSError:
+            pass                         # geöffnet: bleibt liegen, der Aufrufer sieht es am Pfad
+    if pfad.is_dir():
+        shutil.rmtree(pfad, onexc=frei)
+        return
+    try:
+        pfad.unlink(missing_ok=True)
+    except OSError:
+        frei(os.unlink, pfad, None)
+
+
+def _in_den_papierkorb(original: Path, kopie: Path, werkzeug: str) -> str | None:
+    """Umbenennen, sonst (anderes Laufwerk, Datei darin geöffnet) vollständig kopieren, eintragen und erst dann
+    entfernen. None: das Original ist unverändert. Bleibt von einem Ordner etwas liegen, ist die Kopie trotzdem
+    vollständig – ob noch etwas da ist, sieht der Aufrufer am Original."""
+    if original.resolve() in ORDNER.resolve().parents:
+        return None                      # enthält den Papierkorb selbst
+    verknuepfung = original.is_symlink() or original.is_junction()
+    ziel = str(original.parent.resolve() / original.name if verknuepfung else original.resolve())
+    try:
+        os.rename(original, kopie)
+    except OSError:
+        if verknuepfung:
+            return None                  # kopiert würde das Ziel der Verknüpfung, nicht sie selbst
+    else:
+        if _eintrag(original, kopie, werkzeug, "verschoben", ziel):
+            return str(kopie)
+        os.rename(kopie, original)       # ohne Eintrag fände /undo die Sicherung nicht
+        return None
+    try:
+        if original.is_dir():
+            shutil.copytree(original, kopie, symlinks=True)
+        else:
+            shutil.copy2(original, kopie)
+    except (OSError, shutil.Error):
+        _wegwerfen(kopie)                # unvollständige Kopie
+        return None
+    if not _eintrag(original, kopie, werkzeug, "verschoben", ziel):
+        _wegwerfen(kopie)
+        return None
+    war_ordner = original.is_dir()
+    _wegwerfen(original)
+    if not war_ordner and original.exists():
+        _wegwerfen(kopie)
+        return None
+    return str(kopie)
 
 
 def sichern(pfad: str | Path, werkzeug: str, *, verschieben: bool = False) -> str | None:
@@ -76,7 +142,8 @@ def sichern(pfad: str | Path, werkzeug: str, *, verschieben: bool = False) -> st
     oder None, wenn es nichts zu sichern gab (Pfad fehlt) bzw. nicht ging.
 
     verschieben=True: das Original wandert in den Papierkorb (für loeschen),
-    sonst wird kopiert (für Überschreiben/Bearbeiten).
+    sonst wird kopiert (für Überschreiben/Bearbeiten). Ist in einem Ordner etwas geöffnet, kann ein Rest
+    davon liegen bleiben; die Sicherung ist dann vollständig.
     Fehler werden nie zur Aktion durchgereicht – der Aufrufer prüft None."""
     original = Path(pfad)
     if not original.exists() or im_papierkorb(original):
@@ -88,20 +155,16 @@ def sichern(pfad: str | Path, werkzeug: str, *, verschieben: bool = False) -> st
             return None
         kopie = _zielname(original)
         if verschieben:
-            shutil.move(str(original), str(kopie))
-        elif original.is_dir():
-            shutil.copytree(original, kopie)
-        else:
-            shutil.copy2(original, kopie)
-        try:                             # copy2/move behalten die alte Änderungszeit –
-            os.utime(kopie, None)        # aufraeumen() soll ab HEUTE zählen
-        except OSError:
-            pass
-        _eintragen({"zeit": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "werkzeug": werkzeug, "original": str(original.resolve()),
-                    "kopie": str(kopie), "art": "verschoben" if verschieben else "kopiert",
-                    "ordner": kopie.is_dir()})
-        return str(kopie)
+            return _in_den_papierkorb(original, kopie, werkzeug)
+        try:
+            if original.is_dir():
+                shutil.copytree(original, kopie)
+            else:
+                shutil.copy2(original, kopie)
+        except (OSError, shutil.Error):
+            _wegwerfen(kopie)            # halbe Kopie (Speicher voll) nicht liegen lassen
+            return None
+        return str(kopie) if _eintrag(original, kopie, werkzeug, "kopiert", str(original.resolve())) else None
     except (OSError, shutil.Error):
         return None
 
@@ -183,10 +246,15 @@ def aufraeumen(tage: int = AUFBEWAHRUNG_TAGE) -> int:
     if weg:                              # Index auf die noch vorhandenen Kopien eindampfen
         rest = [json.dumps(e, ensure_ascii=False) for e in reversed(letzte(10_000))]
         try:
-            _index().write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+            _index_schreiben(rest)
         except OSError:
             pass
     return weg
+
+
+def _index_schreiben(zeilen: list[str]) -> None:
+    from atomar import text_schreiben    # ein halber Index hieße: /undo findet Sicherungen nicht mehr
+    text_schreiben(_index(), "\n".join(zeilen) + ("\n" if zeilen else ""))
 
 
 def entfernen_aus(ordner) -> int:
@@ -218,7 +286,7 @@ def entfernen_aus(ordner) -> int:
                 continue
     if weg:
         try:
-            _index().write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+            _index_schreiben(rest)
         except OSError:
             pass
     return weg

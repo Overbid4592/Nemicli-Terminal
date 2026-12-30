@@ -58,7 +58,9 @@ SATZ = 9                                        # je Eintrag: 8 Byte Kürzel (bi
 _sperre = threading.RLock()
 _geladen: bytes | None = None                  # Einträge, nach Kürzel sortiert (binäre Suche)
 _geladen_mtime: float | None = None
-_hintergrund_lief = False
+PRUEF_S = 3600                                 # so oft prüft ein laufendes Programm das Alter (Fehlschlag: neuer Versuch)
+_geprueft_um: float | None = None
+_faden: threading.Thread | None = None
 _moment_geprueft = False
 
 
@@ -193,10 +195,11 @@ def _schluessel(daten: bytes, i: int) -> int:
 
 
 def _lesen(pfad: Path) -> bytes:
-    """Datei → Einträge (je SATZ Byte: Kürzel, Bits), nach Kürzel aufsteigend; fehlt sie: leer."""
+    """Datei → Einträge (je SATZ Byte: Kürzel, Bits), nach Kürzel aufsteigend; fehlt sie: leer. Ein Lesefehler
+    (gesperrt, Platte) wirft OSError – als leer gelesen, überschriebe das nächste Speichern alle Einträge."""
     try:
         daten = pfad.read_bytes()
-    except OSError:
+    except FileNotFoundError:
         return b""
     daten = daten[:len(daten) // SATZ * SATZ]
     vorher = -1
@@ -291,7 +294,10 @@ def _laden():
             return None
         if _geladen is not None and _geladen_mtime == mtime:
             return _geladen
-        _geladen, _geladen_mtime = _lesen(_bin_pfad()), mtime
+        try:
+            _geladen, _geladen_mtime = _lesen(_bin_pfad()), mtime
+        except OSError:                                  # der bisherige Stand gilt weiter, nächstes Mal neu
+            pass
         return _geladen
 
 
@@ -354,12 +360,11 @@ def _holen(adressen: tuple[str, ...]) -> str:
 def aktualisieren() -> dict:
     """Alle Listen neu laden und zum bisherigen Stand dazunehmen: einmal gesperrt, immer gesperrt – auch
     wenn eine Adresse später aus der Quelle fällt (kurzlebige Schadseiten tauchen unter neuem Namen wieder auf).
-    Eine Quelle, die nicht lädt, ändert nichts. Gibt den neuen Stand (meta) zurück."""
-    with _sperre:
-        alt = _lesen(_bin_pfad())
+    Eine Quelle, die nicht lädt, ändert nichts; lädt keine, bleibt auch der Zeitpunkt des Stands, damit es bald
+    wieder versucht wird. Gibt den neuen Stand (meta) zurück."""
     alt_meta = meta()
     schutz = _allowlist_schutz()
-    teile, quellen, aktuell = [alt], {}, set()
+    teile, quellen, aktuell = [], {}, set()
     jetzt = time.time()
     for name, (anzeige, adressen) in QUELLEN.items():
         try:
@@ -370,11 +375,14 @@ def aktualisieren() -> dict:
         quellen[name] = {"anzeige": anzeige, "eintraege": len(satz), "stand": jetzt}
         aktuell |= satz
         teile.append(dict.fromkeys(satz, _BIT[name]))
-    daten = _vereinigen(teile)
     with _sperre:
-        _schreiben(_bin_pfad(), daten)
+        daten = _vereinigen([_lesen(_bin_pfad()), *teile])
+        if teile:
+            _schreiben(_bin_pfad(), daten)
+        else:
+            _ordner().mkdir(parents=True, exist_ok=True)
     n = len(daten) // SATZ
-    stand = {"stand": jetzt, "eintraege": n, "quellen": quellen,
+    stand = {"stand": jetzt if teile else alt_meta.get("stand") or 0, "eintraege": n, "quellen": quellen,
              "frueher": n - len(aktuell) if aktuell else alt_meta.get("frueher", 0)}
     if alt_meta.get("momentaufnahme"):
         stand["momentaufnahme"] = alt_meta["momentaufnahme"]
@@ -392,11 +400,13 @@ def momentaufnahme(ziel: Path) -> dict:
 
 
 def _hintergrund_pruefen() -> None:
-    """Einmal je Prozess: veralteten oder fehlenden Stand im Hintergrund erneuern (nie in Tests)."""
-    global _hintergrund_lief
-    if _hintergrund_lief:
-        return
-    _hintergrund_lief = True
+    """Alle PRUEF_S: veralteten oder fehlenden Stand im Hintergrund erneuern (nie in Tests)."""
+    global _geprueft_um, _faden
+    jetzt = time.monotonic()
+    with _sperre:
+        if (_geprueft_um is not None and jetzt - _geprueft_um < PRUEF_S) or (_faden is not None and _faden.is_alive()):
+            return
+        _geprueft_um = jetzt
     try:
         import paths
         if paths._testlauf():
@@ -411,7 +421,8 @@ def _hintergrund_pruefen() -> None:
             aktualisieren()
         except Exception:
             pass
-    threading.Thread(target=lauf, name="schutzliste", daemon=True).start()
+    _faden = threading.Thread(target=lauf, name="schutzliste", daemon=True)
+    _faden.start()
 
 
 def status_text() -> str:

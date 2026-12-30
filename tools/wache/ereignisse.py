@@ -13,6 +13,8 @@ import uuid
 from dataclasses import dataclass, field
 from enum import IntEnum
 
+from .zeichen import sauber
+
 
 class Schwere(IntEnum):
     INFO = 0
@@ -81,6 +83,11 @@ class Ereignis:
     anomalie: bool = False
 
     extra: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        for name, wert in vars(self).items():
+            if isinstance(wert, (str, dict)):
+                setattr(self, name, sauber(wert))
 
     SPALTEN = ("id", "zeit", "kategorie", "aktion", "schwere", "text", "prozess", "pid",
                "ppid", "eltern", "nutzer", "exe", "cmdline", "lokal", "ziel", "zielport",

@@ -149,7 +149,8 @@ def skill_lesen(antwort: str | None) -> dict | None:
     """Antwort der Skill-Pflege → {name, beschreibung, wann, anleitung} oder None (KEINE/unbrauchbar)."""
     import skills
     text = (antwort or "").strip()
-    text = re.sub(r"^```\w*\s*\n|\n```\s*$", "", text).strip()
+    if (zaun := re.match(r"```\w*\s*\n", text)):       # ohne Zaun vorn gehört ein ``` am Ende zur Anleitung
+        text = re.sub(r"\n```\s*$", "", text[zaun.end():]).strip()
     if not text.startswith("---"):
         return None
     f = skills.zerlegen(text)

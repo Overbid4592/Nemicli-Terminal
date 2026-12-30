@@ -32,7 +32,7 @@ SCHLUESSEL = "HF_TOKEN"
 MAX_SUCHE = 100                    # Zeichen im Suchfeld
 TREFFER = 30
 MAX_KLEIN = 5 * 2**20              # kleine Dateien (ohne LFS) höchstens so groß
-MAX_DATEIEN = 400                  # Einträge eines Dateibaums
+MAX_DATEIEN = 1000                 # Einträge eines Dateibaums (so viele liefert Hugging Face je Seite)
 VERSUCHE_429 = 3
 WARTEN_429_S = 20.0
 
@@ -225,8 +225,9 @@ def dateien(repo: str, art: str = "", holen: Callable = _json) -> dict:
     rev = str(info.get("sha") or "")
     rev = rev if _GIT.fullmatch(rev) else "main"
     baum = holen(f"{API}/models/{repo}/tree/{rev}", {"recursive": "true"})
+    baum = baum if isinstance(baum, list) else []
     eintraege: list[Eintrag] = []
-    for e in (baum if isinstance(baum, list) else [])[:MAX_DATEIEN]:
+    for e in baum[:MAX_DATEIEN]:
         pfad = str(e.get("path") or "")
         if e.get("type") != "file" or not _pfad_sicher(pfad):
             continue
@@ -244,10 +245,36 @@ def dateien(repo: str, art: str = "", holen: Callable = _json) -> dict:
         if endung in PICKLE:
             ein.gesperrt = "Pickle-Format – wird aus Sicherheitsgründen nicht geladen"
         eintraege.append(ein)
+    _teile_pruefen(eintraege)
     _vorwaehlen(eintraege, art)
     name = lizenz(info)
-    return {"revision": rev, "lizenz": name, "hinweis": lizenz_hinweis(name), "gated": bool(info.get("gated")),
+    hinweis = lizenz_hinweis(name)
+    if len(baum) >= MAX_DATEIEN:
+        hinweis = f"{hinweis} Sehr viele Dateien – nur die ersten {MAX_DATEIEN} sind aufgelistet.".strip()
+    return {"revision": rev, "lizenz": name, "hinweis": hinweis, "gated": bool(info.get("gated")),
             "eintraege": eintraege}
+
+
+_TEIL = re.compile(r"(?i)^(.+)-(\d{5})-of-(\d{5})\.gguf$")
+
+
+def _geteilte(eintraege: list[Eintrag]) -> dict[str, list[Eintrag]]:
+    """Geteilte GGUF-Dateien: {Pfad ohne Teilnummer: ihre Teile}."""
+    gruppen: dict[str, list[Eintrag]] = {}
+    for e in eintraege:
+        if (m := _TEIL.match(e.pfad)):
+            gruppen.setdefault(f"{m.group(1)}.gguf", []).append(e)
+    return gruppen
+
+
+def _teile_pruefen(eintraege: list[Eintrag]) -> None:
+    """Ein Teil allein lädt nicht: Fehlt einer oder ist einer gesperrt, sind alle gesperrt."""
+    for teile in _geteilte(eintraege).values():
+        nummern = {int(_TEIL.match(e.pfad).group(2)) for e in teile}
+        anzahl = int(_TEIL.match(teile[0].pfad).group(3))
+        if nummern != set(range(1, anzahl + 1)) or any(e.gesperrt for e in teile):
+            for e in teile:
+                e.gesperrt = e.gesperrt or "geteilte Datei, von der ein Teil fehlt"
 
 
 def _vorwaehlen(eintraege: list[Eintrag], art: str) -> None:
@@ -255,11 +282,16 @@ def _vorwaehlen(eintraege: list[Eintrag], art: str) -> None:
     ladbar = [e for e in eintraege if not e.gesperrt]
     ggufs = [e for e in ladbar if e.pfad.lower().endswith(".gguf")]
     if art == "chat" and ggufs:
-        als_datei = [hfladen.Datei(e.pfad, e.groesse, e.sha256) for e in ggufs if e.sha256]
-        sprach = [d for d in als_datei if "mmproj" not in d.name.lower()]
+        als_datei = [hfladen.Datei(e.pfad, e.groesse, e.sha256) for e in ggufs
+                     if e.sha256 and not _TEIL.match(e.pfad) and not hfladen._BEIWERK.search(e.pfad)]
+        geteilt = _geteilte(ggufs)
+        sprach = [d for d in als_datei if "mmproj" not in d.name.lower()] or \
+            [hfladen.Datei(p, sum(e.groesse for e in teile), teile[0].sha256) for p, teile in geteilt.items()
+             if not hfladen._BEIWERK.search(p) and "mmproj" not in p.lower()]
         bild = [d for d in als_datei if "mmproj" in d.name.lower()]
         wahl = {d.pfad for d in (hfladen.empfohlen(sorted(sprach, key=lambda d: d.groesse)),
                                  hfladen.mmproj_wahl(bild)) if d}
+        wahl |= {e.pfad for p in wahl & geteilt.keys() for e in geteilt[p]}
         for e in ladbar:
             e.vorgewaehlt = e.pfad in wahl or (not e.pfad.lower().endswith(".gguf") and e.groesse <= MAX_KLEIN
                                                and e.pfad.lower().endswith((".md", ".txt", ".json")))

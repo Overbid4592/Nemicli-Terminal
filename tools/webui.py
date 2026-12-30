@@ -667,7 +667,7 @@ function finishAI(ev){
   meta.style.display='flex';
   const txt = curRaw;
   meta.querySelector('.speak').onclick=()=>speak(txt, meta.querySelector('.speak'));
-  if(autoTts && txt.trim()) speak(txt, meta.querySelector('.speak'));
+  if(autoTts && !ev.abgebrochen && txt.trim()) speak(txt, meta.querySelector('.speak'));
   cur=null;
 }
 function note(cls,text){

@@ -44,8 +44,13 @@ def _einpassen(draw, text: str, breite: int, max_zeilen: int, groesse: int = 34,
     while True:
         schrift = _schrift(groesse)
         zeilen = _umbrechen(draw, text, schrift, breite)
-        if len(zeilen) <= max_zeilen or groesse <= mindest:
-            return schrift, zeilen[:max_zeilen] if groesse <= mindest else zeilen
+        if len(zeilen) <= max_zeilen:
+            return schrift, zeilen
+        if groesse <= mindest:                   # gekürzt: am „…“ erkennbar
+            letzte = zeilen[max_zeilen - 1]
+            while letzte and draw.textlength(letzte + "…", font=schrift) > breite:
+                letzte = letzte[:-1]
+            return schrift, [*zeilen[:max_zeilen - 1], letzte.rstrip() + "…"]
         groesse -= 2
 
 

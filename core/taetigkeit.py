@@ -17,7 +17,7 @@ _TEXTE = {
     "code_ausfuehren": "führt Code aus", "befehl": "führt einen Befehl aus",
     "datei_lesen": "liest eine Datei", "datei_schreiben": "schreibt eine Datei",
     "datei_bearbeiten": "bearbeitet eine Datei", "dateien_suchen": "sucht Dateien",
-    "gedaechtnis_suchen": "sucht im Gedächtnis",
+    "gedaechtnis_suchen": "sucht im Gedächtnis", "netz_suchen": "sucht im Wissensnetz",
 }
 _lock = threading.Lock()
 _laufend: list[tuple[object, str]] = []

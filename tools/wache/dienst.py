@@ -20,6 +20,7 @@ den Programm-Ordner und den Namen der aktiven Persönlichkeit.
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 import time
 from pathlib import Path
@@ -429,6 +430,7 @@ class Dienst:
         except Exception:
             pass
         self.kugel_erlaubt = bool(einstellungen().get("kugel", True)) and self.kugel_erlaubt
+        sys.setswitchinterval(0.001)             # Sensoren geben früher ab: die Kugel zeichnet im selben Prozess
         threading.Thread(target=self._asyncio_thread, daemon=True, name="wache-asyncio").start()
         self.motor.start()
         self._ordnerwache_an = bool(einstellungen().get("ordnerwache", True))

@@ -15,10 +15,10 @@ import threading
 import time
 from pathlib import Path
 
-AN, BILDER, AUTO, TAEGLICH, ABSTAND, FREMD_GB, TAG = (
+AN, BILDER, AUTO, TAEGLICH, ABSTAND, FREMD_GB, TAG, FREI_GB = (
     "guthaben_an", "guthaben_bilder", "guthaben_auto", "guthaben_taeglich", "guthaben_abstand_min",
-    "guthaben_fremd_gb", "guthaben_tag")
-VORGABE = {AN: False, BILDER: 0, AUTO: False, TAEGLICH: 5, ABSTAND: 30, FREMD_GB: 1.0}
+    "guthaben_fremd_gb", "guthaben_tag", "guthaben_frei_gb")
+VORGABE = {AN: False, BILDER: 0, AUTO: False, TAEGLICH: 5, ABSTAND: 30, FREMD_GB: 1.0, FREI_GB: 11.0}
 BILDER_MAX = 999
 
 # Windows-eigene Prozesse mit Grafikspeicher (Desktop-Fenstermanager & Co.) – kein „fremdes Programm“.
@@ -50,6 +50,7 @@ def stand(cfg: dict | None = None) -> dict:
             "auto": c.get(AUTO) is True, "taeglich": max(0, _zahl(c.get(TAEGLICH), VORGABE[TAEGLICH])),
             "abstand_min": max(1, _zahl(c.get(ABSTAND), VORGABE[ABSTAND])),
             "fremd_gb": max(0.0, _zahl(c.get(FREMD_GB), VORGABE[FREMD_GB], float)),
+            "frei_gb": max(0.0, _zahl(c.get(FREI_GB), VORGABE[FREI_GB], float)),
             "tag": str(c.get(TAG) or "")}
 
 
@@ -65,21 +66,38 @@ def _heute() -> str:
 
 
 def auffuellen_wenn_faellig() -> bool:
-    """Tägliches Auffüllen (wenn eingeschaltet): einmal je Kalendertag auf die eingestellte Zahl. True = aufgefüllt."""
+    """Tägliches Auffüllen (nur, wenn Guthaben und Auffüllen an sind): einmal je Kalendertag auf die eingestellte
+    Zahl. True = aufgefüllt."""
     import config
     erledigt = []
 
     def aendern(d: dict) -> None:
         s = stand(d)
-        if s["auto"] and s["tag"] != _heute():
+        if s["an"] and s["auto"] and s["tag"] != _heute():
             d[BILDER] = min(BILDER_MAX, s["taeglich"])
             d[TAG] = _heute()
             erledigt.append(True)
     with _lock:
         s = stand()
-        if not s["auto"] or s["tag"] == _heute():        # nichts fällig: die Config nicht anfassen
+        if not (s["an"] and s["auto"]) or s["tag"] == _heute():        # nichts fällig: die Config nicht anfassen
             return False
         return config.aendern(aendern) and bool(erledigt)
+
+
+def nach_eingabe(werte: dict) -> dict:
+    """Eingaben des Nutzers ergänzen: Setzt er die Zahl auf 0, ist es ausgeschaltet – sonst füllte das tägliche
+    Auffüllen sie wieder. Von 0 nach oben schaltet es ein. Eine neue Zahl gilt bis zum nächsten Tag."""
+    if BILDER not in werte:
+        return werte
+    vorher, neu = stand(), stand({BILDER: werte[BILDER]})["bilder"]
+    if neu == vorher["bilder"]:
+        return werte
+    raus = {**werte, TAG: _heute()}
+    if neu == 0:
+        raus[AN] = False
+    elif vorher["bilder"] == 0 and werte.get(AN, vorher["an"]) == vorher["an"]:
+        raus[AN] = True
+    return raus
 
 
 def verfuegbar() -> int:

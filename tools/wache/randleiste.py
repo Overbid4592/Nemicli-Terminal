@@ -159,6 +159,7 @@ class _Durchklick(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._takt = QTimer(self)
         self._takt.setInterval(40)
+        self._takt.setTimerType(Qt.TimerType.PreciseTimer)
         self._takt.timeout.connect(self.update)
 
     def showEvent(self, e) -> None:

@@ -131,7 +131,9 @@ def entfernen(name: str) -> str:
         snapshot.sichern(daten, "app_entfernen", verschieben=True)
     if (VORLAGEN / a.name).is_dir():
         _entfernt_datei().write_text(json.dumps(sorted(_entfernte() | {a.name})), encoding="utf-8")
-    return f"„{a.titel}“ liegt im Papierkorb (/undo holt die App zurück)."
+    rest = f" Ein geöffneter Rest liegt noch in {a.ordner} – nach dem Schließen noch einmal entfernen." \
+        if a.ordner.exists() else ""
+    return f"„{a.titel}“ liegt im Papierkorb (/undo holt die App zurück).{rest}"
 
 
 def apps() -> dict[str, App]:
@@ -220,7 +222,8 @@ DESIGN = """So soll die App aussehen – wie aus einem guten App-Store, nicht wi
 - Eigene Stimmung: eine passende, kräftige Farbwelt (3–5 Farben als CSS-Variablen), nicht einfach Grau und Lila.
   Verläufe, Rundungen, Schatten und klare Abstände; eine große, gut lesbare Überschrift.
 - Grafik statt Klötze: Figuren, Gegenstände und Hintergründe als eigene SVG-Dateien im App-Ordner (<img> oder
-  background-image) oder als Emoji – nie nur ein farbiges Rechteck als Spielfigur. Hintergründe in Ebenen.
+  background-image: url(datei.svg) mit background-size: cover) oder als Emoji – nie nur ein farbiges Rechteck als
+  Spielfigur. Hintergründe in Ebenen.
 - Bedienung: große Knöpfe mit :hover und :active, sichtbare Anzeige (Punkte, Level, Zeit, Leben), kurze Anleitung.
 - Spiele: Startbild mit Titel, Spielen, Pause, „Game Over“/„Geschafft“ mit Neustart, Bestwert in localStorage,
   steigende Schwierigkeit; Bewegung über setInterval (ca. 30 Bilder/s) und style-Werte – Rückmeldung bei Treffern

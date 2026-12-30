@@ -90,7 +90,8 @@ def gezeigt(treffer: list[dict]) -> None:
     except Exception:
         zahlen = {}
     neu = {"zeit": time.time(), "gelesen": set(),
-           "treffer": [(h.get("ref", ""), merkmale(h, i, zahlen.get(h.get("ref", ""), 0)))
+           # derselbe Rang wie beim Anwenden (umsortieren), nicht der Platz nach dem Umsortieren
+           "treffer": [(h.get("ref", ""), merkmale(h, h.get("rang_fusion", i), zahlen.get(h.get("ref", ""), 0)))
                        for i, h in enumerate(treffer)]}
     with _sperre:
         alt = dict(_letzte)
@@ -129,6 +130,7 @@ def _abschliessen(suche: dict) -> None:
     try:
         con = _verbinden()
         try:
+            vorher = con.execute("SELECT count(*) FROM rang_beispiele").fetchone()[0]
             con.executemany("INSERT INTO rang_beispiele(zeit, merkmale, nuetzlich) VALUES (?,?,?)", zeilen)
             con.execute("DELETE FROM rang_beispiele WHERE rowid NOT IN "
                         "(SELECT rowid FROM rang_beispiele ORDER BY rowid DESC LIMIT ?)", (BEISPIELE_MAX,))
@@ -136,7 +138,9 @@ def _abschliessen(suche: dict) -> None:
         finally:
             con.close()
         import indexdb
-        zaehler = int(indexdb._stand("rang_beispiele_zaehler") or 0) + len(zeilen)
+        # Ohne Zähler zählt der Bestand; hinter dem letzten Lernstand würde lange nicht neu gelernt.
+        zaehler = max(int(indexdb._stand("rang_beispiele_zaehler") or vorher),
+                      int(indexdb._stand("rang_beispiele_gelernt") or 0)) + len(zeilen)
         indexdb._stand("rang_beispiele_zaehler", str(zaehler))
         lernen()
     except Exception:
@@ -228,7 +232,10 @@ def nuetzlich(h: dict, rang: int, gelesen: int, w: list[float]) -> float:
 
 
 def umsortieren(treffer: list[dict]) -> list[dict]:
-    """Punkte mit dem gelernten Modell gewichten (0.5 + p); ohne Modell unverändert."""
+    """Punkte mit dem gelernten Modell gewichten (0.5 + p); ohne Modell bleibt die Reihenfolge. Jeder Treffer
+    merkt sich seinen Rang in der Fusion (`rang_fusion`) für das spätere Lernen."""
+    for i, h in enumerate(treffer):
+        h["rang_fusion"] = i
     w = gewichte()
     if not w or not treffer:
         return treffer

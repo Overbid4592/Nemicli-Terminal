@@ -412,9 +412,9 @@ def aufgabe_von(aid: str) -> str:
 
 
 def _schtasks(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
-    from wache.systemstand import _system32
-    return subprocess.run([_system32("schtasks.exe"), *args], capture_output=True, text=True, errors="replace",
-                          timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    from wache.systemstand import KONSOLE, _system32
+    return subprocess.run([_system32("schtasks.exe"), *args], capture_output=True, text=True, encoding=KONSOLE,
+                          errors="replace", timeout=timeout,creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def _schtasks_admin(args: tuple[str, ...], timeout: int = 120) -> int:
@@ -476,6 +476,12 @@ def ordner_zeigen(aid: str) -> bool:
     al = sp.alarm(str(aid or "").strip())
     ev = sp.ereignis(al.ereignis_id) if al is not None and al.ereignis_id else None
     pfad = str(getattr(ev, "exe", "") or "")
+    if not pfad and ev is None:                           # Vollscan-Alarm: Pfad steht im Text
+        pfad = _vollscan_pfad(al)
+    elif not pfad:                                        # älterer Aufgaben-Alarm: Datei aus der Aufgabe
+        from wache import systemstand
+        if (name := systemstand.aufgabe_aus_ereignis(ev)):
+            pfad = str(systemstand.aufgabe_aufloesen(name).get("pfad") or "")
     if not pfad or pfad.replace("/", "\\").startswith("\\\\"):
         return False
     p = Path(pfad)

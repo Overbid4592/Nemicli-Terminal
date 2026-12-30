@@ -2,7 +2,7 @@
 backup.py - Sicherungen als Zip mit SHA-256 (/backup, Werkzeug backup_erstellen).
 
 Zwei Arten:
-  teil  Bilder/, Persoenlichkeiten/ und Profile/ aus dem Daten-Ordner.
+  teil  Bilder/, Persoenlichkeiten/, Profile/ und Assistenz/ aus dem Daten-Ordner.
   voll  der ganze Daten-Ordner und die Programmdateien – ohne, was sich neu erzeugen
         lässt (venv, .runtime, build, dist, .git, __pycache__, Cache/) und ohne die
         Sicherungen selbst. Modelldateien (KI-Modelle/, früher ModelGGUF/, Vision/, Models/) nur mit modelle=True.
@@ -43,7 +43,7 @@ from collections.abc import Callable
 import paths
 
 ORDNER_NAME = "Backup"
-TEIL_ORDNER = ("Bilder", "Persoenlichkeiten", "Profile")
+TEIL_ORDNER = ("Bilder", "Persoenlichkeiten", "Profile", "Assistenz")
 ARTEN = ("teil", "voll")
 
 # Oberste Ebene des Programm-Ordners: neu erzeugbar.
@@ -53,6 +53,7 @@ _DATEN_AUS = {"cache", ORDNER_NAME.lower()}
 _MODELL_AUS = {"ki-modelle", "modelgguf", "vision", "models"}
 _UEBERALL_AUS = {"__pycache__"}
 _DATEI_AUS = (".pyc", "-wal", "-shm", "-journal", ".zip.part")
+_NAMEN_AUS = {"sperre"}            # leere Sperrdateien; eine gehaltene lässt sich nicht lesen
 
 # Schon gepackte Formate: speichern statt noch einmal komprimieren.
 _GEPACKT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".heic", ".zip", ".7z", ".gz", ".xz",
@@ -74,11 +75,11 @@ LIES_MICH = """\
 Jede Sicherung ist eine Zip-Datei mit einer .sha256-Datei daneben (Prüfsumme).
 /backup pruefen rechnet sie nach – stimmt sie, ist das Zip unverändert.
 
-NemiCLI_teil_…            Bilder, Persönlichkeiten, Profile
+NemiCLI_teil_…            Bilder, Persönlichkeiten, Profile, Assistenz
 NemiCLI_voll_…            Daten-Ordner und Programm (ohne venv, Cache und Modelle)
 NemiCLI_voll_modelle_…    dasselbe mit den Modelldateien
 NemiCLI_auto_aktuell/vorher  automatisch einmal am Tag: Gedächtnis, Profile, Persönlichkeiten,
-                          Agenten, Skills, Zeitplan, Config (ohne Bilder, Modelle, Datenbanken).
+                          Agenten, Skills, Zeitplan, Assistenz, Config (ohne Bilder, Modelle, Datenbanken).
                           Jede neue schiebt „aktuell“ nach „vorher“ – diese beiden ersetzt NemiCLI.
 …_nachtrag_…              nur, was seit dem letzten vollen Backup derselben Art neu oder
                           geändert ist (+ Liste gelöschter Dateien). Ein volles Backup ist
@@ -88,7 +89,8 @@ Wiederherstellen: /backup auspacken <name> – packt das volle Backup und (bei e
 den Nachtrag geprüft in einen NEUEN Ordner hier. Vorhandene Dateien werden nie überschrieben.
 
 Im Zip: BACKUP.json (was, wann, welche Version) und SHA256SUMS.txt (jede Datei einzeln).
-Gespeicherte API-Schlüssel (.env) lassen sich nur unter diesem Windows-Konto entschlüsseln.
+Gespeicherte API-Schlüssel (.env) und die Unterlagen der Assistenz (.nfach) lassen sich nur unter
+diesem Windows-Konto entschlüsseln.
 Alte Sicherungen löschst du selbst – NemiCLI räumt hier nichts weg (außer den beiden automatischen).
 """
 
@@ -201,7 +203,7 @@ def _durchlaufen(start: Path, praefix: str, aus_oben: set[str], meiden: set[str]
             behalten.append(o)
         unter[:] = sorted(behalten)
         for d in sorted(dateien):
-            if d.lower().endswith(_DATEI_AUS):
+            if d.lower() in _NAMEN_AUS or d.lower().endswith(_DATEI_AUS):
                 continue
             p = w / d
             try:

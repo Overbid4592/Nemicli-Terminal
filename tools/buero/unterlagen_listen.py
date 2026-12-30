@@ -11,6 +11,7 @@ import datetime as _dt
 import hashlib
 import json
 import shutil
+import sqlite3
 import time
 from pathlib import Path
 
@@ -312,7 +313,7 @@ def schreiben(ordner: str | Path, belege: list[dict], marken: dict | None = None
     ordner, marken, hinweise = Path(ordner), dict(marken or {}), []
     heute, angaben = heute or _dt.date.today(), {} if angaben is None else angaben
     U.kennungen_festhalten(belege)
-    posten, eigene, zu = U.auswerten(belege, heute, angaben)["posten"], set(), set()
+    posten, eigene, zu, kaputt = U.auswerten(belege, heute, angaben)["posten"], set(), set(), set()
     for name, holen in ((XLSX, _excel_holen), (NEMIDB, _db_holen)):
         ziel, alt = ordner / name, marken.get(name) or {}
         if not ziel.is_file():
@@ -323,8 +324,12 @@ def schreiben(ordner: str | Path, belege: list[dict], marken: dict | None = None
             eigene |= set() if unser else {name}
         except PermissionError:
             zu.add(name)
-        except Exception:
-            eigene.add(name)
+        except Exception as e:
+            if isinstance(e, sqlite3.OperationalError) or isinstance(e.__cause__, (OSError, sqlite3.OperationalError)):
+                zu.add(name)                               # nur gesperrt, nicht beschädigt
+            else:
+                eigene.add(name)
+                kaputt.add(name)
     alle = zeilen(belege, heute, angaben)
     _bearbeitet(alle, angaben, heute)
     lauf = max((int(b["zeit"].rpartition(" ")[2]) for b in (marken.get(XLSX) or {}).get("basen") or []), default=0) + 1
@@ -343,7 +348,7 @@ def schreiben(ordner: str | Path, belege: list[dict], marken: dict | None = None
                 continue
             if name in eigene:
                 eigen = _daneben(ziel, heute)
-                if name == NEMIDB and "zeilen" in alt:     # die Datei selbst bleibt, mit eigenen Feldern und Einträgen
+                if name == NEMIDB and "zeilen" in alt and name not in kaputt:      # die Datei selbst bleibt, mit eigenen Feldern und Einträgen
                     shutil.copy2(ziel, eigen)
                 else:
                     ziel.rename(eigen)
@@ -375,6 +380,9 @@ def schreiben(ordner: str | Path, belege: list[dict], marken: dict | None = None
             marken[name] = {"stand": stand, "datei": _marke(ziel), "zeilen": gelesen}
         except PermissionError:
             hinweise.append(f"„{name}“ ist gerade offen. Speicher und schließ sie kurz, dann bringe ich sie auf den neuesten Stand.")
+        except Exception as e:                             # die andere Datei, Marken und Angaben des Nutzers gehen trotzdem weiter
+            hinweise.append(f"„{name}“ ließ sich nicht auf den neuesten Stand bringen ({type(e).__name__}: {str(e)[:120]}). "
+                            "Ich versuche es beim nächsten Mal wieder.")
         finally:
             with contextlib.suppress(OSError):
                 neu.unlink(missing_ok=True)

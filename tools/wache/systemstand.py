@@ -20,6 +20,8 @@ import os
 import re
 import subprocess
 
+from .inventar import KONSOLE
+
 GRUEN, GELB, ROT = "grün", "gelb", "rot"
 
 def _system32(name: str) -> str:
@@ -276,7 +278,8 @@ def aufgabe_ziel(aktion: dict) -> dict:
 def _aufgaben_xml(*args: str, timeout: int) -> str:
     try:
         r = subprocess.run([_system32("schtasks.exe"), "/query", *args, "/xml"], capture_output=True, text=True,
-                           timeout=timeout, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                           timeout=timeout, encoding=KONSOLE, errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return r.stdout if r.returncode == 0 else ""
@@ -320,7 +323,7 @@ def aufgaben(timeout: int = 60) -> list[dict]:
     COM-Handler-Aufgaben haben dort kein Programm – deren Datei kommt aus der Aufgaben-XML."""
     try:
         r = subprocess.run([_system32("schtasks.exe"), "/query", "/fo", "CSV", "/v", "/nh"], capture_output=True,
-                           text=True, timeout=timeout, errors="replace",
+                           text=True, timeout=timeout, encoding=KONSOLE, errors="replace",
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return []

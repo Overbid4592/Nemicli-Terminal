@@ -772,7 +772,8 @@ _PAKETNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*(\[[A-Za-z0-9,._\-]+\])?"
                         r"([<>=!~]=?[A-Za-z0-9.*+!\-]+(,[<>=!~]=?[A-Za-z0-9.*+!\-]+)*)?$")
 
 
-def pakete_installieren(pakete: list[str], timeout: float = 300.0) -> Ergebnis:
+def pakete_installieren(pakete: list[str], timeout: float = 300.0,
+                        stopp: "threading.Event | None" = None) -> Ergebnis:
     """pip install in den Paketordner der Sandbox – im AppContainer, nur Paketnamen.
 
     Optionen (--index-url, -r …) sind nicht erlaubt: nur PyPI, nur benannte Pakete."""
@@ -789,4 +790,4 @@ def pakete_installieren(pakete: list[str], timeout: float = 300.0) -> Ergebnis:
     lauf.mkdir(exist_ok=True)
     return ausfuehren([str(py), "-m", "pip", "install", "--target", str(ziel), "--upgrade",
                        "--disable-pip-version-check", "--no-input", "--no-warn-script-location",
-                       *namen], lauf, timeout)
+                       *namen], lauf, timeout, stopp)

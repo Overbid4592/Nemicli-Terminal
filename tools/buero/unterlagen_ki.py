@@ -20,7 +20,7 @@ LESEN = """Lies dieses Dokument genau. Antworte nur mit JSON, ohne weiteren Text
  "aktenzeichen": "Rechnungs-, Akten- oder Vertragsnummer wie abgedruckt",
  "bezug": "weitere genannte Rechnungs- oder Aktennummern, mit Komma getrennt, sonst leer",
  "datum": "TT.MM.JJJJ: Datum des Briefs oder der Überweisung",
- "offen": "was jetzt insgesamt noch zu zahlen ist (nicht das schon Gezahlte), z. B. 12,34",
+ "offen": "was jetzt insgesamt noch zu zahlen ist (nicht das schon Gezahlte), z. B. 12,34; ein Guthaben des Empfängers mit Minus: -12,34",
  "gesamt": "ursprüngliche Gesamtforderung, nur wenn abgedruckt",
  "gezahlt": "laut Dokument schon gezahlt, nur wenn abgedruckt",
  "betrag": "nur bei einer Überweisung: der überwiesene Betrag",

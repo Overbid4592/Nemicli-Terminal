@@ -42,7 +42,7 @@ MAX_TEXT = 160
 FREI = {"plan", "coding_start", "todo", "anleitung_lesen", "menue_oeffnen", "charakter_entwurf"}
 # Begleiten im Gespräch: kein Arbeitsschritt, also auch ohne Liste frei. wache_bewerten ist ein Urteil
 # in der Antwort (oft mehrere hintereinander), kein Projektschritt.
-BEGLEITEN = {"merken", "kugel", "erinnern", "vorlesen", "stimme_schalter", "modell_schalter", "emoji_stufe", "aufgaben", "lora", "coding_lora",
+BEGLEITEN = {"merken", "netz_merken", "kugel", "erinnern", "vorlesen", "stimme_schalter", "modell_schalter", "emoji_stufe", "aufgaben", "lora", "coding_lora",
              "denkweise", "tagebuch", "zuhause", "ideenkasten", "gefuehl", "lieblingsbild", "profilbild", "vorschau_schliessen", "wache_bewerten",
              "kugel_motive"}
 EINZELN = 1                   # so viele Arbeitsschritte je Nachricht laufen ohne Liste

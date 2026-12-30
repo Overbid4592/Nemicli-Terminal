@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import secrets
+import time
 from pathlib import Path
 
 from buero.datenbank import datum_iso
@@ -34,6 +35,7 @@ ARTEN = {"rechnung": "Rechnung", "mahnung": "Mahnung", "ratenplan": "Ratenplan",
          "brief": "Brief", "sonstiges": "Unterlage"}
 FORDERUNG = ("rechnung", "mahnung", "ratenplan")
 GELD_FELDER = ("offen", "gesamt", "gezahlt", "betrag", "rate")
+GUTHABEN_FELDER = ("offen", "gesamt")                      # negativ: Der Absender schuldet dem Nutzer etwas
 DATUM_FELDER = ("datum", "faellig", "antwort_bis")
 KONTAKT_FELDER = ("anschrift", "telefon", "email", "kontoinhaber", "iban", "bic", "bank", "zweck")
 KONTAKT_NAMEN = dict(zip(KONTAKT_FELDER, ("Anschrift", "Telefon", "E-Mail", "Kontoinhaber", "IBAN", "BIC", "Bank",
@@ -151,16 +153,36 @@ class Fach:
             raise Unlesbar(f"„{name}“ gehört zu einer anderen Datei.")
         return daten
 
+    @staticmethod
+    def _roh(p: Path) -> bytes:
+        """Eine nur kurz gesperrte Datei (Virenscanner, Sicherung) wird noch einmal versucht."""
+        for versuch in range(5):
+            try:
+                return p.read_bytes()
+            except FileNotFoundError:
+                raise
+            except OSError as e:
+                if versuch == 4:
+                    raise Unlesbar(f"„{p.name}“ ist gerade gesperrt. Es wurde nichts verändert.") from e
+                time.sleep(0.1)
+        raise AssertionError
+
     def lesen(self) -> dict:
-        """Der Stand; ist die Datei beschädigt, die vorige Fassung (.bak)."""
+        """Der Stand; fehlt die Datei oder ist sie beschädigt, die vorige Fassung (.bak). Ist sie nur gesperrt, gilt das
+        nicht: Aus der vorigen Fassung weiterzuarbeiten, würde den neuesten Stand überschreiben."""
         p = self.ordner / STAND_DATEI
         fehler: Exception | None = None
         for q in (p, p.with_name(p.name + ".bak")):
             try:
-                d = json.loads(self._auf(STAND_DATEI, q.read_bytes()).decode("utf-8"))
+                roh = self._roh(q)
+            except FileNotFoundError as e:
+                fehler = fehler or e
+                continue
+            try:
+                d = json.loads(self._auf(STAND_DATEI, roh).decode("utf-8"))
                 if isinstance(d, dict) and isinstance(d.get("belege"), list):
                     return {**leerer_stand(), **d}
-            except (OSError, ValueError, Unlesbar) as e:
+            except (ValueError, Unlesbar) as e:
                 fehler = fehler or e
         raise Unlesbar("Der Inhalt des Fachs ließ sich nicht lesen. Es wurde nichts verändert.") from fehler
 
@@ -216,13 +238,19 @@ def leerer_stand() -> dict:
 
 
 # --- Werte ---------------------------------------------------------------------------------------
-def cent(roh) -> int | None:
-    """„1.836,45 €“, „1600.00“, „50“ → Cent; None, wenn es kein eindeutiger Betrag ist."""
+def cent(roh, guthaben: bool = False) -> int | None:
+    """„1.836,45 €“, „1600.00“, „50“ → Cent; None, wenn es kein eindeutiger Betrag ist. Mit `guthaben` zählt ein Minus:
+    Eine Abbuchung oder ein Abzug steht oft auch mit Minus da, ist aber kein Guthaben."""
     if isinstance(roh, bool) or roh is None:
         return None
     if isinstance(roh, (int, float)):
         roh = f"{roh:.2f}"
-    t = re.sub(r"(?i)eur(o)?|€|\s|\u00a0|'", "", str(roh)).lstrip("+-−–")
+    t = re.sub(r"(?i)eur(o)?|€|\s|\u00a0|'", "", str(roh))
+    if guthaben:
+        ohne = re.sub(r"(?i)^(?:guthaben|gutschrift):?|(?:guthaben|gutschrift)$|(?<=\d)[-−–]$|^[-−–]", "", t)
+        c = cent(ohne)
+        return -c if c and ohne != t else c
+    t = t.lstrip("+-−–")
     if m := re.fullmatch(r"(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}|-+|–))?", t):
         ganz, rest = m.group(1).replace(".", ""), m.group(2) or ""
     elif m := re.fullmatch(r"(\d{1,3}(?:,\d{3})+|\d+)\.(\d{1,2})", t):
@@ -240,6 +268,10 @@ def euro(c: int | None) -> str:
     return ("-" if c < 0 else "") + text + (f",{abs(c) % 100:02d}" if c % 100 else "") + " €"
 
 
+def offen_text(c: int | None) -> str:
+    return f"Guthaben {euro(-c)}" if c is not None and c < 0 else f"offen {euro(c)}"
+
+
 def datum_text(iso: str | None) -> str:
     try:
         return _dt.date.fromisoformat(str(iso)).strftime("%d.%m.%Y")
@@ -251,8 +283,12 @@ def _kern(t) -> str:
     return "".join(c for c in str(t or "").casefold() if c.isalnum())
 
 
+def _ohne_form(t) -> str:
+    return re.sub(r"(?i)\b(gmbh|mbh|ag|kg|kgaa|se|ohg|ug|gbr|e\.?\s?v|co|inkasso)\b\.?|&", " ", str(t or ""))
+
+
 def _name(t) -> str:
-    return _kern(re.sub(r"(?i)\b(gmbh|mbh|ag|kg|kgaa|se|ohg|ug|gbr|e\.?\s?v|co|inkasso)\b\.?|&", " ", str(t or "")))
+    return _kern(_ohne_form(t))
 
 
 _FORM = r"(?i)\b(gmbh|mbh|ag|kg|kgaa|se|ohg|ug|gbr|e\.?\s?v|co|und|der|die|das|für|von|im|in)\b\.?"
@@ -271,6 +307,22 @@ def _verwandt(a, b) -> bool:
                or "".join(x[0] for x in ws if x != w).casefold().startswith(w.casefold()) for ws in worte):
             return True
     return False
+
+
+def _name_passt(a, b) -> bool:
+    """Empfänger einer Überweisung und Gläubiger: derselbe Name, oder der eine steht mit ganzen Wörtern im anderen."""
+    if min(len(_name(a)), len(_name(b))) < 4:
+        return False
+    x, y = (" " + " ".join(re.findall(r"\w+", _ohne_form(t).casefold())) + " " for t in (a, b))
+    return _verwandt(a, b) or x in y or y in x
+
+
+def _genannt(text: str, nummern: set[str]) -> set[str]:
+    """Die Nummern, die als Ganzes im Text stehen, auch mit Trennzeichen darin („R 1001“ für „r1001“, nicht „R-10012“)."""
+    def muster(n: str) -> str:
+        vorn, hinten = (r"\d" if c.isdigit() else r"[^\W_]" for c in (n[0], n[-1]))
+        return rf"(?<!{vorn})" + r"[\W_]{0,2}".join(map(re.escape, n)) + rf"(?!{hinten})"
+    return {n for n in nummern if re.search(muster(n), text.casefold())}
 
 
 def iban_kern(t) -> str:
@@ -301,7 +353,7 @@ def beleg(werte: dict, bild: str = "", eingang: str | None = None) -> dict:
         w = " ".join(w.split())[:300]
         b[f] = "" if _kern(w) in ("unleserlich", "none", "null", "leer") else w
     for f in GELD_FELDER:
-        b[f] = cent(werte.get(f))
+        b[f] = cent(werte.get(f), f in GUTHABEN_FELDER)
     for f in DATUM_FELDER:
         b[f] = datum_iso(werte.get(f)) if werte.get(f) else None
     b["unklar"] = unklares(b)
@@ -335,7 +387,7 @@ def berichtigen(b: dict, feld: str, wert) -> str | None:
             return f"art: nur {', '.join(ARTEN)}"
         b["art"] = wert
     elif feld in GELD_FELDER:
-        if (c := cent(wert)) is None:
+        if (c := cent(wert, feld in GUTHABEN_FELDER)) is None:
             return f"„{wert}“ ist kein eindeutiger Betrag"
         b[feld] = c
         if feld == "offen" and None not in (b.get("gesamt"), b.get("gezahlt")) and b["gesamt"] - b["gezahlt"] != c:
@@ -359,8 +411,8 @@ def _tag(b: dict) -> _dt.date:
     return _dt.date.fromisoformat(b.get("datum") or b["eingang"])
 
 
-def _nummern(b: dict) -> set[str]:
-    roh = re.split(r"[,;]|\s{2,}", f"{b.get('aktenzeichen') or ''},{b.get('bezug') or ''}")
+def _nummern(b: dict, felder: tuple[str, ...] = ("aktenzeichen", "bezug")) -> set[str]:
+    roh = re.split(r"[,;]|\s{2,}", ",".join(str(b.get(f) or "") for f in felder))
     return {n for n in map(_kern, roh) if len(n) >= 4 and any(c.isdigit() for c in n)}
 
 
@@ -397,22 +449,62 @@ def _andere_rechnung(b: dict, p: dict) -> bool:
         _kern(x["aktenzeichen"]) == k for x in p["belege"])
 
 
+def _nach_nummer(b: dict, posten: list[dict]) -> tuple[list[dict], bool]:
+    """(Forderungen mit passender Nummer, sicher). Das eigene Aktenzeichen geht vor der genannten Rechnungsnummer, beides
+    vor einer nur gemeinsamen Nummer: Eine Kundennummer steht auf allen Rechnungen."""
+    eigene, alle = _nummern(b, ("aktenzeichen",)), _nummern(b)
+
+    def nennt(q: dict, nummern: set[str]) -> bool:
+        return any(nummern & _nummern(x, ("aktenzeichen",)) for x in q["belege"])
+    for treffer in ([q for q in posten if nennt(q, eigene)], [q for q in posten if nennt(q, alle)],
+                    [q for q in posten if eigene & q["nummern"]]):
+        if treffer:
+            return treffer, True
+    return [q for q in posten if alle & q["nummern"]], False
+
+
+def _viel_mehr(b: dict, p: dict) -> bool:
+    bisher = max((x["offen"] for x in p["belege"] if x.get("offen")), default=None)
+    return bool(bisher and b.get("offen") and b["offen"] - bisher > MEHR_CENT)
+
+
 def _zuordnen(b: dict, posten: list[dict]) -> tuple[dict | None, dict | None, str]:
     """(Forderung, zu der der Beleg gehört; Forderung, mit der er verwechselt sein könnte; Grund dafür)."""
-    nummern = _nummern(b)
-    if (p := next((q for q in posten if nummern & q["nummern"] and not _andere_rechnung(b, q)), None)) is not None:
-        neu = b["art"] == "rechnung" and any(x["art"] == "rechnung" for x in p["belege"]) and not _selber_brief(b, p)
-        return p, p if neu else None, "nummer"
+    nummern, rechnung = _nummern(b), b["art"] == "rechnung"
+    treffer, sicher = _nach_nummer(b, [q for q in posten if not _andere_rechnung(b, q)])
+    if len(treffer) > 1 and len(genau := [q for q in treffer if _selber_brief(b, q)]) == 1:
+        treffer = genau
+    if len(treffer) > 1:
+        return None, treffer[0], "mehrere"
+    if treffer:
+        p = treffer[0]
+        if not rechnung:
+            return p, p if not sicher and _viel_mehr(b, p) else None, "mehr"
+        if _selber_brief(b, p):
+            return p, None, ""
+        if not sicher and _nummern(b, ("aktenzeichen",)):
+            return None, p, "neu"
+        return p, p if any(x["art"] == "rechnung" for x in p["belege"]) else None, "nummer"
     gleich = [q for q in posten if _name(q["name"]) and _name(q["name"]) == _name(b["absender"])]
     offen = [q for q in gleich if not (nummern and q["nummern"])]
     passt = [q for q in offen if _selber_brief(b, q)]
     if len(passt) == 1:
         return passt[0], None, ""
-    if len(gleich) == 1 and offen and b["art"] != "rechnung":
-        bisher = max((x["offen"] for x in offen[0]["belege"] if x.get("offen")), default=None)
-        mehr = bool(bisher and b.get("offen") and b["offen"] - bisher > MEHR_CENT)
-        return offen[0], offen[0] if mehr else None, "mehr"
+    if len(gleich) == 1 and offen and not rechnung:
+        return offen[0], offen[0] if _viel_mehr(b, offen[0]) else None, "mehr"
     return None, offen[0] if offen else None, "neu"
+
+
+def _wurzel(b: dict, nach_nr: dict[int, dict], zaehlt: set[int]) -> int | None:
+    """Der letzte noch zählende Beleg einer Kette aus `gehoert_zu`; None, wenn dieser Beleg selbst das Ende ist. Ein Kreis
+    endet beim kleinsten seiner Belege."""
+    kette = [b["nr"]]
+    while (n := nach_nr[kette[-1]].get("gehoert_zu")) in nach_nr:
+        if n in kette:
+            ende = min((k for k in kette[kette.index(n):] if k in zaehlt), default=b["nr"])
+            return ende if ende != b["nr"] else None
+        kette.append(n)
+    return next((k for k in reversed(kette[1:]) if k in zaehlt), None)
 
 
 def _noch_unklar(b: dict, p: dict | None) -> list[str]:
@@ -447,9 +539,10 @@ def _kennungen(posten: list[dict], belege: list[dict]) -> None:
             vergeben.add(p["kennung"])
         namen.append((p["kennung"][0], p["name"]))
     posten.sort(key=lambda p: p["kennung"])
-    for p in posten:
+    gueltig = {"{}.{}".format(*p["kennung"]) for p in posten}
+    for p in posten:                                       # Notiz und Kontakt hängen an der Kennung: jede gehört nur einer Forderung
         p["kennung"] = f"{p['kennung'][0]}.{p['kennung'][1]}"
-        p["kennungen"] = list(dict.fromkeys([p["kennung"], *p["kennungen"]]))
+        p["kennungen"] = list(dict.fromkeys([p["kennung"], *(k for k in p["kennungen"] if k not in gueltig)]))
 
 
 def kennungen_festhalten(belege: list[dict]) -> None:
@@ -495,8 +588,10 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None, angaben: dict |
         p["belege"].append(b)
 
     forderungen = [b for b in aktiv if fordert(b)]
-    for b in sorted(forderungen, key=lambda b: bool(b.get("gehoert_zu"))):
-        p, fraglich, grund = zu.get(b.get("gehoert_zu")), None, ""
+    nach_nr, zaehlt = {b["nr"]: b for b in belege}, {b["nr"] for b in forderungen}
+    wurzel = {b["nr"]: _wurzel(b, nach_nr, zaehlt) for b in aktiv}
+    for b in sorted(forderungen, key=lambda b: wurzel[b["nr"]] is not None):
+        p, fraglich, grund = zu.get(wurzel[b["nr"]]), None, ""
         if p is None and not b.get("eigen"):
             p, fraglich, grund = _zuordnen(b, posten)
         if p is None:
@@ -517,12 +612,16 @@ def auswerten(belege: list[dict], heute: _dt.date | None = None, angaben: dict |
             doppelt.append(b["nr"])
             continue
         gesehen[marke] = b["nr"]
-        text = _kern(b["betreff"]) + "|" + _kern(b["aktenzeichen"])
-        p = zu.get(b.get("gehoert_zu"))
+        p = zu.get(wurzel[b["nr"]])
         if p is None:
-            treffer = [q for q in posten if any(n in text for n in q["nummern"])]
-            if not treffer and len(n := _name(b["absender"])) >= 4:
-                treffer = [q for q in posten if (m := _name(q["name"])) and len(m) >= 4 and (n in m or m in n)]
+            text = f"{b['betreff']} | {b['aktenzeichen']}"
+            genannt = _genannt(text, set().union(*(q["nummern"] for q in posten)))
+            genannt = {n for n in genannt if not any(n != m and n in m for m in genannt)}      # „R-1001“ steckt in „R-1001-2“
+            treffer = [q for q in posten if genannt & q["nummern"]]
+            if len(treffer) > 1:                           # die Rechnungsnummer geht vor der gemeinsamen Kundennummer
+                treffer = [q for q in treffer if any(genannt & _nummern(x, ("aktenzeichen",)) for x in q["belege"])] or treffer
+            if not treffer:
+                treffer = [q for q in posten if _name_passt(b["absender"], q["name"])]
             if len(treffer) > 1:                           # mehrere Rechnungen: genau der Betrag einer davon entscheidet
                 treffer = [q for q in treffer if any(x.get("offen") == b.get("betrag") for x in q["belege"] if fordert(x))]
             p = treffer[0] if len(treffer) == 1 else None
@@ -599,8 +698,8 @@ def _posten_rechnen(p: dict, heute: _dt.date) -> None:
         offen = neu
     rest = sum(z["betrag"] for z in uebrig)
     geschafft += rest
-    p["zu_viel"] = max(0, rest - offen) if offen is not None else 0
-    p["offen"] = max(0, offen - rest) if offen is not None else None
+    p["zu_viel"] = max(0, rest - max(0, offen)) if offen is not None else 0
+    p["offen"] = None if offen is None else offen if offen < 0 else max(0, offen - rest)      # negativ: Guthaben laut Brief
     p["geschafft"], p["gekreuzt"] = geschafft, gekreuzt
     neuester = briefe[-1]
     p["name"] = neuester["absender"] or p["name"]
@@ -608,7 +707,7 @@ def _posten_rechnen(p: dict, heute: _dt.date) -> None:
                     key=len)                               # ausgeschrieben statt abgekürzt
     p["aktenzeichen"] = neuester["aktenzeichen"] or next((b["aktenzeichen"] for b in briefe if b["aktenzeichen"]), "")
     plan = next((b for b in reversed(briefe) if b["art"] == "ratenplan" and b.get("rate")), None)
-    offen_noch = bool(p["offen"])
+    offen_noch = (p["offen"] or 0) > 0
     p["rate"] = min(plan["rate"], p["offen"]) if plan and offen_noch else None
     p["termin"] = (_naechste_rate(plan.get("faellig"), heute) if plan else neuester.get("faellig")) if offen_noch else None
     _kontakt(p, briefe)
@@ -632,6 +731,8 @@ def _kontakt(p: dict, briefe: list[dict]) -> None:
 
 def kontakt_hinweis(p: dict) -> str:
     teile = []
+    if (p["offen"] or 0) < 0:
+        teile.append(f"Guthaben: Hier bekommst du {euro(-p['offen'])} zurück oder gutgeschrieben.")
     if p["iban_unklar"]:
         teile.append("Die IBAN im neuesten Brief ließ sich nicht sicher lesen. Bitte dort nachsehen.")
     if p["konto_neu"]:
@@ -641,6 +742,8 @@ def kontakt_hinweis(p: dict) -> str:
         teile.append(f"{KONTAKT_NAMEN[f]}: Ein neuerer Brief nennt etwas anderes als deine Angabe „{iban_text(wert) if f == 'iban' else wert}“.")
     for _nr, k, grund in p["pruefen"]:
         teile.append({"neu": f"Bitte prüfen: Ist das eine eigene Rechnung oder gehört sie zu {k}?",
+                      "mehrere": f"Bitte prüfen: Die Nummer passt zu mehreren Forderungen, auch zu {k}. Zu welcher gehört dieser "
+                                 "Brief? Bis dahin zählt er einzeln.",
                       "nummer": "Bitte prüfen: Mehrere Rechnungen haben dieselbe Nummer. Gezählt wird nur die neueste.",
                       "betrag": f"Bitte prüfen: gleicher Betrag wie bei {k}. Ist es dieselbe Forderung?",
                       "mehr": "Bitte prüfen: Der neueste Brief nennt deutlich mehr als vorher. Vielleicht ist es eine zweite "
@@ -651,9 +754,9 @@ def kontakt_hinweis(p: dict) -> str:
 def uebersicht_text(belege: list[dict], heute: _dt.date | None = None, angaben: dict | None = None) -> str:
     """Der gerechnete Stand als Text für die KI."""
     a = auswerten(belege, heute, angaben)
-    z = [f"Zusammen noch offen: {euro(a['offen'])} · schon geschafft: {euro(a['geschafft'])}"]
+    z = [f"Zusammen noch {offen_text(a['offen'])} · schon geschafft: {euro(a['geschafft'])}"]
     for p in a["posten"]:
-        teile = [f"offen {euro(p['offen'])}", f"geschafft {euro(p['geschafft'])}"]
+        teile = [offen_text(p["offen"]), f"geschafft {euro(p['geschafft'])}"]
         teile += [f"Aktenzeichen {p['aktenzeichen']}"] if p["aktenzeichen"] else []
         teile += [f"Rate {euro(p['rate'])}"] if p["rate"] else []
         teile += [f"nächster Termin {datum_text(p['termin'])}"] if p["termin"] else []

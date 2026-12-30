@@ -29,6 +29,7 @@ ORDNER = _WACHE / "Erinnerungen"
 TEXT_MAX = 200
 OFFEN_MAX = 50
 MIN_S, MAX_S = 30, 60 * 86400          # frühestens in 30 Sekunden, spätestens in 60 Tagen
+ZEIT_MAX = 32_000_000_000              # weiter rechnet Windows keine Ortszeit
 FUER_NUTZER, FUER_KI = "nutzer", "ki"
 WECKER_MAX = 10                        # so viele offene Erinnerungen der KI an sich selbst
 ALLE_MIN_S = 10 * 60                   # kürzester Abstand einer Wiederholung
@@ -147,8 +148,18 @@ def _lesen(pfad: Path) -> dict | None:
         d = json.loads(pfad.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(d, dict) or "zeit" not in d:
+    if not isinstance(d, dict):
         return None
+    try:                                              # eine kaputte Datei hielte sonst alle anderen auf
+        d["zeit"] = float(d["zeit"])
+        if not 0 <= d["zeit"] < ZEIT_MAX:
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    try:
+        d["alle"] = max(0, min(MAX_S, int(d.get("alle") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        d["alle"] = 0
     d["text"] = " ".join(str(d.get("text") or "").split())[:TEXT_MAX]     # auch bei von Hand abgelegten Dateien
     d["id"] = pfad.stem
     return d
@@ -226,7 +237,7 @@ def naechstes_mal(zeit: float, alle: int, jetzt: float) -> float:
 
 
 def abholen(jetzt: float | None = None, *, terminal: bool = False, wer: str | None = None,
-            nur: str = "") -> list[dict]:
+            nur: str = "", ki_max: int | None = None) -> list[dict]:
     """Fällige Erinnerungen herausgeben. Einmalige werden gelöscht, wiederkehrende bekommen ihren nächsten
     Zeitpunkt (verpasste Male werden nicht nachgeholt).
 
@@ -234,7 +245,9 @@ def abholen(jetzt: float | None = None, *, terminal: bool = False, wer: str | No
     aber nur die der Persönlichkeit `wer`. Ohne `terminal` (Wache) bleibt so eine Erinnerung liegen und kommt
     einmal mit `wartet: True` heraus, damit der Nutzer Bescheid bekommt.
 
-    `nur`: „ki“ oder „nutzer“ – teilt die Arbeit, solange das Terminal zur Kugel geworden ist (kugelform)."""
+    `nur`: „ki“ oder „nutzer“ – teilt die Arbeit, solange das Terminal zur Kugel geworden ist (kugelform).
+    `ki_max`: höchstens so viele Erinnerungen der KI an sich selbst; die übrigen bleiben liegen, statt nur im
+    Speicher eines Fensters zu warten, das geschlossen werden kann."""
     jetzt = time.time() if jetzt is None else jetzt
     out = []
     for d in offen():
@@ -253,6 +266,8 @@ def abholen(jetzt: float | None = None, *, terminal: bool = False, wer: str | No
                 continue
             if wer is not None and d.get("wer") and d["wer"] != wer:
                 continue                    # gehört einer anderen Persönlichkeit: bleibt für sie liegen
+            if ki_max is not None and sum(1 for x in out if x.get("fuer") == FUER_KI) >= ki_max:
+                continue
         try:
             alle = int(d.get("alle") or 0)
             if alle >= ALLE_MIN_S:

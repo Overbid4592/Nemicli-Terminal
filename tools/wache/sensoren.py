@@ -25,7 +25,9 @@ from typing import Callable
 
 import psutil
 
+from . import prozessliste
 from .ereignisse import DATEI, NETZ, PROZESS, Ereignis, Schwere
+from .zeichen import beobachter_tot, watchdog_haerten
 
 # Ports, die erklärungsbedürftig sind.
 PORTS_AUFFAELLIG = {
@@ -40,6 +42,8 @@ _STEUER = re.compile(r"[\x00-\x1f\x7f  ]")
 
 _ATTRS = ["pid", "ppid", "name", "username", "exe", "cmdline", "cpu_percent",
           "memory_info", "create_time", "num_threads"]
+_FEST = ["name", "username", "exe", "cmdline"]      # ändert sich nicht, solange der Prozess lebt
+FEST_JUNG_S = 10.0                                  # so lange nach dem Start wird Fehlendes nachgelesen
 
 
 def extern(ip: str) -> bool:
@@ -66,8 +70,59 @@ class ProzessSensor:
         self._bekannt: dict[int, dict] = {}
         self._erster = True
         self._zuletzt = 0.0                       # letzter Durchlauf (Lücke nach Pause oder Ruhezustand)
+        self._fest: dict[tuple[int, float], dict] = {}      # (PID, Startzeit) → feste Angaben
+        self._cpu: dict[tuple[int, float], float] = {}      # (PID, Startzeit) → Rechenzeit beim letzten Blick
+        self._cpu_zeit = 0.0
 
     def schnappschuss(self) -> dict[int, dict]:
+        liste = prozessliste.lesen()
+        return self._aus_liste(liste) if liste else self._aus_psutil()
+
+    def _aus_liste(self, liste: dict[int, prozessliste.Prozess]) -> dict[int, dict]:
+        """Alle Prozesse aus der schnellen Liste; Pfad, Befehlszeile und Nutzer einmal je Prozess über psutil."""
+        jetzt, uhr = time.time(), time.monotonic()
+        vergangen = uhr - self._cpu_zeit if self._cpu_zeit else 0.0
+        procs: dict[int, dict] = {}
+        fest_neu, cpu_neu = {}, {}
+        for pid, p in liste.items():
+            k = (pid, p.start)
+            fest = self._fest.get(k)
+            if fest is None or (jetzt - p.start < FEST_JUNG_S and not (fest["exe"] and fest["cmdline"])):
+                fest = self._fest_lesen(p)
+                if fest is None:                       # zwischen Liste und Nachlesen beendet
+                    continue
+            fest_neu[k], cpu_neu[k] = fest, p.cpu_s
+            start = p.start
+            if not start:
+                vorher = self._bekannt.get(pid)
+                start = vorher["start"] if vorher and vorher["name"] == fest["name"] else jetzt
+            vorher_cpu = self._cpu.get(k)
+            cpu = (max(0.0, p.cpu_s - vorher_cpu) / vergangen * 100.0
+                   if vorher_cpu is not None and vergangen > 0 else 0.0)
+            procs[pid] = {"pid": pid, "ppid": p.ppid, "name": fest["name"], "start": float(start),
+                          "start_gelesen": bool(p.start), "nutzer": fest["nutzer"], "exe": fest["exe"],
+                          "cmdline": fest["cmdline"], "cpu": cpu, "mem": p.rss / 1_048_576, "threads": p.threads}
+        self._fest, self._cpu, self._cpu_zeit = fest_neu, cpu_neu, uhr
+        return procs
+
+    @staticmethod
+    def _fest_lesen(p: prozessliste.Prozess) -> dict | None:
+        try:
+            q = psutil.Process(p.pid)
+            if p.start and abs(q.create_time() - p.start) > 1.0:      # Nummer inzwischen neu vergeben
+                return None
+            i = q.as_dict(attrs=_FEST, ad_value=None)
+        except psutil.NoSuchProcess:
+            return None
+        except Exception:
+            i = {}
+        cmd = i.get("cmdline") or []
+        return {"name": i.get("name") or p.name or f"pid-{p.pid}", "nutzer": i.get("username") or "",
+                "exe": i.get("exe") or "",
+                "cmdline": _STEUER.sub(" ", " ".join(cmd)) if isinstance(cmd, list) else ""}
+
+    def _aus_psutil(self) -> dict[int, dict]:
+        """Ohne die schnelle Liste: jedes Feld einzeln über psutil."""
         procs: dict[int, dict] = {}
         jetzt = time.time()
         for p in psutil.process_iter(_ATTRS, ad_value=None):
@@ -80,6 +135,7 @@ class ProzessSensor:
                 cmd = i.get("cmdline") or []
                 name = i.get("name") or f"pid-{pid}"
                 start = i.get("create_time") or 0.0
+                gelesen = bool(start)
                 if not start:
                     # Startzeit nicht lesbar: der erste Blick auf den Prozess ersetzt sie,
                     # damit PID + Startzeit über alle Durchläufe derselbe Schlüssel bleiben.
@@ -87,6 +143,7 @@ class ProzessSensor:
                     start = vorher["start"] if vorher and vorher["name"] == name else jetzt
                 procs[pid] = {
                     "pid": pid, "ppid": i.get("ppid") or 0, "name": name, "start": float(start),
+                    "start_gelesen": gelesen,
                     "nutzer": i.get("username") or "", "exe": i.get("exe") or "",
                     "cmdline": _STEUER.sub(" ", " ".join(cmd)) if isinstance(cmd, list) else "",
                     "cpu": i.get("cpu_percent") or 0.0,
@@ -113,7 +170,9 @@ class ProzessSensor:
             return [Ereignis(PROZESS, "baseline", f"Baseline: {len(aktuell)} laufende Prozesse",
                              extra={"anzahl": len(aktuell)})]
         alt, neu = set(self._bekannt), set(aktuell)
-        for pid in neu - alt:
+        # Windows vergibt PIDs sofort neu: dieselbe Nummer mit anderem Prozess ist ein Ende und ein Start.
+        ersetzt = {pid for pid in alt & neu if self._anderer_prozess(self._bekannt[pid], aktuell[pid])}
+        for pid in (neu - alt) | ersetzt:
             p = aktuell[pid]
             eltern = self._elternname(p["ppid"], aktuell)
             extra = {"cpu": round(p["cpu"], 2), "mem_mb": round(p["mem"], 2), "threads": p["threads"]}
@@ -129,12 +188,12 @@ class ProzessSensor:
                 eltern=eltern, nutzer=p["nutzer"],
                 exe=p["exe"], cmdline=p["cmdline"], start=p["start"],
                 eltern_start=self._elternstart(p, aktuell), extra=extra))
-        for pid in alt - neu:
+        for pid in (alt - neu) | ersetzt:
             p = self._bekannt[pid]
             out.append(Ereignis(PROZESS, "process_stop", f"Prozess beendet: {p['name']} (PID {pid})",
                                 prozess=p["name"], pid=pid, ppid=p["ppid"], nutzer=p["nutzer"],
                                 exe=p["exe"], start=p.get("start", 0.0)))
-        for pid in neu & alt:
+        for pid in (neu & alt) - ersetzt:
             if pid == 0:                          # "System Idle Process" zählt Leerlauf aller Kerne
                 continue
             n, a = aktuell[pid], self._bekannt[pid]
@@ -151,6 +210,14 @@ class ProzessSensor:
                                     extra={"mem_mb": round(n["mem"], 2)}))
         self._bekannt = aktuell
         return out
+
+    @staticmethod
+    def _anderer_prozess(alt: dict, neu: dict) -> bool:
+        if neu["pid"] in (0, 4):                      # System: ihre Startzeit ist die errechnete Bootzeit
+            return False
+        if alt.get("start_gelesen") and neu.get("start_gelesen"):
+            return abs(alt["start"] - neu["start"]) > 1.0
+        return alt["name"] != neu["name"]
 
     @staticmethod
     def _elternstart(kind: dict, tabelle: dict[int, dict]) -> float:
@@ -384,6 +451,7 @@ class DateiSensor:
         from watchdog.events import FileSystemEventHandler
         from watchdog.observers import Observer
         sensor = self
+        watchdog_haerten()
 
         class _H(FileSystemEventHandler):
             def on_created(self, e):
@@ -399,20 +467,33 @@ class DateiSensor:
         self._observer = Observer()
         self.ueberwacht, self.fehlgeschlagen = [], []     # nach Pause/Fortsetzen nicht doppelt
         for p in self.pfade:
+            if not os.path.isdir(p):                      # sonst scheiterte der Start für alle Ordner
+                self.fehlgeschlagen.append(p)
+                continue
             try:
                 self._observer.schedule(_H(), p, recursive=False)
                 self.ueberwacht.append(p)
             except (OSError, PermissionError):
                 self.fehlgeschlagen.append(p)
-        self._observer.start()
+        try:
+            self._observer.start()
+        except Exception:
+            self.stop()                                   # der nächste Takt versucht es neu
+            raise
 
     def stop(self) -> None:
-        if self._observer is not None:
-            self._observer.stop()
-            self._observer.join(timeout=3)
-            self._observer = None
+        observer, self._observer = self._observer, None
+        if observer is None:
+            return
+        try:
+            observer.stop()
+            observer.join(timeout=3)
+        except RuntimeError:                              # nie gestartet
+            pass
 
     def sammeln(self) -> list[Ereignis]:
+        if self._observer is not None and beobachter_tot(self._observer):
+            self.stop()
         if self._observer is None:
             self.start()
         with self._lock:

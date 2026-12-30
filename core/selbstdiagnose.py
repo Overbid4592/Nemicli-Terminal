@@ -58,6 +58,8 @@ def _rechner() -> list[str]:
             teile.append(f"Treiber {g.treiber}")
         if g.integriert:
             teile.append("im Prozessor")
+        if g.hinweis:
+            teile.append(g.hinweis)
         zeilen.append("- Grafikkarte: " + ", ".join(teile))
     if p.cuda_max:
         zeilen.append(f"- Höchste CUDA-Version des Treibers: {p.cuda_max:g}")

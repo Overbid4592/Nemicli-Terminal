@@ -55,14 +55,15 @@ WERKZEUGE = {
                                           'Anlegen "felder": [{"name": "Name", "art": "text"}] (text, notiz, zahl, datum, '
                                           "janein)"),
     "termin": (("titel", "datum"), 'in den Planer: optional von, bis (HH:MM), ort, notiz, wiederholung (taeglich, '
-                                   'woechentlich, monatlich, jaehrlich), erinnern (Minuten vorher; ganztägig zählt ab 0 Uhr)'),
+                                   'woechentlich, monatlich, jaehrlich), erinnern (Minuten vorher; ganztägig zählt ab 8 Uhr)'),
     "aufgabe": (("titel",), "Merkzettel in den Planer: optional faellig, wichtig (0–2), notiz"),
     "planer": ((), "zeigt Termine und Merkzettel: optional von, bis (Datum)"),
     "bild": (("prompt",), 'malt ein Bild; prompt ausführlich auf Englisch, optional "datei"'),
     "suchen": (("text",), "sucht im Internet"),
     "seite": (("url",), 'liest eine Internetseite aus den Suchtreffern; optional "teil": 2'),
     "akte": ((), "zeigt alle bisher gelesenen Briefe, Rechnungen und Überweisungen mit gerechnetem Stand"),
-    "berichtigen": (("beleg", "feld", "wert"), "korrigiert einen gelesenen Beleg, wenn der Nutzer es sagt"),
+    "berichtigen": (("beleg", "feld", "wert"), "korrigiert einen gelesenen Beleg, wenn der Nutzer es sagt; ein "
+                                                 "Guthaben ist offen mit Minus"),
     "zuordnen": (("beleg", "zu_beleg"), "Beleg gehört zur selben Forderung wie ein anderer. Bei zwei Rechnungen nur, wenn der "
                                         'Nutzer das sagt: "nutzer_sagt" ist dann sein Satz, wörtlich'),
     "trennen": (("beleg",), "Brief ist eine eigene Forderung und gehört zu keiner anderen"),
@@ -190,7 +191,7 @@ def geheimes(belege: list[dict]) -> set[str]:
         raus |= {k for f in ("aktenzeichen", "bezug", "iban", "zweck") if len(k := U._kern(b.get(f))) >= 5}
         raus |= {k for t in re.split(r"[,;\n]", str(b.get("empfaenger") or ""))
                  if len(k := U._kern(t)) >= 6 and not re.match(r"\s*\d{5}\b", t)}
-        raus |= {f"{b[f]} ct" for f in ("betrag", "offen", "rate") if isinstance(b.get(f), int) and b[f] > 0}
+        raus |= {f"{abs(b[f])} ct" for f in ("betrag", "offen", "rate") if isinstance(b.get(f), int) and b[f]}
     return raus
 
 
@@ -425,8 +426,8 @@ class Werkstatt:
             for s, w in enumerate(reihe):
                 roh = self._eingabe(w)
                 form = dict(KOPF) if z == 0 else {}
-                if (g := re.fullmatch(r"(-?[\d.]+(?:,\d{1,2})?)\s*(?:€|EUR)", roh.strip())) and U.cent(g.group(1)) is not None:
-                    roh, form = g.group(1).replace(".", ""), {**form, "zahl": "euro"}
+                if (g := re.fullmatch(r"(-?[\d.,]+)\s*(?:€|EUR)", roh.strip())) and (c := U.cent(g.group(1), True)) is not None:
+                    roh, form = f"{'-' if c < 0 else ''}{abs(c) // 100},{abs(c) % 100:02d}", {**form, "zahl": "euro"}
                 m.setzen(b, z, s, roh)
                 m.format_setzen(b, z, s, form)
                 b.breiten[s] = max(b.breiten.get(s, 70), min(420, 26 + 8 * (len(roh) if not roh.startswith("=") else 10)))
@@ -507,11 +508,14 @@ class Werkstatt:
         return Planer.im_ordner(self.office, anlegen)
 
     def termin(self, x: dict) -> tuple[str, str]:
+        from buero.planer import zeit_sauber
         tag = D.datum_iso(x["datum"])
         titel = " ".join(str(x["titel"]).split())
         pl = self._planer()
         try:
-            if tag and any(t["titel"].casefold() == titel.casefold() and t["beginn"][:10] == tag for t in pl.zeilen("termine")):
+            von = zeit_sauber(x.get("von"))
+            if tag and any(t["titel"].casefold() == titel.casefold() and t["beginn"][:10] == tag
+                           and (von is None or t["beginn"][11:] in ("", von)) for t in pl.zeilen("termine")):
                 return "Diesen Termin gibt es schon.", ""
             pl.termin_dazu(**{k: x[k] for k in ("titel", "datum", "von", "bis", "ort", "notiz", "wiederholung", "erinnern")
                               if k in x})

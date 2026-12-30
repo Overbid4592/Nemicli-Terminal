@@ -2,8 +2,9 @@
 
 Unpackt entpackt ein Archiv in einen neuen Ordner, sortiert nach Art und prüft jede Datei
 (Größe, CRC32, SHA-256). Die Datei wird nur geladen, wenn ihre SHA-256 stimmt; sie bleibt
-unverändert. Die Hülle setzt nach dem Laden nur die Abfrage des Virenschutz-Status über das
-Windows-Sicherheitscenter (wscapi.dll) ein – ohne Hilfsprozess. Die AMSI-Prüfung bleibt.
+unverändert. Die Hülle setzt nach dem Laden nur dreierlei ein: die Abfrage des Virenschutz-Status über
+das Windows-Sicherheitscenter (wscapi.dll, ohne Hilfsprozess; die AMSI-Prüfung bleibt), ein nachsichtiges
+Lesen von Chat-Exporten und bei 7z/RAR/ISO die Messung am Zielordner statt an der ganzen Platte.
 
 Sichtbar läuft das Entpacken in einem eigenen Fensterprozess (`--entpacken`, ui/entpacken_quick.py; Rückfall ui/entpacken_fenster.py).
 Ergebnis über eine JSON-Datei, nur Zahlen und Status – nie Dateiinhalte.
@@ -94,6 +95,81 @@ def virenschutz_aktiv() -> tuple[tuple[str, bool], ...]:
         return ()
 
 
+def _export_nachsichtig(modul):
+    """Ersatz für unpackt.load_export: Unpackt erkennt einen Chat-Export nur am Dateinamen. Eine fremde JSON mit
+    diesem Namen bräche das Entpacken ab – so bleibt sie eine gewöhnliche Datei des Archivs."""
+    original = modul.load_export
+
+    def brauchbar(c) -> bool:
+        if not (isinstance(c, dict) and isinstance(c.get("mapping"), dict)
+                and isinstance(c.get("conversation_id") or c.get("id"), str)
+                and isinstance(c.get("title") or "", str)
+                and all(isinstance(c.get(k) or 0, (int, float)) for k in ("create_time", "update_time"))):
+            return False
+        try:
+            modul.render_chat(c, modul.message_chain(c), {})
+            return True
+        except Exception:
+            return False
+
+    def lesen(src, prefix, all_files):
+        try:
+            dateien, chats = original(src, prefix, all_files)
+            if not all(isinstance(i["name"], str) and isinstance(i["thread"] or "", str) for i in dateien.values()):
+                dateien = {}
+        except Exception:
+            return {}, []
+        return dateien, [c for c in chats if brauchbar(c)]
+    return lesen
+
+
+class _ZielWaechter:
+    """Unpackts Wächter, nur `free` misst den Zielordner: Was andere Programme derweil auf die Platte schreiben,
+    zählte sonst als Inhalt des Archivs. Grenzen und Platzprüfung bleiben die des echten Wächters."""
+
+    def __init__(self, waechter, ordner: Path):
+        self._waechter, self._ordner = waechter, str(ordner)
+        self._groessen: dict[str, int] = {}
+        self._fertig: set[str] = set()
+        self._summe, self._naechste = 0, 0.0
+
+    def __getattr__(self, name):
+        return getattr(self._waechter, name)
+
+    def free(self) -> int:
+        return -self.belegt()
+
+    def belegt(self, sofort: bool = False) -> int:
+        beginn = time.monotonic()
+        if not sofort and beginn < self._naechste:
+            return self._summe
+        summe = 0
+        for wurzel, _ordner, namen in os.walk(self._ordner):
+            for name in namen:
+                pfad = os.path.join(wurzel, name)
+                if sofort or pfad not in self._fertig:
+                    try:
+                        groesse = os.lstat(pfad).st_size
+                    except OSError:
+                        continue
+                    if groesse and self._groessen.get(pfad) == groesse:     # wächst nicht mehr: nicht erneut fragen
+                        self._fertig.add(pfad)
+                    self._groessen[pfad] = groesse
+                summe += self._groessen[pfad]
+        jetzt = time.monotonic()
+        self._summe, self._naechste = summe, jetzt + min(5 * (jetzt - beginn), 5.0)   # große Archive nicht ausbremsen
+        return summe
+
+
+def _am_ziel_gemessen(original):
+    def entpacken(p, staging, on_frac, check_cancel, say, guard):
+        waechter = _ZielWaechter(guard, staging)
+        probleme = original(p, staging, on_frac, check_cancel, say, waechter)
+        guard.add(max(0, waechter.belegt(sofort=True) - guard.written))
+        return probleme
+    return entpacken
+
+
 def _laden_aus(pfad: Path):
     try:
         daten = Path(pfad).read_bytes()
@@ -113,6 +189,8 @@ def _laden_aus(pfad: Path):
         sys.modules.pop(MODULNAME, None)
         raise
     modul.antivirus_products = virenschutz_aktiv
+    modul.load_export = _export_nachsichtig(modul)
+    modul.EXTRACTORS["bsdtar"] = _am_ziel_gemessen(modul.EXTRACTORS["bsdtar"])
     return modul
 
 

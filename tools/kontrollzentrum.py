@@ -202,7 +202,8 @@ LEISTE = (
         ("💬", "Chat & Verhalten", ("/modus", "/kontext", "/compact", "/denken", "/subagenten", "/help", "/reset",
                                    "/clear")),
         ("🧠", "Modelle & Wissen", ("/model", "/vision", "/gedaechtnis", "/lernen", "/skills", "/llamacpp")),
-        "rangliste", "hub", "modelle")),
+        Reiter("🕸 Wissensnetz", (("🌌 Sternenkarte", "netz"), ("📇 Wissenskarten", "wissen"))), "rangliste", "hub",
+        "modelle")),
     ("Persönlichkeit", (
         ("👤", "Charakter & Kugel", ("/charakter", "/kugel", "/buehne", "/gruppe", "/name", "/eigenes", "/nemi")),
         ("🎵", "Stimme & Musik", ("/voice", "/musik")),
@@ -234,7 +235,7 @@ SEITEN_TITEL = {"gesetzbuch": "⚖️ Gesetzbuch", "gesundheit": "🩺 Gesundhei
                 "tresor": "🔐 Tresor", "bild": "⚙️ Allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                 "nachbearbeitung": "✨ Nachbearbeitung", "krea_raw": "🎞 Krea 2 Raw",
                 "motoren": "🧪 Weitere Motoren", "freigaben": "✅ Freigaben", "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen", "office": "🗂 Nemi Office",
-                "guthaben": "🎁 Guthaben"}
+                "guthaben": "🎁 Guthaben", "wissen": "📇 Wissenskarten", "netz": "🕸 Wissensnetz"}
 
 
 def baum() -> list[dict]:
@@ -299,11 +300,14 @@ def eintrag(name: str, auswahl: list | None = None) -> dict | None:
 # ---------------------------------------------------------------------------
 
 def _befund(bereich: str, stufe: str, text: str, befehl: str = "", zusatz: str | None = None,
-            knopf: str = "") -> dict:
-    """`zusatz`/`knopf`: ein Knopf, der „befehl zusatz“ gleich ausführt (Klick des Nutzers)."""
-    b = {"bereich": bereich, "stufe": stufe, "text": text, "befehl": befehl}
+            knopf: str = "", **mehr) -> dict:
+    """`zusatz`/`knopf`: ein Knopf, der „befehl zusatz“ gleich ausführt (Klick des Nutzers). `mehr` für die Startseite
+    (controlstart): seite, frage = Lösung ohne Befehl · kurz = einfacher Text · nebenbei=True = freiwillig oder nur zur Kenntnis."""
+    b = {"bereich": bereich, "stufe": stufe, "text": text, "befehl": befehl, **mehr}
     if zusatz is not None:
         b.update(zusatz=zusatz, knopf=knopf or "Jetzt ausführen")
+    elif knopf:
+        b["knopf"] = knopf
     return b
 
 
@@ -320,13 +324,14 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         try:
             raus.extend(fn())
         except Exception as e:                      # eine Prüfung darf die anderen nicht mitreißen
-            raus.append(_befund(bereich, "warn", f"nicht prüfbar: {type(e).__name__}: {e}"))
+            raus.append(_befund(bereich, "warn", f"nicht prüfbar: {type(e).__name__}: {e}", nebenbei=True))
 
     def programm():
         import version
         return [_befund("Programm", "ok", f"NemiCLI {version.kurz()}"),
                 _befund("Modell", "ok" if modell else "warn",
-                        f"aktiv: {modell}" if modell else "kein Modell gewählt", "" if modell else "/model")]
+                        f"aktiv: {modell}" if modell else "kein Modell gewählt", "" if modell else "/model",
+                        knopf="" if modell else "Modell wählen")]
 
     def rechner():
         import systemprofil as SP
@@ -334,15 +339,19 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         zeilen = []
         frei_gb = p.platte_frei / 2 ** 30
         zeilen.append(_befund("Speicherplatz", "fehler" if frei_gb < 5 else "warn" if frei_gb < 20 else "ok",
-                              f"{frei_gb:.0f} GB frei auf dem Laufwerk des Programms"))
+                              f"{frei_gb:.0f} GB frei auf dem Laufwerk des Programms", seite="modelle",
+                              knopf="Platz schaffen"))
         if p.ram_mb:
             anteil = p.ram_frei_mb / p.ram_mb
             zeilen.append(_befund("Arbeitsspeicher", "warn" if anteil < 0.1 else "ok",
-                                  f"{_gb(p.ram_frei_mb)} frei von {_gb(p.ram_mb)}"))
+                                  f"{_gb(p.ram_frei_mb)} frei von {_gb(p.ram_mb)}", seite="ressourcen",
+                                  knopf="Speicher freigeben"))
         g = p.haupt_gpu
         zeilen.append(_befund("Grafikkarte", "ok" if g else "warn",
                               f"{g.name}, {_gb(g.vram_mb)}" if g else "keine erkannt – Bilder und lokale Modelle "
-                              "rechnen auf dem Prozessor"))
+                              "rechnen auf dem Prozessor", nebenbei=True))
+        if p.karten_hinweis:
+            zeilen.append(_befund("Grafikkarte nicht nutzbar", "warn", p.karten_hinweis, nebenbei=True))
         return zeilen
 
     def grafikspeicher():
@@ -352,13 +361,14 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
             return [_befund("Grafikspeicher", "ok", "von NemiCLI gerade nicht benutzt")]
         frei, gesamt = int(t["frei"]), int(t["gesamt"])
         return [_befund("Grafikspeicher", "warn" if gesamt and frei / gesamt < 0.1 else "ok",
-                        f"{frei} MB frei von {gesamt} MB")]
+                        f"{frei} MB frei von {gesamt} MB", nebenbei=True)]       # voll ist mit geladenem Modell normal
 
     def systemcheck():
         import syscheck
         rep = syscheck.report(deep=False)
-        offen = syscheck.todo(rep)
-        zeilen = [_befund("Einrichtung", "warn", x, "/einrichten") for x in offen[:6]]
+        klick = {"pakete": ("/update", "", "Aktualisieren"), "torchbau": ("/update", "torch", "Aktualisieren")}
+        zeilen = [_befund("Einrichtung", "warn", x, *klick.get(art, ("/einrichten",)), nebenbei=art in ("modell", "bild"))
+                  for art, x in syscheck.todo_arten(rep) if art not in ("torch", "platz")]     # haben eigene Prüfungen
         fehlend = [p["name"] for p in rep["pakete"] if not p["da"] and p.get("pflicht")]
         if fehlend:
             zeilen.append(_befund("Pakete", "fehler", "es fehlen: " + ", ".join(fehlend), "/venv"))
@@ -368,12 +378,13 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         import venvpflege as V
         site = V.site_packages()
         if site is None:
-            return [_befund("PyTorch", "warn", "noch kein venv – /einrichten legt es an", "/einrichten")]
+            return [_befund("PyTorch", "warn", "noch kein venv – /einrichten legt es an", "/einrichten", nebenbei=True)]
         inst = V.installiert(site)
         if "torch" not in inst:
-            return [_befund("PyTorch", "warn", "nicht installiert – fürs Bilder-Malen nötig", "/einrichten")]
+            return [_befund("PyTorch", "warn", "nicht installiert – fürs Bilder-Malen nötig", "/einrichten",
+                            nebenbei=True)]
         if (bau := V._torch_eintrag(inst)) is not None:
-            return [_befund("PyTorch", "fehler", bau.hinweis, "/venv")]
+            return [_befund("PyTorch", "fehler", bau.hinweis, "/venv", "", "venv-Fenster öffnen")]
         zeilen = [_befund("PyTorch", "ok", f"{inst['torch']} – passt zu Karte und Treiber")]
         if online:
             neu = V._torch_update(inst)
@@ -385,19 +396,21 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
     def gedaechtnis():
         import memory
         ordner = memory.modell_ordner()
-        return [_befund("Gedächtnis", "ok" if ordner is not None else "warn", memory.encoder_status(),
-                        "" if ordner is not None else "/einrichten")]
+        if ordner is not None:
+            return [_befund("Gedächtnis", "ok", memory.encoder_status())]
+        return [_befund("Gedächtnis", "warn", memory.encoder_status(), "/einrichten", "modelle", "Einrichten",
+                        kurz="Das Modell zum Erinnern fehlt noch.")]
 
     def wache():
         from wache import zugang as Z
         if not Z.laeuft():
-            return [_befund("Wache", "warn", "läuft nicht", "/wache")]
+            return [_befund("Wache", "warn", "läuft nicht", "/wache", "start", "Wache starten")]
         lage = Z.speicher().lage()
         echt, offen = int(lage.get("echt") or 0), int(lage.get("offen") or 0)
         if echt:
-            return [_befund("Wache", "fehler", f"{echt} echte(r) Alarm(e)", "/wache")]
+            return [_befund("Wache", "fehler", f"{echt} echte(r) Alarm(e)", "/wache", "fenster", "Alarme ansehen")]
         if offen:
-            return [_befund("Wache", "warn", f"{offen} Alarm(e) offen", "/wache")]
+            return [_befund("Wache", "warn", f"{offen} Alarm(e) offen", "/wache", "fenster", "Alarme ansehen")]
         return [_befund("Wache", "ok", "läuft, alles ruhig")]
 
     def auffaellig():
@@ -409,7 +422,9 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         if not neu:
             return [_befund("Fehler-Wächter", "ok", "nichts Ungewöhnliches")]
         return [_befund("Fehler-Wächter", "warn", f"{len(neu)} Auffälligkeit(en), zuletzt: {FW.kurz_text(neu[-1])}",
-                        "/debug")]
+                        "/debug", knopf="Erklären lassen",
+                        frage="Sieh dir die letzten Auffälligkeiten an (Werkzeug pruefen) und erkläre mir kurz, was los "
+                              "war und ob ich etwas tun muss.")]
 
     for bereich, fn in (("Programm", programm), ("Rechner", rechner), ("Grafikspeicher", grafikspeicher),
                         ("Einrichtung", systemcheck), ("PyTorch", pytorch), ("Gedächtnis", gedaechtnis),
@@ -446,6 +461,8 @@ def system() -> list[tuple[str, str]]:
             teile.append(f"Rechen-Stufe {g.cuda_cap}")
         if g.treiber:
             teile.append(f"Treiber {g.treiber}")
+        if g.hinweis:
+            teile.append(g.hinweis)
         zeilen.append(("Grafikkarte", f"{g.name} · " + " · ".join(teile)))
     if p.cuda_max:
         zeilen.append(("CUDA (Treiber)", f"bis {p.cuda_max:g}"))
@@ -725,7 +742,8 @@ def einstell_seiten() -> dict[str, dict]:
                 _feld("@malt", "info", "Malt gerade", "Wechseln: /bildmodel (Karte „🎨 Malen & Modell“).")]},
             {"titel": "Speicher", "felder": [
                 _feld("bild_eigener_prozess", "schalter", "Bilder in einem eigenen Prozess malen",
-                      "Nach dem Bild ist der Grafikspeicher wieder ganz frei.", True),
+                      "Gilt für Bilder, die der Wache-Dienst malt (Kugel ohne offene Sitzung): Danach ist sein "
+                      "Grafikspeicher wieder ganz frei. Eine Sitzung malt immer selbst.", True),
                 _feld("bild_krea_entladen", "komma", "Krea 2 entladen nach", "Ruhe nach dem letzten Bild, dann ist "
                       "auch der Arbeitsspeicher frei. Das nächste Bild lädt neu.", float(krea.DEFAULTS["entladen_nach"]),
                       5, 3600, 5.0, "s"),
@@ -834,10 +852,11 @@ def einstell_seiten() -> dict[str, dict]:
                 {**_feld("@guthaben", "info", "Guthaben"), "gross": True},
                 _feld("@guthaben_lage", "info", "Nächstes Bild")]},
             {"titel": "Bilder von sich aus", "felder": [
-                _feld(G.AN, "schalter", "Eingeschaltet", "Sie malt dir ab und an ein Bild als Überraschung – sie "
+                _feld(G.AN, "schalter", "Eingeschaltet", "Aus: Sie malt nie von sich aus. An: Sie malt dir ab und an ein Bild als Überraschung – sie "
                       "schaut dafür in eure Chats und ihre Notizen. Das Bild erscheint an der Kugel und im Chat.",
                       G.VORGABE[G.AN]),
-                _feld(G.BILDER, "zahl", "Guthaben", "So viele Bilder darf sie noch von sich aus malen.",
+                _feld(G.BILDER, "zahl", "Guthaben", "So viele Bilder darf sie noch von sich aus malen. 0 "
+                      "schaltet es ganz aus, eine neue Zahl wieder ein.",
                       G.VORGABE[G.BILDER], 0, G.BILDER_MAX, 1, "Bilder")]},
             {"titel": "Auffüllen", "felder": [
                 _feld(G.AUTO, "schalter", "Jeden Tag automatisch auffüllen", "Aus: Du füllst das Guthaben selbst "
@@ -849,7 +868,21 @@ def einstell_seiten() -> dict[str, dict]:
                 _feld(G.FREMD_GB, "komma", "Warten, wenn ein anderes Programm mehr Grafikspeicher braucht als",
                       "Zum Beispiel ein Spiel. Windows selbst und NemiCLI zählen nicht.", G.VORGABE[G.FREMD_GB],
                       0.1, 32.0, 0.5, "GB"),
+                _feld(G.FREI_GB, "komma", "So viel Grafikspeicher muss frei sein", "Wird vor jedem Bild gemessen. Bei "
+                      "kleineren Grafikkarten reichen drei Viertel ihres Speichers.", G.VORGABE[G.FREI_GB],
+                      1.0, 96.0, 0.5, "GB"),
                 _feld("@guthaben_grafik", "info", "Grafikkarte gerade")]}]},
+        "wissen": {"titel": "📇 Wissenskarten", "satz": "NemiCLI sucht zu deiner Nachricht das passende Werkzeug heraus "
+                   "und gibt der KI eine kurze Karte dazu. Gilt für jedes Modell.", "abschnitte": [
+            {"titel": "Testphase", "felder": [
+                {**_feld("wissenskarten", "schalter", "Wissenskarten verwenden", "Auf der Karte steht, wofür das "
+                         "Werkzeug da ist, welche Felder es hat und ein Beispiel. Klappt ein Aufruf nicht, bekommt die KI "
+                         "die Karte dieses Werkzeugs.", False), "sofort": True}]},
+            {"titel": "Zuletzt", "felder": [_feld("@karten", "info", "Dazugelegte Karten")]},
+            {"titel": "Wissensnetz", "felder": [
+                {**_feld("wissensnetz", "schalter", "KIs nutzen das Wissensnetz", "Passende Notizen kommen von selbst zur "
+                         "Nachricht dazu, und KIs dürfen Hilfreiches hineinschreiben. Ansehen: Controllcenter → "
+                         "Wissensnetz.", True), "sofort": True}]}]},
         "office": {"titel": "🗂 Nemi Office", "satz": "Schreiben, Tabelle, Malen, Datenbank und Planer. Öffnen: /office.",
                    "abschnitte": [
             {"titel": "Desktop", "felder": [
@@ -861,7 +894,7 @@ def einstell_seiten() -> dict[str, dict]:
 
 
 EINSTELL_IDS = ("bild", "kennzeichnung", "nachbearbeitung", "krea_raw", "motoren", "freigaben", "privatschutz",
-                "ressourcen", "office", "guthaben")
+                "ressourcen", "office", "guthaben", "wissen")
 # Schalter ohne Config-Wert: Schlüssel → Modul mit vorhanden() und setzen(an)
 EINSTELL_WIRKUNG = {"office_verknuepfung": "officelink"}
 
@@ -946,13 +979,18 @@ def _generator_stand() -> str:
     return generatorschutz.stand_text()
 
 
+def _karten_zuletzt() -> str:
+    import wissenskarten
+    return " · ".join(wissenskarten.zuletzt()) or "noch keine seit dem Start"
+
+
 _INFO_QUELLEN = {"@generator": _generator_stand,
                  "@malt": lambda: _malt_gerade(), "@privatschutz": _privat("stand_text"),
                  "@vorschau": _privat("vorschau_text"), "@verbindungen": _privat("verlauf_text"),
                  "@geladen": lambda: _ressourcen().geladen_text(), "@prozesse": lambda: _ressourcen().prozesse_text(),
                  "@frei_sitzung": _frei_sitzung, "@frei_web": _frei_web, "@frei_befehle": _frei_befehle,
                  "@guthaben": lambda: _guthaben().stand_text(), "@guthaben_lage": lambda: _guthaben().lage_text(),
-                 "@guthaben_grafik": lambda: _guthaben().grafik_text()}
+                 "@guthaben_grafik": lambda: _guthaben().grafik_text(), "@karten": _karten_zuletzt}
 
 
 def _guthaben():
@@ -1068,6 +1106,8 @@ def einstell_speichern(werte: dict) -> str | None:
                     wirkung[1](an)
             except (OSError, ValueError) as e:
                 return f"Nicht geklappt: {e}"
+    if any(k.startswith("guthaben_") for k in rest):
+        rest = _guthaben().nach_eingabe(rest)
     if rest and not config.update(**rest):
         return "Nicht gespeichert – die Einstellungsdatei ist gerade gesperrt."
     return None
@@ -1099,6 +1139,8 @@ SEITEN_STICHWORTE = (
     ("office", "🗂 Nemi Office", "Office Desktop verknüpfen Verknüpfung Schreibtisch Symbol Icon Shortcut"),
     ("guthaben", "🎁 Guthaben", "Guthaben Überraschung Überraschungsbilder von sich aus malen Bilder Zähler "
                                "auffüllen täglich Kugel proaktiv Selfie"),
+    ("wissen", "📇 Wissenskarten", "Wissenskarten Karten Werkzeuge Datenbank Wissen Hilfe für die KI"),
+    ("netz", "🕸 Wissensnetz", "Wissensnetz Notizen Sternenkarte Netz Verbindungen Wissen Bildprompts Lösungen teilen"),
     ("hub", "⬇️ Hugging Face", "Hugging Face herunterladen Modell suchen laden"),
     ("modelle", "📦 Heruntergeladenes", "Modelle Ordner Größe Speicherplatz löschen"),
     ("gesundheit", "🩺 Gesundheit", "Prüfen Fehler reparieren Selbsttest Testbild"),

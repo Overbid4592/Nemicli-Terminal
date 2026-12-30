@@ -27,8 +27,10 @@ TABELLE_SPEICHERN = {".ods": "OpenDocument-Tabelle", ".xlsx": "Excel", ".csv": "
 MAX_ZULETZT = 30
 ZULETZT_DATEI = "zuletzt.json"
 # Fremde Formate, die beim Öffnen vereinfacht werden: Überschreiben verliert im Original, was das Modell nicht kennt.
-_TEXT_VERLUST = "Kopf- und Fußzeilen, Fußnoten, Schriftarten und -größen, Inhaltsverzeichnis, Kommentare"
-VEREINFACHT_TEXT = {".docx": _TEXT_VERLUST, ".odt": _TEXT_VERLUST, ".rtf": _TEXT_VERLUST,
+_TEXT_VERLUST = ("Kopf- und Fußzeilen, Fußnoten, Schriftarten und -größen, Inhaltsverzeichnis, Kommentare, verbundene "
+                 "Zellen, Zeichnungen und Bilder in Sonderformaten (WMF, EMF, SVG); Textfelder werden Absätze")
+VEREINFACHT_TEXT = {".docx": _TEXT_VERLUST, ".odt": _TEXT_VERLUST,
+                    ".rtf": _TEXT_VERLUST.replace("Textfelder werden Absätze", "auch Textfelder gehen verloren"),
                     ".html": "Stile (CSS), Skripte und Seitenaufbau", ".htm": "Stile (CSS), Skripte und Seitenaufbau"}
 _TABELLE_VERLUST = "Zahlenformate, Rahmen, verbundene Zellen, Spaltenbreiten, Diagramme"
 VEREINFACHT_TABELLE = {".xlsx": _TABELLE_VERLUST, ".ods": _TABELLE_VERLUST}
@@ -42,15 +44,38 @@ def kopie_vorschlag(pfad: str | Path) -> Path:
 
 def sicherung_vor_ueberschreiben(pfad: str | Path) -> Path | None:
     """Unveränderte Kopie des Originals daneben („Name (Original vor Nemi).endung“), bevor eine vereinfacht
-    geöffnete Datei überschrieben wird. Eine vorhandene Sicherung bleibt. None, wenn es kein Original gibt."""
+    geöffnete Datei überschrieben wird. Eine vorhandene Sicherung bleibt; hat ein anderes Programm die Datei seitdem
+    geändert, kommt eine weitere dazu. None, wenn es kein Original gibt."""
     p = Path(pfad)
     if not p.is_file():
         return None
-    ziel = p.with_name(f"{p.stem} (Original vor Nemi){p.suffix}")
-    if not ziel.exists():
-        import shutil
-        shutil.copy2(p, ziel)
+    import filecmp
+    import shutil
+    ziel, n = p.with_name(f"{p.stem} (Original vor Nemi){p.suffix}"), 2
+    if ziel.exists() and _selbst_geschrieben(p):
+        return ziel
+    while ziel.exists():
+        if filecmp.cmp(p, ziel, shallow=False):
+            return ziel
+        ziel, n = p.with_name(f"{p.stem} (Original vor Nemi {n}){p.suffix}"), n + 1
+    shutil.copy2(p, ziel)
     return ziel
+
+
+def _selbst_geschrieben(p: Path) -> bool:
+    """Von den eigenen Schreibern? Sie legen, anders als Word, Excel und LibreOffice, keine Metadaten an."""
+    end = p.suffix.lower()
+    if end == ".rtf":
+        with p.open("rb") as f:
+            return f.read(len(rtf.KOPF)) == rtf.KOPF.encode("ascii")
+    if end not in (".docx", ".odt", ".xlsx", ".ods"):
+        return False
+    import zipfile
+    try:
+        with zipfile.ZipFile(p) as z:
+            return not any(n == "meta.xml" or n.startswith("docProps/") for n in z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def app_fuer(pfad: str | Path) -> str | None:

@@ -1,8 +1,9 @@
 """Von sich aus: was die Persönlichkeit im freien Moment (Kugel) sagt oder malt, erscheint auch im NemiCLI-Chat.
 
 Die Kugel läuft im Wache-Prozess und hängt Einträge an eine Datei an; das laufende NemiCLI holt sie ab – läuft es
-nicht, beim nächsten Start. Dazu die Regel für spontane Runden: ein Bild nur, wenn genug Grafikspeicher frei ist,
-gemessen in dem Moment, in dem gemalt werden soll; andere Grafikkarten-Arbeit (Video, Serien) gar nicht.
+nicht, beim nächsten Start. Dazu die Regel für spontane Runden: ein Bild nur mit eingeschaltetem Guthaben, ohne
+fremdes Programm auf der Grafikkarte und mit genug freiem Grafikspeicher, gemessen vor jedem Bild; andere
+Grafikkarten-Arbeit (Video, Musik) gar nicht. Lässt sich der Grafikspeicher nicht messen, wird nicht gemalt.
 """
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ except Exception:
     _ORT = Path(__file__).resolve().parents[1]
 
 DATEI = Path(_ORT) / ".nemicli.vonsichaus"
-BILD_AB_MB = 5 * 1024             # mehr als 5 GB frei: malen erlaubt
+BILD_AB_MB = 5 * 1024             # so viel braucht ein Blick auf den Bildschirm neben einem Spiel
+ANTEIL_MAX = 0.75                 # kleinere Karten: höchstens dieser Teil des Grafikspeichers muss frei sein
 HOECHSTENS = 20                   # so viele Einträge warten höchstens
 ALTER_S = 24 * 3600               # ältere verfallen
 
@@ -26,7 +28,7 @@ _runden_bilder: list[str] = []
 
 
 def runde(an: bool) -> None:
-    """Markiert eine spontane Runde (freier Moment, Ankommen, Musik) – dort gilt die Grafikspeicher-Regel."""
+    """Markiert eine spontane Runde (freier Moment, Ankommen, Musik) – dort gilt die Regel aus bild_erlaubt."""
     global _runde
     _runde = bool(an)
     if _runde:
@@ -48,14 +50,26 @@ def in_runde() -> bool:
     return _runde
 
 
-def vram_frei_mb() -> int | None:
-    """Freier Grafikspeicher der ersten NVIDIA-Karte (NVML, auch unter WDDM) – None, wenn nicht messbar."""
+def _karte() -> dict | None:
     try:
         import cockpit
         g = cockpit.gpu(0.0)
     except Exception:
         return None
-    if not g or not g.get("gesamt"):
+    return g if g and g.get("gesamt") else None
+
+
+def malen_ab_mb() -> int:
+    """So viel Grafikspeicher muss für ein Bild von sich aus frei sein (Controllcenter › Guthaben)."""
+    import guthaben
+    soll = int(guthaben.stand()["frei_gb"] * 1024)
+    g = _karte()
+    return min(soll, int(int(g["gesamt"]) // 2 ** 20 * ANTEIL_MAX)) if g else soll
+
+
+def vram_frei_mb() -> int | None:
+    """Freier Grafikspeicher der ersten NVIDIA-Karte (NVML, auch unter WDDM) – None, wenn nicht messbar."""
+    if (g := _karte()) is None:
         return None
     return max(0, int(g["gesamt"]) - int(g["belegt"])) // 2 ** 20
 
@@ -64,26 +78,21 @@ def _gb(mb: int) -> str:
     return f"{mb / 1024:.1f}".replace(".", ",")
 
 
-def _guthaben():
-    """Das Guthaben-Modul, wenn der Nutzer es eingeschaltet hat – sonst None (dann gilt nur die Grafikspeicher-Regel)."""
-    try:
-        import guthaben
-        return guthaben if guthaben.an() else None
-    except Exception:
-        return None
-
-
 def bild_erlaubt(anzahl: int = 1) -> tuple[bool, str]:
-    """(erlaubt, Grund) für `anzahl` Bilder in einer spontanen Runde. Mit Guthaben: nur, solange es reicht und kein fremdes
-    Programm die Grafikkarte belegt. Malt die Cloud, braucht es keinen Grafikspeicher."""
-    if (g := _guthaben()) is not None:
+    """(erlaubt, Grund) für `anzahl` Bilder in einer spontanen Runde: nur mit eingeschaltetem Guthaben, solange es reicht und
+    kein fremdes Programm die Grafikkarte belegt. Malt die Cloud, braucht es keinen Grafikspeicher."""
+    try:
+        import guthaben as g
         ok, grund = g.bild_erlaubt()
         if not ok:
             return False, grund
         rest = g.verfuegbar() - (len(_runden_bilder) if _runde else 0)      # abgebucht wird erst nach der Runde
-        if rest < anzahl:
-            return False, (f"das Guthaben reicht nur noch für {rest} Bild{'er' if rest != 1 else ''}" if rest > 0
-                           else "das Guthaben für Bilder ist aufgebraucht")
+        ab = malen_ab_mb()
+    except Exception as e:
+        return False, f"das Guthaben lässt sich gerade nicht prüfen ({type(e).__name__})"
+    if rest < anzahl:
+        return False, (f"das Guthaben reicht nur noch für {rest} Bild{'er' if rest != 1 else ''}" if rest > 0
+                       else "das Guthaben für Bilder ist aufgebraucht")
     if _runde and _runden_bilder:          # weiteres Bild: der eigene Bild-Motor liegt noch im Grafikspeicher
         return True, ""
     try:
@@ -96,9 +105,9 @@ def bild_erlaubt(anzahl: int = 1) -> tuple[bool, str]:
     frei = vram_frei_mb()
     if frei is None:
         return False, "der freie Grafikspeicher lässt sich gerade nicht messen"
-    if frei > BILD_AB_MB:
+    if frei >= ab:
         return True, ""
-    return False, f"nur {_gb(frei)} GB Grafikspeicher frei – malen erst ab mehr als {BILD_AB_MB // 1024} GB"
+    return False, f"nur {_gb(frei)} GB Grafikspeicher frei – malen erst ab {_gb(ab)} GB"
 
 
 def je_runde(guthaben: int) -> int:
@@ -111,22 +120,23 @@ def hinweis() -> str:
     """Zeile für den Auftrag des freien Moments: darf sie gerade malen?"""
     ok, grund = bild_erlaubt()
     if ok:
-        frei = vram_frei_mb() or 0
-        rest, bilder = "", "ein Bild (bild_malen) geht"
-        if (g := _guthaben()) is not None:
-            n = g.verfuegbar()
-            rest = f" Dein Guthaben: noch {n} Bild{'er' if n != 1 else ''} von dir aus."
-            if (je := je_runde(n)) > 1:
-                bilder = f"ein Bild (bild_malen) oder bis zu {je} nacheinander (bild_serie) geht"
-        return f"\nGrafikspeicher: {_gb(frei)} GB frei – {bilder}.{rest}"
-    return f"\nGrafikspeicher: {grund}. Heute kein Bild – sag lieber etwas oder bleib still."
+        import guthaben
+        frei, n = vram_frei_mb() or 0, guthaben.verfuegbar()
+        bilder = "ein Bild (bild_malen) geht"
+        if (je := je_runde(n)) > 1:
+            bilder = f"ein Bild (bild_malen) oder bis zu {je} nacheinander (bild_serie) geht"
+        return (f"\nGrafikspeicher: {_gb(frei)} GB frei – {bilder}. Dein Guthaben: noch {n} Bild{'er' if n != 1 else ''} "
+                "von dir aus.")
+    return f"\nMalen: {grund}. Jetzt kein Bild – sag lieber etwas oder bleib still."
 
 
 def gemalt(anzahl: int) -> None:
     """Nach einer spontanen Runde: gemalte Bilder vom Guthaben abziehen (nur, wenn es eingeschaltet ist)."""
-    if anzahl > 0 and (g := _guthaben()) is not None:
+    if anzahl > 0:
         try:
-            g.abbuchen(anzahl)
+            import guthaben
+            if guthaben.an():
+                guthaben.abbuchen(anzahl)
         except Exception:
             pass
 

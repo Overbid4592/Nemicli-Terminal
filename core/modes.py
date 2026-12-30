@@ -55,7 +55,7 @@ _current = DEFAULT
 _auto_until: float | None = None     # monotonic-Zeit, zu der der Zünder auslöst
 
 # Werkzeuge, die auch im Chat-Modus frei bleiben (schreiben nur nach learned/).
-MEMORY_TOOLS = {"merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", "selbstentwurf", "lieblingsbild", "profilbild", "kugel_motive",
+MEMORY_TOOLS = {"merken", "netz_merken", "skill_merken", "tagebuch", "zuhause", "ideenkasten", "selbstentwurf", "lieblingsbild", "profilbild", "kugel_motive",
                 "vorschau_schliessen", "gefuehl", "gedaechtnis_aufraeumen", "gedaechtnis_einlesen", "bild_bewerten"}
 
 # Reine LESE-Werkzeuge: NUR diese dürfen im Modus „lesen" laufen. Alles andere
@@ -70,7 +70,7 @@ READ_TOOLS = {
     "api_nachschlagen", "code_pruefen", "paket_info", "pakete_pruefen", "seite_ansehen", "doku_suchen", "app_liste", "app_pruefen",
     "dateien_suchen", "inhalt_suchen",
     "web_lesen", "web_wiki", "web_suche", "fach_suche", "wetter", "ml_status",
-    "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "skill_laden", "bilder_suchen", "medien_suchen",
+    "gedaechtnis_suchen", "gedaechtnis_lesen", "gedaechtnis_status", "netz_suchen", "skill_laden", "bilder_suchen", "medien_suchen",
     "prompt_suchen", "prompt_pakete",
     # Browser-Hand: die offene Seite im Chrome-Tab nur ansehen
     "browser_ansehen",

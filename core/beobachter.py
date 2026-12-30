@@ -33,12 +33,14 @@ _dateien: OrderedDict[str, dict] = OrderedDict()
 _ordner: OrderedDict[str, dict] = OrderedDict()
 _umgebung: dict = {}
 _letzte_runde = 0.0
+_letzter_befehl = 0.0                 # wann zuletzt ein Befehl oder Code lief: kann Dateien geändert haben
 letzter_kurz: list[str] = []          # Kurzfassung des letzten Rundenhinweises (für die Anzeige)
 
 
 def zuruecksetzen() -> None:
-    global _letzte_runde
+    global _letzte_runde, _letzter_befehl
     with _lock:
+        _letzter_befehl = 0.0
         _dateien.clear()
         _ordner.clear()
         _umgebung.clear()
@@ -150,7 +152,12 @@ def gelesen(pfad) -> str:
     if alt["text"] is not None and alt["text"] == neu["text"]:
         return ""
     return (f"🔄 Diese Datei hat sich seit deinem letzten Lesen ({_vor(time.time() - alt['zeit'])}) "
-            f"geändert – nicht durch dich: {_aenderung(alt, neu, Path(pfad).name)}\n\n")
+            f"geändert – {_urheber(alt['zeit'])}: {_aenderung(alt, neu, Path(pfad).name)}\n\n")
+
+
+def _urheber(seit: float) -> str:
+    """Was ein Befehl geändert hat, ist nicht zu sehen – dann keine falsche Aussage."""
+    return "vielleicht durch deinen Befehl oder Code" if _letzter_befehl >= seit else "nicht durch dich"
 
 
 def _eigene_wurzeln() -> set[str]:
@@ -253,7 +260,8 @@ def runde_hinweis(umgebung: dict | None = None, jetzt: float | None = None) -> s
         dateien = list(_dateien.items())
         ordner = list(_ordner.items())
     geaendert = []
-    weitere = 0                                        # über MAX_MELDUNGEN: nur gezählt, ohne Unterschied
+    seit = jetzt                                       # ältester Blick auf etwas Geändertes
+    weitere = 0                                       # über MAX_MELDUNGEN: nur gezählt, ohne Unterschied
     for s, alt in reversed(dateien):                   # zuletzt gesehene zuerst
         try:
             st = os.stat(s)
@@ -267,6 +275,7 @@ def runde_hinweis(umgebung: dict | None = None, jetzt: float | None = None) -> s
             with _lock:
                 _merken(_dateien, s, {**neu, "zeit": alt["zeit"]})
             continue
+        seit = min(seit, alt["zeit"])
         if len(geaendert) < MAX_MELDUNGEN:
             geaendert.append(f"- Datei {s} ({'gelesen ' + _vor(jetzt - alt['zeit'])}): "
                              f"{_aenderung(alt, neu, Path(s).name)}")
@@ -285,12 +294,14 @@ def runde_hinweis(umgebung: dict | None = None, jetzt: float | None = None) -> s
         try:
             mtime = os.stat(s).st_mtime_ns
         except OSError:
+            seit = min(seit, alt["zeit"])
             geaendert.append(f"- Ordner {s}: nicht mehr da")
             kurz.append(f"Ordner {Path(s).name} weg")
             with _lock:
                 _ordner.pop(s, None)
             continue
         if mtime != alt["mtime"]:
+            seit = min(seit, alt["zeit"])
             geaendert.append(f"- Ordner {s}: Inhalt geändert (neu ansehen mit ordner_auflisten)")
             kurz.append(f"Ordner {Path(s).name} geändert")
             with _lock:
@@ -304,12 +315,22 @@ def runde_hinweis(umgebung: dict | None = None, jetzt: float | None = None) -> s
     letzter_kurz = kurz
     if not punkte:
         return ""
-    return ("\n\n[System] 🔄 Seit deinem letzten Blick hat sich etwas geändert (nicht durch dich). Bedenke es "
+    return (f"\n\n[System] 🔄 Seit deinem letzten Blick hat sich etwas geändert ({_urheber(seit)}). Bedenke es "
             "beim Denken – was du vorher gesehen hast, stimmt so vielleicht nicht mehr:\n" + "\n".join(punkte))
+
+
+def _endziel(act: dict) -> Path:
+    """Wo die Datei nach Verschieben/Kopieren liegt: Ist „nach“ ein Ordner, dann darin unter ihrem Namen."""
+    nach = Path(str(act["nach"]))
+    darin = nach / Path(str(act.get("von") or "")).name
+    return darin if nach.is_dir() and darin.exists() else nach
 
 
 def nach_werkzeug(tool: str, act: dict, text: str, ok) -> str:
     """Nach jedem Werkzeug aufrufen. Gibt einen Hinweis zurück, der VOR das Ergebnis gehört (oder leer)."""
+    global _letzter_befehl
+    if tool in ("befehl", "code_ausfuehren"):          # auch ein gescheiterter kann schon etwas geändert haben
+        _letzter_befehl = time.time()
     if ok is not True:
         return ""
     try:
@@ -317,16 +338,19 @@ def nach_werkzeug(tool: str, act: dict, text: str, ok) -> str:
             return gelesen(act["pfad"])
         if tool == "ordner_auflisten":
             return gelistet(act.get("pfad") or ".", namen_aus_liste(text))
-        if tool in ("datei_schreiben", "datei_bearbeiten", "pdf_erstellen") and act.get("pfad"):
+        if tool in ("datei_schreiben", "datei_bearbeiten") and act.get("pfad"):
             selbst_geaendert(act["pfad"])
+        elif tool == "pdf_erstellen" and act.get("pfad"):
+            import pdfgen
+            selbst_geaendert(pdfgen.ziel_pfad(act["pfad"]))
         elif tool == "loeschen" and act.get("pfad"):
             entfernt(act["pfad"])
         elif tool == "verschieben" and act.get("von"):
             entfernt(act["von"])
             if act.get("nach"):
-                selbst_geaendert(act["nach"])
+                selbst_geaendert(_endziel(act))
         elif tool == "datei_kopieren" and act.get("nach"):
-            selbst_geaendert(act["nach"])
+            selbst_geaendert(_endziel(act))
         elif tool == "ordner_erstellen" and act.get("pfad"):
             with _lock:
                 _ordner_nachziehen(_schluessel(Path(str(act["pfad"])).parent))

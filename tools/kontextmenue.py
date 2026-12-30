@@ -478,10 +478,17 @@ def antwort(warte_s: float = 0.6, ordner: Path | None = None, starten: bool = Tr
     return pfad
 
 
+def _laufwerk_richten(pfad: str) -> str:
+    """Windows übergibt eine Laufwerkswurzel als "C:\\" – die Zerlegung der Befehlszeile liest das \\" am Ende als
+    Anführungszeichen, und es kommt C:" an."""
+    pfad = pfad.rstrip('"')
+    return pfad + "\\" if len(pfad) == 2 and pfad[1] == ":" else pfad
+
+
 def waechterscan(pfad: str) -> int:
     """Rechtsklick „Wächter-Scan“: Auswahl einsammeln (ein Fenster für alle markierten Einträge) und prüfen."""
     from wache import waechterscan as WS
-    auswahl = WS.sammeln(pfad)
+    auswahl = WS.sammeln(_laufwerk_richten(pfad))
     if auswahl is None:                    # ein anderer Prozess derselben Auswahl prüft
         return 0
     import waechterscan_fenster

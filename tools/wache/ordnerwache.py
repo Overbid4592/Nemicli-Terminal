@@ -6,7 +6,8 @@ Ablage: <Schlüsselordner>\\ordnerwache\\ – Datei-Werkzeuge und Befehle der KI
   quarantaene.json  Einträge der Quarantäne; schreibt nur der Dienst
   auftraege\\        Klicks aus dem Fenster (übernehmen, zurückholen, drin lassen); führt der Dienst aus
   schluessel.bin    AES-Schlüssel im Windows-Schloss (DPAPI)
-  tresor\\<id>\\     Kopien und Verzeichnis (index.bin) je Ordner
+  tresor\\<id>\\     Kopien, Verzeichnis (index.bin) und noch nicht Lesbares (rest.bin) je Ordner; rest.bin
+                    entsteht nur nach vollständigem Einlesen
   quarantaene\\      isolierte Dateien
 Kopien, Verzeichnisse und isolierte Dateien sind mit AES-256-GCM verschlüsselt (Stücke zu 4 MiB, Zähler und
 Ende im Nonce: vertauschte oder abgeschnittene Stücke fallen auf).
@@ -30,7 +31,10 @@ import threading
 import time
 import uuid
 from fnmatch import fnmatch
+from itertools import islice
 from pathlib import Path
+
+from .zeichen import beobachter_tot, watchdog_haerten
 
 STUECK = 4 << 20
 MAX_KOPIE = 512 << 20              # größere Dateien: nur SHA-256, keine Kopie
@@ -42,6 +46,8 @@ VERSUCHE = 20                      # gesperrte Datei: so oft erneut versuchen (a
 VOLLPRUEFUNG_S = 600
 LEBENSZEICHEN_S = 30               # älterer Stand: Dienst läuft nicht
 MAX_ERLEDIGT = 300
+ALTBESTAND_MIN = 20                # ab so vielen unbekannten Dateien gilt ein altes Verzeichnis als unvollständig
+WIEDER_MELDEN_S = 600              # dieselbe Veränderung höchstens so oft erneut melden
 _KOPF = b"NWO1"
 _EIGENE_ENDUNG = ".nemiow"
 # Arbeitsdateien von Windows und Programmen: kommen und gehen ständig, sind keine Inhalte
@@ -71,7 +77,7 @@ def _json_schreiben(name: str, daten) -> None:
     pfad = basis() / name
     pfad.parent.mkdir(parents=True, exist_ok=True)
     tmp = pfad.with_name(f"{pfad.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(daten, indent=1), encoding="utf-8")
     for _ in range(20):                    # das Fenster liest gerade: kurz warten
         try:
             os.replace(tmp, pfad)
@@ -259,6 +265,7 @@ def ordner_entfernen(oid: str) -> bool:
 
 
 AUFTRAEGE = ("uebernehmen", "zurueck", "bleibt")
+WARTET = "Wartet, bis der Ordner eingelesen ist."
 
 
 def auftrag(eintrag: str, art: str) -> bool:
@@ -415,7 +422,18 @@ class _Ordner:
         self.schmutzig = False
         self.status, self.text, self.fortschritt = "liest_ein", "", -1
         self.geprueft = 0.0
+        self.warten_bis = 0.0                      # Einlesen frühestens dann wieder versuchen
         self.offen: dict[str, list] = {}           # rel -> [letztes Ereignis, Versuche]
+        self.unklar: set[str] = set()              # beim Einlesen nicht lesbar (Datei oder Ordner): nicht „neu“
+        self.altbestand = False                    # Verzeichnis ohne rest.bin: Vollständigkeit unbekannt
+        self._rest_abgelegt: set[str] | None = None
+
+    def ist_unklar(self, rel: str) -> bool:
+        while rel:
+            if rel in self.unklar:
+                return True
+            rel = os.path.dirname(rel)
+        return False
 
     def rel(self, pfad: str) -> str | None:
         """Pfad relativ zum Ordner; Kurzschreibweisen (C:\\PROGRA~1) werden erst aufgelöst."""
@@ -433,14 +451,35 @@ class _Ordner:
         if not datei.exists():
             return False
         d = json.loads(_daten_entschluesseln(datei).decode("utf-8"))
-        self.index = d if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            raise ValueError("Verzeichnis hat ein fremdes Format")
+        self.index = d
+        try:
+            rest = json.loads(_daten_entschluesseln(self.tresor / "rest.bin").decode("utf-8"))
+            self.unklar = {str(r) for r in rest}
+            self._rest_abgelegt, self.altbestand = set(self.unklar), False
+        except Exception:                          # fehlt bei älteren Ständen
+            self.unklar, self._rest_abgelegt, self.altbestand = set(), None, True
         return True
 
-    def index_speichern(self) -> None:
-        if self.schmutzig:
-            _daten_verschluesseln(json.dumps(self.index, ensure_ascii=False).encode("utf-8"),
-                                  self.tresor / "index.bin")
-            self.schmutzig = False
+    def index_speichern(self, vollstaendig: bool = False) -> None:
+        """Schreibt nur ein vollständiges Verzeichnis (geladen oder gerade fertig eingelesen): Was darin fehlt, gilt
+        beim nächsten Start als neu und käme in die Quarantäne."""
+        if not self.schmutzig or not (self.geladen or vollstaendig):
+            return
+        # Offenes vor dem Verzeichnis vermerken und erst danach streichen: Ein Abbruch dazwischen macht nichts „neu“.
+        if not self.altbestand:
+            alt = self._rest_abgelegt
+            if alt is None or self.unklar - alt:
+                self._rest_schreiben(self.unklar | (alt or set()))
+        _daten_verschluesseln(json.dumps(self.index).encode("utf-8"), self.tresor / "index.bin")
+        if not self.altbestand and self._rest_abgelegt != self.unklar:
+            self._rest_schreiben(self.unklar)
+        self.schmutzig = False
+
+    def _rest_schreiben(self, rest: set[str]) -> None:
+        _daten_verschluesseln(json.dumps(sorted(rest)).encode("utf-8"), self.tresor / "rest.bin")
+        self._rest_abgelegt = set(rest)
 
 
 class Ordnerwache:
@@ -454,6 +493,7 @@ class Ordnerwache:
         self._ende = threading.Event()
         self._observer = None
         self._beobachtet: tuple = ()
+        self._beobachter_wieder = 0.0                  # nach einem gescheiterten Start frühestens dann erneut
         self._liste_stand: tuple | None = ()           # () = noch nie gelesen, None = Datei fehlt
         self._liste_fehler = False
         self._eintraege: list[dict] | None = None
@@ -504,13 +544,17 @@ class Ordnerwache:
             if not aktiv or not o.an:
                 o.status = "aus" if not o.an else "pause"
                 continue
-            if not o.geladen:
-                self._einlesen(o)
-                continue
-            self._offene(o)
-            if time.time() - o.geprueft > VOLLPRUEFUNG_S:
-                self._vollpruefung(o)
-            o.index_speichern()
+            try:                                    # ein Fehler in einem Ordner hält die übrigen nicht auf
+                if not o.geladen:
+                    if time.time() >= o.warten_bis:
+                        self._einlesen(o)
+                    continue
+                self._offene(o)
+                if time.time() - o.geprueft > VOLLPRUEFUNG_S:
+                    self._vollpruefung(o)
+                o.index_speichern()
+            except Exception as exc:
+                _vermerken(f"Ordnerwache: {o.id}: {type(exc).__name__}: {exc}")
         if aktiv:
             self._beobachter_abgleichen()
         self._stand_schreiben(aktiv)
@@ -555,8 +599,11 @@ class Ordnerwache:
 
     # -- Beobachter
     def _beobachter_abgleichen(self) -> None:
-        soll = tuple(sorted(str(o.pfad) for o in self.ordner.values() if o.an and o.geladen))
-        if soll == self._beobachtet and (self._observer is not None or not soll):
+        soll = tuple(sorted(str(o.pfad) for o in self.ordner.values() if o.an and o.geladen
+                            and o.pfad.is_dir()))         # ein fehlender Ordner nähme sonst allen die Echtzeit
+        if soll == self._beobachtet and (not soll or (self._observer is not None and not beobachter_tot(self._observer))):
+            return
+        if time.monotonic() < self._beobachter_wieder:
             return
         self._beobachter_stopp()
         if not soll:
@@ -564,6 +611,7 @@ class Ordnerwache:
         from watchdog.events import FileSystemEventHandler
         from watchdog.observers import Observer
         wache = self
+        watchdog_haerten()
 
         class _H(FileSystemEventHandler):
             def on_any_event(self, e):
@@ -577,7 +625,13 @@ class Ordnerwache:
                 self._observer.schedule(_H(), p, recursive=True)
             except (OSError, PermissionError) as exc:
                 _vermerken(f"Ordnerwache: {p} nicht beobachtbar ({exc})")
-        self._observer.start()
+        try:
+            self._observer.start()
+        except Exception as exc:                     # ohne Echtzeit bleibt die Vollprüfung
+            _vermerken(f"Ordnerwache: Beobachter nicht gestartet ({type(exc).__name__}: {exc})")
+            self._beobachter_stopp()
+            self._beobachter_wieder = time.monotonic() + 30
+            return
         self._beobachtet = soll
         for o in self.ordner.values():              # was zwischen Einlesen und Beobachten geschah
             o.geprueft = 0.0
@@ -611,11 +665,16 @@ class Ordnerwache:
         if not o.pfad.is_dir():
             o.status, o.text = "fehler", "Den Ordner gibt es nicht mehr."
             return
-        dateien = list(self._dateien(o))
+        nicht_lesbar: list[str] = []
+        dateien = list(islice(self._dateien(o, nicht_lesbar), MAX_DATEIEN + 1))
+        if "." in nicht_lesbar:                      # ein leeres Verzeichnis machte später alles „neu“
+            o.status, o.text = "fehler", "Der Ordner ist gerade nicht lesbar."
+            return
         if len(dateien) > MAX_DATEIEN:
             o.status, o.text = "fehler", f"Mehr als {MAX_DATEIEN:,} Dateien – zu groß zum Bewachen.".replace(",", ".")
+            o.warten_bis = time.time() + VOLLPRUEFUNG_S
             return
-        o.status, o.index = "liest_ein", {}
+        o.status, o.index, o.unklar, o.altbestand = "liest_ein", {}, set(nicht_lesbar), False
         for i, rel in enumerate(dateien):
             if self._ende.is_set():
                 return
@@ -624,17 +683,25 @@ class Ordnerwache:
                 self._stand_schreiben(True)
             try:
                 self._aufnehmen(o, rel)
+            except FileNotFoundError:
+                continue
             except OSError as exc:
+                o.unklar.add(rel)                    # gesperrt: wird aufgenommen, sobald sie lesbar ist
                 _vermerken(f"Ordnerwache: {rel} nicht eingelesen ({exc})")
         o.schmutzig = True
-        o.index_speichern()
+        o.index_speichern(vollstaendig=True)
         o.geladen, o.status, o.fortschritt, o.geprueft = True, "bewacht", -1, time.time()
         o.text = ""
         n = len(o.index)
         self._meldungen.append(f"„{o.name}“ eingelesen ({n} Datei{'' if n == 1 else 'en'}) – wird jetzt bewacht")
 
-    def _dateien(self, o: _Ordner):
-        for wurzel, ordner, namen in os.walk(o.pfad, followlinks=False):
+    def _dateien(self, o: _Ordner, nicht_lesbar: list[str] | None = None):
+        """Dateien relativ zum Ordner; nicht lesbare Unterordner landen in `nicht_lesbar`."""
+        def fehler(exc: OSError) -> None:
+            if nicht_lesbar is not None and exc.filename and not isinstance(exc, FileNotFoundError):
+                nicht_lesbar.append(os.path.relpath(exc.filename, o.pfad))
+
+        for wurzel, ordner, namen in os.walk(o.pfad, onerror=fehler, followlinks=False):
             ordner[:] = [n for n in ordner if not os.path.islink(os.path.join(wurzel, n))]
             for n in namen:
                 if not _ausnahme(n):
@@ -684,28 +751,52 @@ class Ordnerwache:
                         o.offen.setdefault(rel, [jetzt, versuche + 1])
                 else:
                     self._melden_gesperrt(o, rel)
-            except OSError as exc:
-                _vermerken(f"Ordnerwache: {rel}: {exc}")
+            except Exception as exc:
+                _vermerken(f"Ordnerwache: {rel}: {type(exc).__name__}: {exc}")
 
     def _vollpruefung(self, o: _Ordner) -> None:
         if not o.pfad.is_dir():
             o.status, o.text = "fehler", "Den Ordner gibt es nicht mehr."
             o.geprueft = time.time()
             return
+        nicht_lesbar: list[str] = []
         gesehen = set()
-        for rel in self._dateien(o):
+        if o.altbestand:
+            self._altbestand_ergaenzen(o)
+        for rel in self._dateien(o, nicht_lesbar):
             gesehen.add(rel)
             try:
                 self._abgleichen(o, rel)
             except PermissionError:
+                if rel not in o.index and o.ist_unklar(rel) and rel not in o.unklar:
+                    o.unklar.add(rel)                # ihr Ordner wird gleich gestrichen, sie bleibt vermerkt
+                    o.schmutzig = True
                 with self._lock:
                     o.offen.setdefault(rel, [time.monotonic(), 0])
-            except OSError:
-                pass
+            except Exception as exc:
+                _vermerken(f"Ordnerwache: {rel}: {type(exc).__name__}: {exc}")
         for rel in [r for r in o.index if r not in gesehen]:
-            self._abgleichen(o, rel)
+            try:
+                self._abgleichen(o, rel)
+            except Exception as exc:
+                _vermerken(f"Ordnerwache: {rel}: {type(exc).__name__}: {exc}")
+        erledigt = {r for r in o.unklar if r not in nicht_lesbar
+                    and ((o.pfad / r).is_dir() or not os.path.lexists(o.pfad / r))}
+        if erledigt:
+            o.unklar -= erledigt
+            o.schmutzig = True
         o.geprueft = time.time()
         o.status, o.text = "bewacht", ""
+
+    def _altbestand_ergaenzen(self, o: _Ordner) -> None:
+        """Ältere Verzeichnisse sagen nicht, ob das Einlesen fertig wurde. Fehlen darin viele Dateien, wurde es
+        vermutlich abgebrochen: Sie werden nachgetragen statt in die Quarantäne verschoben. Gilt nur einmal."""
+        fehlt = {r for r in self._dateien(o) if r not in o.index}
+        if len(fehlt) > max(ALTBESTAND_MIN, len(o.index) // 10):
+            o.unklar |= fehlt
+            self._meldungen.append(f"„{o.name}“: {len(fehlt)} Dateien nachträglich eingelesen – das erste Einlesen war "
+                                   "nicht fertig geworden")
+        o.altbestand, o.schmutzig = False, True
 
     def _abgleichen(self, o: _Ordner, rel: str) -> None:
         p = o.pfad / rel
@@ -730,6 +821,10 @@ class Ordnerwache:
             return
         st = p.stat()
         if alt is not None and alt["g"] == st.st_size and alt["m"] == st.st_mtime_ns and not alt.get("f"):
+            return
+        if alt is None and o.ist_unklar(rel):               # lag schon beim Einlesen da, war nur nicht lesbar
+            self._aufnehmen(o, rel)
+            o.unklar.discard(rel)
             return
         sha = sha256(p)
         if alt is not None and alt["s"] == sha:
@@ -758,9 +853,27 @@ class Ordnerwache:
             q[:] = [e for e in q if e["id"] not in weg]
         _liste_schreiben("quarantaene.json", q)
 
+    def _bekannt(self, oid: str, rel: str, sha: str) -> list[dict]:
+        return [e for e in self._liste_q() if e.get("ordner") == oid and e.get("rel") == rel
+                and e.get("sha_neu") == sha and e.get("zustand") in ("offen", "bleibt")]
+
     def _schon_gemeldet(self, oid: str, rel: str, sha: str) -> bool:
-        return any(e.get("ordner") == oid and e.get("rel") == rel and e.get("sha_neu") == sha
-                   and e.get("zustand") in ("offen", "bleibt") for e in self._liste_q())
+        """Gemeldet und bewusst im Ordner gelassen (keine Ablage). Isoliertes, das wiederkommt, wird neu behandelt."""
+        return any(not e.get("datei") for e in self._bekannt(oid, rel, sha))
+
+    def _isoliert(self, o: _Ordner, rel: str, art: str, sha: str, groesse: int, name: str, **felder) -> None:
+        """Eintrag zu einer frischen Ablage. Gibt es dieselbe Veränderung schon, übernimmt ihr Eintrag die neue Ablage –
+        sonst füllte ein Programm, das die Datei immer wieder schreibt, die Quarantäne."""
+        e = next((x for x in self._bekannt(o.id, rel, sha) if x.get("datei") and x.get("art") == art), None)
+        if e is None:
+            self._eintrag(o, rel, art, sha_neu=sha, groesse=groesse, datei=name, **felder)
+            return
+        alt, zuletzt = e["datei"], float(e.get("zeit") or 0)
+        e.update(datei=name, zeit=time.time(), groesse=groesse)
+        self._q_speichern()
+        (basis() / "quarantaene" / alt).unlink(missing_ok=True)
+        if e["zustand"] == "offen" and time.time() - zuletzt >= WIEDER_MELDEN_S:
+            self._meldungen.append(f"{Path(rel).name} wieder {ART_TEXT[art]} in „{o.name}“")
 
     def _eintrag(self, o: _Ordner, rel: str, art: str, **felder) -> dict:
         e = {"id": uuid.uuid4().hex[:12], "ordner": o.id, "ordner_name": o.name, "pfad": str(o.pfad / rel),
@@ -790,7 +903,7 @@ class Ordnerwache:
         except OSError:
             (basis() / "quarantaene" / name).unlink(missing_ok=True)
             raise
-        self._eintrag(o, rel, "neu", sha_neu=sha, groesse=groesse, datei=name)
+        self._isoliert(o, rel, "neu", sha, groesse, name)
 
     def _geaendert(self, o: _Ordner, rel: str, p: Path, sha: str, alt: dict) -> None:
         groesse = p.stat().st_size
@@ -805,11 +918,18 @@ class Ordnerwache:
         except OSError:
             (basis() / "quarantaene" / name).unlink(missing_ok=True)
             raise
+        except Exception as exc:                       # Kopie beschädigt: die Datei im Ordner ist unberührt
+            (basis() / "quarantaene" / name).unlink(missing_ok=True)
+            _vermerken(f"Ordnerwache: Kopie von {rel} nicht nutzbar: {type(exc).__name__}: {exc}")
+            if not self._schon_gemeldet(o.id, rel, sha):
+                self._eintrag(o, rel, "geaendert", sha_alt=alt["s"], sha_neu=sha, groesse=groesse,
+                              hinweis="Die Kopie des Originals ist beschädigt – die geänderte Datei liegt noch im Ordner.")
+            return
         st = p.stat()
         alt.update(g=st.st_size, m=st.st_mtime_ns)
         o.schmutzig = True
-        self._eintrag(o, rel, "geaendert", sha_alt=alt["s"], sha_neu=sha, groesse=groesse, datei=name,
-                      hinweis="Das Original liegt wieder im Ordner.")
+        self._isoliert(o, rel, "geaendert", sha, groesse, name, sha_alt=alt["s"],
+                       hinweis="Das Original liegt wieder im Ordner.")
 
     def _geloescht(self, o: _Ordner, rel: str, alt: dict) -> None:
         if alt.get("f"):
@@ -838,8 +958,14 @@ class Ordnerwache:
                 a = json.loads(d.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 a = {}
-            d.unlink(missing_ok=True)
             e = next((x for x in self._liste_q() if x["id"] == a.get("eintrag")), None)
+            if e is not None and a.get("art") in ("uebernehmen", "zurueck") and \
+                    (o := self.ordner.get(e.get("ordner", ""))) is not None and not self._verzeichnis_da(o):
+                if e.get("hinweis") != WARTET:             # Auftrag bleibt liegen, bis das Verzeichnis da ist
+                    e["hinweis"] = WARTET
+                    self._q_speichern()
+                continue
+            d.unlink(missing_ok=True)
             if e is None or a.get("art") not in AUFTRAEGE:
                 continue
             try:
@@ -847,6 +973,16 @@ class Ordnerwache:
             except Exception as exc:
                 e["hinweis"] = f"Hat nicht geklappt: {type(exc).__name__}: {exc}"
             self._q_speichern()
+
+    @staticmethod
+    def _verzeichnis_da(o: _Ordner) -> bool:
+        """Aufträge ändern das Verzeichnis und kommen auch bei Pause oder gleich nach dem Start: vorher laden."""
+        if not o.geladen:
+            try:
+                o.geladen = o.index_laden()
+            except Exception:
+                return False
+        return o.geladen
 
     def _ausfuehren(self, e: dict, art: str) -> str:
         if art == "bleibt":
@@ -871,6 +1007,10 @@ class Ordnerwache:
             return f"Zurückgeholt: {p.name}"
         # übernehmen
         if e["art"] == "geloescht":
+            if o is not None and p.exists():                # inzwischen wieder da: weiter bewachen, nicht „neu“
+                o.geprueft = 0.0
+                e["zustand"] = "uebernommen"
+                return "Die Datei ist wieder da und bleibt bewacht."
             if o is not None:
                 alt = o.index.pop(e["rel"], None)
                 o.schmutzig = True
@@ -891,7 +1031,15 @@ class Ordnerwache:
             rel = o.rel(str(p))
             alt = o.index.get(rel)
             o.index[rel] = {"s": e["sha_neu"], "g": 0, "m": 0, "k": False}
-        herausholen(blob, p, e["sha_neu"])
+        try:
+            herausholen(blob, p, e["sha_neu"])
+        except Exception:
+            if o is not None:                               # sonst ginge die Zuordnung zum Original verloren
+                if alt is None:
+                    o.index.pop(rel, None)
+                else:
+                    o.index[rel] = alt
+            raise
         if o is not None:
             self._aufnehmen(o, rel)
             if alt and alt.get("k") and alt["s"] != e["sha_neu"] and \

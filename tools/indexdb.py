@@ -507,12 +507,13 @@ def _teilen(block: str, platz: int) -> list[str]:
     return raus
 
 
-def _pieces(text: str) -> list[str]:
+def _pieces(text: str, mindestens: int = 20) -> list[str]:
     """Text → Brocken bis CHUNK Zeichen, an Absätzen, Sätzen und Code-Blöcken geschnitten. Folge-Brocken
     tragen vorn, woher sie stammen ([Sprecher] oder [erste Zeile › Überschrift]) – so findet und versteht
-    man sie auch allein. Den Zusammenhang davor und danach liefert die Suche als Nachbarn."""
+    man sie auch allein. Den Zusammenhang davor und danach liefert die Suche als Nachbarn. Kürzeres als
+    `mindestens` Zeichen fällt weg."""
     text = (text or "").strip()
-    if len(text) < 20:
+    if len(text) < max(1, mindestens):
         return []
     if len(text) <= CHUNK:
         return [text]
@@ -545,7 +546,7 @@ def _pieces(text: str) -> list[str]:
                 aktuell = (vorn if raus else "") + t     # der erste Brocken beginnt mit dem Text selbst
     if aktuell:
         raus.append(aktuell)
-    return [p.strip() for p in raus if len(p.strip()) >= 20]
+    return [p.strip() for p in raus if len(p.strip()) >= max(1, mindestens)]
 
 
 def _msg_text(msg: dict) -> str:
@@ -1067,7 +1068,7 @@ def _wenn_geaendert(kind: str, ref: str, text: str, drin: dict, kontext: str) ->
     """Wie _upsert für einen Text, aber eine unveränderte Quelle (gleiche Hashes und Schnitt-Fassung in `drin`,
     siehe _hashes_je_ref) kostet keine Abfrage. Rückgabe: neu eingebettete Brocken."""
     global _kontext
-    pieces = _pieces(text)
+    pieces = _pieces(text, 1 if kind == "note" else 20)        # auch eine sehr kurze Notiz ist ein ganzer Fakt
     if not pieces or drin.get(ref) == [(h, SCHNITT) for h, _p in _reihe(kind, ref, pieces)]:
         return 0
     _kontext = kontext
@@ -3081,13 +3082,18 @@ def _seltene_woerter(con: sqlite3.Connection, woerter: list[str]) -> list[str]:
             return woerter
         zahl = {}
         for w in woerter:
-            n = _wie_im_index(w)
-            if len(w) >= 4:
-                doc = con.execute("SELECT coalesce(sum(doc), 0) FROM temp.fts_woerter WHERE term >= ? AND term <= ?",
-                                  (n, n + chr(0x10FFFF))).fetchone()[0]
-            else:
-                doc = (con.execute("SELECT doc FROM temp.fts_woerter WHERE term = ?", (n,)).fetchone() or (0,))[0]
-            zahl[w] = doc
+            # Der Index legt „main.py“ als zwei Wörter ab; als Phrase ist es höchstens so häufig wie das seltenste.
+            teile = [t for t in re.split(r"[\W_]+", _wie_im_index(w)) if t] or [_wie_im_index(w)]
+            zahlen = []
+            for i, n in enumerate(teile):
+                if len(w) >= 4 and i == len(teile) - 1:         # nur das letzte Wort sucht als Anfang
+                    zahlen.append(con.execute(
+                        "SELECT coalesce(sum(doc), 0) FROM temp.fts_woerter WHERE term >= ? AND term <= ?",
+                        (n, n + chr(0x10FFFF))).fetchone()[0])
+                else:
+                    zahlen.append((con.execute("SELECT doc FROM temp.fts_woerter WHERE term = ?", (n,)).fetchone()
+                                   or (0,))[0])
+            zahl[w] = min(zahlen)
     except sqlite3.Error:
         return woerter
     vorhanden = [w for w in woerter if zahl[w] > 0]

@@ -1,5 +1,5 @@
 """docx.py – Word-Dokumente (.docx) lesen und schreiben: Absätze, Überschriften, Listen, Fett/Kursiv/…, Links,
-Tabellen und eingebettete Bilder. Felder, Kommentare, Änderungsverfolgung und Makros werden nicht übernommen."""
+Tabellen, eingebettete Bilder und der Inhalt von Textfeldern (als Absätze). Felder, Kommentare, Änderungsverfolgung und Makros werden nicht übernommen."""
 from __future__ import annotations
 
 import io
@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape, quoteattr
 from buero.sicher import MAX_BILD, FormatFehler, Paket
 from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, BILD_ENDUNGEN,
                               BESCHRIFTUNG_FARBE, aufgabe_aus_text, bild_endung, bild_masse_pt, farbe_sauber,
-                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
+                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber, zelle_aus_bloecken)
 
 MONO = {"consolas", "courier new", "cascadia mono", "cascadia code", "lucida console", "liberation mono",
         "dejavu sans mono", "source code pro", "monospace"}
@@ -28,7 +28,8 @@ PR = "http://schemas.openxmlformats.org/package/2006/relationships"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 V = "urn:schemas-microsoft-com:vml"
-_W, _R, _PR, _A, _WP, _V = (f"{{{n}}}" for n in (W, R, PR, A, WP, V))
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+_W, _R, _PR, _A, _WP, _V, _MC = (f"{{{n}}}" for n in (W, R, PR, A, WP, V, MC))
 EMU_JE_PT = 12700
 _AUS = {"center": "mitte", "right": "rechts", "end": "rechts", "both": "block", "distribute": "block"}
 _EIN = {v: k for k, v in _AUS.items() if k in ("center", "right", "both")}
@@ -172,14 +173,10 @@ class _Leser:
             for tc in tr.findall(_W + "tc"):
                 inhalt: list = []
                 self._bloecke(tc, inhalt)
-                zelle = []
-                for b in inhalt:                      # verschachtelte Tabellen: als Text-Zeilen
-                    if isinstance(b, Absatz):
-                        zelle.append(b)
-                    elif isinstance(b, Tabelle):
-                        for z in b.zeilen:
-                            zelle.append(Absatz([Lauf(" | ".join(" ".join(a.text for a in c) for c in z))]))
-                zeile.append(zelle)
+                zeile.append(zelle_aus_bloecken(inhalt))
+                breit = tc.find(f"{_W}tcPr/{_W}gridSpan")            # verbundene Zelle: Rest leer, Spalten bleiben
+                if breit is not None and (breit.get(_W + "val") or "").isdigit():
+                    zeile += [[] for _ in range(min(64, int(breit.get(_W + "val"))) - 1)]
             t.zeilen.append(zeile)
         return t
 
@@ -229,7 +226,7 @@ class _Leser:
             elif k.tag == _W + "hyperlink":
                 ziel = self.rels.get(k.get(_R + "id") or "", ("", ""))[0]
                 self._laeufe(k, a, bilder, ziel)
-            elif k.tag in (_W + "ins", _W + "smartTag", _W + "fldSimple", _W + "customXml"):
+            elif k.tag in (_W + "ins", _W + "moveTo", _W + "smartTag", _W + "fldSimple", _W + "customXml"):
                 self._laeufe(k, a, bilder, link)
             elif k.tag == _W + "sdt":
                 inhalt = k.find(_W + "sdtContent")
@@ -274,25 +271,46 @@ class _Leser:
                 a.laeufe.append(Lauf("\t", link=link, **f))
             elif e.tag in (_W + "br", _W + "cr"):
                 a.laeufe.append(Lauf("\n", link=link, **f))
-            elif e.tag in (_W + "drawing", _W + "pict", _W + "object"):
-                self._bild(e, bilder)
+            elif e.tag in (_W + "drawing", _W + "pict", _W + "object", _MC + "AlternateContent"):
+                self._zeichnung(e, bilder)
 
-    def _bild(self, e, bilder: list) -> None:
+    def _zeichnung(self, e, bilder: list) -> None:
+        """Bilder und Textfelder einer Zeichnung; der Inhalt eines Textfelds folgt als eigene Absätze."""
+        kaesten: list = []
+        rids: list[str] = []
+
+        def sammeln(x) -> None:
+            if x.tag == _MC + "AlternateContent":         # dieselbe Zeichnung in zwei Fassungen: nur eine lesen
+                vorher = len(kaesten) + len(rids)
+                for name in ("Choice", "Fallback"):
+                    fassung = x.find(_MC + name)
+                    if fassung is not None and len(kaesten) + len(rids) == vorher:
+                        for k in fassung:
+                            sammeln(k)
+            elif x.tag == _W + "txbxContent":
+                kaesten.append(x)
+            elif x.tag == _A + "blip":
+                rids.append(x.get(_R + "embed") or "")
+            elif x.tag == _V + "imagedata":
+                rids.append(x.get(_R + "id") or "")
+            else:
+                for k in x:
+                    sammeln(k)
+
+        sammeln(e)
         breite = hoehe = 0.0
         ext = next(e.iter(_WP + "extent"), None)
-        if ext is not None:
+        if ext is not None and len(rids) == 1 and not kaesten:
             try:
                 breite, hoehe = int(ext.get("cx") or 0) / EMU_JE_PT, int(ext.get("cy") or 0) / EMU_JE_PT
             except ValueError:
                 pass
-        rid = ""
-        blip = next(e.iter(_A + "blip"), None)
-        if blip is not None:
-            rid = blip.get(_R + "embed") or ""
-        else:
-            vml = next(e.iter(_V + "imagedata"), None)
-            if vml is not None:
-                rid = vml.get(_R + "id") or ""
+        for rid in rids:
+            self._bild(rid, breite, hoehe, bilder)
+        for kasten in kaesten:
+            self._bloecke(kasten, bilder)
+
+    def _bild(self, rid: str, breite: float, hoehe: float, bilder: list) -> None:
         ziel, modus = self.rels.get(rid, ("", ""))
         if not ziel or modus.lower() == "external":           # nie nachladen
             return
@@ -465,7 +483,7 @@ class _Schreiber:
             laeufe = self.lauf(Lauf(AUFGABE_ZEICHEN[a.aufgabe] + " ")) + laeufe
         return f"<w:p>{f'<w:pPr>{ppr}</w:pPr>' if ppr else ''}{laeufe}</w:p>"
 
-    def bild(self, b: Bild) -> str:
+    def bild(self, b: Bild, max_breite_pt: float = 450.0) -> str:
         if b.endung not in BILD_ENDUNGEN:
             return ""
         nr = len(self.medien) + 1
@@ -473,7 +491,7 @@ class _Schreiber:
         self.medien.append((name, b.daten))
         rid = self._rid()
         self.rels.append(f'<Relationship Id="{rid}" Type="{R}/image" Target="media/{name}"/>')
-        breite, hoehe = bild_masse_pt(b)
+        breite, hoehe = bild_masse_pt(b, max_breite_pt)
         cx, cy = round(breite * EMU_JE_PT), round(hoehe * EMU_JE_PT)
         return (f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
                 f'<wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{nr}" name="Bild {nr}"/>'
@@ -494,7 +512,8 @@ class _Schreiber:
             zellen = []
             for i in range(spalten):
                 absaetze = z[i] if i < len(z) else []
-                inhalt = "".join(self.absatz(a, False) for a in absaetze) or "<w:p/>"
+                inhalt = "".join(self.bild(a, 450 / spalten) if isinstance(a, Bild) else self.absatz(a, False)
+                                 for a in absaetze) or "<w:p/>"
                 zellen.append(f'<w:tc><w:tcPr><w:tcW w:w="{breite}" w:type="dxa"/></w:tcPr>{inhalt}</w:tc>')
             zeilen.append("<w:tr>" + "".join(zellen) + "</w:tr>")
         return (f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr>'

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import BERICHTE, ORDNER, ordner_anlegen
 from . import vollscan as VS
+from .zeichen import Verbindung, sauber
 
 AUSWAHL = ORDNER / "waechterscan_auswahl"
 SPERRE = "sammler.lock"
@@ -44,7 +45,8 @@ def sammeln(pfad: str, *, ordner: Path | None = None, ruhe_s: float = SAMMEL_RUH
     """Pfad ablegen; der erste Prozess bekommt die ganze Auswahl, alle anderen None."""
     ordner = ordner or AUSWAHL
     ordner.mkdir(parents=True, exist_ok=True)
-    (ordner / f"{time.time_ns()}_{os.getpid()}.pfad").write_text(pfad, encoding="utf-8")
+    (ordner / f"{time.time_ns()}_{os.getpid()}.pfad").write_text(pfad, encoding="utf-8",
+                                                                        errors="surrogatepass")
     sperre = ordner / SPERRE
     try:
         if sperre.exists() and time.time() - sperre.stat().st_mtime > SPERRE_ALT_S:
@@ -69,7 +71,7 @@ def sammeln(pfad: str, *, ordner: Path | None = None, ruhe_s: float = SAMMEL_RUH
         pfade = []
         for datei in sorted(ordner.glob("*.pfad")):
             try:
-                pfade.append(datei.read_text(encoding="utf-8").strip())
+                pfade.append(datei.read_text(encoding="utf-8", errors="surrogatepass").strip())
                 datei.unlink()
             except OSError:
                 continue
@@ -243,6 +245,7 @@ class Ergebnis:
     funde: list[Fund] = field(default_factory=list)
     luecken: list[tuple[str, str]] = field(default_factory=list)
     abgebrochen: bool = False
+    fehler: str = ""                     # warum der Lauf nicht fertig wurde
 
     def zaehlen(self) -> dict[str, int]:
         z = {ROT: 0, GELB: 0, GRUEN: 0}
@@ -258,7 +261,8 @@ def _vollscan_verbinden() -> sqlite3.Connection | None:
     try:
         if not VS.DB.exists():
             return None
-        return sqlite3.connect(f"file:{VS.DB}?mode=ro", uri=True, timeout=5, check_same_thread=False)
+        return sqlite3.connect(f"file:{VS.DB}?mode=ro", uri=True, timeout=5, check_same_thread=False,
+                               factory=Verbindung)
     except sqlite3.Error:
         return None
 
@@ -271,9 +275,10 @@ def _schutzliste():
         return None
 
 
-def laufen(pfade: list[str], *, abbruch=lambda: False, fortschritt=None) -> Ergebnis:
-    """Alle Pfade prüfen; `fortschritt(n, pfad)` nach jeder Datei."""
-    erg = Ergebnis(pfade=list(pfade))
+def laufen(pfade: list[str], *, abbruch=lambda: False, fortschritt=None, erg: Ergebnis | None = None) -> Ergebnis:
+    """Alle Pfade prüfen; `fortschritt(n, pfad)` nach jeder Datei. Ein mitgegebenes `erg` behält die Funde auch dann,
+    wenn der Lauf mit einem Fehler endet."""
+    erg = erg if erg is not None else Ergebnis(pfade=list(pfade))
     c = _vollscan_verbinden()
     liste = _schutzliste()
     try:
@@ -281,7 +286,11 @@ def laufen(pfade: list[str], *, abbruch=lambda: False, fortschritt=None) -> Erge
             if luecke:
                 erg.luecken.append((p, luecke))
                 continue
-            erg.funde.append(pruefen(p, vollscan_db=c, schutzliste=liste))
+            try:
+                erg.funde.append(pruefen(p, vollscan_db=c, schutzliste=liste))
+            except Exception as exc:                      # eine Datei hält die übrigen nicht auf
+                erg.luecken.append((p, f"nicht prüfbar ({type(exc).__name__}: {exc})"))
+                continue
             if fortschritt:
                 fortschritt(len(erg.funde), p)
         erg.abgebrochen = abbruch()
@@ -305,6 +314,8 @@ def bericht(erg: Ergebnis) -> str:
     zeilen = [f"# 🛡 Wächter-Scan {datetime.fromtimestamp(erg.start):%d.%m.%Y %H:%M}", "",
               f"**Geprüft:** {', '.join(erg.pfade)}", "",
               f"**Ergebnis:** {zusammenfassung(erg)} · {erg.ende - erg.start:.1f} s", ""]
+    if erg.fehler:
+        zeilen += [f"⚠ Der Scan wurde nicht fertig: {erg.fehler}", ""]
     auff = erg.auffaellig()
     if auff:
         zeilen += ["## Auffällig", ""]
@@ -331,7 +342,7 @@ def bericht_speichern(erg: Ergebnis, ordner: Path | None = None) -> Path:
         ordner_anlegen()
     ordner.mkdir(parents=True, exist_ok=True)
     pfad = ordner / f"Waechterscan_{datetime.fromtimestamp(erg.start):%Y-%m-%d_%H-%M-%S}.md"
-    pfad.write_text(bericht(erg), encoding="utf-8")
+    pfad.write_text(sauber(bericht(erg)), encoding="utf-8")
     return pfad
 
 

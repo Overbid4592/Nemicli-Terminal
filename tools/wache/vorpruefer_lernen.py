@@ -584,7 +584,13 @@ def laeuft() -> dict | None:
         return None
     try:
         import psutil
-        return d if psutil.pid_exists(int(d.get("pid", 0))) else None
+        pid, start = int(d.get("pid", 0)), float(d.get("start") or 0)
+        if not psutil.pid_exists(pid):
+            return None
+        try:                                     # später gestartet als der Eintrag: ein anderer Prozess mit dieser PID
+            return None if start and psutil.Process(pid).create_time() > start + 2 else d
+        except psutil.NoSuchProcess:
+            return None
     except Exception:
         return d
 

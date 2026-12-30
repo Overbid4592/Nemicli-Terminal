@@ -199,7 +199,7 @@ def _testlauf() -> bool:
 def _log(text: str) -> None:
     try:
         TRAINING_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with open(TRAINING_LOG, "a", encoding="utf-8") as f:
+        with open(TRAINING_LOG, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | {text}\n")
     except OSError:
         pass
@@ -290,6 +290,7 @@ class Motor:
         self._lock = threading.RLock()
         # (regel, subjekt) → (alarm-id, zeit, Schwere des ersten Alarms)
         self._zuletzt: dict[tuple[str, str], tuple[str, float, int]] = {}
+        self._geschrieben: set[str] = set()           # Alarm-ids, die schon in der Datenbank standen
         self._gedaempft: dict[tuple[str, str], tuple[int, int]] = {}     # → (Anzahl harmlos, höchste Schwere)
         self._belastet: dict[tuple[int, float], float] = {}             # Ketten mit Alarm (PID, Start) → Zeit
         self._offene_pfade: set[str] = set()
@@ -740,6 +741,9 @@ class Motor:
                 self._sensor_fehler("alarme", f"{len(alarme) - MAX_STAPEL} Alarme verworfen (nicht schreibbar)")
                 del alarme[:-MAX_STAPEL]
             self.speicher.alarme_schreiben(alarme)
+            if len(self._geschrieben) > 5000:
+                self._geschrieben &= {v[0] for v in self._zuletzt.values()}
+            self._geschrieben.update(a.id for a in alarme)
             schnappschuss_planen(self.speicher, alarme)
             self.alarme += len(alarme)
             for cb in self.bei_alarm:
@@ -941,6 +945,8 @@ class Motor:
                 except Exception as exc:                  # Zählen gescheitert: Alarm lieber neu zeigen
                     self._fehler("alarm-zaehlen", exc)
                     stand = "beurteilt"
+                if stand == "fehlt" and alt[0] in self._geschrieben:
+                    stand = "beurteilt"                   # gelöscht, nicht nur noch ungeschrieben: neuer Alarm
                 if stand != "beurteilt":
                     self._zuletzt[key] = (alt[0], a.zeit, alt[2])   # gleitend: solange es weitergeht, EIN Alarm
                     self.verdichtet += 1
@@ -1163,7 +1169,8 @@ class Motor:
             bekannt = self.speicher.inventar_ids()
             weg = self.speicher.inventar_weg_ids()
             arten = self.speicher.inventar_arten()
-            ergebnis = self.speicher.inventar_abgleichen(eintraege)
+            ohne_stand = self.speicher.inventar_ohne_stand(eintraege, self.inventar.gescheitert)
+            ergebnis = self.speicher.inventar_abgleichen(eintraege, gescheitert=self.inventar.gescheitert)
         erster = not bekannt
         ergebnis["erster"] = erster
         ergebnis["sekunden"] = round(self.inventar.dauer, 2)
@@ -1189,7 +1196,7 @@ class Motor:
                                        f"Systeminventar aufgenommen: {ergebnis['gesamt']} Einträge ({zusammen})",
                                        extra={"erster": True, **ergebnis["zaehlung"]}))
         # Erster Scan oder neue Art: nur der Ausgangsstand, gemeldet wird daraus nur Unsicheres der Schutzlage
-        ereignisse += neue_als_ereignisse(eintraege, bekannt, arten, weg)
+        ereignisse += neue_als_ereignisse(eintraege, bekannt, arten, weg, ohne_stand)
         self._inventar_melden(ereignisse)
         _protokoll("wache_inventar", "Systeminventar gescannt",
                    ergebnis=f"{ergebnis['gesamt']} Einträge, {ergebnis['neu']} neu, "
@@ -1273,14 +1280,16 @@ class Motor:
         Geräte, Erweiterungen, UDP. Der übrige Inventar-Stand bleibt unberührt."""
         from .schutzlage import ARTEN
         fehler: list[str] = []
-        eintraege = self.inventar.nur_schutzlage(fehler)
+        gescheitert: set[str] = set()
+        eintraege = self.inventar.nur_schutzlage(fehler, gescheitert)
         with self._inventar_lock:
             bekannt = self.speicher.inventar_ids()
             weg = self.speicher.inventar_weg_ids()
             arten = self.speicher.inventar_arten()
-            ergebnis = self.speicher.inventar_abgleichen(eintraege, set(ARTEN))
+            ohne_stand = self.speicher.inventar_ohne_stand(eintraege, gescheitert)
+            ergebnis = self.speicher.inventar_abgleichen(eintraege, set(ARTEN), gescheitert)
         # Ohne jedes Inventar fehlt der Ausgangsstand der übrigen Arten: dann nur die Schutzlage aufnehmen
-        self._inventar_melden(neue_als_ereignisse(eintraege, bekannt, arten, weg))
+        self._inventar_melden(neue_als_ereignisse(eintraege, bekannt, arten, weg, ohne_stand))
         for f in fehler:                                   # sichtbar in der Statuszeile „Fehler: …“
             self._sensor_fehler("schutzlage", str(f))
         ergebnis["fehler"] = fehler

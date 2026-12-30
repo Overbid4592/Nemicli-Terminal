@@ -379,6 +379,7 @@ def set_name(p: Persoenlichkeit, name: str) -> None:
     else:
         lines.insert(0, f"# {name}")
     _write_lines(p, lines)
+    _dateien_umbenennen(p.name, name, p.key)
     _index_umbenennen(p.name, name, p.key)
 
 
@@ -508,6 +509,7 @@ def duplicate(p: Persoenlichkeit, name: str) -> Path:
     """Kopie unter neuem Namen – auch von Nemi (so wird die Eingebaute editierbar)."""
     DIR.mkdir(parents=True, exist_ok=True)
     name = _eindeutiger_name(name.strip() or f"{p.name} Kopie")
+    _altes_beiseite(name)
     if p.path is not None:
         lines = p.path.read_text(encoding="utf-8").splitlines()
         i = _find(lines, "# ")
@@ -538,6 +540,34 @@ def _index_austragen(ordner: str, beiseite: Path | None) -> None:
         indexdb.profil_austragen(ordner, beiseite)
     except Exception:
         pass
+
+
+def _altes_beiseite(name: str) -> None:
+    """Sicherungen einer früheren gleichnamigen Persönlichkeit weglegen, bevor eine neue den Namen bekommt –
+    sonst stellte charakter.py daraus deren Kern, Seed und Stimme wieder her."""
+    try:
+        import profilordner
+        if profilordner.sicherungen(name) and not (profilordner.wurzel() / profilordner.ordnername(name)).is_dir():
+            profilordner.beiseitelegen(name)
+    except ImportError:
+        pass
+
+
+def _dateien_umbenennen(alt_name: str, neu_name: str, key: str) -> None:
+    """Nach dem Umbenennen: Charakter-Datei, Kern und Sicherungen folgen dem neuen Namen – nicht, wenn der alte
+    Ordner liegen blieb oder einer der beiden Namen (auch) einer anderen Persönlichkeit gehört."""
+    try:
+        import profilordner
+    except ImportError:
+        return
+    alt, neu = profilordner.ordnername(alt_name).lower(), profilordner.ordnername(neu_name).lower()
+    if alt == neu or (profilordner.wurzel() / profilordner.ordnername(alt_name)).is_dir():
+        return
+    if any(profilordner.ordnername(q.name).lower() in (alt, neu) for k, q in list_all().items() if k != key):
+        return
+    if profilordner.sicherungen(neu_name):         # Reste einer früheren Persönlichkeit mit dem neuen Namen
+        profilordner.sicherungen_beiseite(neu_name)
+    profilordner.dateien_umbenennen(alt_name, neu_name)
 
 
 def _index_umbenennen(alt_name: str, neu_name: str, key: str) -> None:
@@ -676,6 +706,7 @@ def create(name: str, kurz: str, geschlecht: str = "n", ton: str = "locker", tex
     statt der Vorlage."""
     DIR.mkdir(parents=True, exist_ok=True)
     name = _eindeutiger_name(name.strip())
+    _altes_beiseite(name)
     key = slug(name)
     if key == NEMI_KEY:
         key = "nemi-2"

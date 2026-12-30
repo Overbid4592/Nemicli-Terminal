@@ -397,25 +397,28 @@ class Document:
             for ci in range(cols):
                 txt = row[ci] if ci < len(row) else ""
                 cell_lines.append(_wrap_plain(txt, cw - 2 * pad, size))
-            rh = max(1, max(len(c) for c in cell_lines)) * lead + 2 * pad
-            self._need(rh)
-            # Hintergrund: Kopf = Akzent, Datenzeilen = Zebra
-            if ri == 0:
-                self._rect(MARGIN, self.y, USABLE, rh, ACCENT)
-            elif ri % 2 == 0:
-                self._rect(MARGIN, self.y, USABLE, rh, ACCENT_LIGHT)
-            # Zelltext (kein Gitter – nur feine Linie unter jeder Zeile)
-            for ci in range(cols):
-                x = MARGIN + ci * cw
-                font = F_BOLD if ri == 0 else F_REG
-                color = (1, 1, 1) if ri == 0 else INK
-                ty = self.y + pad
-                for line in cell_lines[ci]:
-                    self._show(x + pad, ty + size, line, size, font, color)
-                    ty += lead
-            if ri > 0:
-                self._hline(MARGIN, PAGE_W - MARGIN, self.y + rh, 0.4, RULE)
-            self.y += rh
+            hoch = max(1, max(len(c) for c in cell_lines))
+            je_seite = int((BOTTOM_LIMIT - TOP - 2 * pad) // lead)     # höhere Zeilen laufen auf der nächsten Seite weiter
+            for ab in range(0, hoch, je_seite):
+                rh = min(je_seite, hoch - ab) * lead + 2 * pad
+                self._need(rh)
+                # Hintergrund: Kopf = Akzent, Datenzeilen = Zebra
+                if ri == 0:
+                    self._rect(MARGIN, self.y, USABLE, rh, ACCENT)
+                elif ri % 2 == 0:
+                    self._rect(MARGIN, self.y, USABLE, rh, ACCENT_LIGHT)
+                # Zelltext (kein Gitter – nur feine Linie unter jeder Zeile)
+                for ci in range(cols):
+                    x = MARGIN + ci * cw
+                    font = F_BOLD if ri == 0 else F_REG
+                    color = (1, 1, 1) if ri == 0 else INK
+                    ty = self.y + pad
+                    for line in cell_lines[ci][ab:ab + je_seite]:
+                        self._show(x + pad, ty + size, line, size, font, color)
+                        ty += lead
+                if ri > 0:
+                    self._hline(MARGIN, PAGE_W - MARGIN, self.y + rh, 0.4, RULE)
+                self.y += rh
         self.space(8)
 
     def image(self, path: Path, alt: str = ""):
@@ -456,7 +459,8 @@ class Document:
             parts = text.split(" ")
             for k, p in enumerate(parts):
                 if p:
-                    words.append((p, style))
+                    words += [(teil, style) for teil in
+                              _teilen(p, PAGE_W - MARGIN - x_start, size, style == "code")]
                 if k < len(parts) - 1:
                     words.append((" ", style))
         line: list[tuple[str, str]] = []
@@ -620,10 +624,25 @@ def _inline(text: str, force_bold: bool = False) -> list[tuple[str, str]]:
     return runs or [("", "normal")]
 
 
+def _teilen(wort: str, max_w: float, size: float, mono: bool = False) -> list[str]:
+    """Wort in Stücke, die in die Breite passen – lange Adressen liefen sonst über den Seitenrand hinaus."""
+    if _text_width(wort, size, mono) <= max_w:
+        return [wort]
+    stuecke, cur, breite = [], "", 0.0
+    for z in wort:
+        w = _text_width(z, size, mono)
+        if cur and breite + w > max_w:
+            stuecke.append(cur)
+            cur, breite = "", 0.0
+        cur += z
+        breite += w
+    return stuecke + [cur]
+
+
 def _wrap_plain(text: str, max_w: float, size: float) -> list[str]:
     """Einfacher Wort-Umbruch (für Tabellenzellen)."""
     text = re.sub(r"[*`]", "", text)
-    words = text.split()
+    words = [teil for w in text.split() for teil in _teilen(w, max_w, size)]
     if not words:
         return [""]
     lines, cur = [], ""
@@ -661,13 +680,24 @@ def _bild_gesperrt(p: Path) -> bool:
         return True
 
 
+_TEXT_ENDUNGEN = {".txt", ".md", ".markdown", ".html", ".htm", ".doc", ".docx", ".odt", ".rtf"}
+
+
+def ziel_pfad(pfad: str | Path) -> Path:
+    """Endgültiger Dateiname: eine Text-Endung wird zu .pdf, sonst wird .pdf angehängt – „Bericht 12.2026“ hat
+    keine Endung und träfe gekürzt eine andere Datei."""
+    p = Path(pfad)
+    endung = p.suffix.lower()
+    if endung == ".pdf":
+        return p
+    return p.with_suffix(".pdf") if endung in _TEXT_ENDUNGEN else p.with_name(p.name + ".pdf")
+
+
 def markdown_to_pdf(markdown: str, out_path: str | Path,
                     titel: str = "", base_dir: str | Path | None = None) -> str:
     """Rendert Markdown in ein echtes PDF. Bildpfade dürfen relativ zu base_dir
     (Standard: Ordner der Ausgabedatei) oder absolut sein."""
-    out_path = Path(out_path)
-    if out_path.suffix.lower() != ".pdf":
-        out_path = out_path.with_suffix(".pdf")
+    out_path = ziel_pfad(out_path)
     base = Path(base_dir) if base_dir else out_path.parent
 
     doc = Document(title=titel)
@@ -757,5 +787,10 @@ def markdown_to_pdf(markdown: str, out_path: str | Path,
         doc.paragraph(" ".join(para))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(doc.to_bytes())
+    daten = doc.to_bytes()
+    try:
+        from actions import _datei_ersetzen as schreiben      # bricht das Schreiben ab, bleibt die alte Datei heil
+    except Exception:                                         # ohne NemiCLI drumherum
+        schreiben = Path.write_bytes
+    schreiben(out_path, daten)
     return str(out_path)

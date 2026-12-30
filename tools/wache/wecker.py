@@ -16,6 +16,7 @@ auf einmal liefern. Für jeden einzeln ein Gespräch zu starten wäre teuer
      Ruhe, höchstens VORRANG_MAX_S: Weckruf und Gespräch teilen sich eine Sitzung.
      Übergebene Alarme zählen nicht erneut (keine Endlosschleife); nach einem
      Neustart zählen liegengebliebene wieder mit.
+  5. War niemand erreichbar, folgen neue Versuche mit wachsendem Abstand (WIEDERHOLEN_S).
 
 Was die Persönlichkeit mit den Alarmen tun soll, steht in
 DATEN/Agenten/wache_alarm.md (der Nutzer kann es ändern). Fehlt die Datei,
@@ -43,6 +44,13 @@ VORRANG_MAX_S = 600.0    # länger wartet kein Alarm
 VORRANG_TAKT_S = 10.0
 UEBERGEBEN_MAX = 20_000  # so viele übergebene Alarm-ids merkt sich der Wecker
 VORPRUEFER_ZEIGEN = 20   # so viele vom Vorprüfer geschlossene Alarme nennt der Weckruf einzeln
+# Niemand erreichbar (kein Netz, kein Cloud-Modell): Abstände der neuen Versuche. Danach bleibt der Alarm offen im Tray.
+WIEDERHOLEN_S = (60.0, 300.0, 900.0, 3600.0, 3 * 3600.0, 6 * 3600.0)
+
+
+class NichtGeweckt(str):
+    """Antwort von `wecken`, wenn kein Bericht zustande kam: Die Alarme kommen später noch einmal dran."""
+
 
 VORGABE_ANLEITUNG = """\
 # Wache: ein Alarm – was du tust
@@ -405,6 +413,8 @@ class Wecker:
         # Schon übergebene Alarme zählen nicht erneut – sonst weckte derselbe
         # unbeurteilte Alarm die Persönlichkeit endlos.
         self._uebergeben: dict[str, None] = {}        # geordnet: die ältesten fallen über UEBERGEBEN_MAX heraus
+        self._versuche: dict[str, int] = {}           # Alarm-id -> gescheiterte Weckrufe
+        self._erneut: dict[str, float] = {}           # Alarm-id -> frühester nächster Versuch
         self.laeuft = False
         self.geweckt = 0
         self.letzter_bericht = ""
@@ -436,25 +446,73 @@ class Wecker:
             return [a for a in offen if a.id not in self._uebergeben]
 
     def pruefen(self, e: dict | None = None) -> None:
-        """Zähl-Trigger: ab `pruefen_ab` ungeprüften Alarmen jeder Stufe sofort wecken."""
+        """Zähl-Trigger: ab `pruefen_ab` ungeprüften Alarmen jeder Stufe sofort wecken. Dazu fällige neue Versuche und
+        Alarme ab der Weck-Stufe, die ein anderer Prozess (Vollscan, Schnellscan) in die Datenbank geschrieben hat."""
         e = e or einstellungen()
         if trigger_stufe(e["trigger_ab"]) > 4:
             return
+        self._faellige_erneut()
         liste = self.ungeprueft()
+        passende = [a for a in liste if self.passt(a, e)]
+        if passende:
+            with self._lock:
+                neue = self._aufnehmen(passende)
+            if neue:
+                self._planen(float(e.get("trigger_buendel_s", 45)))
         if len(liste) < pruefen_ab(e):
             return
         with self._lock:
             self._aufnehmen(liste)
         self._planen(SOFORT_S)
 
-    def _aufnehmen(self, liste: list[Alarm]) -> None:
-        """In den Korb, ohne Doppelte (Aufrufer hält das Lock)."""
+    def _aufnehmen(self, liste: list[Alarm]) -> int:
+        """In den Korb, ohne Doppelte (Aufrufer hält das Lock). Zahl der neuen."""
         drin = {a.id for a in self._korb}
         drin.update(self._uebergeben)
+        n = 0
         for a in liste:
             if a.id not in drin:
                 self._korb.append(a)
                 drin.add(a.id)
+                n += 1
+        return n
+
+    def _faellige_erneut(self) -> None:
+        """Alarme, deren Weckruf gescheitert ist und deren Wartezeit um ist, wieder in den Korb."""
+        jetzt = time.monotonic()
+        with self._lock:
+            ids = [i for i, ab in self._erneut.items() if ab <= jetzt]
+        if not ids:
+            return
+        liste = []
+        for i in ids:
+            try:
+                a = self.speicher.alarm(i)
+            except Exception:                        # Datenbank gerade gesperrt: beim nächsten Takt
+                return
+            if a is not None and a.status == "offen":
+                liste.append(a)
+        with self._lock:
+            for i in ids:
+                self._erneut.pop(i, None)
+                self._uebergeben.pop(i, None)
+            for i in set(ids) - {a.id for a in liste}:
+                self._versuche.pop(i, None)
+            self._aufnehmen(liste)
+        if liste:
+            self._planen(SOFORT_S)
+
+    def _erneut_planen(self, alarme: list[Alarm]) -> None:
+        """Nach einem gescheiterten Weckruf: neuer Versuch mit wachsendem Abstand, nach dem letzten ist Schluss."""
+        jetzt = time.monotonic()
+        with self._lock:
+            for a in alarme:
+                n = self._versuche.get(a.id, 0)
+                if n >= len(WIEDERHOLEN_S):
+                    self._versuche.pop(a.id, None)
+                    continue
+                self._versuche[a.id] = n + 1
+                self._erneut[a.id] = jetzt + WIEDERHOLEN_S[n]
 
     def _planen(self, warten: float) -> None:
         """Feuern in `warten` Sekunden – ein früherer Termin bleibt bestehen."""
@@ -551,20 +609,30 @@ class Wecker:
             return
         # Gruppenurteile der KI ohne Subjekt erfassen nur die Alarme dieses Weckrufs (werkzeuge._alarme_auswaehlen).
         _weckruf_merken([a.id for a in alarme])
+        gescheitert = alarme
         try:
             self.letzter_bericht = await self._wecken(alarme) or ""
             self.geweckt += 1
-            if self.letzter_bericht.startswith("❌"):     # niemand erreichbar – nachfragen hilft nicht
-                return
-            liegen = await asyncio.to_thread(self._ohne_urteil, alarme)
-            if liegen:
-                # Einmal nachfragen; was danach offen bleibt, sieht der Nutzer im Tray.
-                _weckruf_merken([a.id for a in liegen])
-                self.letzter_bericht = await self._wecken(liegen, nachhaken=True) or self.letzter_bericht
+            if not isinstance(self.letzter_bericht, NichtGeweckt):   # sonst hilft Nachfragen nicht
+                gescheitert = []
+                liegen = await asyncio.to_thread(self._ohne_urteil, alarme)
+                if liegen:
+                    # Einmal nachfragen; was danach offen bleibt, sieht der Nutzer im Tray.
+                    gescheitert = liegen
+                    _weckruf_merken([a.id for a in liegen])
+                    antwort = await self._wecken(liegen, nachhaken=True)
+                    if not isinstance(antwort, NichtGeweckt):
+                        gescheitert = []
+                        self.letzter_bericht = antwort or self.letzter_bericht
         except Exception as exc:
             self.letzter_bericht = f"Weckruf fehlgeschlagen: {exc}"
         finally:
             _weckruf_merken([])
+        fertig = {a.id for a in alarme} - {a.id for a in gescheitert}
+        with self._lock:
+            for i in fertig:
+                self._versuche.pop(i, None)
+        self._erneut_planen(gescheitert)
 
     def offen(self) -> int:
         with self._lock:

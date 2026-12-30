@@ -1,14 +1,15 @@
 """rtf.py – Rich Text Format lesen und schreiben: Absätze, Fett/Kursiv/Unterstrichen/Durchgestrichen,
-Ausrichtung, Schriftgröße, Hoch-/Tiefstellen, einfache Tabellen und Umlaute (\\'hh, \\uN). Geschrieben werden auch
-Schriftart, Kopf- und Fußzeile und die Seitenzahl; beim Lesen werden Bilder, Felder, Schriftwechsel sowie Kopf- und
+Ausrichtung, Schriftgröße, Hoch-/Tiefstellen, einfache Tabellen, Bilder (PNG, JPEG) und Umlaute (\\'hh, \\uN).
+Geschrieben werden auch Schriftart, Kopf- und Fußzeile und die Seitenzahl; beim Lesen werden Felder, Schriftwechsel sowie Kopf- und
 Fußzeilen übergangen."""
 from __future__ import annotations
 
 import re
 
-from buero.sicher import FormatFehler
-from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Dokument, Lauf, Linie, Tabelle, aufgabe_aus_text, farbe_sauber,
-                              groesse_sauber, ist_beschriftung, kopf_sauber, schrift_sauber)
+from buero.sicher import MAX_BILD, FormatFehler
+from buero.textmodell import (AUFGABE_ZEICHEN, Absatz, Bild, Dokument, Lauf, Linie, Tabelle, aufgabe_aus_text,
+                              bild_endung, bild_masse_pt, bild_pixel, farbe_sauber, groesse_sauber, ist_beschriftung,
+                              kopf_sauber, schrift_sauber)
 
 MAX_TIEFE = 200
 # Ziele, deren Inhalt kein Fließtext ist
@@ -52,8 +53,12 @@ def aus_bytes(roh: bytes) -> Dokument:
     tabelle: Tabelle | None = None
     stapel: list[dict] = []
     zustand = {"fett": False, "kursiv": False, "unter": False, "durch": False, "weg": False, "uc": 1,
-               "ausr": "", "intbl": False, "farbtab": False, "farbe": "", "marker": "", "groesse": 0.0, "lage": ""}
-    ueberspringen = 0                           # Zeichen nach \uN, die als Ersatz dastehen
+               "ausr": "", "intbl": False, "farbtab": False, "farbe": "", "marker": "", "groesse": 0.0, "lage": "",
+               "bild": False, "bild_ok": True, "bild_davor": True}
+    bilder: list[Bild] = []                     # Bilder des laufenden Absatzes, folgen ihm als eigene Blöcke
+    bild_hex: list[bytes] = []
+    bild_mass: dict[str, int] = {}
+    ueberspringen = 0                          # Zeichen nach \uN, die als Ersatz dastehen
     puffer: list[bytes] = []
     farben: list[str] = []                      # \colortbl: Index -> "#rrggbb" ("" = automatisch)
     rgb: dict[str, int] = {}
@@ -72,6 +77,20 @@ def aus_bytes(roh: bytes) -> Dokument:
             text_rein(b"".join(puffer).decode(codepage, errors="replace"))
             puffer.clear()
 
+    def bild_ende() -> None:
+        roh_ = b"".join(b"".join(bild_hex).split())
+        if len(roh_) <= 2 * MAX_BILD:
+            try:
+                daten = bytes.fromhex(roh_.decode("ascii"))
+            except ValueError:
+                daten = b""
+            if (art := bild_endung(daten)) in ("png", "jpeg"):
+                breite, hoehe = (max(0, bild_mass.get(k, 0)) / 20 * max(1, bild_mass.get(s, 100)) / 100
+                                 for k, s in (("picwgoal", "picscalex"), ("pichgoal", "picscaley")))
+                bilder.append(Bild(daten, art, breite, hoehe))
+        bild_hex.clear()
+        bild_mass.clear()
+
     def absatz_ende() -> None:
         nonlocal absatz, tabelle
         puffer_leeren()
@@ -79,13 +98,14 @@ def aus_bytes(roh: bytes) -> Dokument:
         aufgabe_aus_text(_ersatzpaare(absatz.zusammenfassen()))
         if ist_beschriftung(absatz.text):
             absatz.vorlage = "beschriftung"
-        if zustand["intbl"]:
-            zelle.append(absatz)
-        else:
-            if tabelle is not None:
-                dok.bloecke.append(tabelle)
-                tabelle = None
-            dok.bloecke.append(absatz)
+        if not zustand["intbl"] and tabelle is not None:
+            dok.bloecke.append(tabelle)
+            tabelle = None
+        ziel = zelle if zustand["intbl"] else dok.bloecke
+        if absatz.laeufe or not bilder:
+            ziel.append(absatz)
+        ziel.extend(bilder)
+        bilder.clear()
         absatz = Absatz()
 
     erstes = True
@@ -96,10 +116,13 @@ def aus_bytes(roh: bytes) -> Dokument:
             if len(stapel) >= MAX_TIEFE:
                 raise FormatFehler("RTF ist zu tief verschachtelt")
             stapel.append(dict(zustand))
+            zustand["bild"] = False
             erstes = True
             continue
         if klammer == b"}":
             puffer_leeren()
+            if zustand["bild"]:
+                bild_ende()
             if stapel:
                 alt = stapel.pop()
                 alt["intbl"] = zustand["intbl"]          # Tabellen-Zustand gilt über Gruppen hinweg
@@ -115,6 +138,9 @@ def aus_bytes(roh: bytes) -> Dokument:
                     farben.append("#%02x%02x%02x" % (rgb.get("red", 0), rgb.get("green", 0), rgb.get("blue", 0))
                                   if rgb else "")
                 rgb.clear()
+            continue
+        if text is not None and zustand["bild"]:
+            bild_hex.append(text)
             continue
         if text is not None:
             if ueberspringen:
@@ -134,6 +160,7 @@ def aus_bytes(roh: bytes) -> Dokument:
         if zeichen is not None:
             if zeichen == b"*" and erstes:
                 zustand["weg"] = True                    # unbekanntes optionales Ziel
+                zustand["bild_davor"], zustand["bild_ok"] = zustand["bild_ok"], False
             elif zeichen in (b"\\", b"{", b"}"):
                 puffer.append(zeichen)
             elif zeichen == b"~":
@@ -149,7 +176,15 @@ def aus_bytes(roh: bytes) -> Dokument:
         if erstes and w in _UEBERGEHEN:
             zustand["weg"] = True
             zustand["farbtab"] = w == "colortbl"
+            zustand["bild"] = w == "pict" and zustand["bild_ok"]
+            zustand["bild_ok"] = False
+        elif w == "shppict" and zustand["bild_davor"]:   # {\*\shppict{\pict …}}: das Bild in voller Qualität
+            zustand["bild_ok"] = True
         erstes = False
+        if zustand["bild"]:
+            if n is not None:
+                bild_mass[w] = n
+            continue
         if zustand["farbtab"]:
             if w in ("red", "green", "blue") and n is not None:
                 rgb[w] = max(0, min(255, n))
@@ -203,10 +238,15 @@ def aus_bytes(roh: bytes) -> Dokument:
             puffer.append(b"\t")
         elif w == "cell":
             puffer_leeren()
-            if absatz.laeufe or not zelle:
+            if bilder and absatz.laeufe:                 # Umbruch zwischen Text und Bild: das Bild steht ohnehin darunter
+                absatz.laeufe[-1].text = absatz.laeufe[-1].text.rstrip("\n")
+                absatz.zusammenfassen()
+            if absatz.laeufe or not (zelle or bilder):
                 _ersatzpaare(absatz.zusammenfassen())
                 zelle.append(absatz)
                 absatz = Absatz()
+            zelle.extend(bilder)
+            bilder.clear()
             zeile.append(list(zelle))
             zelle.clear()
         elif w == "row":
@@ -222,7 +262,7 @@ def aus_bytes(roh: bytes) -> Dokument:
             puffer_leeren()
             text_rein(zeichen_)
     puffer_leeren()
-    if absatz.laeufe:
+    if absatz.laeufe or bilder:
         absatz_ende()
     if tabelle is not None:
         dok.bloecke.append(tabelle)
@@ -277,6 +317,20 @@ def _laeufe(a: Absatz, farben: dict[str, int], schriften: dict[str, int] | None 
     return "".join(raus)
 
 
+KOPF = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Calibri;}{\\f1\\fmodern Consolas;}"
+
+
+def _bild(b: Bild, max_breite_pt: float = 450.0) -> str:
+    """Eingebettetes Bild; RTF kennt davon nur PNG und JPEG, für andere bleibt ein sichtbarer Hinweis."""
+    art = {"png": "\\pngblip", "jpeg": "\\jpegblip"}.get(b.endung)
+    if art is None:
+        return f"[Bild ({b.endung}) nicht enthalten]"
+    breite, hoehe = bild_masse_pt(b, max_breite_pt)
+    px_b, px_h = bild_pixel(b.daten)
+    return (f"{{\\pict{art}\\picw{px_b}\\pich{px_h}\\picwgoal{round(breite * 20)}\\pichgoal{round(hoehe * 20)} "
+            f"{b.daten.hex()}}}")
+
+
 _GROESSE = {1: 36, 2: 30, 3: 26, 4: 24, 5: 22, 6: 22}
 
 
@@ -308,7 +362,8 @@ def _alle_laeufe(dok: Dokument):
             for z in b.zeilen:
                 for zelle in z:
                     for a in zelle:
-                        yield from a.laeufe
+                        if isinstance(a, Absatz):
+                            yield from a.laeufe
 
 
 def nach_bytes(dok: Dokument) -> bytes:
@@ -323,8 +378,7 @@ def nach_bytes(dok: Dokument) -> bytes:
             schriften[name] = len(schriften) + 2
     tabelle = "".join(f"\\red{int(f[1:3], 16)}\\green{int(f[3:5], 16)}\\blue{int(f[5:7], 16)};" for f in farben)
     eigene = "".join(f"{{\\f{nr}\\fnil {_esc(name)};}}" for name, nr in schriften.items())
-    teile = ["{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Calibri;}{\\f1\\fmodern Consolas;}"
-             + eigene + "}" + (f"{{\\colortbl;{tabelle}}}" if farben else "") + "\\f0\\fs22\n"]
+    teile = [KOPF + eigene + "}" + (f"{{\\colortbl;{tabelle}}}" if farben else "") + "\\f0\\fs22\n"]
     if (kopf := kopf_sauber(dok.kopf)):
         teile.append(f"{{\\header\\pard\\qc\\fs18 {_esc(kopf)}\\par}}\n")
     fuss = kopf_sauber(dok.fuss)
@@ -351,6 +405,9 @@ def nach_bytes(dok: Dokument) -> bytes:
         elif isinstance(b, Linie):
             zaehler.clear()
             teile.append("\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\n")
+        elif isinstance(b, Bild):
+            zaehler.clear()
+            teile.append(f"\\pard {_bild(b)}\\par\n")
         elif isinstance(b, Tabelle):
             zaehler.clear()
             spalten = max(1, b.spalten)
@@ -361,8 +418,9 @@ def nach_bytes(dok: Dokument) -> bytes:
                 zellen = []
                 for i in range(spalten):
                     absaetze = z[i] if i < len(z) else []
-                    zellen.append("\\pard\\intbl " + "\\line ".join(_laeufe(a, farben, schriften) for a in absaetze)
-                                  + "\\cell")
+                    zellen.append("\\pard\\intbl " + "\\line ".join(
+                        _bild(a, 450 / spalten) if isinstance(a, Bild) else _laeufe(a, farben, schriften)
+                        for a in absaetze) + "\\cell")
                 teile.append(f"\\trowd\\trgaph108{raster}\n" + "\n".join(zellen) + "\\row\n")
     teile.append("}")
     return "".join(teile).encode("ascii")

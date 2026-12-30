@@ -78,7 +78,7 @@ RING_FARBEN = {
 }
 WECHSEL_S = 0.45            # so lange blendet ein Bild ins nächste über
 DREH_ARBEIT, DREH_RUHE = 200.0, 7.0   # Ring in Grad je Sekunde; dazwischen beschleunigt und bremst er weich
-# Bildtakt (ms): wach rund 30 Bilder je Sekunde; schlafend ohne Maus, Arbeit, Film und Musik-Gespür 10; versteckt 4.
+# Bildtakt (ms): wach rund 30 Bilder je Sekunde; schlafend ohne Maus, Arbeit und Film 10; versteckt 4.
 FORM_MS = 150                # Takt für den Austausch mit dem Terminal-Fenster
 TERMINAL_START_S = 20        # so lange startet ein zweiter Doppelklick kein weiteres Terminal
 PULS_MS, PULS_SCHLAF_MS, PULS_VERSTECKT_MS = 33, 100, 250
@@ -2149,7 +2149,10 @@ class Kugel:
         self._rand_laden()
         self._auge_anzeigen()
 
-        self._puls = QTimer(); self._puls.setInterval(PULS_MS); self._puls.timeout.connect(self._tick)
+        self._puls = QTimer(); self._puls.setInterval(PULS_MS)
+        # Der Vorgabe-Zeitgeber rastet unter Windows auf 15,6 ms: aus 33 ms werden 32 bis 62 – sichtbares Ruckeln
+        self._puls.setTimerType(Qt.TimerType.PreciseTimer)
+        self._puls.timeout.connect(self._tick)
         self._takt = QTimer(); self._takt.setInterval(1500); self._takt.timeout.connect(self._takt_tick)
         self._puls.start(); self._takt.start()
         self._form_takt: QTimer | None = None
@@ -2242,7 +2245,7 @@ class Kugel:
     def _puls_ms(self) -> int:
         """Langsamer Bildtakt, wenn nichts Schnelles zu zeigen ist – spart Rechenzeit im Dauerbetrieb."""
         f = self.fenster
-        if self._gespuer is not None or f.schleife_laeuft or getattr(f, "_film", None) is not None:
+        if f.schleife_laeuft or getattr(f, "_film", None) is not None:
             return PULS_MS
         if not self._gezeigt:
             return PULS_VERSTECKT_MS
@@ -2407,6 +2410,9 @@ class Kugel:
             return
         if not neu or neu == self.name:
             return
+        if self._beschaeftigt:                       # die laufende Antwort gehört noch in den Verlauf der bisherigen
+            self._name_takt -= 1                     # im nächsten Takt wieder schauen
+            return
         self._panel_schliessen()
         self._blase_weg()
         self._feld_weg()
@@ -2419,6 +2425,7 @@ class Kugel:
     def _takt_tick(self) -> None:
         try:
             self._name_pruefen()
+            self._naechste_senden()
             s = self._stand()
             self._farbe = s.get("farbe", "gruen")
             self.fenster.farbe = self._farbe
@@ -2449,7 +2456,10 @@ class Kugel:
             self._chats_sichern()
             self._leben_an = self._leben and schalter("kugel_leben", True)
             self._musik_an = self._gespuer is not None and schalter("kugel_musik", True)
-            self._erinnerungen_pruefen()
+            try:
+                self._erinnerungen_pruefen()
+            except Exception:                            # hielte sonst alles Folgende in jedem Takt auf
+                pass
             self._vorne_pruefen()
             self.fenster.an_kante_halten()
             if self._gezeigt:
@@ -3140,8 +3150,13 @@ class Kugel:
                 text += "\n\n💭 *denkt über deine nächste Nachricht nach …*"
             self.blase(text, BLASE_ANTWORT_S, bild=Path(bilder[-1]) if bilder else None, titel=self.name)
         if self._wartend:
-            naechste = self._wartend.pop(0)
-            QTimer.singleShot(0, lambda: self.senden(naechste, aus_feld=True))
+            QTimer.singleShot(0, self._naechste_senden)
+
+    def _naechste_senden(self) -> None:
+        """Wartende Nachricht losschicken, sobald sie frei ist. Auch aus dem Takt: Eine spontane Runde oder ein
+        verworfener Blick endet nicht über _antwort."""
+        if self._wartend and not self._beschaeftigt:
+            self.senden(self._wartend.pop(0), aus_feld=True)
 
     # ------------------------------------------------------------- Ablegen · Streicheln
 
@@ -3342,7 +3357,8 @@ class Kugel:
             self._nacht_outfit()
 
     def _nacht_outfit(self) -> None:
-        """Nachts den Schlafanzug anziehen, wenn sie einen hat; morgens das Outfit von vorher zurück."""
+        """Nachts den Schlafanzug anziehen, wenn sie einen hat; morgens das Outfit von vorher zurück. Einmal je
+        Nacht: Zieht jemand sie danach um, bleibt es dabei."""
         try:
             import kugelbilder as KB
             d = KB.outfits(self.name)
@@ -3354,16 +3370,29 @@ class Kugel:
                 vorher = json.loads(datei.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 vorher = None
-            if L.nachtzeit(datetime.now().hour):
-                if d["aktiv"] != nacht:
-                    datei.write_text(json.dumps({"wer": self.name, "aktiv": d["aktiv"]}), encoding="utf-8")
+            vorher = vorher if isinstance(vorher, dict) else {}
+            je = vorher.get("je")                       # je Persönlichkeit; ältere Dateien kennen nur eine
+            if not isinstance(je, dict):
+                je = {str(vorher["wer"]): {"aktiv": vorher.get("aktiv")}} if vorher.get("wer") else {}
+            stand = je.get(self.name)
+            stand = stand if isinstance(stand, dict) else None
+            jetzt = datetime.now()
+            diese = f"{datetime.fromtimestamp(jetzt.timestamp() - 12 * 3600):%Y-%m-%d}"      # über Mitternacht gleich
+            if L.nachtzeit(jetzt.hour):
+                if d["aktiv"] != nacht and (stand is None or stand.get("nacht") != diese):
+                    je[self.name] = {"aktiv": d["aktiv"], "nacht": diese}
+                    datei.write_text(json.dumps({"je": je}), encoding="utf-8")
                     KB.outfit_anziehen(self.name, nacht)
                     self._gesteuert["outfit"] = -1              # Bild neu wählen
-            elif isinstance(vorher, dict) and vorher.get("wer") == self.name:
+            elif stand is not None:
                 if d["aktiv"] == nacht:                 # noch im Schlafanzug: zurück zu dem von vorher
-                    KB.outfit_anziehen(self.name, str(vorher.get("aktiv") or ""))
+                    KB.outfit_anziehen(self.name, str(stand.get("aktiv") or ""))
                     self._gesteuert["outfit"] = -1
-                datei.unlink(missing_ok=True)
+                del je[self.name]
+                if je:
+                    datei.write_text(json.dumps({"je": je}), encoding="utf-8")
+                else:
+                    datei.unlink(missing_ok=True)
         except Exception:
             pass
 

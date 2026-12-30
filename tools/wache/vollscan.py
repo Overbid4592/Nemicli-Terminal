@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 from . import BERICHTE, ORDNER, ordner_anlegen
+from .zeichen import Verbindung, echter_pfad
 
 DB = ORDNER / "vollscan.db"
 STAND = ORDNER / "vollscan.json"
@@ -450,7 +451,7 @@ def _stand_schreiben(z: dict) -> None:
     kurz wiederholen und notfalls auslassen – ein Lesezugriff darf keinen Vollscan abbrechen."""
     tmp = STAND.with_suffix(f".{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(z, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(z), encoding="utf-8")
         for versuch in range(5):
             try:
                 os.replace(tmp, STAND)
@@ -549,7 +550,7 @@ def _hintergrundmodus() -> None:
 
 def _verbinden() -> sqlite3.Connection:
     ordner_anlegen()
-    c = sqlite3.connect(str(DB))
+    c = sqlite3.connect(str(DB), factory=Verbindung)
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA synchronous=NORMAL")
     c.executescript(SCHEMA)
@@ -826,7 +827,7 @@ class Lauf:
                     self._code_schreiben(puffer)
                     return False
                 self._melden()
-            sha, status, signierer = _fingerabdruck(pfad, herkunft, alt if alt[0] else None)
+            sha, status, signierer = _fingerabdruck(echter_pfad(pfad), herkunft, alt if alt[0] else None)
             puffer.append((pfad, groesse, mtime, sha, status, signierer, gruppe(pfad), self.lid))
             self.z["code_fertig"] += 1
             if len(puffer) >= 500:
@@ -1332,7 +1333,7 @@ def _bericht(c: sqlite3.Connection, lid: int, erster: bool, fehler: list[str] | 
         z += ["", "## Nicht betreten (Produkte im Windows-Sicherheitscenter)", ""] + [f"- {o}" for o in aus]
     BERICHTE.mkdir(parents=True, exist_ok=True)
     pfad = BERICHTE / f"Vollscan_{time.strftime('%Y-%m-%d_%H%M%S', time.localtime(start))}.md"
-    pfad.write_text("\n".join(z) + "\n", encoding="utf-8")
+    pfad.write_text("\n".join(z) + "\n", encoding="utf-8", errors="backslashreplace")
     return pfad
 
 

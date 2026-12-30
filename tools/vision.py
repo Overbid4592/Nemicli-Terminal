@@ -47,7 +47,10 @@ def find_images(text: str) -> list[Path]:
     for c in candidates:
         if not c:
             continue
-        p = Path(c.strip().strip('"').strip("'"))
+        c = c.strip().strip('"').strip("'")
+        if c.replace("/", "\\").startswith("\\\\"):   # Freigabe: schon das Nachsehen meldet den Nutzer dort an
+            continue
+        p = Path(c)
         key = str(p).lower()
         if key in seen:
             continue
@@ -181,6 +184,7 @@ def strip_paths(text: str, images: list[Path]) -> str:
     Bleibt sonst nichts übrig, gibt einen freundlichen Standardtext zurück."""
     out = text
     for p in images:
-        out = out.replace(str(p), "").replace('"', "")
+        for form in (f'"{p}"', f"'{p}'", str(p)):     # Anführungszeichen sonst im Text gehören zur Frage
+            out = out.replace(form, "")
     out = out.strip()
     return out or "Was ist auf diesem Bild zu sehen?"

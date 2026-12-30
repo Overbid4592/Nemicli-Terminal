@@ -93,9 +93,13 @@ def _option_gefaehrlich(roh: str) -> bool:
 
 
 # git-Befehle der Whitelist, die mit diesen Schaltern ungesicherte Arbeit verwerfen oder Zweige/Marken löschen.
-_GIT_AUFRUF = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?[\"']?((?:\s+-[^\s;|&]+(?:\s+[^\s;|&-][^\s;|&]*)?)*)\s+"
-                         r"(checkout|switch|branch|tag|pull|fetch)(?![\w-])([^;|&\r\n]*)")
+_GIT_AUFRUF = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?[\"']?"
+                         r"((?:\s+-[^\s;|&]+(?:\s+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s;|&-][^\s;|&]*))?)*)\s+"
+                         r"[\"']?(checkout|switch|branch|tag|pull|fetch|stash|restore|reset|clean|rm)(?![\w-])"
+                         r"([^;|&\r\n]*)")
 _GIT_VERWERFEN = {
+    "reset": {"--hard", "--merge"},
+    "rm": {"-f", "--force"},
     "checkout": {"-f", "--force", "--", ".", "--ours", "--theirs"},
     "switch": {"-f", "--force", "--discard-changes", "-C", "--force-create"},
     "branch": {"-d", "-D", "--delete", "-f", "--force", "-M", "-C"},
@@ -105,16 +109,59 @@ _GIT_VERWERFEN = {
 }
 
 
+# Lange Schalter, die selbst Anfang eines verwerfenden sind (git nimmt sonst jede eindeutige Abkürzung an)
+_GIT_HARMLOS_LANG = {"--prune"}
+_GIT_ZWEIG_ANLEGEN = {"-b", "-B", "-t", "--track", "--orphan", "--detach", "-d"}
+
+
+def _git_schalter(worte: list[str], schalter: set[str]) -> bool:
+    """Steht einer der Schalter da – auch zusammengezogen (-qf), abgekürzt (--forc) oder mit =Wert?"""
+    for w in worte:
+        name = w.split("=", 1)[0]
+        if name in schalter:
+            return True
+        if name.startswith("--"):
+            if len(name) > 2 and name not in _GIT_HARMLOS_LANG and any(s.startswith(name) for s in schalter):
+                return True
+        elif re.fullmatch(r"-[A-Za-z]{2,}", name) and any("-" + b in schalter for b in name[1:]):
+            return True
+    return False
+
+
+def _git_dateiname(wort: str) -> bool:
+    """Meint das Wort hinter `git checkout` eher eine Datei als einen Zweig? Dann verwirft es deren Änderungen."""
+    if re.search(r"[*?\\:]|/$", wort) or re.search(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", wort):
+        return True
+    try:
+        basis = ausfuehrungsordner()
+        return basis is not None and _pfad_grund(wort) is None and (basis / wort).exists()
+    except (OSError, ValueError):
+        return True
+
+
 def _git_verwirft(text: str) -> bool:
-    """git checkout -- . / -f, branch -D, tag -d, pull --force … – auch -B (setzt einen Zweig zurück)."""
+    """git checkout -- . / -f / datei, restore, reset --hard, clean, stash clear, branch -D, tag -d, pull --force … –
+    auch -B (setzt einen Zweig zurück)."""
     for m in _GIT_AUFRUF.finditer(text):
         art = m.group(2).lower()
-        worte = [w.strip("\"'") for w in m.group(3).split()]
-        verboten = _GIT_VERWERFEN[art]
-        for w in worte:
-            if w in verboten or w.split("=", 1)[0] in verboten:
+        worte = [w for w in (t.strip("\"'") for t in m.group(3).split()) if w]
+        frei = [w for w in worte if not w.startswith("-")]
+        if art == "stash":
+            if frei and frei[0].lower() in ("clear", "drop"):
                 return True
-            if art == "checkout" and w == "-B":
+        elif art == "restore":                 # ohne --staged (oder mit --worktree) überschreibt es die Dateien
+            if not _git_schalter(worte, {"-S", "--staged"}) or _git_schalter(worte, {"-W", "--worktree"}):
+                return True
+        elif art == "clean":
+            if not _git_schalter(worte, {"-n", "--dry-run"}):
+                return True
+        elif _git_schalter(worte, _GIT_VERWERFEN[art]):
+            return True
+        elif art == "checkout":
+            if "-B" in worte:
+                return True
+            if not _git_schalter(worte, _GIT_ZWEIG_ANLEGEN) and (
+                    len(frei) > 1 or any(_git_dateiname(w) for w in frei)):
                 return True
     return False
 
@@ -568,6 +615,8 @@ def _coding_befehl_grund(cmd: str) -> str | None:
         return "der Befehl liefe in der Sandbox statt im Projekt"
     if (m := _GIT_ROT.search(cmd)):
         return f"git {m.group(1).split()[0]} ändert das Repository dauerhaft oder schickt es weg"
+    if _git_verwirft(cmd):
+        return "der git-Befehl verwirft ungesicherte Arbeit oder löscht Zweige, Marken oder Zwischenstände"
     if (m := _GIT_NETZ.search(cmd)):
         return f"git {m.group(1).split()[0]} holt fremden Code aus dem Netz"
     if _PY_OHNE_SCHUTZ.search(cmd):
@@ -688,7 +737,7 @@ def _fassung_harmlos(cmd: str) -> bool:
 
 LESEN, HARMLOS, AENDERT, RISKANT = "lesen", "harmlos", "aendert", "riskant"
 
-_HARMLOS = {"ordner_erstellen", "bildschirm_ansehen", "merken", "skill_merken",
+_HARMLOS = {"ordner_erstellen", "bildschirm_ansehen", "merken", "netz_merken", "skill_merken",
             "ordner_lernen", "bild_malen", "bild_serie", "comic_malen", "tagesrueckblick", "musik_machen", "musik_cover", "wache_bewerten", "wache_justieren", "kugel",
             "kugel_anziehen", "erinnern"}
 _MIT_VORSCHAU = {"datei_schreiben", "datei_bearbeiten", "pdf_erstellen", "skill_schreiben", "skill_ausbessern"}

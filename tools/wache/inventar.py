@@ -21,6 +21,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import locale
 import os
 import re
 import subprocess
@@ -40,6 +41,9 @@ def _system32(name: str) -> str:
     import os
     return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
 
+
+# Konsolenprogramme wie schtasks schreiben in der OEM-Codepage, nicht in der von Python angenommenen ANSI-Codepage.
+KONSOLE = "oem" if os.name == "nt" else None
 
 _AUTOSTART = [
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run"),
@@ -83,6 +87,29 @@ class Eintrag:
         return eintrag_id(self.art, f"{name}|{self.detail}")
 
 
+def bereich(art: str, name: str) -> str:
+    """Der getrennt lesbare Teil, aus dem ein Eintrag stammt. Meist die Art; Schalter und Konten der Schutzlage
+    kommen aus mehreren Quellen, die einzeln scheitern können."""
+    if art == "schutz":
+        if name.startswith(("Virenschutz", "Firewall-Produkt")):
+            return "schutz:programme"
+        if name.startswith("Firewall "):
+            return "schutz:firewall"
+        return "schutz:netz" if name.startswith("Netzwerk-Typ ") else "schutz:schalter"
+    if art == "konto":
+        return "konto:admins" if name.startswith("Administrator ") else "konto:konten"
+    return art
+
+
+def _aufgabe_kennung(name: str) -> str:
+    """Kennung einer Aufgabe mit Umlauten wie in älteren Beständen, die ihren Namen in der ANSI-Codepage lasen –
+    sonst gälte sie einmal als neu."""
+    try:
+        return name.encode(KONSOLE or "utf-8", "replace").decode(locale.getpreferredencoding(False), "replace") + "|"
+    except LookupError:
+        return name + "|"
+
+
 def _reg(key, name: str) -> str:
     try:
         wert, _ = winreg.QueryValueEx(key, name)
@@ -98,23 +125,29 @@ class Inventar:
         self.dauer = 0.0
         self.zaehlung: dict[str, int] = {}
         self.fehler: list[str] = []
+        self.gescheitert: set[str] = set()       # nicht (ganz) gelesene Bereiche: Fehlendes gilt dort nicht als weg
 
     def scan(self) -> list[Eintrag]:
         start = time.perf_counter()
-        self.fehler = []
+        self.fehler, self.gescheitert = [], set()
         out: list[Eintrag] = []
-        teile = [("Prozesse", self.prozesse), ("Autostart", self.autostart),
-                 ("Dienste", self.dienste), ("Software", self.software),
-                 ("Ports", self.ports), ("Schnittstellen", self.schnittstellen),
-                 ("Nutzer", self.nutzer)]
+        teile = [("Prozesse", self.prozesse, PROZESS), ("Autostart", self.autostart, AUTOSTART),
+                 ("Dienste", self.dienste, DIENST), ("Software", self.software, SOFTWARE),
+                 ("Ports", self.ports, PORT), ("Schnittstellen", self.schnittstellen, SCHNITTSTELLE),
+                 ("Nutzer", self.nutzer, NUTZER)]
         if self.mit_aufgaben:
-            teile.append(("Aufgaben", self.aufgaben))
-        teile.append(("Schutzlage", self.schutzlage))
-        for label, fn in teile:
+            teile.append(("Aufgaben", self.aufgaben, AUFGABE))
+        teile.append(("Schutzlage", self.schutzlage, ""))
+        for label, fn, art in teile:
             try:
                 out.extend(fn())
             except Exception as exc:
                 self.fehler.append(f"{label}: {exc!r}")
+                if art:
+                    self.gescheitert.add(art)
+                else:
+                    from .schutzlage import BEREICHE
+                    self.gescheitert |= BEREICHE
         self.letzter_scan = time.time()
         self.dauer = time.perf_counter() - start
         self.zaehlung = {}
@@ -125,13 +158,13 @@ class Inventar:
     def schutzlage(self) -> list[Eintrag]:
         """Firewall, Schalter, Zertifikate, Konten, Freigaben, Geräte, Erweiterungen, UDP (schutzlage.py)."""
         from . import schutzlage
-        return schutzlage.scan(self.fehler)
+        return schutzlage.scan(self.fehler, self.gescheitert)
 
     @staticmethod
-    def nur_schutzlage(fehler: list[str]) -> list[Eintrag]:
+    def nur_schutzlage(fehler: list[str], gescheitert: set[str] | None = None) -> list[Eintrag]:
         """Nur die Schutzlage – nach einer Firewall- oder Geräte-Meldung, ohne den ganzen Scan."""
         from . import schutzlage
-        return schutzlage.scan(fehler)
+        return schutzlage.scan(fehler, gescheitert)
 
     def prozesse(self) -> list[Eintrag]:
         out = []
@@ -177,6 +210,7 @@ class Inventar:
                     continue
                 except PermissionError:
                     self.fehler.append(f"Autostart {wurzel}\\{sub}: kein Zugriff")
+                    self.gescheitert.add(AUTOSTART)
             out += self._besondere_autostarts(wurzeln)
         ordner = []
         for var in ("APPDATA", "PROGRAMDATA"):
@@ -307,18 +341,22 @@ class Inventar:
                 continue
             except PermissionError:
                 self.fehler.append(f"Software {wurzel}: kein Zugriff")
+                self.gescheitert.add(SOFTWARE)
         return out
 
     def aufgaben(self, timeout: int = 25) -> list[Eintrag]:
         out = []
         try:
             r = subprocess.run([_system32("schtasks.exe"), "/query", "/fo", "CSV", "/nh"], capture_output=True,
-                               text=True, timeout=timeout, errors="replace",
+                               text=True, timeout=timeout, encoding=KONSOLE, errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
             self.fehler.append(f"Aufgaben: {exc!r}")
+            self.gescheitert.add(AUFGABE)
             return out
         if r.returncode != 0:
+            self.fehler.append(f"Aufgaben: schtasks endete mit {r.returncode}")
+            self.gescheitert.add(AUFGABE)
             return out
         for zeile in csv.reader(io.StringIO(r.stdout)):
             if len(zeile) < 3:
@@ -326,8 +364,9 @@ class Inventar:
             name = zeile[0].strip('"').strip()
             if not name or name.lower() == "taskname":
                 continue
+            extra = {} if name.isascii() else {"kennung": _aufgabe_kennung(name)}
             out.append(Eintrag(AUFGABE, name, "", naechster=zeile[1].strip('"'),
-                               status=zeile[2].strip('"')))
+                               status=zeile[2].strip('"'), **extra))
         return out
 
     def ports(self) -> list[Eintrag]:
@@ -336,6 +375,7 @@ class Inventar:
             conns = psutil.net_connections(kind="inet")
         except (psutil.AccessDenied, PermissionError):
             self.fehler.append("Ports: kein Zugriff")
+            self.gescheitert.add(PORT)
             return out
         for c in conns:
             if c.status != "LISTEN" or not c.laddr:
@@ -362,6 +402,7 @@ class Inventar:
             adressen = psutil.net_if_addrs()
             stats = psutil.net_if_stats()
         except Exception:
+            self.gescheitert.add(SCHNITTSTELLE)
             return out
         for name, addrs in adressen.items():
             ips = [a.address for a in addrs if a.address.count(".") == 3]
@@ -375,7 +416,7 @@ class Inventar:
             for u in psutil.users():
                 out.append(Eintrag(NUTZER, u.name, u.terminal or "", host=u.host or ""))
         except Exception:
-            pass
+            self.gescheitert.add(NUTZER)
         return out
 
 
@@ -396,11 +437,15 @@ _LABEL_SCHUTZLAGE = {"schutz": "Schutzlage", "firewall": "Neue Firewall-Freigabe
 
 
 def neue_als_ereignisse(eintraege: list[Eintrag], bekannt: set[str],
-                        arten: set[str] | None = None, weg: set[str] | None = None) -> list[Ereignis]:
+                        arten: set[str] | None = None, weg: set[str] | None = None,
+                        ohne_stand: set[str] | None = None) -> list[Ereignis]:
     """Nur NEUE Funde werden Ereignisse (der erste Scan meldet nur eine Zusammenfassung).
 
-    `weg`: bekannte Einträge, die zuletzt fehlten. Kehrt ein unsicherer Zustand der Schutzlage zurück
-    (Firewall wieder aus, RDP wieder an), wird er erneut gemeldet.
+    `weg`: bekannte Einträge, die zuletzt fehlten. Kehrt ein unsicherer oder hoch gewichteter Zustand der
+    Schutzlage zurück (Firewall wieder aus, wieder Adminrechte), wird er erneut gemeldet. UDP-Ports nicht: Sie
+    kommen und gehen mit ihrem Programm.
+
+    `ohne_stand`: Bereiche, die bisher nie lesbar waren. Sie nehmen wie eine neue Art erst den Ausgangsstand auf.
 
     `arten`: schon einmal inventarisierte Arten. Eine Art, die zum ersten Mal dabei ist, nimmt nur ihren
     Ausgangsstand auf – gemeldet wird daraus nur ein unsicherer Zustand der Schutzlage (extra gut=False)."""
@@ -408,9 +453,12 @@ def neue_als_ereignisse(eintraege: list[Eintrag], bekannt: set[str],
     out = []
     weg = weg or set()
     for e in eintraege:
-        if e.id in bekannt and not (e.id in weg and "stufe" in e.extra and not e.extra.get("gut", True)):
+        if e.id in bekannt and not (e.id in weg and "stufe" in e.extra and (
+                not e.extra.get("gut", True) or (e.extra["stufe"] == "hoch" and e.art != "udp"))):
             continue
         if arten is not None and e.art not in arten and e.extra.get("gut", True):
+            continue
+        if ohne_stand and bereich(e.art, e.name) in ohne_stand and e.extra.get("gut", True):
             continue
         extra = {"art": e.art, **{k: v for k, v in e.extra.items() if isinstance(v, (str, int, float, bool))}}
         if "stufe" in e.extra:                            # Schutzlage: Gewicht und Text aus schutzlage.py

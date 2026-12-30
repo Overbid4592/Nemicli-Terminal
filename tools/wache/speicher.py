@@ -13,11 +13,11 @@ import json
 import os
 import re
 import sqlite3
-import threading
 import time
 from pathlib import Path
 
 from .ereignisse import KI, Alarm, Ereignis
+from .zeichen import Schreibsperre, Verbindung
 
 ID_PRAEFIX_AB = 6                 # abgekürzte Alarm-ids (KIs kürzen gern): erst ab so vielen Zeichen, eindeutig
 DAEMPFEN_TAGE = 30                # nur so junge harmlos-Urteile dämpfen – keine Freigabe für immer
@@ -257,8 +257,8 @@ class Speicher:
     def __init__(self, pfad: str | Path):
         Path(pfad).parent.mkdir(parents=True, exist_ok=True)
         self.pfad = Path(pfad)
-        self._lock = threading.RLock()
-        self._c = sqlite3.connect(str(pfad), check_same_thread=False)
+        self._lock = Schreibsperre()
+        self._c = self._lock.verbindung = sqlite3.connect(str(pfad), check_same_thread=False, factory=Verbindung)
         self._c.row_factory = sqlite3.Row
         # SQLites LOWER kennt nur ASCII; Abgleiche hier laufen gegen Python-str.lower() (Umlaute).
         self._c.create_function("LOWER", 1, lambda s: s.lower() if isinstance(s, str) else s,
@@ -1008,9 +1008,29 @@ class Speicher:
         with self._lock:
             return {r["art"] for r in self._c.execute("SELECT DISTINCT art FROM inventar")}
 
-    def inventar_abgleichen(self, eintraege: list, arten: set[str] | None = None) -> dict:
+    def inventar_ohne_stand(self, eintraege: list, gescheitert: set[str]) -> set[str]:
+        """Bereiche (inventar.bereich), die bisher nie lesbar waren. Vor dem Abgleich aufrufen: merkt sich neu
+        gescheiterte ohne jeden Bestand und vergisst die, die dieser Scan zum ersten Mal liefert."""
+        from .inventar import bereich
+        try:
+            offen = set(json.loads(self.meta("inventar_ohne_stand", "[]")))
+        except (ValueError, TypeError):
+            offen = set()
+        neu = set(offen)
+        if gescheitert:
+            with self._lock:
+                da = {bereich(r["art"], r["name"]) for r in self._c.execute("SELECT art, name FROM inventar")}
+            neu |= set(gescheitert) - da
+        neu -= {bereich(e.art, e.name) for e in eintraege}
+        if neu != offen:
+            self.meta_setzen("inventar_ohne_stand", json.dumps(sorted(neu)))
+        return offen
+
+    def inventar_abgleichen(self, eintraege: list, arten: set[str] | None = None,
+                            gescheitert: set[str] | None = None) -> dict:
         """Ist-Zustand einspielen: neu / wieder da / verschwunden markieren. Mit `arten` ein Teil-Scan:
-        als verschwunden gilt dann nur, was zu diesen Arten gehört."""
+        als verschwunden gilt dann nur, was zu diesen Arten gehört. Was zu einem `gescheitert`en Bereich gehört
+        (inventar.bereich), bleibt stehen: nicht gelesen ist nicht verschwunden."""
         jetzt = time.time()
         if arten is None:
             bekannt = self.inventar_ids()
@@ -1037,6 +1057,10 @@ class Speicher:
                                      json.dumps(e.extra, ensure_ascii=False, default=str),
                                      jetzt, jetzt))
             weg = bekannt - aktuell
+            if weg and gescheitert:
+                from .inventar import bereich
+                weg -= {r["id"] for r in self._c.execute("SELECT id, art, name FROM inventar")
+                        if bereich(r["art"], r["name"]) in gescheitert}
             if weg:
                 self._c.executemany("UPDATE inventar SET da=0 WHERE id=?", [(i,) for i in weg])
             self._c.commit()

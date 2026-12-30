@@ -401,7 +401,8 @@ def subjekt_fuer(regel: str, e: Ereignis) -> str:
 BEACON_MAX = 5000                   # (Prozess, Ziel)-Paare für R007
 # R007 braucht sechs Verbindungen: im 5-Minuten-Fenster blieben Takte ab 60 s unsichtbar.
 BEACON_FENSTER = 3600
-BEACON_LAENGE = 50                  # je Paar nur die jüngsten Zeitpunkte
+BEACON_TAKT = 2.0                   # mehrere Verbindungen aus demselben Sensor-Durchlauf sind ein Zeitpunkt
+BEACON_LAENGE = 50                 # je Paar nur die jüngsten Zeitpunkte
 
 
 def _kuerzen(dq: deque, grenze: float) -> None:
@@ -478,7 +479,10 @@ class Regelwerk:
         elif e.kategorie == NETZ and e.aktion == "conn_open":
             dq = self._conns[e.prozess or "?"]; dq.append(jetzt); _kuerzen(dq, grenze)
             if e.ziel:
-                bq = self._beacon[(e.prozess or "?", e.ziel)]; bq.append(jetzt); _kuerzen(bq, jetzt - BEACON_FENSTER)
+                bq = self._beacon[(e.prozess or "?", e.ziel)]
+                if not bq or abs(jetzt - bq[-1]) >= BEACON_TAKT:
+                    bq.append(jetzt)
+                _kuerzen(bq, jetzt - BEACON_FENSTER)
         elif e.kategorie == DATEI and e.aktion in ("file_created", "file_modified", "file_deleted", "file_moved"):
             self._dateien.append(jetzt); _kuerzen(self._dateien, grenze)
         self._seit_aufraeumen += 1

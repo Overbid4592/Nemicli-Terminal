@@ -13,6 +13,30 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("11.90", "⚡ Kugel und Terminal laufen flüssig",
+     "Die Kugel ruckelt nicht mehr: Die Wache liest laufende Prozesse jetzt in einer schnellen Abfrage und braucht dafür "
+     "kaum noch Rechenzeit. Das Terminal-Fenster liest Ausgaben etwa fünfmal so schnell ein und hat als Vorgabe eine "
+     "etwas größere Schrift (16 px, änderbar mit /schriftgröße terminal)."),
+    ("11.89", "🎁 Guthaben hält, was es sagt",
+     "Bei 0 oder ausgeschaltetem Guthaben (Controllcenter › Guthaben) entsteht kein Bild mehr von sich aus; 0 schaltet es "
+     "ganz aus, eine neue Zahl wieder ein. Vorher müssen 11 GB Grafikspeicher frei sein (einstellbar), und startet ein "
+     "Spiel, endet eine laufende Bild-Serie nach dem aktuellen Bild. Bilder auf Wunsch des Nutzers bleiben wie immer."),
+    ("11.88", "🌟 Wissensnetz ist gefüllt",
+     "NemiCLI bringt 213 Notizen mit: Bildprompts, Werkzeuge, Lösungen, Anleitungen und Wissen. Sie liegen kurz nach dem "
+     "Start im Netz; was der Nutzer löscht, bleibt weg. Die Sternenkarte passt sich ins Fenster ein und zeigt bis zu 600 "
+     "Notizen."),
+    ("11.87", "🕸 Wissensnetz mit Sternenkarte, mitdenkende Startseite",
+     "Im Controllcenter unter Chat & KI → Wissensnetz stehen Notizen, die der Nutzer und alle KIs teilen: Bildprompts, "
+     "Werkzeuge, Lösungen. Sie verbinden sich selbst, Passendes liegt bei der Nachricht; Werkzeuge netz_suchen und "
+     "netz_merken. Charaktere bleiben draußen. Die Startseite zeigt, was zu tun ist, mit der Lösung daneben, und die Suche "
+     "verzeiht Tippfehler."),
+    ("11.86", "📇 Wissenskarten zum Testen, leere Antworten gehen weiter",
+     "NemiCLI legt zu einer Nachricht kurze Karten der passenden Werkzeuge und Befehle dazu (Zweck, Felder, Beispiel) und "
+     "nach einem Fehlschlag die des Werkzeugs. Schalter im Controllcenter: Chat & KI → Wissenskarten, Vorgabe aus. Kommt in "
+     "einer Aufgabe eine leere Antwort, fragt NemiCLI bis zu zweimal nach, statt aufzuhören."),
+    ("11.85", "🧰 Große Durchsicht, AMD und Intel erkannt",
+     "Viele Fehler in allen Bereichen behoben: Die Ordnerwache verschiebt nach unterbrochenem Einlesen nichts mehr, ein Stopp "
+     "behält die halbe Antwort, Mahnungen landen bei der richtigen Rechnung. Grafikkarten von AMD und Intel werden erkannt."),
     ("11.84", "🔎 Gleiche Beträge fallen auf",
      "Zwei Einträge desselben Absenders mit gleichem Betrag bekommen einen Hinweis in Excel-Liste und Datenbank. Fest "
      "zugeordnete Seiten ohne Betrag gelten nicht mehr als unklar."),

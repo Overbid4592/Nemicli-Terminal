@@ -1357,6 +1357,43 @@ def _archivieren(data: dict, eintrag: dict, grund: str) -> None:
     data["archiv"] = (data.get("archiv") or [])[-(MAX_ARCHIV - 1):] + [alt]
 
 
+def _datei_fuer(kind: str, eintrag: dict, datei: Path) -> Path:
+    """Wohin `eintrag` (liegt in `datei`) mit der Art `kind` gehört. Nur ein Wechsel zwischen gemeinsam und
+    persönlich (PROFIL_ARTEN) verlegt ihn; ohne eigene Profil-Datei bleibt alles in der gemeinsamen."""
+    if (kind in PROFIL_ARTEN) == (eintrag.get("kind") in PROFIL_ARTEN):
+        return datei
+    return (_profil_datei() if kind in PROFIL_ARTEN else None) or _FILE
+
+
+def _umziehen(eintrag: dict, data: dict, von: Path, nach: Path) -> None:
+    """Eintrag mit seiner Nummer von `von` (Stand `data`) nach `nach` verlegen, unter der Schreibsperre. Zuerst
+    das Ziel: Bricht es dazwischen ab, steht er doppelt da, aber nie nirgends."""
+    ziel = _load(nach)
+    vorher = _kopie(ziel)
+    ziel["entries"] = sorted([x for x in ziel["entries"] if x["id"] != eintrag["id"]] + [eintrag],
+                             key=lambda x: x.get("id", 0))
+    data["entries"] = [x for x in data["entries"] if x["id"] != eintrag["id"]]
+    _save(ziel, nach)
+    try:
+        _save(data, von)
+    except NichtGespeichert:
+        try:
+            _save(vorher, nach)                      # nicht verlegt: das Ziel wie zuvor
+        except NichtGespeichert:
+            pass
+        raise
+    # Details aus dem Profil mitnehmen, sonst zeigt die nun gemeinsame Notiz bei anderen ins Leere. Andersherum
+    # bleibt die Datei liegen: Notizen anderer Persönlichkeiten können auf sie verweisen.
+    alt, neu = _detail_ordner(True), _detail_ordner(False)
+    name = f"{eintrag.get('detail') or ''}.md"
+    if nach == _FILE and alt is not None and name != ".md" and (alt / name).is_file() and not (neu / name).exists():
+        try:
+            neu.mkdir(parents=True, exist_ok=True)
+            shutil.move(alt / name, neu / name)
+        except OSError as exc:
+            _DBG.fehler(f"Details {name} nicht verlegt: {exc}")
+
+
 @_schreibend
 def ersetzen(entry_id: int, text: str, kind: str | None = None, detail: str | None = None) -> dict | None:
     """Eintrag `entry_id` bekommt einen neuen Text (alte Fassung ins Archiv) –
@@ -1376,6 +1413,7 @@ def ersetzen(entry_id: int, text: str, kind: str | None = None, detail: str | No
     if e is None:
         letzter_grund = f"keine Notiz #{entry_id}"
         return None
+    ziel = _datei_fuer(kind, e, datei) if kind in KINDS else datei
     _archivieren(data, e, "ersetzt")
     e.update(text=text, ts=datetime.now().strftime("%Y-%m-%d %H:%M"))
     _herkunft_setzen(e)
@@ -1384,7 +1422,10 @@ def ersetzen(entry_id: int, text: str, kind: str | None = None, detail: str | No
     alt_detail = e.get("detail") or ""
     if detail:
         e["detail"] = detail
-    _save(data, datei)
+    if ziel == datei:
+        _save(data, datei)
+    else:
+        _umziehen(e, data, datei, ziel)
     if alt_detail and alt_detail != e.get("detail"):      # neu verknüpft: die alte Datei nicht verwaisen lassen
         _detail_wegraeumen(alt_detail)
     try:
@@ -1465,29 +1506,31 @@ def archiv_liste(n: int = 20) -> list[dict]:
 def zurueckholen(entry_id: int) -> dict | None:
     """Die jüngste archivierte Fassung von #entry_id wieder in die Notizen. Gibt es die Notiz noch (sie
     wurde ersetzt oder zusammengelegt), wandert ihre jetzige Fassung ins Archiv. None = nichts im Archiv."""
-    for datei in _dateien():
-        data = _load(datei)
-        archiv = data.get("archiv") or []
-        i = next((j for j in range(len(archiv) - 1, -1, -1) if archiv[j].get("id") == entry_id), None)
-        if i is None:
-            continue
-        eintrag = {k: v for k, v in archiv.pop(i).items() if k not in ("archiviert", "grund")}
-        data["archiv"] = archiv
-        jetzt = next((x for x in data["entries"] if x["id"] == entry_id), None)
-        if jetzt is not None:
-            _archivieren(data, jetzt, "zurückgeholt: ältere Fassung gilt wieder")
-            jetzt.clear()
-            jetzt.update(eintrag)
-        else:
-            data["entries"] = sorted(data["entries"] + [eintrag], key=lambda x: x.get("id", 0))
-        _save(data, datei)
-        try:
-            import indexdb
-            indexdb.drop_ref(f"note:{entry_id}")
-        except Exception:
-            pass
-        return eintrag
-    return None
+    daten = {datei: _load(datei) for datei in _dateien()}
+    ort = next((d for d, x in daten.items() if any(e["id"] == entry_id for e in x["entries"])), None)
+    # Nach einem Wechsel der Art liegt die alte Fassung im Archiv der anderen Datei.
+    fassungen = [(str(a.get("archiviert") or ""), d == ort, i, d) for d, x in daten.items()
+                 for i, a in enumerate(x.get("archiv") or []) if a.get("id") == entry_id]
+    if not fassungen:
+        return None
+    _wann, _gleich, i, quelle = max(fassungen, key=lambda f: f[:3])
+    eintrag = {k: v for k, v in daten[quelle]["archiv"].pop(i).items() if k not in ("archiviert", "grund")}
+    ziel = quelle
+    if ort is not None:
+        jetzt = next(x for x in daten[ort]["entries"] if x["id"] == entry_id)
+        ziel = _datei_fuer(eintrag.get("kind") or "fakt", jetzt, ort)
+        _archivieren(daten[ort], jetzt, "zurückgeholt: ältere Fassung gilt wieder")
+        daten[ort]["entries"] = [x for x in daten[ort]["entries"] if x["id"] != entry_id]
+    daten[ziel]["entries"] = sorted([x for x in daten[ziel]["entries"] if x["id"] != entry_id] + [eintrag],
+                                    key=lambda x: x.get("id", 0))
+    for datei in dict.fromkeys([ziel, quelle, ort or ziel]):       # das Ziel zuerst: nie nirgends
+        _save(daten[datei], datei)
+    try:
+        import indexdb
+        indexdb.drop_ref(f"note:{entry_id}")
+    except Exception:
+        pass
+    return eintrag
 
 
 @_schreibend(bei_fehler=0)
@@ -1685,7 +1728,7 @@ def consolidate(threshold: float | None = None) -> dict:
     if threshold is None:
         threshold = 0.90
     for datei in _dateien():
-        for schluessel, wert in _verdichten(datei, threshold, vektoren).items():
+        for schluessel, wert in (_verdichten(datei, threshold, vektoren) or {}).items():   # None: gesperrt
             gesamt[schluessel] += wert
     return gesamt
 

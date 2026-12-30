@@ -124,6 +124,11 @@ def _bildtext_sauber(t: str) -> str:
     return t[:BILDTEXT_MAX].strip()
 
 
+def _bildtext_lesen(f: Path) -> str:
+    """Der gespeicherte Satz; leer, wenn die Datei fehlt oder leer ist."""
+    return _bildtext_sauber(f.read_text(encoding="utf-8")) if f.is_file() else ""
+
+
 def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
     """Je Trainingsbild ein Satz (gleiche Reihenfolge wie `daten`). Vorhandene Texte werden gelesen, fehlende
     schreibt das Seh-Modell. None, wenn Texte fehlen und kein Seh-Modell da ist – dann lernt jedes Bild mit dem
@@ -131,14 +136,20 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
     dateien = [_bildtext_datei(name, p) for p in daten]
     b = bereich(name)
     frage = BILDTEXT_FRAGE_BEREICH.format(rahmen=b["rahmen"]) if b else BILDTEXT_FRAGE
-    fehlen = [i for i, f in enumerate(dateien) if not f.is_file()]
+    # Ein leerer Satz wird nachgeholt – außer ein Zwischenstand hat schon damit gelernt: Andere Texte passen nicht
+    # mehr zu ihm, und das Training begänne von vorn
+    angefangen = datei(name).with_name(f"{datei(name).stem}_stand.safetensors").is_file()
+    fehlen = [i for i, f in enumerate(dateien) if not f.is_file() or not (angefangen or _bildtext_lesen(f))]
     if fehlen:
         import bildbeschreiber
         if bildbeschreiber.finden() is None:
+            if all(f.is_file() for f in dateien):        # nur leere Sätze: die übrigen gelten weiter
+                return [_bildtext_lesen(f) for f in dateien]
             return None
         from PIL import Image
         import bildstempel
         import vision
+        leer = 0
         try:
             for n, i in enumerate(fehlen, 1):
                 if melden:
@@ -149,12 +160,15 @@ def bildtexte(name: str, daten: list[Path], melden=None) -> list[str] | None:
                                                                            frage, 90))
                 except Exception:
                     text = ""
+                leer += not text
                 from atomar import text_schreiben
                 dateien[i].parent.mkdir(parents=True, exist_ok=True)
                 text_schreiben(dateien[i], text)
         finally:
             bildbeschreiber.entladen()              # Platz für das Training
-    return [_bildtext_sauber(f.read_text(encoding="utf-8")) for f in dateien]
+        if leer and melden:
+            melden(f"⚠ {leer} von {len(daten)} Bildern ohne Beschreibung – sie lernen mit dem Auslöser allein")
+    return [_bildtext_lesen(f) for f in dateien]
 
 
 def liste() -> list[dict]:

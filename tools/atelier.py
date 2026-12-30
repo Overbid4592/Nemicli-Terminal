@@ -84,9 +84,10 @@ def motor_von(modell: str | None) -> str:
 
 
 def art_von(modell: str | None) -> str:
-    """Wessen Rechenwerte gelten: „krea“, „zimage“ (Turbo) oder „zimage_basis“ (Grundmodell)."""
+    """Wessen Rechenwerte gelten: „krea“ (Turbo), „krea_raw“, „zimage“ (Turbo) oder „zimage_basis“ (Grundmodell)."""
     if motor_von(modell) == "krea":
-        return "krea"
+        import krea
+        return "krea_raw" if krea.ist_raw(modell) else "krea"
     import bildmotoren
     return bildmotoren.zimage.config_name(bildmotoren.modelle()[modell]["dit"])
 
@@ -99,23 +100,33 @@ def shift_bereich(motor: str) -> tuple[float, float]:
     return krea.SHIFT_BEREICH
 
 
+def _krea_werte(raw: bool) -> dict:
+    """Die gespeicherten Rechenwerte für Krea 2 Turbo oder Raw. Bei Raw folgt die Verschiebung der Bildgröße; hier
+    steht der Wert der Standardgröße (siehe malen_args)."""
+    import krea
+    ein = krea.einstellungen()
+    werte = {f: ein[f] for f in ("cfg", "shift", "sampler", "zeitplan", "negativ")}
+    if not raw:
+        return {"schritte": krea.schritte(), **werte}
+    return {**werte, "schritte": krea.raw_schritte(), "sampler": "euler",
+            "cfg": round(min(1.0 + krea.raw_cfg(), FELDER["cfg"][2]), 2),
+            "shift": round(krea.raw_mu(*krea.DEFAULTS["size"]), 2)}
+
+
 def motor_werte(modell: str | None) -> dict:
-    """Die gespeicherten Rechenwerte (MOTOR_FELDER) für dieses Modell; None = Krea 2."""
+    """Die gespeicherten Rechenwerte (MOTOR_FELDER) für dieses Modell; None = das gewählte Krea-Modell."""
     if motor_von(modell) == "zimage":
         import bildmotoren
         return {"schritte": bildmotoren.schritte(modell),
                 **bildmotoren.zimage.werte(None, bildmotoren.modelle()[modell]["dit"])}
     import krea
-    ein = krea.einstellungen()
-    raw = krea.ist_raw(krea.chosen_model() or "")
-    return {"schritte": krea.raw_schritte() if raw else krea.schritte(), "cfg": ein["cfg"], "shift": ein["shift"],
-            "sampler": "euler" if raw else ein["sampler"], "zeitplan": ein["zeitplan"], "negativ": ein["negativ"]}
+    return _krea_werte(krea.ist_raw(modell or krea.chosen_model()))
 
 
 def beim_wechsel(wahl: dict, alt: str, neu: str) -> dict:
     """Felder, die sich ändern, wenn das neue Bildmodell andere Rechenwerte hat (art_von) – sonst leer."""
     z, arten = (wahl or {}).get("zimage") or [], (wahl or {}).get("arten") or {}
-    a, n = (arten.get(m, "zimage") if m in z else "krea" for m in (alt, neu))
+    a, n = (arten.get(m, "zimage" if m in z else "krea") for m in (alt, neu))
     return {} if a == n else dict((wahl.get("motor_werte") or {}).get(n) or {})
 
 
@@ -133,9 +144,11 @@ def auswahl() -> dict:
     """Was die Wahlfelder anbieten: Modelle, Text-Encoder, VAEs, Sampler, Zeitpläne – dazu Formate und Grenzen."""
     import krea
     z = zimage_modelle()
-    return {"modelle": [*krea.discover(), *z], "zimage": z,
-            "arten": {m: art_von(m) for m in z},
-            "motor_werte": {"krea": motor_werte(None), **{art_von(m): motor_werte(m) for m in z}},
+    modelle = [*krea.discover(), *z]
+    return {"modelle": modelle, "zimage": z,
+            "arten": {m: art_von(m) for m in modelle},
+            "motor_werte": {"krea": _krea_werte(False), "krea_raw": _krea_werte(True),
+                            **{art_von(m): motor_werte(m) for m in z}},
             "shift": {m: list(shift_bereich(m)) for m in MOTOR_NAMEN},
             "text": krea.teil_dateien("text"), "vae": krea.teil_dateien("vae"),
             "sampler": list(krea.SAMPLER), "zeitplan": list(krea.ZEITPLAENE),
@@ -147,15 +160,11 @@ def standard() -> dict:
     """Die gespeicherten Einstellungen (dieselben wie in 🎛 Krea 2) als Felder des Ateliers. Ist Z-Image der
     gewählte Bild-Motor (oder fehlt Krea 2), steht es auch hier."""
     import krea
-    ein = krea.einstellungen()
     t = krea.teile()
     modell = krea.chosen_model() or ""
-    raw = krea.ist_raw(modell)
     w, h = krea.DEFAULTS["size"]
-    basis = {"prompt": "", "negativ": ein["negativ"], "modell": modell,
+    basis = {"prompt": "", **_krea_werte(krea.ist_raw(modell)), "modell": modell,
              "text": t["text"].name if t.get("text") else "", "vae": t["vae"].name if t.get("vae") else "",
-             "sampler": "euler" if raw else ein["sampler"], "zeitplan": ein["zeitplan"],
-             "schritte": krea.raw_schritte() if raw else krea.schritte(), "cfg": ein["cfg"], "shift": ein["shift"],
              "breite": w, "hoehe": h, "seed": -1, "detail": bool(krea._cfg("bild_krea_detail", True)),
              "detail_satz": krea._cfg("bild_krea_detail_satz", krea.DETAIL_SATZ), "gesicht": krea.gesicht_an(),
              "figur": False}
@@ -220,18 +229,25 @@ def einst_pruefen(roh: dict | None, wahl: dict | None = None) -> dict:
 
 
 def malen_args(einst: dict) -> dict:
-    """Argumente für imagegen.atelier aus den Feldern."""
+    """Argumente für imagegen.atelier aus den Feldern. Krea 2 Raw: Steht die Verschiebung noch auf der Vorgabe,
+    rechnet der Motor sie aus der Bildgröße; eine unveränderte CFG nimmt er aus der Config (dort bis 10)."""
+    shift, cfg = float(einst["shift"]), float(einst["cfg"])
+    if art_von(einst.get("modell")) == "krea_raw":
+        vorgabe = _krea_werte(True)
+        shift = None if shift == vorgabe["shift"] else shift
+        cfg = None if cfg == vorgabe["cfg"] else cfg
     return {"model": einst.get("modell") or None, "steps": int(einst["schritte"]),
             "size": (int(einst["breite"]), int(einst["hoehe"])),
             "seed": None if int(einst["seed"]) < 0 else int(einst["seed"]),
-            "sampler": einst["sampler"], "shift": float(einst["shift"]),
-            "ueber": {"cfg": float(einst["cfg"]), "negativ": einst["negativ"], "zeitplan": einst["zeitplan"],
+            "sampler": einst["sampler"], "shift": shift,
+            "ueber": {"cfg": cfg, "negativ": einst["negativ"], "zeitplan": einst["zeitplan"],
                       "detail": bool(einst["detail"]), "detail_satz": einst["detail_satz"],
                       "text": einst["text"], "vae": einst["vae"]}}
 
 
 def als_standard_speichern(einst: dict) -> None:
-    """Die Felder als gespeicherte Einstellungen übernehmen (gelten dann auch für 🎛 Krea 2 und die KI im Chat)."""
+    """Die Felder als gespeicherte Einstellungen übernehmen (gelten dann auch für 🎛 Krea 2 und die KI im Chat).
+    Sampler und Verschiebung gelten nur für Turbo-Modelle; Raw hat dafür keine gespeicherten Werte."""
     import config
     import krea
     if motor_von(einst.get("modell")) == "zimage":
@@ -241,9 +257,8 @@ def als_standard_speichern(einst: dict) -> None:
             werte["bild_motor_modell"] = einst["modell"]
         config.update(**werte)
         return
-    werte = {"bild_krea_negativ": einst["negativ"], "bild_krea_sampler": einst["sampler"],
-             "bild_krea_zeitplan": einst["zeitplan"], "bild_krea_cfg": float(einst["cfg"]),
-             "bild_krea_shift": float(einst["shift"]), "bild_krea_detail": bool(einst["detail"]),
+    werte = {"bild_krea_negativ": einst["negativ"], "bild_krea_zeitplan": einst["zeitplan"],
+             "bild_krea_detail": bool(einst["detail"]),
              "bild_krea_detail_satz": einst["detail_satz"], "bild_krea_gesicht": bool(einst["gesicht"]),
              "bild_krea_text": einst["text"], "bild_krea_vae": einst["vae"]}
     if einst.get("modell"):
@@ -251,8 +266,12 @@ def als_standard_speichern(einst: dict) -> None:
     if krea.ist_raw(einst.get("modell")):
         werte["bild_krea_raw_schritte"] = min(max(int(einst["schritte"]), krea.RAW_SCHRITTE_MIN),
                                               krea.RAW_SCHRITTE_MAX)
+        if float(einst["cfg"]) != _krea_werte(True)["cfg"]:    # unverändert: ein höherer Wert der Config bleibt
+            werte["bild_krea_raw_cfg"] = round(float(einst["cfg"]) - 1.0, 2)
     else:
         werte["bild_krea_schritte"] = min(max(int(einst["schritte"]), krea.SCHRITTE_MIN), krea.SCHRITTE_MAX)
+        werte.update(bild_krea_cfg=float(einst["cfg"]), bild_krea_shift=float(einst["shift"]),
+                     bild_krea_sampler=einst["sampler"])
     config.update(**werte)
 
 
@@ -478,6 +497,15 @@ def angaben_lesen(meta: dict) -> dict:
     return raus
 
 
+def gegen_lesen(meta: dict) -> str:
+    """Der eigene Gegen-Prompt aus den Angaben eines Bildes, ohne den festen Teil, den der Motor selbst anhängt –
+    leer, wenn das Bild ohne gemalt wurde."""
+    import bildsperre
+    text = " ".join(str(meta.get("negative_prompt") or meta.get("neg") or "").split())
+    ab = text.rfind(" ".join(bildsperre.FESTER_GEGENPROMPT.split())[:60])      # am Ende evtl. gekürzt gespeichert
+    return (text if ab < 0 else text[:ab]).rstrip(" ,")
+
+
 def figur_prompt(szene: str, motor: str = "krea") -> tuple[str, str | None]:
     """Mit „Figur“: der Kern der Persönlichkeit vor der Szene (ohne doppeltes Aussehen) und, bei Krea 2, ihre
     Charakter-LoRA."""
@@ -560,7 +588,7 @@ def system_prompt(name: str) -> str:
         "- euler rechnet ruhig und detailtreu, euler_ancestral lebendiger mit frischem Rauschen je Schritt. "
         "Zeitplan beta legt mehr Schritte an Anfang und Ende, simple verteilt gleichmäßig. Niedrigere Verschiebung "
         "(shift) = mehr feine Einzelheiten, höhere = mehr grober Aufbau. Turbo-Modelle 8–16 Schritte; Modelle mit "
-        "„raw“ im Namen 20–80 Schritte mit CFG.\n"
+        "„raw“ im Namen 20–80 Schritte, cfg um 4,5 und euler.\n"
         "- Ein fester Seed hält Bildaufbau und Gesicht gleich; -1 malt jedes Mal neu. Ansicht klar wählen: von "
         "hinten und zugleich Brust oder Blick in die Kamera widerspricht sich.\n\n"
         "Steht im Feld modell ein Z-Image-Modell, gilt stattdessen:\n"

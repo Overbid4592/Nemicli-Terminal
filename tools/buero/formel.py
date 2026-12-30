@@ -1,8 +1,8 @@
 """formel.py – sicherer Formel-Rechner für Tabellen (eigener Zerleger, kein eval).
 
 Schreibweisen: deutsch  =SUMME(A1:A3;2,5)   englisch  =SUM(A1:A3,2.5)   OpenDocument  of:=SUM([.A1:.A3];2.5)
-Mit „;“ in der Formel ist „,“ das Dezimalzeichen, sonst trennt „,“ die Argumente. Bezüge auf andere Blätter:
-Blatt2!A1, 'Mein Blatt'!A1:B3. Gespeichert wird die deutsche Form; beim Schreiben von .xlsx/.ods übersetzt.
+„,“ ist das Dezimalzeichen, nur bei englischen Funktionsnamen ohne „;“ trennt es die Argumente. Bezüge auf andere
+Blätter: Blatt2!A1, 'Mein Blatt'!A1:B3. Ganze Spalten: A:C. Gespeichert wird die deutsche Form; beim Schreiben von .xlsx/.ods übersetzt.
 
 Grenzen: Formellänge, Verschachtelung, Zellen je Bereich und Textlänge sind gedeckelt; Fehler kommen als Wert
 (#WERT!, #DIV/0!, …) statt als Ausnahme.
@@ -101,6 +101,7 @@ _BLATT = r"(?:'(?:[^']|'')+'|[A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß.]*)"
 _REF = r"\$?[A-Za-z]{1,3}\$?\d{1,7}"
 _RX_BEREICH = re.compile(rf"(?:({_BLATT})!)?({_REF}):(?:(?:{_BLATT})!)?({_REF})(?![\w(])")
 _RX_REF = re.compile(rf"(?:({_BLATT})!)?({_REF})(?![\w(])")
+_RX_SPALTEN = re.compile(rf"(?:({_BLATT})!)?(\$?[A-Za-z]{{1,3}}):(\$?[A-Za-z]{{1,3}})(?![\w(!.])")
 _RX_ODS = re.compile(r"\[(\$?(?:'(?:[^']|'')+'|[^.\]:']*))\.(\$?[A-Za-z]{1,3}\$?\d{1,7})"
                      r"(?::\$?(?:'(?:[^']|'')+'|[^.\]:']*)\.(\$?[A-Za-z]{1,3}\$?\d{1,7}))?\]")
 _RX_NAME = re.compile(r"[A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß.]*")
@@ -193,6 +194,15 @@ def zerlegen(formel: str, de: bool | None = None) -> list[Tok]:
                 toks.append(Tok("bereich", (_blatt_name(m.group(1)), a, b), f"{m.group(2)}:{m.group(3)}"))
                 i = m.end()
                 continue
+            m = _RX_SPALTEN.match(s, i)
+            if m:                                          # ganze Spalten (A:C)
+                a, b = zelle_aus(m.group(2) + "1"), zelle_aus(m.group(3) + "1")
+                if a is None or b is None:
+                    raise _Abbruch(NAME)
+                toks.append(Tok("bereich", (_blatt_name(m.group(1)), a, (MAX_ZEILE - 1, b[1])),
+                                f"{m.group(2)}$1:{m.group(3)}${MAX_ZEILE}"))
+                i = m.end()
+                continue
             m = _RX_REF.match(s, i)
             if m:
                 a = zelle_aus(m.group(2))
@@ -243,21 +253,25 @@ _RX_ZAHL_EN = re.compile(r"\d*\.?\d+(?:[eE][+-]?\d+)?")
 
 
 def _deutsch(s: str) -> bool:
-    """Deutsche Schreibweise (Komma = Dezimalzeichen)? Ja bei „;“, nein bei englischen Funktionsnamen,
-    ja bei einem Komma außerhalb jeder Klammer (=A1*1,19); sonst deutsch, wenn ein deutscher Name vorkommt."""
+    """Deutsche Schreibweise (Komma = Dezimalzeichen)? Ja bei „;“ und bei einem Komma außerhalb der Argumente einer
+    Funktion (=A1*1,19, =A1*(1+0,19)); sonst nur bei englischen Funktionsnamen nicht. Gespeicherte Formeln tragen
+    immer deutsche oder unbekannte Namen, werden also immer deutsch gelesen."""
     ohne_text = re.sub(r'"(?:[^"]|"")*"', '""', s)
+    ohne_text = re.sub(r"'(?:[^']|'')*'", "X", ohne_text)              # Blattnamen in Anführungszeichen
     if ";" in ohne_text:
         return True
-    namen = {n.upper() for n in re.findall(r"([A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß.]*)\s*\(", ohne_text)}
-    namen = {n.split(".")[-1] for n in namen}
-    if namen & _NUR_EN:
-        return False
-    tiefe = 0
-    for ch in ohne_text:
-        tiefe += (ch == "(") - (ch == ")")
-        if ch == "," and tiefe == 0:
+    klammern = []                                                      # True = Argumente einer Funktion
+    for i, ch in enumerate(ohne_text):
+        if ch == "(":
+            davor = ohne_text[:i].rstrip()[-1:]
+            klammern.append(davor.isalnum() or davor in ("_", "."))
+        elif ch == ")":
+            if klammern:
+                klammern.pop()
+        elif ch == "," and not (klammern and klammern[-1]):
             return True
-    return bool(namen & set(_DE_EN)) or "," not in ohne_text
+    namen = {n.upper().split(".")[-1] for n in re.findall(r"([A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß.]*)\s*\(", ohne_text)}
+    return not namen & _NUR_EN
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +302,8 @@ def _fn_name(roh: str) -> str:
         if n.startswith(vor):
             n = n[len(vor):]
     n = _SCHREIBWEISEN.get(n, n)
-    return _EN_DE.get(n, n) if n not in _DE_EN else n
+    n = _EN_DE.get(n, n) if n not in _DE_EN else n
+    return n if n in _DE_EN else roh.upper()                # Vorsatz behalten: Excel verlangt ihn beim Zurückschreiben
 
 
 # ---------------------------------------------------------------------------
@@ -432,12 +447,17 @@ def zahl_aus_text(t: str):
             s = s[: -len(w)].strip()
         elif s.startswith(w):
             s = s[len(w):].strip()
+    s = re.sub(r"^([+-]) +", r"\1", s)
+    if " " in s and not re.fullmatch(r"-?[1-9]\d{0,2}(?: \d{3})+(?:[.,]\d+)?", s):
+        return None                                                    # Telefon- oder Kundennummer in Gruppen
+    if re.fullmatch(r"[+-]?\d{16,}|\+\d{9,}", s):
+        return None                                                    # Nummer: als Zahl gingen Stellen verloren
     s = s.replace(" ", "")
     if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+(?:,\d+)?", s):          # 1.234,56
         s = s.replace(".", "").replace(",", ".")
     elif re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+\.\d+", s):            # 1,234.56
         s = s.replace(",", "")
-    elif re.fullmatch(r"[+-]?\d*,\d+", s):                              # 12,5
+    elif re.fullmatch(r"[+-]?\d*,\d+(?:[eE][+-]?\d+)?", s):            # 12,5
         s = s.replace(",", ".")
     elif not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", s):
         return None
@@ -480,8 +500,32 @@ def als_zahl(v) -> float:
         return float(v)
     z = zahl_aus_text(str(v))
     if z is None:
+        z = _zeit_aus_text(str(v).strip())
+    if z is None:
         raise _Abbruch(WERT)
     return z
+
+
+def _zeit_aus_text(s: str) -> float | None:
+    """„08:30“ oder „28.12.2026 08:30:15“ als Tageszahl mit Bruchteil; None wenn keine Uhrzeit."""
+    m = re.fullmatch(r"(?:(\S+) )?(\d{1,5}):([0-5]\d)(?::([0-5]\d))?", s)
+    if not m:
+        return None
+    tag = datum_aus_text(m.group(1)) if m.group(1) else 0.0
+    if tag is None:
+        return None
+    return float(tag) + (int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4) or 0)) / 86400
+
+
+def zeit_text(v: float, tag: bool = False) -> str:
+    """Tageszahl als Uhrzeit „08:30“ (Sekunden nur, wenn es welche gibt), mit tag=True samt Datum davor."""
+    sek = round(v * 86400)
+    vorn = ""
+    if tag:
+        tage, sek = divmod(sek, 86400)
+        vorn = zahl_text(Datum(tage)) + " "
+    std, rest = divmod(sek, 3600)
+    return f"{vorn}{std:02d}:{rest // 60:02d}" + (f":{rest % 60:02d}" if rest % 60 else "")
 
 
 def als_text(v) -> str:
@@ -523,9 +567,7 @@ def zahl_text(v: float) -> str:
         return str(ZAHL)
     if v == int(v) and abs(v) < 1e15:
         return str(int(v))
-    t = f"{v:.10g}"
-    if "e" in t:
-        return t.replace(".", ",")
+    t = f"{v:.15g}" if 1e6 <= abs(v) < 1e15 else f"{v:.10g}"          # große Beträge: Cent nicht wegrunden
     return t.replace(".", ",")
 
 
@@ -957,7 +999,11 @@ def uebersetzen(formel: str, ziel: str, de: bool | None = None) -> str:
                 teile.append(_blatt_text(blatt, ziel) + a + (f":{b}" if b else ""))
         elif t.art == "fn":
             name = str(t.wert)
-            teile.append(name if ziel == "de" else _DE_EN.get(name, name))
+            if ziel != "de":
+                name = _DE_EN.get(name, name).replace("_XLFN.", "_xlfn.").replace("_XLWS.", "_xlws.")
+                if name == "CONCAT":                       # neuere Funktion: beide Formate verlangen den Vorsatz
+                    name = ("_xlfn." if ziel == "excel" else "COM.MICROSOFT.") + name
+            teile.append(name)
         elif t.art == "sep":
             teile.append(";" if ziel in ("de", "ods") else ",")
         else:

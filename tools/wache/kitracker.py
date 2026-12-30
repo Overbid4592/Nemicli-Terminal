@@ -32,6 +32,7 @@ from pathlib import Path
 
 import psutil
 
+from . import prozessliste
 from .ereignisse import KI, NETZ, PROZESS, Ereignis, Schwere
 
 KI_PROGRAMME = {
@@ -101,6 +102,7 @@ class KiBaum:
         self._pid: dict[int, tuple[int, float]] = {}
         self.eigen_pid = os.getpid() if eigen_pid is None else eigen_pid
         self._eigen: set[int] = {self.eigen_pid}
+        self._exe: dict[tuple[int, float], str] = {}      # (PID, Startzeit) → Pfad, einmal je Prozess gelesen
 
     @staticmethod
     def schluessel(pid: int, start: float) -> tuple[int, float]:
@@ -165,13 +167,32 @@ class KiBaum:
             self._eigen = {p for p in self._eigen if p in infos} | {self.eigen_pid}
         return len(weg)
 
+    def _laufende(self):
+        """pid, ppid, name, exe und create_time aller laufenden Prozesse."""
+        liste = prozessliste.lesen()
+        if not liste:
+            for p in psutil.process_iter(["pid", "ppid", "name", "exe", "create_time"], ad_value=None):
+                yield p.info
+            return
+        exe = {}
+        for p in liste.values():
+            k = (p.pid, p.start)
+            pfad = self._exe.get(k)
+            if pfad is None:
+                try:
+                    pfad = psutil.Process(p.pid).exe()
+                except (psutil.Error, OSError, ValueError):
+                    pfad = ""
+            exe[k] = pfad
+            yield {"pid": p.pid, "ppid": p.ppid, "name": p.name, "exe": pfad, "create_time": p.start}
+        self._exe = exe
+
     def scannen(self) -> list[tuple[int, float, str]]:
         """Laufende Prozesse durchsehen: neue KI-Wurzeln und ihre Nachkommen. Gibt neue Wurzeln zurück."""
         neu = []
         eltern: dict[int, list] = {}
         infos = {}
-        for p in psutil.process_iter(["pid", "ppid", "name", "exe", "create_time"], ad_value=None):
-            i = p.info
+        for i in self._laufende():
             infos[i["pid"]] = i
             eltern.setdefault(i.get("ppid") or 0, []).append(i)
         self.aufraeumen(infos)
@@ -363,34 +384,62 @@ class KiProzessSensor:
             if self._erster:                            # vorhandene Nachkommen sind Ausgangslage, kein Start
                 self._erster = False
                 return out
-        for (pid, start), name in list(self.baum.wurzeln.items()):
-            try:
-                kinder = psutil.Process(pid).children(recursive=True)
-            except (psutil.Error, ValueError):
+        wurzeln = list(self.baum.wurzeln.items())
+        liste = prozessliste.lesen() if wurzeln else None
+        eltern = prozessliste.nach_eltern(liste) if liste else {}
+        for (pid, start), name in wurzeln:
+            kinder = self._nachkommen(pid, start, liste, eltern)
+            if kinder is None:                             # beendet oder PID an einen anderen Prozess vergeben
                 self.baum.entfernen(pid, start)
                 continue
-            for c in kinder:
+            for k in kinder:
                 try:
-                    with c.oneshot():
-                        cstart, cppid = c.create_time(), c.ppid()
-                        if self.baum.ki_von(c.pid, cstart):
-                            continue
-                        ki = self.baum.kind(c.pid, cstart, cppid)
+                    if liste:                              # Zuordnung ohne Handle; geöffnet wird nur ein neues Mitglied
+                        ki = "" if self.baum.ki_von(k.pid, k.start) else self.baum.kind(k.pid, k.start, k.ppid)
                         if not ki:
                             continue
+                        cstart, cppid = k.start, k.ppid
                         try:
-                            exe, cmd = c.exe(), " ".join(c.cmdline())
-                        except psutil.Error:
-                            exe, cmd = "", ""
-                        cname = c.name()
+                            c = psutil.Process(k.pid)
+                        except psutil.Error:               # schon wieder beendet: melden, was die Liste noch wusste
+                            c = None
+                    else:
+                        c, cstart, cppid = k, k.create_time(), k.ppid()
+                        ki = "" if self.baum.ki_von(c.pid, cstart) else self.baum.kind(c.pid, cstart, cppid)
+                        if not ki:
+                            continue
+                    exe, cmd, cname = "", "", k.name if liste else ""
+                    if c is not None:
+                        with c.oneshot():
+                            try:
+                                exe, cmd = c.exe(), " ".join(c.cmdline())
+                            except psutil.Error:
+                                exe, cmd = "", ""
+                            cname = cname or c.name()
                 except psutil.Error:
                     continue
                 if self.gegencheck is not None and cppid == pid:          # erstes Kind: ein Werkzeugaufruf der KI
-                    self.gegencheck.beobachtet(name, cname, cmd, cstart, c.pid)
-                out.append(Ereignis(KI, "ki_prozess", f"{ki} startet {cname}", prozess=cname, pid=c.pid,
+                    self.gegencheck.beobachtet(name, cname, cmd, cstart, k.pid)
+                out.append(Ereignis(KI, "ki_prozess", f"{ki} startet {cname}", prozess=cname, pid=k.pid,
                                     ppid=cppid, exe=exe, cmdline=_kurz(cmd), start=cstart,
                                     extra={"ki": ki, "quelle": "wache", "art": "prozess"}))
         return out
+
+    @staticmethod
+    def _nachkommen(pid: int, start: float, liste: dict | None, eltern: dict) -> list | None:
+        """Nachkommen der Wurzel (Einträge der schnellen Liste, sonst psutil) – None, wenn es sie nicht mehr gibt."""
+        if liste:
+            w = liste.get(pid)
+            if w is None or (start and abs(w.start - start) > 1.0):
+                return None
+            return prozessliste.nachkommen(liste, eltern, pid)
+        try:
+            p = psutil.Process(pid)
+            if start and abs(p.create_time() - start) > 1.0:
+                return None
+            return p.children(recursive=True)
+        except (psutil.Error, ValueError):
+            return None
 
 
 # --------------------------------------------------------------------------- 3. Selbstauskunft
