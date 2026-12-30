@@ -195,10 +195,41 @@ class Speicher(unittest.TestCase):
             self.assertEqual((neu / "schutzliste.bin").stat().st_mtime_ns, mtime)
 
     def test_kein_hintergrund_im_test(self):
-        with mock.patch.object(S, "_hintergrund_lief", False), \
+        with mock.patch.object(S, "_geprueft_um", None), \
                 mock.patch.object(S.threading, "Thread") as faden:
             S._hintergrund_pruefen()
         faden.assert_not_called()
+
+    def test_alter_wird_im_laufenden_programm_wieder_geprueft(self):
+        import paths
+        with mock.patch.object(S, "_geprueft_um", None), mock.patch.object(S, "_faden", None), \
+                mock.patch.object(paths, "_testlauf", return_value=False), \
+                mock.patch.object(S, "meta", return_value={"stand": 0}), \
+                mock.patch.object(S.threading, "Thread") as faden:
+            faden.return_value.is_alive.return_value = False
+            S._hintergrund_pruefen()
+            S._hintergrund_pruefen()                                     # gleich danach: nicht noch einmal
+            self.assertEqual(faden.call_count, 1)
+            S._geprueft_um -= S.PRUEF_S + 1
+            S._hintergrund_pruefen()
+            self.assertEqual(faden.call_count, 2)
+
+    def test_keine_quelle_erreichbar_behaelt_den_zeitpunkt(self):
+        S.aktualisieren()
+        m = {**S.meta(), "stand": 1000.0}
+        S._meta_schreiben(m)
+        vorher = (self.ordner / "schutzliste.bin").read_bytes()
+        self.antworten = dict.fromkeys(self.antworten, RuntimeError("kein Netz"))
+        self.assertEqual(S.aktualisieren()["stand"], 1000.0)
+        self.assertEqual((self.ordner / "schutzliste.bin").read_bytes(), vorher)
+
+    def test_lesefehler_ist_keine_leere_liste(self):
+        S.aktualisieren()
+        vorher = (self.ordner / "schutzliste.bin").read_bytes()
+        with mock.patch.object(S.Path, "read_bytes", side_effect=PermissionError("belegt")):
+            with self.assertRaises(OSError):
+                S.aktualisieren()
+        self.assertEqual((self.ordner / "schutzliste.bin").read_bytes(), vorher)
 
 
 class Webzugang(unittest.TestCase):

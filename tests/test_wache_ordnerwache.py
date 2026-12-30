@@ -131,6 +131,143 @@ class Ordnerwache(unittest.TestCase):
         o2 = next(iter(w2.ordner.values()))
         self.assertEqual(o2.index.keys(), self.o.index.keys())
 
+    def _zweiter_ordner(self, anzahl=4):
+        """Ein weiterer bewachter Ordner in einem frischen Dienst, noch nicht eingelesen."""
+        ordner = self.ordner.parent / "zweiter"
+        ordner.mkdir()
+        for i in range(anzahl):
+            (ordner / f"datei{i}.txt").write_text(f"Inhalt {i}", encoding="utf-8")
+        self.assertTrue(OW.ordner_hinzufuegen(str(ordner))[0])
+        w = OW.Ordnerwache()
+        w._liste_abgleichen()
+        return ordner, w, next(o for o in w.ordner.values() if o.pfad == ordner.resolve())
+
+    def test_abgebrochenes_einlesen_macht_nichts_neu(self):
+        ordner, w, o = self._zweiter_ordner()
+        aufnehmen = w._aufnehmen
+
+        def eine_dann_ende(*a):
+            w._ende.set()
+            return aufnehmen(*a)
+        with mock.patch.object(w, "_aufnehmen", side_effect=eine_dann_ende):
+            w._einlesen(o)
+        w.beenden()
+        self.assertFalse((o.tresor / "index.bin").exists())
+        neu = OW.Ordnerwache()
+        neu.takt()
+        neu.takt()
+        self.assertEqual(4, len(list(ordner.iterdir())))
+        self.assertEqual([], OW.eintraege())
+
+    def test_beim_einlesen_gesperrte_datei_ist_spaeter_nicht_neu(self):
+        ordner, w, o = self._zweiter_ordner()
+        aufnehmen = w._aufnehmen
+
+        def gesperrt(o_, rel):
+            if rel == "datei1.txt":
+                raise PermissionError("gesperrt")
+            return aufnehmen(o_, rel)
+        with mock.patch.object(w, "_aufnehmen", side_effect=gesperrt):
+            w._einlesen(o)
+        self.assertEqual({"datei1.txt"}, o.unklar)
+        neu = OW.Ordnerwache()                                         # der Vermerk übersteht den Neustart
+        neu.takt()
+        neu.takt()
+        o2 = neu.ordner[o.id]
+        self.assertTrue((ordner / "datei1.txt").exists())
+        self.assertIn("datei1.txt", o2.index)
+        self.assertEqual(set(), o2.unklar)
+        (ordner / "wirklich_neu.txt").write_text("x", encoding="utf-8")
+        o2.geprueft = 0
+        neu.takt()
+        self.assertEqual(["wirklich_neu.txt"], [e["rel"] for e in OW.eintraege()])
+
+    def test_altes_unvollstaendiges_verzeichnis_wird_ergaenzt(self):
+        ordner, w, o = self._zweiter_ordner(30)
+        w._einlesen(o)
+        for i in range(1, 30):
+            del o.index[f"datei{i}.txt"]
+        o.schmutzig = True
+        o.index_speichern()
+        (o.tresor / "rest.bin").unlink()                                # so liegt ein älterer Stand
+        neu = OW.Ordnerwache()
+        neu.takt()
+        neu.takt()
+        self.assertEqual(30, len(list(ordner.iterdir())))
+        self.assertEqual(30, len(neu.ordner[o.id].index))
+        self.assertTrue((o.tresor / "rest.bin").exists())
+        self.assertEqual([], OW.eintraege())
+
+    def test_auftrag_vor_dem_laden_ueberschreibt_das_verzeichnis_nicht(self):
+        (self.ordner / "fremd.txt").write_text("F", encoding="utf-8")
+        self._melde("fremd.txt")
+        OW.auftrag(self._letzter()["id"], "uebernehmen")
+        neu = OW.Ordnerwache()
+        neu.takt()
+        neu.takt()
+        self.assertEqual({"brief.txt", "fremd.txt", os.path.join("unter", "notiz.txt")},
+                         set(neu.ordner[self.o.id].index))
+        self.assertTrue((self.ordner / "brief.txt").exists())
+        self.assertEqual(1, len(OW.eintraege()))
+
+    def test_dieselbe_aenderung_wird_wieder_behandelt(self):
+        for _ in range(2):
+            (self.ordner / "brief.txt").write_text("Anders", encoding="utf-8")
+            (self.ordner / "fremd.txt").write_text("F", encoding="utf-8")
+            self._melde("brief.txt")
+            self._melde("fremd.txt")
+            self.assertEqual("Original", (self.ordner / "brief.txt").read_text(encoding="utf-8"))
+            self.assertFalse((self.ordner / "fremd.txt").exists())
+        self.assertEqual(2, len(OW.eintraege()))
+        self.assertEqual({e["datei"] for e in OW.eintraege()},
+                         {p.name for p in (self.ablage / "quarantaene").iterdir()})
+
+    def test_beschaedigte_kopie_haelt_nichts_auf(self):
+        kopie = self.o.tresor / self.o.index["brief.txt"]["s"]
+        daten = bytearray(kopie.read_bytes())
+        daten[-3] ^= 1
+        kopie.write_bytes(bytes(daten))
+        (self.ordner / "brief.txt").write_text("Anders", encoding="utf-8")
+        self._melde("brief.txt")
+        self.o.geprueft = 0
+        self.w.takt()
+        self.assertEqual("Anders", (self.ordner / "brief.txt").read_text(encoding="utf-8"))
+        self.assertEqual(1, len(OW.eintraege()))
+        self.assertIn("beschädigt", self._letzter()["hinweis"])
+        self.assertEqual([], list((self.ablage / "quarantaene").iterdir()))
+
+    def test_gescheitertes_uebernehmen_behaelt_das_original(self):
+        (self.ordner / "brief.txt").write_text("Anders", encoding="utf-8")
+        self._melde("brief.txt")
+        vorher = dict(self.o.index["brief.txt"])
+        OW.auftrag(self._letzter()["id"], "uebernehmen")
+        with mock.patch.object(OW, "herausholen", side_effect=PermissionError("gesperrt")):
+            self.w.takt()
+        self.assertEqual(vorher["s"], self.o.index["brief.txt"]["s"])
+        self.assertTrue(self.o.index["brief.txt"]["k"])
+        self.assertEqual("offen", self._letzter()["zustand"])
+
+    def test_bleibt_geloescht_bei_wieder_vorhandener_datei(self):
+        p = self.ordner / "brief.txt"
+        p.unlink()
+        self._melde("brief.txt")
+        p.write_text("Original", encoding="utf-8")
+        OW.auftrag(self._letzter()["id"], "uebernehmen")
+        self.w.takt()
+        self.w.takt()
+        self.assertTrue(p.exists())
+        self.assertIn("brief.txt", self.o.index)
+        self.assertEqual(1, len(OW.eintraege()))
+
+    def test_zu_grosser_ordner_wird_nicht_dauernd_gelesen(self):
+        _ordner, w, o = self._zweiter_ordner()
+        with mock.patch.object(OW, "MAX_DATEIEN", 2), \
+                mock.patch.object(w, "_dateien", wraps=w._dateien) as lesen:
+            for _ in range(3):
+                w.takt()
+        self.assertEqual("fehler", o.status)
+        self.assertEqual(1, sum(1 for c in lesen.call_args_list if c.args[0] is o))
+
     def test_entfernen_raeumt_nur_den_tresor(self):
         tresor = self.o.tresor
         self.assertTrue(OW.ordner_entfernen(self.o.id))

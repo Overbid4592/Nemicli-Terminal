@@ -77,6 +77,19 @@ class Werkzeuge(Basis):
         self.assertIn("B", self.tun("lesen", datei="Leute.nemidb")[1])
         self.assertIn("Fehler", self.tun("tabelle", datei="F", blaetter=[{"zeilen": [["=1/0"]]}])[1])
 
+    def test_eurobetrag_mit_punkt(self):
+        self.assertTrue(self.tun("tabelle", datei="P", blaetter=[{"zeilen": [["Was", "Preis"], ["a", "12.50 €"], ["b", "1.200 €"],
+                                                                            ["c", "-1.234,50 EUR"]]}])[0])
+        m = ablage.tabelle_laden(self.office / "P.xlsx")
+        m.berechnen()
+        self.assertEqual([m.wert(m.blaetter[0], z, 1) for z in (1, 2, 3)], [12.5, 1200, -1234.5])
+
+    def test_gleicher_termin_zu_anderer_zeit(self):
+        t = {"titel": "Tabletten", "datum": "01.02.2027"}
+        self.assertTrue(self.tun("termin", **t, von="08:00")[2])
+        self.assertIn("schon", self.tun("termin", **t, von="8:00")[1])
+        self.assertIn("Eingetragen", self.tun("termin", **t, von="20:00")[1])
+
     def test_fremde_und_geaenderte_dateien_bleiben(self):
         self.office.mkdir()
         fremd = self.office / "Notiz.txt"
@@ -108,6 +121,16 @@ class Werkzeuge(Basis):
         self.assertEqual([type(b).__name__ for b in d.bloecke], ["Absatz", "Absatz", "Absatz", "Linie", "Absatz"])
         self.assertEqual((d.bloecke[0].stufe, d.bloecke[1].liste, d.bloecke[2].aufgabe), (2, "zahl", "erledigt"))
         self.assertEqual(d.bloecke[4].text, "k 3*4*5")
+
+    def test_markdown_datum_ist_keine_liste(self):
+        def art(md):
+            return [(b.liste or "", b.text) for b in markdown_dok.dokument(md).bloecke]
+        self.assertEqual(art("28. Dezember 2026\n3. Mahnung"), [("", "28. Dezember 2026"), ("", "3. Mahnung")])
+        self.assertEqual(art("1. a\n\n2. b\n   - c\n3. d\n\nText"),
+                         [("zahl", "a"), ("zahl", "b"), ("punkt", "c"), ("zahl", "d"), ("", ""), ("", "Text")])
+        self.assertEqual(art("1. Januar 2027"), [("", "1. Januar 2027")])
+        self.assertEqual(art("1. x\n28. Dezember"), [("zahl", "x"), ("", "28. Dezember")])
+        self.assertEqual(art("1. x\n1. y"), [("zahl", "x"), ("zahl", "y")])
 
 
 class Ordner(Basis):

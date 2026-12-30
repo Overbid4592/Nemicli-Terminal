@@ -93,6 +93,56 @@ class ChatDB(unittest.TestCase):
         chatstore.save(1, _verlauf(6)[3:] + [{"role": "user", "content": "neu"}], ["a", "b", "c"], "m")
         self.assertEqual(len(chatstore.load(1)["messages"]), 7)            # aufgeräumter Kontext: Anfang bleibt
 
+    def test_geaenderte_antwort_im_kontext_behaelt_den_anfang(self):
+        alles = _verlauf(40)
+        chatstore.save(5, alles, ["a"], "m")
+        ende = alles[30:]
+        ende[3] = {**ende[3], "content": "bereinigt"}
+        neu = [{"role": "user", "content": "neu"}, {"role": "assistant", "content": "ok"}]
+        self.assertEqual(chatstore.save(5, ende + neu, ["a", "neu"], "m"), 5)
+        self.assertEqual(chatstore.load(5)["messages"], alles[:30] + ende + neu)
+
+    def test_ohne_gemeinsame_nachricht_wird_angehaengt(self):
+        chatstore.save(5, _verlauf(6), ["a"], "m")
+        neu = [{"role": "user", "content": "neu"}, {"role": "assistant", "content": "ok"}]
+        chatstore.save(5, neu, ["a", "neu"], "m")
+        self.assertEqual(chatstore.load(5)["messages"], _verlauf(6) + neu)
+
+    def _zweite_datenbank(self) -> Path:
+        """Chat-Ort einer anderen Persönlichkeit, den next_id mitzählt."""
+        andere = self.tmp / "Profile" / "PersonA" / "Chats"
+        andere.mkdir(parents=True)
+        p = mock.patch.object(chatstore, "_alle_orte", lambda: [self.ort, andere])
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(chatstore._MELDUNGEN.clear)
+        return andere
+
+    def _beschaedigen(self, ort: Path) -> None:
+        db = chatstore.db_pfad(ort)
+        for endung in ("-wal", "-shm"):
+            Path(str(db) + endung).unlink(missing_ok=True)
+        db.write_bytes(b"SQLite format 3\x00" + b"\xff" * 4000)
+
+    def test_kaputte_datenbank_haelt_next_id_nicht_auf(self):
+        andere = self._zweite_datenbank()
+        chatstore.save(3, _verlauf(2), ["a"], "m")
+        self._beschaedigen(andere)
+        self.assertEqual(chatstore.next_id(), 4)
+        self.assertTrue(any(p.stat().st_size == 4016 for p in andere.iterdir()))      # nie gelöscht
+
+    def test_kaputte_datenbank_kommt_aus_der_sicherung(self):
+        andere = self._zweite_datenbank()
+        c = chatstore._verbinden(andere)
+        chatstore._schreiben(c, 9, _verlauf(2), ["a"], "m", "2026-01-01 10:00")
+        c.commit()
+        c.close()
+        chatstore.sichern(andere)
+        self._beschaedigen(andere)
+        self.assertEqual(chatstore.next_id(), 10)
+        self.assertEqual(chatstore.pruefen(andere), "ok")
+        self.assertTrue(chatstore._MELDUNGEN)
+
     def test_bilder_nur_einmal(self):
         bild = {"role": "user", "content": [{"type": "text", "text": "schau"},
                                              {"type": "image_url", "image_url": {"url": BILD}}]}

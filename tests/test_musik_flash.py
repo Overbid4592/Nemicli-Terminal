@@ -154,6 +154,20 @@ class Netze(unittest.TestCase):
         self.assertEqual(8, dit.call_count)
 
 
+class Aufraeumen(unittest.TestCase):
+    def test_nach_fehler_und_abbruch_wird_geleert(self):
+        for fehler in (gewichte.Abbruch("Musik abgebrochen."), ValueError("zu lang"), RuntimeError("kein Plan")):
+            with self.subTest(fehler=fehler), mock.patch.object(flash, "fehlt", return_value=None), \
+                    mock.patch.object(flash, "ordner", return_value=Path(".")), \
+                    mock.patch.object(flash, "pruefen", side_effect=fehler), \
+                    mock.patch.object(motor, "_leeren") as leeren:
+                with self.assertRaises(type(fehler)) as e:
+                    flash.komponieren("techno", geraet="cpu")
+                self.assertEqual(str(fehler), str(e.exception))
+                self.assertIsNot(fehler, e.exception)                  # ohne den alten Traceback und seine Tensoren
+                leeren.assert_called_once()
+
+
 class Auswahl(unittest.TestCase):
     def test_modell_am_inhalt(self):
         with tempfile.TemporaryDirectory() as t, mock.patch.object(gewichte, "ORDNER", [Path(t)]), \
@@ -175,6 +189,7 @@ class Auswahl(unittest.TestCase):
 
     def test_erkennen_und_wahl(self):
         self.assertEqual(["flash", "flash", "acestep", None], [auswahl.erkennen(x) for x in ("Flash", "ACE Music V1", "ACE-Step 1.5", "")])
+        self.assertEqual("acestep", auswahl.erkennen("ACE-Step v1.5"))
         with mock.patch.object(flash, "fehlt", return_value=None), mock.patch.object(motor, "fehlt", return_value=None):
             with mock.patch("config.load", return_value={}):
                 self.assertEqual("flash", auswahl.gewaehlt())

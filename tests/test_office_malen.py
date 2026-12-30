@@ -65,6 +65,9 @@ class Formen(unittest.TestCase):
         self.assertEqual(aus[7]["text"], "Hallo Welt")
         self.assertTrue(aus[7]["fett"])
         self.assertIn("Kreis", M.beschreiben(aus[3]))
+        verlauf = M.form_pruefen({"art": "rechteck", "x": 0, "y": 0, "b": 9, "h": 9,
+                                  "verlauf": {"von": "rot", "nach": "blau"}}, 100, 100)
+        self.assertIn("Verlauf rot→blau", M.beschreiben(verlauf))
 
     def test_fehler_werden_benannt(self):
         for form, teil in (({"art": "wolke"}, "gibt es nicht"), ({"art": "kreis", "x": 1, "y": 1}, "r angeben"),
@@ -221,6 +224,45 @@ class Leinwand(_Basis):
         self.assertTrue(lw.rueckgaengig())
         self.assertTrue(lw.rueckgaengig())
         self.assertEqual(lw.bild.width(), 1280)
+
+    def test_hintergrundfarbe_rueckgaengig(self):
+        lw = self._malseite().leinwand
+        lw.merken()
+        lw.hintergrund_setzen(QColor("#102040"))
+        self.assertTrue(lw.rueckgaengig())
+        self.assertEqual(lw.hintergrund.name(), "#ffffff")
+        self.assertTrue(lw.wiederholen())
+        self.assertEqual(lw.hintergrund.name(), "#102040")
+
+    def test_loeschen_beim_verschieben(self):
+        from PySide6.QtCore import QEvent, QPointF, QRect, Qt
+        from PySide6.QtGui import QMouseEvent
+        s = self._malseite()
+        lw = s.leinwand
+        lw.zoom_setzen(1.0)
+        links, ohne = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+        def maus(art, x, y):
+            return QMouseEvent(art, QPointF(x, y), QPointF(x, y), links, links, ohne)
+        lw.werkzeug = "auswahl"
+        for weg in (lw.auswahl_leeren, lw.schwebend_ablegen, lw.rueckgaengig):
+            lw.auswahl = QRect(10, 10, 50, 50)
+            s._veraendert = False
+            lw.mousePressEvent(maus(QEvent.Type.MouseButtonPress, 20, 20))
+            self.assertTrue(s.ungespeichert())                                    # herausgehoben = geändert
+            weg()
+            lw.mouseMoveEvent(maus(QEvent.Type.MouseMove, 40, 40))
+            lw.mouseReleaseEvent(maus(QEvent.Type.MouseButtonRelease, 40, 40))
+            self.assertIsNone(lw._schwebend)
+
+    def test_durchsichtiges_auf_hintergrund(self):
+        s = self._malseite()
+        s.leinwand.bild.fill(QColor(0, 0, 0, 0))
+        for end in (".jpg", ".bmp"):
+            pfad = str(self.ordner / f"leer{end}")
+            s.bild_speichern(pfad)
+            self.assertGreater(office_malen.bild_lesen(pfad).pixelColor(5, 5).red(), 250)
+        self.assertGreater(office_malen.bild_lesen(s.leinwand_exportieren()).pixelColor(5, 5).red(), 250)
 
     def test_speichern_und_laden_alle_formate(self):
         s = self._malseite()

@@ -127,7 +127,7 @@ class Schriftgroesse(unittest.TestCase):
 
     def test_terminal_punkt(self):
         import terminal_fenster as T
-        self.assertEqual(T._terminal_punkt({}), 11)
+        self.assertEqual(T._terminal_punkt({}), 12)
         self.assertEqual(T._terminal_punkt({"schriftgroesse": {"terminal": 20}}), 15)
 
 

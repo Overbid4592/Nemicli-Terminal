@@ -145,6 +145,36 @@ class LaufzeitTests(Basis):
         s.js_set("selectedIndex", float("nan"), lz.js)                # NaN: keine Auswahl, kein Absturz
         self.assertEqual(0.0, s.js_get("selectedIndex", lz.js))
 
+    def test_klick_auf_den_inhalt_wirkt_wie_auf_das_bedienelement(self):
+        lz = self.app("klick", html="""<body><form id="f"><button id="b"><b id="i">x</b></button></form>
+            <label><span id="t">Wahl</span><input type="checkbox" id="c"></label>
+            <button disabled id="d"><b id="di">x</b></button><input type="checkbox" id="p"><script>
+            const da = document.body.dataset, el = (id) => document.getElementById(id);
+            el("f").addEventListener("submit", () => { da.gesendet = "ja"; });
+            el("c").addEventListener("change", () => { da.wahl = String(el("c").checked); });
+            el("d").addEventListener("click", () => { da.gesperrt = "nein"; });
+            el("p").addEventListener("click", (e) => { da.waehrend = String(el("p").checked); e.preventDefault(); });
+            </script></body>""")
+        el, da = lz.dok.nach_id, lz.dok.finden("body").attrs
+        for ziel in ("i", "t", "di", "p"):
+            lz.sicher(lz.dok.klick, el(ziel))
+        self.assertEqual([], lz.fehler)
+        self.assertEqual("ja", da.get("data-gesendet"))
+        self.assertEqual((True, "true"), (el("c").checked, da.get("data-wahl")))
+        self.assertNotIn("data-gesperrt", da)
+        self.assertEqual((False, "true"), (el("p").checked, da.get("data-waehrend")))     # preventDefault: zurück
+        lz.dok.gedrueckt = el("i")
+        self.assertTrue(lz.dok.zustand(el("b"), "active"))
+        self.assertFalse(lz.dok.zustand(el("d"), "active"))
+
+    def test_fragment_behaelt_die_reihenfolge(self):
+        lz = self.app("fragment", html="""<body><ul id="l"><li id="z">z</li></ul><script>
+            const f = document.createDocumentFragment();
+            for (const t of ["a", "b"]) { const li = document.createElement("li"); li.textContent = t; f.appendChild(li); }
+            document.getElementById("l").insertBefore(f, document.getElementById("z"));
+            </script></body>""")
+        self.assertEqual(["a", "b", "z"], [e.text_inhalt() for e in lz.dok.nach_id("l").elemente()])
+
     def test_fehler_in_der_app_bleiben_in_der_app(self):
         lz = self.app("kaputt", html="<body><script>while (true) {}</script><p>noch da</p></body>")
         self.assertTrue(any("Rechenbremse" in f for f in lz.fehler))
@@ -170,6 +200,40 @@ class CssTests(unittest.TestCase):
         self.assertEqual("#123456", k.stil(p, s_html)["color"])
         k.breite = 400
         self.assertEqual("pink", k.stil(p, s_html)["color"])
+
+    @staticmethod
+    def _stil(css: str, **attrs) -> dict:
+        from nemiview.nemidom import Dokument, Element
+        from nemiview.nemijs import NemiJS
+        k = nemicss.Kaskade([css])
+        dok = Dokument(NemiJS())
+        html_el, p = Element(dok, "html"), Element(dok, "p", dict(attrs))
+        p.eltern = html_el
+        html_el.kinder.append(p)
+        return k.stil(p, k.stil(html_el, {}))
+
+    def test_variablen_in_kurzformen(self):
+        grund = ":root{--f:#123456;--d:2px;--ab:1px 3px}"
+        s = self._stil(grund + "p{border:var(--d) solid var(--f);background:var(--f);margin:var(--ab);margin-top:9px}")
+        self.assertEqual(("2px", "solid", "#123456"),
+                         tuple(s[f"border-left-{x}"] for x in ("width", "style", "color")))
+        self.assertEqual("#123456", s["background-color"])
+        self.assertEqual(("9px", "3px"), (s["margin-top"], s["margin-right"]))        # die spätere Langform gilt
+        self.assertEqual("3px", self._stil(grund, style="padding:var(--ab)")["padding-left"])
+        s = self._stil("p{border-radius:var(--fehlt);color:var(--fehlt, red)}")
+        self.assertNotIn("border-top-left-radius", s)
+        self.assertEqual("red", s["color"])
+        self.assertEqual({"border": "1px solid var(--f)", "color": "red"},
+                         nemicss.stil_eigenschaften("border:1px solid var(--f);color:red"))
+
+    def test_anweisungen_ohne_block_schlucken_keine_regel(self):
+        self.assertEqual("red", self._stil('@charset "utf-8"; @import url("a.css"); p{color:red}')["color"])
+
+    def test_hintergrund_in_ebenen(self):
+        s = dict(nemicss.kurzformen("background", "url(a.svg) center/cover no-repeat, #123456"))
+        self.assertEqual({"background-color": "#123456", "background-image": "url(a.svg), none",
+                          "background-position": "center, 0% 0%", "background-size": "cover, auto",
+                          "background-repeat": "no-repeat, repeat"}, s)
 
     def test_farben(self):
         self.assertEqual((255, 0, 0, 255), nemicss.farbe("red"))
@@ -227,6 +291,26 @@ class PruefenTests(Basis):
         self.assertIn("Internet", text)
         self.assertIn("<video>", text)
 
+    def test_meldet_css_verweise_und_scrollbereiche(self):
+        from nemiview.pruefen import pruefen
+        ordner = self.apps / "stil"
+        ordner.mkdir()
+        (ordner / "da.svg").write_text("<svg/>", encoding="utf-8")
+        (ordner / "index.html").write_text(
+            '<head><link rel="stylesheet" href="style.css"></head><body style="background:url(&quot;da.svg&quot;)">'
+            '<div id="s" class="s"><div style="height:500px"></div></div><div class="s">kurz</div></body>',
+            encoding="utf-8")
+        (ordner / "style.css").write_text(
+            "@import 'x.css'; .a{background:url(https://example.org/x.png)} .b{background-image:url('fehlt.svg')}"
+            ".c{background:url(../x.png)} .s{height:50px;overflow:auto}", encoding="utf-8")
+        ok, text = pruefen(ordner)
+        self.assertFalse(ok)
+        for teil in ("@import", "Internet: https://example.org/x.png", "Datei fehlt: fehlt.svg", "hinaus: ../x.png",
+                     "<div#s> scrollt nicht"):
+            self.assertIn(teil, text)
+        self.assertNotIn("da.svg", text)
+        self.assertNotIn("<div.s> scrollt nicht", text)
+
     def test_werkzeug_registriert(self):
         import actions
         import modes
@@ -275,6 +359,31 @@ class ZeichnenUndFensterTests(Basis):
         self.assertLess(mitte.blue(), 15)
         self.assertGreater(rand.blue(), rand.red())                 # entfernte Ecke: blau
         self.assertNotEqual("#ffffff", img.pixelColor(150, 50).name())   # Fläche gefüllt, nicht weiß
+
+    def test_hintergrundbild_aus_dem_app_ordner(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from nemiview.zeichnen import Maler, QtMesser
+        ordner = self.apps / "hintergrund"
+        (ordner / "bilder").mkdir(parents=True)
+        (ordner / "css").mkdir()
+        rot = QImage(10, 10, QImage.Format.Format_RGB32)
+        rot.fill(QColor("#ff0000"))
+        self.assertTrue(rot.save(str(ordner / "bilder" / "rot.png")))
+        (ordner / "css" / "stil.css").write_text(
+            "body{margin:0} div{width:100px;height:40px}"
+            "#a{background:url(../bilder/rot.png) no-repeat center/20px 20px, #0000ff}"
+            "#b{background-image:url('../bilder/rot.png')}", encoding="utf-8")
+        lz = self.app("hintergrund", html='<!doctype html><html><head><link rel="stylesheet" href="css/stil.css"></head>'
+                                          '<body><div id="a"></div><div id="b"></div></body></html>')
+        L = Layout(lz.dok, lz.kaskade, 200, 100, QtMesser())
+        L.rechnen()
+        img = QImage(200, 100, QImage.Format.Format_ARGB32_Premultiplied)
+        p = QPainter(img)
+        Maler(L).malen(p)
+        p.end()
+        for x, y, farbe in ((50, 20, "#ff0000"), (5, 20, "#0000ff"), (95, 75, "#ff0000"), (150, 60, "#ffffff")):
+            with self.subTest(x=x, y=y):
+                self.assertEqual(farbe, img.pixelColor(x, y).name())
 
     def test_debugai_ablauf_ueber_die_leitung(self):
         from PySide6.QtCore import QObject, Signal

@@ -25,7 +25,13 @@ class Befehl(unittest.TestCase):
     def test_nvidia_blackwell_und_amd(self):
         with patch.object(syscheck, "_wheel_for", lambda cap: ("cu132", "Blackwell")),                 patch.object(syscheck, "installierter_bau", lambda: 0.0):
             self.assertEqual(syscheck.torch_plan({"vendor": "nvidia"}, "12.0")["cmd"], NVIDIA_BEFEHL)
-        self.assertEqual(syscheck.torch_plan({"vendor": "amd"})["cmd"], "pip3 install torch-directml")
+        for hersteller in ("amd", "intel"):
+            plan = syscheck.torch_plan({"vendor": hersteller})
+            self.assertEqual((plan["kanal"], plan["cmd"].rsplit("/", 1)[-1]), ("cpu", "cpu"))
+            self.assertIn("/llamacpp holen", plan["warnung"])
+        plan = syscheck.torch_plan({"vendor": "cpu", "hinweis": "NVIDIA-Grafik: Treiber des Herstellers fehlt"})
+        self.assertEqual(plan["kanal"], "cpu")
+        self.assertIn("Treiber des Herstellers fehlt", plan["grund"])
 
 
 class Einrichten(unittest.TestCase):

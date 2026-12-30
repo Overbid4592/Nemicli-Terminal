@@ -29,6 +29,7 @@ class Schneiden(unittest.TestCase):
     def test_kurz_bleibt_ganz(self):
         self.assertEqual(["Nutzer: Hallo, wie geht es dir heute?"], indexdb._pieces("Nutzer: Hallo, wie geht es dir heute?"))
         self.assertEqual([], indexdb._pieces("zu kurz"))
+        self.assertEqual(["zu kurz"], indexdb._pieces("zu kurz", 1))
 
     def test_an_satzenden_mit_sprecher(self):
         stuecke = indexdb._pieces("Nutzer: " + SATZ * 60)
@@ -88,6 +89,12 @@ class Speichern(_Basis):
         self.assertIn("Dritte", nachher[2][1])
         self.assertEqual([2, 1], gerechnet)                       # nur der neue Brocken eingebettet
         self.assertTrue(all(z[2] == indexdb.SCHNITT and z[3] for z in nachher))
+
+    def test_kurze_notiz_kommt_in_den_index(self):
+        with patch.object(memory, "all_entries", lambda: [{"id": 3, "text": "Mag Tee", "kind": "fakt"}]), \
+                patch.object(memory, "details", lambda: []), patch.object(indexdb, "_fremde_notizen", lambda: set()):
+            indexdb.ingest_all_notes()
+        self.assertEqual(["(fakt) Mag Tee"], [z[1] for z in self._zeilen("note:3")])
 
     def test_alte_schnitte_werden_nachgeschnitten(self):
         berichte = Path(self.tmp.name) / "Berichte"
@@ -182,7 +189,8 @@ class Rangliste(_Basis):
         self.assertEqual(2, len(self._beispiele()))
 
     def test_modell_bevorzugt_was_gelesen_wurde(self):
-        self.assertEqual(self._treffer("chat", "wissen"), rangliste.umsortieren(self._treffer("chat", "wissen")))
+        ohne = rangliste.umsortieren(self._treffer("chat", "wissen"))
+        self.assertEqual([("chat", 1.0, 0), ("wissen", 1.0, 1)], [(h["kind"], h["score"], h["rang_fusion"]) for h in ohne])
         for _ in range(rangliste.MIN_BEISPIELE // 2 + 1):
             rangliste._letzte.clear()
             rangliste.gezeigt(self._treffer("chat", "wissen"))
@@ -192,6 +200,24 @@ class Rangliste(_Basis):
         sortiert = rangliste.umsortieren(self._treffer("chat", "wissen"))
         self.assertEqual("wissen", sortiert[0]["kind"])
         self.assertGreater(sortiert[0]["score"], sortiert[1]["score"])
+
+    def test_gelernt_wird_der_rang_der_fusion(self):
+        treffer = self._treffer("chat", "wissen")
+        treffer[0]["rang_fusion"], treffer[1]["rang_fusion"] = 1, 0        # umsortiert gezeigt
+        rangliste._letzte.clear()
+        rangliste.gezeigt(treffer)
+        self.assertEqual([0.5, 1.0], [m[1] for _ref, m in rangliste._letzte["treffer"]])
+        rangliste._letzte.clear()
+
+    def test_fehlender_zaehler_beginnt_nicht_hinter_dem_lernstand(self):
+        rangliste._verbinden().close()
+        indexdb._stand("rang_beispiele_gelernt", "100")
+        rangliste._letzte.clear()
+        with patch.object(rangliste, "lernen"):
+            rangliste.gezeigt(self._treffer("chat", "wissen"))
+            rangliste.gelesen("wissen:1")
+            rangliste.gezeigt([])
+        self.assertEqual("102", indexdb._stand("rang_beispiele_zaehler"))
 
     def test_lesen_im_werkzeug_meldet(self):
         self.fuellen(mit_vektoren=False)
@@ -234,6 +260,13 @@ class Reranker(_Basis):
         self.assertEqual("das richtige", raus[0]["text"])
         self.assertEqual(0.95, raus[0]["relevanz"])
         self.assertEqual(sorted((h["score"] for h in raus), reverse=True), [h["score"] for h in raus])
+
+    def test_nach_einem_fehler_laeuft_die_freigabe_uhr(self):
+        t = self._treffer("a", "b")
+        with patch.object(self.schein, "bewerten", side_effect=ValueError("kaputt")), \
+                patch.object(self.r, "_nachlauf") as nachlauf:
+            self.assertEqual(t, self.r.nachsortieren("frage", list(t)))
+        nachlauf.assert_called_once_with()
 
     def test_nur_die_besten_kandidaten(self):
         texte = [f"falsch {i}" for i in range(self.r.RERANK_KANDIDATEN)] + ["richtig, aber weit hinten"]

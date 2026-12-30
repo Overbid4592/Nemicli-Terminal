@@ -60,6 +60,27 @@ class BeobachterTests(unittest.TestCase):
         _spaeter(self.datei, "jemand anderes\n")                             # danach von außen geändert
         self.assertIn("notiz.txt", B.runde_hinweis({}))
 
+    def test_nach_einem_befehl_keine_falsche_aussage(self):
+        B.gelesen(self.datei)
+        B.nach_werkzeug("befehl", {"befehl": "x"}, "", False)
+        _spaeter(self.datei, "durch den Befehl\n")
+        hinweis = B.gelesen(self.datei)
+        self.assertIn("vielleicht durch deinen Befehl", hinweis)
+        self.assertNotIn("nicht durch dich", hinweis)
+        B._letzter_befehl = 0.0
+        _spaeter(self.datei, "von außen\n")
+        self.assertIn("nicht durch dich", B.runde_hinweis({}))
+
+    def test_verschieben_und_kopieren_in_einen_ordner(self):
+        ziel = self.ordner / "ablage"
+        ziel.mkdir()
+        for tool in ("datei_kopieren", "verschieben"):
+            with self.subTest(tool=tool):
+                B.zuruecksetzen()
+                (ziel / "notiz.txt").write_text("eins\n", encoding="utf-8")      # Stand nach dem Werkzeug
+                B.nach_werkzeug(tool, {"von": str(self.datei), "nach": str(ziel)}, "ok", True)
+                self.assertEqual([B._schluessel(ziel / "notiz.txt")], list(B._dateien))
+
     def test_fehlgeschlagenes_werkzeug_zaehlt_nicht(self):
         B.nach_werkzeug("datei_lesen", {"pfad": str(self.datei)}, "", False)
         self.assertEqual([], list(B._dateien))

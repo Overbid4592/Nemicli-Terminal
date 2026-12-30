@@ -120,6 +120,17 @@ class Ersetzen(MitGedaechtnis):
         self.assertIn("Ersetzt", r)
         self.assertEqual([x["text"] for x in memory.all_entries()], ["Nenn mich Kumpel."])
 
+    def test_ersetzen_ohne_art_behaelt_die_alte(self):
+        a = memory.remember("Antworten gern kurz.", "vorliebe")
+        for felder in ({}, {"art": "gibtsnicht"}):
+            r = actions._merken({"text": f"Antworten sehr kurz {len(felder)}.", "ersetzt": f"#{a['id']}", **felder})
+            self.assertIn("(vorliebe)", r)
+        self.assertEqual(["vorliebe"], [x["kind"] for x in memory.all_entries()])
+
+    def test_aufraeumen_bei_gesperrter_datei_ohne_absturz(self):
+        with mock.patch.object(memory, "_verdichten", return_value=None):
+            self.assertEqual({"before": 0, "after": 0, "merged": 0}, memory.consolidate(0.9))
+
 
 class Kern(MitGedaechtnis):
     def test_block_vorlieben_zuerst_neueste_zuerst_mit_nummern(self):

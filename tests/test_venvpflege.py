@@ -326,6 +326,28 @@ class TorchUpdateTests(_Basis):
         self.assertIn("torch==2.15.0+cu132", aufrufe[1])
         self.assertEqual(aufrufe[1][-1], "https://download.pytorch.org/whl/cu132")
 
+    def test_zeitueberschreitung_holt_die_alte_fassung_zurueck(self):
+        aufrufe = []
+        gut = {"laedt": True, "cuda": True, "fp4": True, "rechnet": True}
+        ergebnisse = iter([{}, gut])                                        # halb installiert, dann zurückgeholt
+
+        def ausfuehren(cmd, t):
+            aufrufe.append(cmd)
+            if len(aufrufe) == 1:
+                raise subprocess.TimeoutExpired(cmd, t)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(V, "_ausfuehren", ausfuehren):
+            ok, text = V.torch_tauschen(self.plan(), gut, kann=lambda dazu: next(ergebnisse))
+        self.assertFalse(ok)
+        self.assertIn("alte läuft wieder", text)
+        self.assertIn("torch==2.15.0+cu132", aufrufe[1])
+
+    def test_einspielen_nur_mit_sperre(self):
+        with V.uvsetup.install_sperre(), \
+                mock.patch.object(V, "_einspielen", side_effect=AssertionError("zwei zugleich")):
+            with self.assertRaises(RuntimeError):
+                V.einspielen([self.eintrag()])
+
     def eintrag(self):
         return V.Eintrag("torch", "2.15.0+cu132", "2.15.0+cu134", "torch==2.15.0+cu134", "torch-update",
                          index="https://download.pytorch.org/whl/cu134", dazu=["torchvision==0.29.2+cu134"])

@@ -78,6 +78,16 @@ class Bruecke(unittest.TestCase):
         self.b.waehlen(1)                                             # noch ohne Bild: nichts
         self.assertEqual(len(self.l.gesendet), 2)
 
+    def test_neue_runde_waehrend_der_rueckfrage(self):
+        self.b.ereignis({"t": "bild", "nr": 2, "i": 0, "pfad": _bild(self.ordner, "a.png")})
+
+        def frage(*_):
+            self.b.ereignis({"t": "varianten", "nr": 3, "liste": [{"titel": "Neu", "kern": "n"}]})
+            return True
+        self.b.frage = frage
+        self.b.waehlen(0)
+        self.assertEqual(self.l.gesendet[-1], {"op": "uebernehmen", "nr": 2, "i": 0})   # die Sitzung weist sie ab
+
     def test_karten_bleiben_im_modell_bestehen(self):
         # Bild, Markierung und Status melden nur Zeilen – sonst springt jede Karte auf „nachher“ zurück.
         m = self.b.karten_modell

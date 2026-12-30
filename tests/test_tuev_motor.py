@@ -268,6 +268,10 @@ class TokenizerTests(unittest.TestCase):
         t = self._tok(**{"tokenizer.ggml.eot_token_id": 99})
         self.assertEqual(t.stop_ids, {1, 2, 3})
 
+    def test_einzelnes_surrogat_bricht_nicht_ab(self):
+        t = self._tok(**{"tokenizer.ggml.tokens": ["a", "<|endoftext|>", "<|role_end|>", "<|eom_id|>", "?", "y"]})
+        self.assertEqual(t.encode("a" + chr(0xDC81) + "y"), t.encode("a?y"))
+
     def test_angefangenes_zeichen_vor_sichtbarer_marke(self):
         from ggufengine.tokenizer import StreamDecoder
 

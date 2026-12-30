@@ -266,6 +266,16 @@ class Fenster(unittest.TestCase):
         b.bibUrteil(True, "ok")
         lt.senden.assert_called_with({"op": "urteil", "lora": "ringe", "bestanden": True, "notiz": "ok"})
 
+    def test_neu_geoeffnet_waehrend_die_serie_malt(self):
+        import serie_quick
+        b = serie_quick.Bruecke(mock.Mock())
+        b.ereignis({"t": "stand", "modelle": ["a"], "modell": "a", "laeuft": True})
+        self.assertTrue(b.stand["laeuft"])
+        b.stoppen()
+        b.leitung.senden.assert_called_once_with({"op": "stopp"})
+        b.ereignis({"t": "fertig", "ok": False, "text": "Angehalten"})
+        self.assertFalse(b.stand["laeuft"])
+
     def test_reiter_malt_waehlt_und_uebergibt(self):
         import serie_quick
         seite, warnungen = serie_quick.bauen(None)

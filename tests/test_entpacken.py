@@ -113,6 +113,39 @@ class Entpacken(_Tmp):
         self.assertEqual((e["dateien"], e["ordner"], e["fehler"], e["geprueft"]), (3, 3, 0, True))
         self.assertTrue(quelle.is_file())            # Archiv bleibt
 
+    def test_fremde_json_mit_export_namen_bricht_nicht_ab(self):
+        chat = {"id": "c1", "title": "Echt", "current_node": "n", "create_time": 1.0, "mapping": {
+            "n": {"message": {"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Hallo"]}}}}}
+        faelle = {"conversations.json": (["text", 5], 0), "conversations-1.json": ({"mapping": [1]}, 0),
+                  "library_files.json": ([{"name": "x"}], 0), "conversations-2.json": ([chat, {"id": 3}], 1)}
+        for i, (name, (inhalt, chats)) in enumerate(faelle.items()):
+            with self.subTest(name=name):
+                quelle = self._zip(self.tmp / f"p{i}.zip", {name: json.dumps(inhalt), "a.txt": "x"})
+                ziel = self.tmp / f"ziel{i}"
+                code = E.laden().run(quelle, ziel, log=lambda *a: None, confirm=lambda *a: False)
+                e = E.auswerten(ziel, code)
+                self.assertEqual((code, e["dateien"], e["chats"]), (0, 2, chats))
+
+    def test_waechter_misst_den_zielordner(self):
+        m = E.laden()
+        ordner = self.tmp / "staging"
+        ordner.mkdir()
+        guard = m.Guard(ordner, 10, 1, None)
+        guard.check_disk = lambda: None
+
+        def packt_aus(p, staging, on_frac, check_cancel, say, g):
+            start = g.free()
+            (staging / "a.bin").write_bytes(b"x" * 7)
+            g._naechste = 0.0
+            g.add(max(0, (start - g.free()) - g.written))
+            return []
+        with patch.object(m.shutil, "disk_usage", side_effect=AssertionError("ganze Platte")):
+            self.assertEqual(E._am_ziel_gemessen(packt_aus)(None, ordner, None, None, None, guard), [])
+        self.assertEqual(guard.written, 7)
+        guard.hard = 5
+        with self.assertRaises(m.SchutzStopp):                   # die harte Grenze gilt weiter
+            guard.add(1)
+
     def test_volles_ziel_wird_nicht_angefasst(self):
         quelle = self._zip(self.tmp / "probe.zip", {"a.txt": "x"})
         ziel = self.tmp / "voll"

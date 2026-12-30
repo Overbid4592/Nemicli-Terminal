@@ -402,6 +402,22 @@ class Bilder(_ScheinBasis):
         self.assertEqual(prompt["multimodal_data"], [b.b64])
         self.assertEqual(e._keys, [])                          # der Server zerlegt den Text selbst
 
+    def test_bild_zaehlt_mit_der_laenge_des_servers(self):
+        """Im Prompt ist ein Bild nur ein Platzhalter; die belegte Länge steht in den timings."""
+        from ggufengine.chat import Message
+        e = self._mit_bildteil()
+        b = e.encode_image(self._bild())
+
+        def strom(*a, **k):
+            e._timings = {"cache_n": 100, "prompt_n": 900}
+            yield 72
+        with patch.object(e, "_strom", strom):
+            "".join(e.chat([Message("user", "Was siehst du?", images=[b])], max_tokens=8))
+            self.assertEqual((1001, 1000), (e._pos, e.last_stats["prompt_tokens"]))
+            ohne = [Message("user", "Hi")]
+            "".join(e.chat(ohne, max_tokens=8))
+        self.assertEqual(e._pos, len(e.chat_format.encode(ohne, add_generation_prompt=True)) + 1)
+
     def test_zufaelliger_platzhalter_des_servers(self):
         """Neuere Builds wählen den Bild-Platzhalter je Start zufällig (media_marker in /props)."""
         from ggufengine.chat import Message
@@ -594,6 +610,20 @@ class WahlJeModell(unittest.TestCase):
         G.motor_setzen("A", G.EIGEN)
         self.assertEqual(G.motor_wahl("A"), G.EIGEN)
         self.assertEqual(self.cfg["gguf_motor"], {})
+
+    def test_vorgabe_ohne_cuda(self):
+        import systemprofil as SP
+        amd = SP.Grafikkarte("AMD Radeon RX 9070 XT", "amd", 16384)
+        chip = SP.Grafikkarte("AMD Radeon 780M Graphics", "amd", 512, True)
+        nv = SP.Grafikkarte("NVIDIA GeForce RTX 4070", "nvidia", 12282)
+        for karten, bereit, soll in (([amd], True, G.LLAMACPP), ([amd], False, G.EIGEN), ([chip], True, G.EIGEN),
+                                     ([amd, nv], True, G.EIGEN), ([], True, G.EIGEN)):
+            with patch.object(SP, "erkennen", return_value=SP.Profil(gpus=karten)), \
+                    patch.object(R, "bereit", return_value=bereit):
+                self.assertEqual(G.motor_wahl("A"), soll)
+        with patch.object(SP, "erkennen", return_value=SP.Profil(gpus=[amd])), patch.object(R, "bereit", return_value=True):
+            G.motor_setzen("A", G.EIGEN)                       # die eigene Wahl gilt
+            self.assertEqual((G.motor_wahl("A"), G.motor_wahl("B")), (G.EIGEN, G.LLAMACPP))
 
     def test_wechsel_laedt_neu(self):
         with patch.object(G, "kontext", return_value=8192):

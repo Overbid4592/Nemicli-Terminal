@@ -116,6 +116,18 @@ class Regeln(unittest.TestCase):
             treffer |= {a.regel for a in self.r.pruefen(netz("impl.exe", "198.51.100.3", 443, ANKER + i * 120))}
         self.assertIn("R007", treffer)
 
+    def test_r007_mehrere_verbindungen_je_takt(self):
+        treffer = set()
+        for i in range(8):
+            for j in range(3):                                # drei Sockets im selben Sensor-Durchlauf
+                treffer |= {a.regel for a in self.r.pruefen(
+                    netz("impl.exe", "198.51.100.3", 443, ANKER + i * 60 + j * 0.01))}
+        self.assertIn("R007", treffer)
+        einmal = R.Regelwerk()                                # viele auf einen Schlag sind keine Folge
+        for j in range(20):
+            self.assertNotIn("R007", {a.regel for a in einmal.pruefen(
+                netz("a.exe", "198.51.100.3", 443, ANKER + j * 0.01))})
+
     def test_r009_zaehlt_verschobene_dateien(self):
         treffer = set()
         for i in range(80):
@@ -562,6 +574,51 @@ class WeckerTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.3)
         self.assertEqual([False, True], [n for _, n in geweckt])
         self.assertEqual(set(geweckt[0][0]), set(geweckt[1][0]))
+
+    async def test_niemand_erreichbar_versucht_es_mit_abstand_erneut(self):
+        sp, geweckt, w = self._aufbau(urteilen=True)
+        gelingt, versuche = w._wecken, []
+
+        async def scheitert(alarme, nachhaken=False):
+            versuche.append(nachhaken)
+            return WK.NichtGeweckt("❌ niemand da")
+        w._wecken = scheitert
+        hoch = E.Alarm("h", "x", E.Schwere.HOCH, "R006")
+        sp.alarme_schreiben([hoch])
+        with mock.patch.object(WK, "WIEDERHOLEN_S", (0.0, 3600.0)):
+            await w._ausfuehren([hoch])
+            self.assertEqual([False], versuche)                   # keine Nachfrage ins Leere
+            w._uebergeben[hoch.id] = None
+            w.pruefen()
+            await asyncio.sleep(0.4)
+            self.assertEqual(2, len(versuche))
+            w.pruefen()                                           # der nächste Versuch ist erst später fällig
+            await asyncio.sleep(0.3)
+            self.assertEqual(2, len(versuche))
+            w._wecken = gelingt
+            w._erneut[hoch.id] = 0.0
+            w.pruefen()
+            await asyncio.sleep(0.4)
+        self.assertEqual([["h"]], [g[0] for g in geweckt])
+        self.assertEqual(({}, {}), (w._erneut, w._versuche))
+
+    async def test_neue_versuche_haben_eine_obergrenze(self):
+        _sp, _g, w = self._aufbau(urteilen=True)
+        a = E.Alarm("h", "x", E.Schwere.HOCH, "R006")
+        for _ in WK.WIEDERHOLEN_S:
+            w._erneut_planen([a])
+            self.assertIn(a.id, w._erneut)
+            w._erneut.clear()
+        w._erneut_planen([a])
+        self.assertEqual({}, w._erneut)
+
+    async def test_alarm_aus_anderem_prozess_weckt_ab_der_stufe(self):
+        sp, geweckt, w = self._aufbau(urteilen=True)
+        sp.alarme_schreiben([E.Alarm("scan", "x", E.Schwere.HOCH, "VS-001"),
+                             E.Alarm("leise", "x", E.Schwere.MITTEL, "VS-001")])
+        w.pruefen()                                               # nur der Takt, kein bei_alarm
+        await asyncio.sleep(0.5)
+        self.assertEqual([["scan"]], [g[0] for g in geweckt])
 
     async def test_nie_weckt_auch_nicht_ueber_zaehler(self):
         sp, geweckt, w = self._aufbau(urteilen=True, trigger_ab="nie")
@@ -1221,6 +1278,17 @@ class VerdichtenDaempfenTests(unittest.TestCase):
         # anderes Subjekt = eigener Alarm, sofort
         a, e = self._r008(name="steam.exe", ts=ANKER + 380)
         self.assertEqual(1, len(m._verdichten([a], e)))
+
+    def test_geloeschter_alarm_meldet_wieder_neu(self):
+        m = self._motor()
+        a1, e1 = self._r008()
+        alarme = m._verdichten([a1], e1)
+        a2, e2 = self._r008(ts=ANKER + 1)
+        self.assertEqual([], m._verdichten([a2], e2))              # noch nicht geschrieben: kein Doppel
+        m._durchlauf([], alarme, 0.0)
+        self.sp.alarm_loeschen(a1.id)
+        a3, e3 = self._r008(ts=ANKER + 10)
+        self.assertEqual([a3], m._verdichten([a3], e3))
 
     def test_bekanntes_subjekt_kommt_leiser(self):
         m = self._motor()

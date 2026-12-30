@@ -121,9 +121,9 @@ class BaselineNurFertigerLauf(unittest.TestCase):
 
 
 class RueckgaengigStillePaare(unittest.TestCase):
-    def _rueckgaengig(self, alt: str):
+    def _rueckgaengig(self, alt: str, was: str = "stumme_paare"):
         sp = mock.MagicMock()
-        sp.justierungen.return_value = [{"was": "stumme_paare", "alt": alt, "neu": "[]", "wer": "Nutzer",
+        sp.justierungen.return_value = [{"was": was, "alt": alt, "neu": "[]", "wer": "Nutzer",
                                          "begruendung": "zum Testen"}]
         gespeichert = {}
         cfg = mock.MagicMock(load=lambda: {}, save=lambda daten: gespeichert.update(daten) or True)
@@ -136,6 +136,11 @@ class RueckgaengigStillePaare(unittest.TestCase):
         text, gespeichert = self._rueckgaengig(str(paare))
         self.assertIn("Zurückgenommen", text)
         self.assertEqual(gespeichert["wache"]["stumme_paare"], paare)
+
+    def test_schalter_bleibt_ein_schalter(self):
+        for alt, wert in (("True", True), ("False", False)):         # der Text „False“ gälte sonst als an
+            _, gespeichert = self._rueckgaengig(alt, "netz")
+            self.assertIs(gespeichert["wache"]["netz"], wert)
 
     def test_unlesbar_wird_nicht_gespeichert(self):
         text, gespeichert = self._rueckgaengig("['R008@x.exe'")

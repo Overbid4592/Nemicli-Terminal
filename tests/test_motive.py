@@ -283,6 +283,7 @@ class Sitzung(_Ordner):
 
         async def malen(name, auswahl, stopp=None):
             gemalt.append((name, auswahl))
+            return "Bild-Motor fehlt."
 
         async def warten(n):
             for _ in range(300):
@@ -311,6 +312,7 @@ class Sitzung(_Ordner):
         self.assertIn("pizza", KM.auswahl(NAME)["aus"])
         self.assertIn("1 Motiv aus", next(e for e in ereignisse if e["t"] == "hinweis")["text"])
         self.assertEqual([(NAME, "gefuehle")], gemalt)
+        self.assertEqual("Bild-Motor fehlt.", [e for e in ereignisse if e["t"] == "hinweis"][-1]["text"])
 
 
 

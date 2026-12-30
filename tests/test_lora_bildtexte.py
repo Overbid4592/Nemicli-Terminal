@@ -1,5 +1,6 @@
 """Krea-LoRA-Training mit einem Satz je Bild und Formaten statt Beschneiden: Formatwahl, Bildtexte vom Seh-Modell
 (gespeichert, ein zweiter Lauf liest sie nur), die Trainingsschleife mit Mini-Teilen auf der CPU, Werkstatt-Start."""
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -93,7 +94,30 @@ class Bildtexte(_Daten):
         beschreiber = mock.Mock(finden=mock.Mock(return_value=("m", "mm")),
                                 fragen_roh=mock.Mock(side_effect=[RuntimeError("x"), "A.", "B."]))
         with mock.patch.dict(sys.modules, {"bildbeschreiber": beschreiber}):
+            meldungen = []
+            self.assertEqual(["", "A.", "B."], LB.bildtexte("figur_a", daten, meldungen.append))
+            self.assertIn("1 von 3", meldungen[-1])
+            beschreiber.fragen_roh = mock.Mock(return_value="C.")
+            stand = LB.ordner("figur_a") / "figur_a_stand.safetensors"
+            stand.write_bytes(b"x")                                           # Zwischenstand: Texte bleiben, wie sie sind
             self.assertEqual(["", "A.", "B."], LB.bildtexte("figur_a", daten))
+            beschreiber.fragen_roh.assert_not_called()
+            stand.unlink()                                                    # neuer Lauf: nur der fehlende Satz
+            self.assertEqual(["C.", "A.", "B."], LB.bildtexte("figur_a", daten))
+            beschreiber.fragen_roh.assert_called_once()
+
+    def test_leere_datei_gilt_als_fehlend(self):
+        daten = self.daten()
+        for i, p in enumerate(daten):
+            f = LB._bildtext_datei("figur_a", p)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("On a beach." if i else "", encoding="utf-8")
+        ohne = mock.Mock(finden=mock.Mock(return_value=None))
+        with mock.patch.dict(sys.modules, {"bildbeschreiber": ohne}):
+            self.assertEqual(["", "On a beach.", "On a beach."], LB.bildtexte("figur_a", daten))
+        mit = mock.Mock(finden=mock.Mock(return_value=("m", "mm")), fragen_roh=mock.Mock(return_value="C."))
+        with mock.patch.dict(sys.modules, {"bildbeschreiber": mit}):
+            self.assertEqual(["C.", "On a beach.", "On a beach."], LB.bildtexte("figur_a", daten))
 
 
 class _MiniDiT:
@@ -173,6 +197,87 @@ class Werkstatt(unittest.TestCase):
         teil = code[code.index("def _training(a: dict)"):code.index("def starten(a: dict)")]
         self.assertIn("texte = lorabild.bildtexte(name, daten, melden)", teil)
         self.assertIn("texte=texte)", teil)
+
+
+class _Leitung:
+    def __init__(self, _loop, handlers, **_):
+        self.handlers, self.ereignisse = handlers, []
+
+    def senden(self, ev):
+        self.ereignisse.append(ev)
+
+
+class Sitzung(_Daten, unittest.IsolatedAsyncioTestCase):
+    """Die Werkstatt in der Sitzung: ▶ Weiter und was nach dem fertigen Training noch schiefgehen kann."""
+
+    async def asyncSetUp(self):
+        import contextlib
+        from types import SimpleNamespace as NS
+
+        import bildsperre
+        import gui_bruecke
+        import hintergrund
+        import imagegen
+        import loraserie
+        import lorazertifikat
+        import main
+        import malsperre
+        self.auftraege = []
+        for ziel, attr, wert in (
+                (gui_bruecke, "GuiBruecke", _Leitung), (hintergrund, "sperre", lambda *_a: ""),
+                (hintergrund, "starten", lambda _art, _titel, arbeit, *_a: self.auftraege.append(arbeit)),
+                (malsperre, "halten", lambda *_a, **_k: contextlib.nullcontext()),
+                (imagegen, "_gpu_fuer_bild", lambda f: f), (bildsperre, "lernbilder_grund", lambda _b: None),
+                (loraserie, "angaben", lambda _b: None), (K, "missing_reason", lambda: None),
+                (LB, "bilder_sammeln", lambda _p: [Path("x.png")] * LB.MIN_BILDER),
+                (LB, "daten_kopieren", lambda *_a: []), (LB, "bildtexte", lambda *_a: []),
+                (LB, "sha_schreiben", lambda _p: "ab" * 32), (LT, "trainieren", self.trainieren),
+                (lorazertifikat, "beginnen", mock.Mock())):
+            p = mock.patch.object(ziel, attr, wert)
+            p.start()
+            self.addCleanup(p.stop)
+        self.zertifikat = lorazertifikat.beginnen
+        self.fehler = None
+        self.b = await main.start_lora(NS(backend=None))
+
+    def trainieren(self, *_a, **kw):
+        if self.fehler:
+            raise RuntimeError(self.fehler)
+        return kw["ziel"]
+
+    async def tun(self, op, **felder):
+        self.b.handlers[op](felder)
+        await asyncio.sleep(0.01)
+
+    async def test_weiter_nur_nach_pause(self):
+        await self.tun("weiter")
+        self.assertTrue(self.b.ereignisse[-1]["neben"])
+        self.fehler = "Training angehalten bei Schritt 5/10"
+        await self.tun("starten", name="figur_a", pfade=["x"])
+        with self.assertRaises(RuntimeError):
+            await self.auftraege[0]()
+        self.assertEqual("pausiert", self.b.ereignisse[-1]["t"])
+        self.fehler = None
+        await self.tun("weiter")
+        self.assertEqual(2, len(self.auftraege))
+        with mock.patch.object(K, "generate", side_effect=RuntimeError("Karte belegt")):
+            await self.auftraege[1]()
+        self.assertEqual("fertig", self.b.ereignisse[-1]["t"])
+        await self.tun("weiter")                                       # fertig: nicht noch einmal trainieren
+        self.assertEqual(2, len(self.auftraege))
+        self.assertIn("nur nach", self.b.ereignisse[-1]["text"])
+
+    async def test_fertige_lora_trotz_fehler_danach(self):
+        bild = _png(self.tmp / "roh.png", 32, 32)
+        await self.tun("starten", name="figur_a", pfade=["x"], binden="PersonB")
+        with mock.patch.object(K, "generate", side_effect=[str(bild), RuntimeError("Karte belegt")]), \
+                mock.patch.object(LB, "binden", side_effect=ValueError("kein Charakter")):
+            await self.auftraege[0]()
+        fertig = self.b.ereignisse[-1]
+        self.assertEqual(("fertig", 1, ""), (fertig["t"], len(fertig["proben"]), fertig["gebunden"]))
+        self.assertIn("Karte belegt", fertig["hinweis"])
+        self.assertIn("PersonB", fertig["hinweis"])
+        self.zertifikat.assert_called_once_with("figur_a")
 
 
 if __name__ == "__main__":

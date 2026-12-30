@@ -66,6 +66,14 @@ class Teilbackup(Basis):
         self.assertEqual(self.daten / "Backup", erg.pfad.parent)
         self.assertTrue((self.daten / "Backup" / "LIES-MICH.txt").is_file())
 
+    def test_assistenz_verschluesselt_dabei(self):
+        _schreibe(self.daten / "Assistenz" / "bilder" / "a.nfach", b"NUF1 geheim")
+        _schreibe(self.daten / "Assistenz" / "sperre", b"")
+        erg = B.erstellen("teil")
+        self.assertEqual(1, erg.dateien)
+        with zipfile.ZipFile(erg.pfad) as zf:
+            self.assertEqual(b"NUF1 geheim", zf.read("Daten/Assistenz/bilder/a.nfach"))
+
     def test_pruefsummen_stimmen(self):
         _schreibe(self.daten / "Bilder" / "a.png", b"bild-inhalt")
         erg = B.erstellen("teil")

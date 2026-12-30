@@ -154,9 +154,9 @@ class EigenesFenster(unittest.TestCase):
         import terminal_fenster as TF
         self.assertEqual(TF.taste_zu_folge("insert", strg=True), TF.STRG_EINFG)
         quelle = (ROOT / "ui" / "terminal_fenster.py").read_text(encoding="utf-8")
-        teil = quelle[quelle.index("if strg and not alt and ev.key() == Qt.Key_C:"):][:700]
-        self.assertIn("elif self.haupt:\n                    self._senden(STRG_EINFG)", teil)
-        self.assertNotIn('"\\x03"', teil)                                       # nie als Abbruch-Signal
+        teil = quelle[quelle.index("if strg and not alt and ev.key() == Qt.Key_C:"):][:900]
+        # im Chat nie als Abbruch-Signal, in der Kommandozeile ohne Markierung schon
+        self.assertIn('self._senden(STRG_EINFG if self.haupt else "\\x03")', teil)
 
 
 if __name__ == "__main__":

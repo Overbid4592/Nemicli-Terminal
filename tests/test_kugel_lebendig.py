@@ -317,6 +317,51 @@ class KugelQt(unittest.TestCase):
             self.assertTrue(self.warten(lambda: not self.k._beschaeftigt))
         self.assertEqual(self.geschaut, [])
 
+    def test_wartende_nachricht_geht_nach_verworfenem_foto_raus(self):
+        self.k._beschaeftigt = True
+        self.k._feld_senden("Bist du da?")
+        self.assertEqual(["Bist du da?"], self.k._wartend)
+        self.k._spiel_blick(Path(self.tmp.name) / "fehlt.png", False)
+        self.k._takt_tick()
+        self.assertTrue(self.warten(lambda: bool(self.gesendet)))
+        self.assertIn("Bist du da?", self.gesendet[0][0])
+        self.assertEqual([], self.k._wartend)
+        self.assertTrue(self.warten(lambda: not self.k._beschaeftigt))
+
+    def test_wechsel_wartet_auf_die_laufende_antwort(self):
+        self.k._name_von = lambda: "Zwei"
+        self.k._beschaeftigt = True
+        for _ in range(12):
+            self.k._name_pruefen()
+        self.assertEqual("Test", self.k.name)
+        self.k._antwort("Fertig.", [])
+        self.k._name_pruefen()
+        self.assertEqual("Zwei", self.k.name)
+        self.assertEqual([], [e for e in self.k._verlauf if e.get("text") == "Fertig."])
+
+    def test_schlafanzug_einmal_je_nacht(self):
+        import kugelbilder as KB
+        an = {"aktiv": "Kleid"}
+        with patch.object(KB, "outfits", lambda name: {"liste": ["Kleid", "Pyjama"], "aktiv": an["aktiv"]}), \
+                patch.object(KB, "outfit_anziehen", lambda name, o: an.update(aktiv=o)), \
+                patch.object(L, "nacht_outfit", lambda liste: "Pyjama"), \
+                patch.object(L, "nachtzeit", return_value=True) as nacht:
+            self.k._nacht_outfit()
+            self.assertEqual("Pyjama", an["aktiv"])
+            an["aktiv"] = "Mantel"                                      # nachts von Hand umgezogen
+            self.k._nacht_outfit()
+            self.assertEqual("Mantel", an["aktiv"])
+            an["aktiv"] = "Pyjama"
+            nacht.return_value = False
+            self.k._nacht_outfit()
+            self.assertEqual("Kleid", an["aktiv"])
+            datei = Path(self.tmp.name) / "kugel_nacht.json"
+            self.assertFalse(datei.exists())
+            datei.write_text('{"wer": "Test", "aktiv": "Mantel"}', encoding="utf-8")      # älteres Format
+            an["aktiv"] = "Pyjama"
+            self.k._nacht_outfit()
+            self.assertEqual("Mantel", an["aktiv"])
+
     def test_frage_beim_spielen_traegt_den_spiel_kontext(self):
         self.k._spiel = "Cyberpunk 2077"
         self.k._frage_taste()

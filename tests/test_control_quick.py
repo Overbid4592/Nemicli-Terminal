@@ -83,7 +83,7 @@ class Aufbau(Grundlage):
         self.assertIn("bild", [z["id"] for z in self.b.zeilen])
         self.assertEqual("bild", self.f._item("kennzeichnung")["id"])                # Reiter: sein Eintrag leuchtet
         self.assertIn("Test", self.b.start["gruss"])
-        self.assertEqual({k for k, *_ in CF.KACHELN}, {k["id"] for k in self.b.start["kacheln"]})
+        self.assertEqual({k for k, *_ in CF.KACHELN}, {k["id"] for k in self.b.kacheln})
 
     def test_leiste_klick_und_auswahl(self):
         self.b.waehlen("gruppe:Bilder")                                     # Überschrift: nichts

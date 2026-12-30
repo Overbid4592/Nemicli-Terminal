@@ -58,6 +58,44 @@ class DenktrennerTests(unittest.TestCase):
         self.assertEqual("".join(x for a, x in raus if a == "thinking"), "Erst rechnen.")
         self.assertEqual("".join(x for a, x in raus if a == "text"), "16 Beine")
 
+    @staticmethod
+    def _harmony_tokenizer(marken):
+        from ggufengine.tokenizer import Tokenizer
+        woerter = ["Erst", "rechnen", "assistant", "final", "commentary", "16"]
+        meta = {"tokenizer.ggml.model": "gpt2", "tokenizer.ggml.tokens": woerter + marken,
+                "tokenizer.ggml.token_type": [1] * len(woerter) + [3] * len(marken)}
+
+        class GG:
+            get = staticmethod(lambda k, d=None: meta.get(k, d))
+            require = staticmethod(lambda k: meta[k])
+        return Tokenizer(GG())
+
+    def _durch_den_decoder(self, tok, folge, offen):
+        """Token-Folge durch den echten Decoder und den Trenner -> (Denktext, Antwort)."""
+        from ggufengine.tokenizer import StreamDecoder
+        dec, t, raus = StreamDecoder(tok), G._Denktrenner("harmony", offen=offen), []
+        for name in folge:
+            raus += t(dec.push(tok.vocab[name]))
+        raus += t(dec.flush()) + t.ende()
+        return tuple("".join(x for a, x in raus if a == art) for art in ("thinking", "text"))
+
+    def test_harmony_marken_kommen_aus_dem_decoder(self):
+        """Die Kanalmarken sind Steuer-Token; ohne sie bliebe die Antwort im Denktext stecken."""
+        tok = self._harmony_tokenizer(["<|start|>", "<|channel|>", "<|message|>", "<|end|>", "<|return|>"])
+        self.assertNotIn(tok.vocab["<|end|>"], tok.stop_ids)
+        wechsel = ["<|end|>", "<|start|>", "assistant", "<|channel|>", "final", "<|message|>"]
+        self.assertEqual(self._durch_den_decoder(tok, ["Erst", "rechnen"] + wechsel + ["16"], True),
+                         ("Erstrechnen", "16"))
+        self.assertEqual(self._durch_den_decoder(tok, ["16", "<|end|>"], False), ("", "16"))
+        anders = ["16", "<|end|>", "<|start|>", "assistant", "<|channel|>", "commentary", "<|message|>"]
+        self.assertNotIn("<|", self._durch_den_decoder(tok, anders, False)[1])     # keine Marke in der Antwort
+        self.assertNotIn("<|", self._durch_den_decoder(tok, ["Erst", "<|end|>"], True)[0])
+
+    def test_gleichnamige_rollenzeichen_bleiben_unsichtbar(self):
+        from ggufengine.tokenizer import StreamDecoder
+        tok = self._harmony_tokenizer(["<|end|>", "<|user|>"])
+        self.assertEqual("", StreamDecoder(tok).push(tok.vocab["<|end|>"]))
+
     def test_think_marken(self):
         t = G._Denktrenner("deepseek")
         raus = []
@@ -169,12 +207,13 @@ class VerlaufTests(unittest.TestCase):
         c = G.GgufChat("Gemma4")
         verlauf = [{"role": "user", "content": "Frage"}, {"role": "assistant", "content": "Antwort"},
                    {"role": "user", "content": "Neu"}]
-        c._zusatz.von(verlauf[1])["ids"] = [5, 6, 7]
+        c._zusatz.von(verlauf[1]).update(ids=[5, 6, 7], denkend=False)
         c._zusatz.von(verlauf[0])["gesendet"] = "Treffer\n\nFrage"
         n = c._nachrichten("SYS", verlauf)
         self.assertEqual([m.role for m in n], ["system", "user", "assistant", "user"])
         self.assertEqual(n[1].content, "Treffer\n\nFrage")
         self.assertEqual(n[2].ids, [5, 6, 7])
+        self.assertIs(n[2].denkend, False)                        # Schalter bei der Erzeugung
         self.assertIsNone(n[3].ids)
 
     def test_hintergrund_als_eigener_zug(self):

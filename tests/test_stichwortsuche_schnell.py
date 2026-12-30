@@ -38,6 +38,14 @@ class StichwortTests(unittest.TestCase):
     def test_woerter_ohne_treffer_und_allerweltswoerter_fallen_weg(self):
         self.assertEqual(["krea"], indexdb._seltene_woerter(self.con, ["katze", "krea", "regen"]))
 
+    def test_wort_mit_trennzeichen_zaehlt_wie_seine_teile(self):
+        self.con.execute("INSERT INTO chunks(hash, kind, ref, text, datum) VALUES (?,?,?,?,?)",
+                         ("x1", "chat", "chat:9001", "siehe main.py und mein_modul, dazu katze-bild", "2026-10-01 10:00"))
+        self.con.commit()
+        for wort in ("main.py", "mein_modul", "katze-bild"):
+            with self.subTest(wort=wort):
+                self.assertEqual([wort], indexdb._seltene_woerter(self.con, ["katze", wort, "regen"]))
+
     def test_nur_haeufige_woerter_dann_die_seltensten(self):
         self.assertEqual(["garten", "katze", "spielt"],
                          sorted(indexdb._seltene_woerter(self.con, ["katze", "spielt", "garten", "regen"])))

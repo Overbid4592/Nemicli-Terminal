@@ -133,6 +133,50 @@ class Profilordner(unittest.TestCase):
         neu = PS.create("Bea", "y")
         self.assertEqual(PS.list_all()[neu.stem].name, "Bea")              # Name ist wieder frei
 
+    def _figur(self, name):
+        import charakter
+        charakter.schreiben({"name": name, "kern": "an adult woman with red hair", "seed_referenz": 42}, name)
+        return charakter
+
+    def test_loeschen_nimmt_die_sicherungen_mit(self):
+        pfad = PS.create("Bea", "x")
+        charakter = self._figur("Bea")
+        self.assertEqual(len(profilordner.sicherungen("Bea")), 2)          # Charakter-Datei und Kern
+        beiseite = PS.delete(PS.list_all()[pfad.stem])
+        self.assertEqual(profilordner.sicherungen("Bea"), [])
+        self.assertTrue((beiseite / "bea.json").is_file())
+        self.assertEqual({p.name for p in (beiseite / "Sicherung").iterdir()}, {"bea.json", "bea_kern.json"})
+        PS.create("Bea", "y")
+        self.assertEqual(charakter.roh("Bea"), {})                         # die neue erbt nichts
+        self.assertEqual(charakter.kern("Bea"), "")
+
+    def test_liegengebliebene_sicherung_erbt_niemand(self):
+        charakter = self._figur("Bea")
+        __import__("shutil").rmtree(self.wurzel / "Bea")
+        neu = PS.create("Bea", "y")
+        self.assertEqual(PS.list_all()[neu.stem].name, "Bea")
+        self.assertEqual(charakter.roh("Bea"), {})
+        self.assertTrue(list(self.wurzel.glob("_geloescht_Bea_*/Sicherung/bea.json")))      # aufgehoben
+
+    def test_bestehende_wird_weiter_aus_der_sicherung_geholt(self):
+        PS.create("Bea", "x")
+        charakter = self._figur("Bea")
+        charakter.datei("Bea").unlink()
+        self.assertEqual(charakter.roh("Bea")["seed_referenz"], 42)
+        self.assertTrue(charakter.datei("Bea").is_file())
+
+    def test_umbenennen_nimmt_charakter_und_sicherung_mit(self):
+        pfad = PS.create("Bea", "x")
+        charakter = self._figur("Bea")
+        (self.wurzel / "Bea").rename(self.wurzel / "Cleo")                 # wie im Menü: der Ordner zieht zuerst um
+        PS.set_name(PS.list_all()[pfad.stem], "Cleo")
+        self.assertEqual(charakter.roh("Cleo")["seed_referenz"], 42)
+        self.assertEqual(charakter.kern("Cleo"), "an adult woman with red hair")
+        self.assertEqual(profilordner.sicherungen("Bea"), [])
+        self.assertEqual(len(profilordner.sicherungen("Cleo")), 2)
+        PS.create("Bea", "y")
+        self.assertEqual(charakter.roh("Bea"), {})
+
     def test_geteilter_ordner_bleibt(self):
         (PS.DIR / "ole.md").write_text("# Ole\n", encoding="utf-8")
         (PS.DIR / "ole-2.md").write_text("# Ole!\n", encoding="utf-8")    # ältere Kollision: derselbe Ordner

@@ -80,6 +80,14 @@ class AutobackupTests(unittest.TestCase):
         self.assertEqual([(AB.AKTUELL, True, "Prüfsumme stimmt")], backup.pruefen(AB.AKTUELL))
         self.assertFalse((backup.ordner() / AB.SPERRE).exists())
 
+    def test_assistenz_ist_dabei(self):
+        (self.daten / "Assistenz" / "bilder").mkdir(parents=True)
+        (self.daten / "Assistenz" / "bilder" / "a.nfach").write_bytes(b"NUF1" * 10)
+        with patch.object(AB, "MAX_DATEI", 5):                             # große Fotos gibt es nur im Fach
+            namen = {d.name for d in AB.sammeln()[0]}
+        self.assertIn("Daten/Assistenz/bilder/a.nfach", namen)
+        self.assertNotIn("Daten/learned/memory.json", namen)
+
     def test_zwei_staende_und_ueberschreiben(self):
         AB.sichern()
         sha1 = (backup.ordner() / (AB.AKTUELL + ".sha256")).read_text(encoding="utf-8").split()[0]

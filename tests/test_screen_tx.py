@@ -284,6 +284,151 @@ class AppTests(unittest.TestCase):
         self._run(go())
 
 
+class EingabeBleibtTests(unittest.TestCase):
+    """Getipptes, Nachgereichtes und Blöcke gehen nicht verloren, wenn etwas dazwischenkommt."""
+
+    def _lauf(self, probe, handler=None):
+        import dazwischen
+        self.addCleanup(dazwischen.alle_zurueck)
+        dazwischen.alle_zurueck()
+        self.gesehen = []
+
+        async def merken(_ctx, text):
+            self.gesehen.append(text)
+
+        async def go():
+            sc = screen_tx.Screen()
+            sc.install()
+            try:
+                sc.practice_on = False
+                sc.ctx, sc.handler = _Ctx(), handler or merken
+                sc.session_state = {"model": "x", "tokens": 0}
+                app = screen_tx._NemiApp(sc)
+                sc.app = app
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await pilot.pause(0.2)
+                    await probe(sc, pilot)
+                    app.exit()
+            finally:
+                sc.uninstall()
+        asyncio.run(go())
+
+    def test_auftrag_von_aussen_behaelt_den_entwurf(self):
+        async def probe(sc, pilot):
+            sc._input.load_text("mein halber Satz")
+            sc._abschicken("Auftrag")
+            self.assertEqual("mein halber Satz", sc._input.text)
+            await pilot.pause(0.2)
+            self.assertEqual(["Auftrag"], self.gesehen)
+            self.assertEqual("mein halber Satz", sc._input.text)
+        self._lauf(probe)
+
+    def test_vorlage_gibt_den_entwurf_nach_dem_absenden_zurueck(self):
+        async def probe(sc, pilot):
+            sc._input.load_text("Entwurf")
+            sc._vorlegen("/bild ")
+            sc._vorlegen("/theme ")                       # zweite Vorlage: die erste war nicht getippt
+            self.assertEqual("/theme ", sc._input.text)
+            sc._input.load_text("")                       # Vorlage gelöscht
+            await pilot.pause(0.2)
+            self.assertEqual("Entwurf", sc._input.text)
+        self._lauf(probe)
+
+    def test_kompass_vervollstaendigt_den_angefangenen_befehl(self):
+        async def probe(sc, pilot):
+            sc._input.load_text("/the")
+            sc.eingabe_setzen("/theme")
+            sc._input.load_text("")
+            await pilot.pause(0.2)
+            self.assertEqual("", sc._input.text)
+        self._lauf(probe)
+
+    def test_nachgereichtes_laeuft_nach_dem_schliessen_des_fensters(self):
+        import dazwischen
+        import notstopp
+        from unittest import mock
+
+        async def probe(sc, pilot):
+            sc._modal = "thinking"
+            dazwischen.ablegen("noch etwas")
+            await pilot.pause(0.5)
+            self.assertEqual([], self.gesehen)
+            sc._modal = None
+            await pilot.pause(0.6)
+            self.assertEqual(["noch etwas"], self.gesehen)
+        with mock.patch.object(notstopp, "ausgeloest", return_value=False):
+            self._lauf(probe)
+
+    def test_block_aus_fremdem_faden_wird_nachgetragen(self):
+        import threading
+        from unittest import mock
+
+        async def probe(sc, pilot):
+            with mock.patch.object(sc.app, "call_from_thread", side_effect=RuntimeError("nicht erreichbar")):
+                faden = threading.Thread(target=sc.append_block, args=(Text("verspäteter Block"),))
+                faden.start()
+                faden.join()
+            self.assertEqual(1, len(sc._pending))
+            await pilot.pause(0.5)
+            self.assertEqual([], sc._pending)
+            self.assertIn("verspäteter Block", screen_text(sc.app))
+        self._lauf(probe)
+
+    def test_frage_mitten_im_tippen_nimmt_enter_nicht_als_antwort(self):
+        async def probe(sc, pilot):
+            await pilot.press(*"hal")
+            frage = asyncio.create_task(sc.select("Ausführen?", [("ja", "Ja"), ("nein", "Nein")]))
+            await pilot.pause(0.05)
+            await pilot.press("1", "enter")
+            self.assertFalse(frage.done())
+            await pilot.pause(screen_tx._TIPP_SCHUTZ_S + 0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            self.assertEqual("ja", await frage)
+            self.assertEqual("hal", sc._input.text)
+        self._lauf(probe)
+
+    def test_rueckfrage_schliesst_den_offenen_denktext(self):
+        async def probe(sc, pilot):
+            sc.set_thinking("ich denke …", 1.0, live=False)
+            await pilot.press("f2")
+            await pilot.pause(0.2)
+            self.assertEqual("thinking", sc._modal)
+            frage = asyncio.create_task(sc.select("Weiter?", [("ja", "Ja"), ("nein", "Nein")]))
+            await pilot.pause(0.2)
+            self.assertEqual("select", sc._modal)
+            await pilot.press("enter")                    # galt noch dem Blättern im Denktext
+            self.assertFalse(frage.done())
+            with self.assertRaises(RuntimeError):         # eine echte Rückfrage bleibt offen
+                await sc.review_action("Prüfen", "code")
+            await pilot.pause(screen_tx._TIPP_SCHUTZ_S + 0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            self.assertEqual("ja", await frage)
+
+            await pilot.press("f2")
+            await pilot.pause(0.2)
+            pruefung = asyncio.create_task(sc.review_action("Prüfen", "code"))
+            await pilot.pause(0.2)
+            self.assertEqual("review", sc._modal)
+            await pilot.press("f8")
+            await pilot.pause(0.2)
+            self.assertIs(True, await pruefung)
+        self._lauf(probe)
+
+    def test_fester_befehl_meldet_seinen_fehler(self):
+        from unittest import mock
+
+        async def handler(_ctx, _text):
+            raise RuntimeError("Eine andere Rückfrage ist bereits geöffnet.")
+
+        async def probe(sc, _pilot):
+            with mock.patch.object(ui, "warn") as warn:
+                await sc._fester_befehl("/atelier")
+            warn.assert_called_once()
+        self._lauf(probe, handler)
+
+
 class InboxTests(unittest.TestCase):
     """Das offene Fenster holt sich Nachrichten aus .nemicli.inbox und lebt sichtbar."""
 

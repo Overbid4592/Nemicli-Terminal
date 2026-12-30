@@ -49,6 +49,15 @@ class Seite(unittest.TestCase):
         ziel = comic.seite_bauen([{"bild": _bild(self.tmp, "a.png"), "text": lang}], self.tmp / "s.png")
         self.assertTrue(ziel.exists())
 
+    def test_gekuerzter_text_endet_mit_auslassung(self):
+        from PIL import ImageDraw
+        draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        schrift, zeilen = comic._einpassen(draw, "ein langer Satz " * 40, 200, max_zeilen=2)
+        self.assertEqual(2, len(zeilen))
+        self.assertTrue(zeilen[-1].endswith("…"))
+        self.assertLessEqual(draw.textlength(zeilen[-1], font=schrift), 200)
+        self.assertEqual(["kurz"], comic._einpassen(draw, "kurz", 200, max_zeilen=2)[1])
+
 
 class Werkzeug(unittest.TestCase):
     def setUp(self):

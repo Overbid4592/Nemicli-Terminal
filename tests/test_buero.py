@@ -169,6 +169,51 @@ class FormelTest(unittest.TestCase):
         self.assertIs(wert_aus_eingabe("WAHR"), True)
         self.assertIsInstance(wert_aus_eingabe("2026-11-21"), F.Datum)
 
+    def test_nummern_bleiben_text(self):
+        for t in ("0123 456789", "+49 123 456789", "+49123456789", "2200 5519", "1234567890123456"):
+            self.assertEqual(wert_aus_eingabe(t), t)
+        for t, v in (("1 234,50 €", 1234.5), ("12 345", 12345.0), ("- 5", -5.0), ("+5", 5.0), ("1,5e-07", 1.5e-07)):
+            self.assertEqual(wert_aus_eingabe(t), v)
+
+    def test_dezimalkomma_in_klammern(self):
+        m = _mappe({"B2": "100", "A1": "=B2*(1+0,19)", "A2": "=SUM(B2:B2)*1,19", "A3": "=ROUND((B2+1)*1.5,0)",
+                    "A4": "=RUNDEN(B2*(1+0,19);0)"})
+        for zelle, wert in (("A1", 119.0), ("A2", 119.0), ("A3", 152.0), ("A4", 119.0)):
+            self.assertAlmostEqual(_wert(m, zelle), wert, msg=zelle)
+        self.assertEqual(F.uebersetzen("=B2*(1+0,19)", "excel"), "B2*(1+0.19)")
+        intern = F.deutsch("=STDEV(A1*1.5)", de=False)                 # unbekannte Funktion: Komma bleibt Komma
+        self.assertEqual((intern, F.uebersetzen(intern, "excel")), ("=STDEV(A1*1,5)", "STDEV(A1*1.5)"))
+
+    def test_vorsatz_neuer_funktionen(self):
+        self.assertEqual(F.uebersetzen(F.deutsch("=_xlfn.STDEV.S(A1:A3)", de=False), "excel"), "_xlfn.STDEV.S(A1:A3)")
+        self.assertEqual(F.uebersetzen("=TEXTKETTE(A1;B1)", "excel"), "_xlfn.CONCAT(A1,B1)")
+
+    def test_ganze_spalte(self):
+        m = _mappe({"A1": "1", "A5000": "2", "C1": "=SUMME(A:A)", "C2": "=SUM(A:B)"})
+        self.assertEqual((_wert(m, "C1"), _wert(m, "C2")), (3.0, 3.0))
+        m.einfuegen(m.blaetter[0], "zeile", 3)
+        m.berechnen()
+        self.assertEqual(_wert(m, "C1"), 3.0)
+
+    def test_uhrzeit(self):
+        m = _mappe({"A1": "08:30", "A2": "17:00", "A3": "=(A2-A1)*24"})
+        self.assertAlmostEqual(_wert(m, "A3"), 8.5)
+        self.assertEqual([F.zeit_text(0.5), F.zeit_text(1.25), F.zeit_text(46357.5, tag=True)],
+                         ["12:00", "30:00", "01.12.2026 12:00"])
+        self.assertEqual([tabformate._zeitart(c) for c in ("h:mm", "[h]:mm", "dd.mm.yyyy hh:mm", "mmm yyyy", "0.00",
+                                                           "#,##0 \"Tage\"", "")],
+                         ["zeit", "dauer", "beides", "datum", "", "", ""])
+        self.assertEqual([tabformate._tageszahl_eingabe(v, a) for v, a in (
+            (46357.0, "beides"), (46357.5, "beides"), (0.5, "zeit"), (1.25, "dauer"), (46357.5, "datum"))],
+            ["01.12.2026", "01.12.2026 12:00", "12:00", "30:00", "01.12.2026"])
+
+    def test_zahlen_genau(self):
+        self.assertEqual(F.zahl_text(1234567890.12), "1234567890,12")
+        for v in (0.1234567890123, 1234567890.12, 1.5e-07, 1e20, -2.0):
+            self.assertEqual(wert_aus_eingabe(tabformate._zahl_eingabe(v)), v)
+        m = _mappe({"A1": tabformate._zahl_eingabe(0.1 + 0.2)})
+        self.assertEqual(m.anzeige(m.blaetter[0], 0, 0), "0,3")
+
 
 class MappeTest(unittest.TestCase):
     def test_zeilen_einfuegen_und_loeschen(self):
@@ -271,6 +316,53 @@ class TextformateTest(unittest.TestCase):
             rtf.aus_bytes(b"{" * 300 + b"\\rtf1")
         with self.assertRaises(sicher.FormatFehler):
             rtf.aus_bytes(b"{\\rtf1" + b"{" * (rtf.MAX_TIEFE + 5))
+
+    def test_bild_in_zelle_und_rtf(self):
+        dok = Dokument([Absatz([Lauf("vor")]), Bild(_png(), "png", 30.0, 20.0),
+                        Tabelle([[[Absatz([Lauf("a")]), Bild(_png(), "png")], [Bild(_png(), "png")]]])])
+        for modul, end in ((docx, ".docx"), (odt, ".odt"), (rtf, ".rtf")):
+            roh = modul.nach_bytes(dok) if modul is rtf else modul.schreiben_bytes(dok)
+            p = self.ordner / f"b{end}"
+            p.write_bytes(roh)
+            r = modul.lesen(p)
+            bild = next(b for b in r.bloecke if isinstance(b, Bild))
+            self.assertEqual((bild.daten, round(bild.breite_pt), round(bild.hoehe_pt)), (_png(), 30, 20), end)
+            zeile = next(b for b in r.bloecke if isinstance(b, Tabelle)).zeilen[0]
+            self.assertEqual([[type(x).__name__ for x in z] for z in zeile], [["Absatz", "Bild"], ["Bild"]], end)
+        self.assertEqual(len(nach_html(dok)[1]), 3)
+        self.assertIn("a", dok.text())
+
+    def test_rtf_bild_nur_einmal(self):
+        hexa = _png().hex().encode()
+        roh = (b"{\\rtf1 {\\header{\\pict\\pngblip " + hexa + b"}}{\\*\\shppict{\\pict{\\*\\picprop x}\\pngblip " + hexa
+               + b"}}{\\nonshppict{\\pict\\pngblip " + hexa + b"}}Text\\par}")
+        self.assertEqual([type(b).__name__ for b in rtf.aus_bytes(roh).bloecke], ["Absatz", "Bild"])
+
+    def test_docx_textfeld_und_verbundene_zelle(self):
+        W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        kasten = "<w:txbxContent><w:p><w:r><w:t>Im Feld</w:t></w:r></w:p></w:txbxContent>"
+        inhalt = (f'<w:document xmlns:w="{W}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                  "<w:body><w:p><w:r><w:t>Davor</w:t></w:r><w:r><mc:AlternateContent>"
+                  f"<mc:Choice><w:drawing>{kasten}</w:drawing></mc:Choice><mc:Fallback><w:pict>{kasten}</w:pict>"
+                  "</mc:Fallback></mc:AlternateContent></w:r></w:p><w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/>"
+                  "</w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body>"
+                  "</w:document>")
+        p = self.ordner / "feld.docx"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("word/document.xml", inhalt)
+        dok = docx.lesen(p)
+        self.assertEqual([b.text for b in dok.bloecke if isinstance(b, Absatz)], ["Davor", "Im Feld"])
+        self.assertEqual(len(dok.bloecke[-1].zeilen[0]), 3)
+        self.assertEqual(dok.bloecke[-1].zeilen[0][2][0].text, "c")
+
+    def test_odt_textfeld(self):
+        ns = " ".join(f'xmlns:{k}="{v}"' for k, v in odt.NS.items())
+        p = self.ordner / "feld.odt"
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("content.xml", f"<office:document-content {ns}><office:body><office:text><text:p>Davor<draw:frame>"
+                                      "<draw:text-box><text:p>Im Feld</text:p></draw:text-box></draw:frame></text:p>"
+                                      "</office:text></office:body></office:document-content>")
+        self.assertEqual([b.text for b in odt.lesen(p).bloecke], ["Davor", "Im Feld"])
 
     def test_html_bilder_nur_als_ressource(self):
         html, bilder = nach_html(_beispiel())

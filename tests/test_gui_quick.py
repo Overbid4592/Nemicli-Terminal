@@ -247,6 +247,35 @@ class Eingabe(Grundlage):
         self.e._menue.actions()[0].trigger()
         self.assertEqual(1, self.e.bild_anzahl)
 
+    def test_abgelehnte_nachricht_kommt_zurueck(self):
+        self.e.feld.setPlainText("Lange Nachricht")
+        self.e._anhaengen(str(ROOT / "README.md"))
+        self.e.bild_setzen(True)
+        self.e._abschicken()
+        self.assertEqual(("", []), (self.e.feld.toPlainText(), self.e.anhaenge))
+        self.e.feld.setPlainText("weiter")
+        self.f.ereignis({"t": "warn", "text": "Kein Modell"})
+        self.f.ereignis({"t": "turn_end"})
+        self.assertEqual("Lange Nachricht\nweiter", self.e.feld.toPlainText())
+        self.assertEqual(1, len(self.e.anhaenge))
+        self.assertTrue(self.e.bild_an)
+
+    def test_angenommene_nachricht_bleibt_weg(self):
+        self.e.feld.setPlainText("Hallo")
+        self.e._abschicken()
+        self.f.ereignis({"t": "busy", "on": True})
+        self.f.ereignis({"t": "busy", "on": False})
+        self.f.ereignis({"t": "turn_end"})
+        self.assertEqual("", self.e.feld.toPlainText())
+
+    def test_fehlender_anhang_wird_gemeldet(self):
+        self.e.feld.setPlainText("Schau mal")
+        self.e._anhaengen(str(ROOT / "gibt_es_nicht.png"))
+        with mock.patch.object(self.f.chat, "hinweis_zeile") as zeile:
+            self.e._abschicken()
+        self.assertIn("gibt_es_nicht.png", zeile.call_args.args[0])
+        self.assertEqual("Schau mal", self.lt.gesendet[-1]["text"])
+
     def test_stopp_waehrend_einer_antwort(self):
         self.assertFalse(self.f._esc.isEnabled())
         self.f.stoppen()                                                  # ohne Antwort: nichts
@@ -344,8 +373,9 @@ class Kopf(Grundlage):
 
 class HellDunkel(unittest.TestCase):
     def setUp(self):
-        self.alt = dict(GQ.design.FARBE)
-        self.addCleanup(lambda: (GQ.design.FARBE.clear(), GQ.design.FARBE.update(self.alt)))
+        self.alt, self.schema = dict(GQ.design.FARBE), list(GQ.design._SCHEMA)
+        self.addCleanup(lambda: (GQ.design.FARBE.clear(), GQ.design.FARBE.update(self.alt),
+                                 GQ.design._SCHEMA.__setitem__(slice(None), self.schema)))
         p = mock.patch("config.load", return_value={"theme": "funke"})
         p.start()
         self.addCleanup(p.stop)
@@ -368,6 +398,35 @@ class HellDunkel(unittest.TestCase):
         self.lt.ereignis.emit({"t": "state", "model": "m", "modell_name": "neu-modell"})
         self.assertEqual("neu-modell", neu.bruecke.kopf["modell"])     # nur das neue hört zu
         self.assertEqual(2, self.lt.gesendet.count({"op": "zustand"}))  # das neue holt Zustand und Verlauf
+
+    def test_waehrend_einer_antwort_erst_danach(self):
+        alt = GQ.GuiQuick(self.lt)
+        self.addCleanup(alt.deleteLater)
+        alt.ereignis({"t": "busy", "on": True})
+        with mock.patch.object(GQ, "neu_bauen") as bauen:
+            alt.bruecke.hellUmschalten()
+            APP.processEvents()
+            bauen.assert_not_called()
+            self.assertIn({"op": "hell", "an": True}, self.lt.gesendet)
+            self.assertTrue(alt.bruecke.kopf["hell"])
+            alt.ereignis({"t": "busy", "on": False})
+            APP.processEvents()
+            bauen.assert_called_once_with(alt, True)
+
+    def test_neues_fenster_uebernimmt_die_eingabe(self):
+        alt = GQ.GuiQuick(self.lt)
+        e = alt.chat.eingabe
+        e.feld.setPlainText("halber Satz")
+        e._anhaengen(str(ROOT / "README.md"))
+        e.anzahl_setzen(3)
+        e.bild_setzen(True)
+        with mock.patch.object(GQ.GF, "_dunkler_rahmen"):
+            alt.bruecke.hellUmschalten()
+        neu = GQ._OFFEN[0]
+        self.addCleanup(neu.deleteLater)
+        n = neu.chat.eingabe
+        self.assertEqual(("halber Satz", [str(ROOT / "README.md")], True, 3),
+                         (n.feld.toPlainText(), n.anhaenge, n.bild_an, n.bild_anzahl))
 
     def test_ohne_gegenstueck_kein_schalter(self):
         with mock.patch("config.load", return_value={"theme": "tigra"}):

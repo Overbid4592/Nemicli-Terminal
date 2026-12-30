@@ -580,11 +580,13 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.ctx.backend = NS(ask_once=ask_once)
         entwurf = {"name": "Mira", "geschlecht": "w", "alter": 24, "eigenschaften": ["verträumt"], "kern": "x",
                    "seed": 11}
-        self.bruecke.handlers["verbessern"]({"feld": "kern", "entwurf": entwurf})
+        self.bruecke.handlers["verbessern"]({"feld": "kern", "entwurf": entwurf, "nr": 7})
         await self.warten("verbessert")
-        self.assertEqual("Long silver hair, violet eyes", self.bruecke.ereignisse[-1]["text"])
-        self.bruecke.handlers["neu_malen"]({"entwurf": entwurf})
+        self.assertEqual(("Long silver hair, violet eyes", 7),
+                         (self.bruecke.ereignisse[-1]["text"], self.bruecke.ereignisse[-1]["nr"]))
+        self.bruecke.handlers["neu_malen"]({"entwurf": entwurf, "nr": 7})
         await self.warten("bild")
+        self.assertEqual(7, next(e for e in self.bruecke.ereignisse if e["t"] == "bild")["nr"])
         self.assertEqual(11, self.prompts[-1][1])                               # gleiches Gesicht
         self.bruecke.handlers["neu_malen"]({"entwurf": entwurf, "neues_gesicht": True})
         await self.warten("bild", 2)
@@ -632,6 +634,9 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("PersonA", "k2", "s", "42"), gespeichert[-1][:4])
         self.assertEqual(1, len(list((self.tmp / "PersonA" / "Bilder").glob("portraet_*.png"))))
         self.assertEqual([], profilbild)                                        # Profilbild bleibt bei der aktiven
+        self.bruecke.handlers["speichern"]({"name": "gibtsnicht", "kern": "k3", "stil": "s", "seed": "1", "bild": ""})
+        await self.warten("fehler")
+        self.assertEqual(1, len(gespeichert))                                   # nicht bei der aktiven
 
 
 class Fenster(unittest.TestCase):
@@ -885,6 +890,24 @@ class Fenster(unittest.TestCase):
         self.f._ereignis({"t": "uebernommen", "name": "Figur0"})
         self.assertIs(self.f.seite_zentrale, self.f.stapel.currentWidget())    # zurück zur Übersicht
         self.assertEqual({"op": "liste"}, self.lt.gesendet[-1])
+
+    def test_ergebnis_gehoert_seinem_entwurf(self):
+        liste = [{**v, "geschlecht": "w", "alter": 25, "eigenschaften": ["ruhig"], "seed": 5} for v in VORSCHLAEGE[:4]]
+        self.f._ereignis({"t": "vorschlaege", "liste": liste, "nr": 3})
+        a, b = self.f.vorschlag_karten[:2]
+        self.f._karte_ansehen(a)
+        self.f.felder["wesen"].setPlainText("eigener Text")
+        self.f.funken["kern"].click()
+        nr = self.lt.gesendet[-1]["nr"]
+        self.f._zeigen(self.f.seite_vorschlaege)
+        self.f._karte_ansehen(b)
+        kern = self.f.felder["kern"].toPlainText()
+        self.f._ereignis({"t": "verbessert", "feld": "kern", "text": "curly dark hair", "nr": nr})
+        self.assertEqual(kern, self.f.felder["kern"].toPlainText())
+        self.assertIn("Figur0", self.f.status.text())
+        self.f._karte_ansehen(a)
+        self.assertEqual(("eigener Text", "curly dark hair"),
+                         (self.f.felder["wesen"].toPlainText(), self.f.felder["kern"].toPlainText()))
 
     def test_zufall(self):
         self.f.zufall_k.click()

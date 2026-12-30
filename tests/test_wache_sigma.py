@@ -57,6 +57,14 @@ class VergleichTests(unittest.TestCase):
             regel("  a:\n    Hashes|contains: 'MD5='\n  condition: a\n")                # Feld fehlt der Wache
         with self.assertRaises(S.Unbekannt):
             regel("  a:\n    CommandLine|base64offset|contains: 'x'\n  condition: a\n")
+        for bedingung in ("CommandLine|re: '(offen'", "ParentImage|contains: '\\Ordner\\'",
+                          "ParentImage|startswith: 'C:\\Programme'", "ParentImage: 'C:\\x\\a.exe'"):
+            with self.assertRaises(S.Unbekannt, msg=bedingung):
+                regel(f"  a:\n    {bedingung}\n  condition: a\n")
+        for bedingung in ("ParentImage|contains: 'winword'", "ParentImage: '*\\winword.exe'",
+                          "ParentImage|endswith: ['\\Office\\x.exe', '\\winword.exe']"):
+            r = regel(f"  a:\n    {bedingung}\n  condition: a\n")
+            self.assertTrue(S.trifft(r, start(r"C:\x\cmd.exe", eltern="WINWORD.EXE")), bedingung)
         with self.assertRaises(S.Unbekannt):
             S.regel_aus({"logsource": {"category": "network_connection"}, "detection": {"a": {}, "condition": "a"}})
 

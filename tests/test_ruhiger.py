@@ -106,8 +106,8 @@ class KugelTakt(unittest.TestCase):
         versteckt._gezeigt = False
         self.assertEqual(self.K.PULS_VERSTECKT_MS, puls(versteckt))
         musik = self._kugel()
-        musik._gespuer = object()                                               # Musik-Gespür braucht den Takt
-        self.assertEqual(self.K.PULS_MS, puls(musik))
+        musik._gespuer = object()                                               # rechnet mit der echten Zeit
+        self.assertEqual(self.K.PULS_SCHLAF_MS, puls(musik))
 
 
 if __name__ == "__main__":

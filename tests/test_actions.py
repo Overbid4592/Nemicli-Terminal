@@ -169,7 +169,7 @@ class ResultTests(unittest.TestCase):
     def test_missing_edit_match_does_not_write(self):
         with patch.object(A, "_guard", return_value=None), \
                 patch.object(A.Path, "read_bytes", return_value=b"original"), \
-                patch.object(A.Path, "write_text") as write:
+                patch.object(A, "_datei_ersetzen") as write:
             result = self.run_action({"tool": "datei_bearbeiten", "pfad": "synthetic.txt", "suchen": "fehlt"})
         self.assertIs(result.ok, False)
         write.assert_not_called()
@@ -177,7 +177,7 @@ class ResultTests(unittest.TestCase):
     def test_empty_search_does_not_write(self):
         with patch.object(A, "_guard", return_value=None), \
                 patch.object(A.Path, "read_bytes", return_value=b"original"), \
-                patch.object(A.Path, "write_text") as write:
+                patch.object(A, "_datei_ersetzen") as write:
             result = self.run_action({"tool": "datei_bearbeiten", "pfad": "synthetic.txt", "suchen": ""})
         self.assertIs(result.ok, False)
         write.assert_not_called()
@@ -192,10 +192,37 @@ class ResultTests(unittest.TestCase):
                     patch.object(A, "_sofortcheck", return_value=""), \
                     patch.object(A, "_sammeln"), \
                     patch.object(A.Path, "read_bytes", return_value=b"eins\r\nzwei\ndrei\r\n"), \
-                    patch.object(A.Path, "write_text") as write:
+                    patch.object(A, "_datei_ersetzen") as write:
                 A._datei_bearbeiten({"pfad": "synthetic.txt", "suchen": suchen, "ersetzen": ersetzen})
-            self.assertEqual(erwartet, write.call_args.args[0])
-            self.assertEqual("", write.call_args.kwargs["newline"])
+            self.assertEqual(erwartet.encode("utf-8"), write.call_args.args[1])
+
+    def test_loeschen_mit_geoeffnetem_rest_ist_kein_erfolg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ordner = Path(tmp) / "projekt"
+            ordner.mkdir()
+            with patch.object(A, "_guard", return_value=None), \
+                    patch.object(A, "_darunter_meldung", return_value=None), \
+                    patch.object(A.sicherheit, "grenze_pruefen", return_value=None), \
+                    patch.object(A.sicherheit, "zaehle_loeschung"), \
+                    patch.object(A.snapshot, "sichern", return_value="kopie"):
+                result = A._loeschen({"pfad": str(ordner)})
+        self.assertIs(result.ok, False)
+        self.assertIn("nur teilweise gelöscht", result.text)
+
+    def test_ergebnis_ohne_einzelne_surrogate(self):
+        result = A._ohne_surrogate(A.ActionResult("Datei a\ud800b – ü", ok=True, bilder=["a\ud800.png"]))
+        result.text.encode("utf-8")
+        self.assertIn("ü", result.text)
+        self.assertEqual(["a\ud800.png"], result.bilder)               # Pfade bleiben, wie sie sind
+        gleich = A.ActionResult("ganz normal – ü", ok=True)
+        self.assertIs(gleich, A._ohne_surrogate(gleich))
+
+    def test_beschreibung_mit_zahl_oder_null(self):
+        for action in ({"tool": "datei_schreiben", "pfad": "a.txt", "inhalt": 5},
+                       {"tool": "datei_schreiben", "pfad": "a.txt", "inhalt": None},
+                       {"tool": "gedaechtnis_suchen", "frage": 7}):
+            with self.subTest(action=action):
+                self.assertIsInstance(A.describe(action), str)
 
     def test_loeschen_ohne_papierkorb_loescht_nichts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -430,6 +457,111 @@ class SuchGrenzenTests(unittest.TestCase):
                 self.assertIn("abgebrochen", r)
 
 
+class SuchOrtTests(unittest.TestCase):
+    setUp = SuchGrenzenTests.setUp
+
+    def test_einzelne_datei_wird_durchsucht(self):
+        r = A._inhalt_suchen({"pfad": str(self.ordner / "notiz.txt"), "muster": "kiwi", "glob": "*.py"})
+        self.assertIn("notiz.txt:2", r)
+
+    def test_fehlender_ordner_ist_ein_fehler(self):
+        for fn in (A._dateien_suchen, A._inhalt_suchen):
+            r = fn({"pfad": str(self.ordner / "fehlt"), "muster": "x"})
+            self.assertIs(r.ok, False)
+            self.assertIn("gibt es nicht", r.text)
+
+    def test_unterordner_und_muster_mit_ordner(self):
+        (self.ordner / "a" / "b").mkdir(parents=True)
+        (self.ordner / "a" / "b" / "tief.py").write_text("x", encoding="utf-8")
+        for muster in ("*.py", "b/*.py", "**/*.py"):
+            with self.subTest(muster=muster):
+                self.assertIn("tief.py", A._dateien_suchen({"pfad": str(self.ordner), "muster": muster}))
+        self.assertIn("Keine Dateien", A._dateien_suchen({"pfad": str(self.ordner), "muster": "a/*.py"}))
+
+    def test_zeitgrenze_auch_ohne_treffer(self):
+        with patch.object(A, "SUCHE_ZEIT_S", -1):
+            r = A._dateien_suchen({"pfad": str(self.ordner), "muster": "*.gibtsnicht"})
+        self.assertIn("Keine Dateien", r)
+        self.assertIn("nicht vollständig", r)
+
+
+class SchreibTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.datei = Path(tmp.name) / "a.txt"
+        for ziel, name, wert in ((A, "_guard", None), (A, "_ki_datei_merken", None), (A, "_sammeln", None),
+                                 (A, "_sofortcheck", ""), (A.vertrauen, "ist_eigene", False),
+                                 (A.vertrauen, "eigene_merken", None), (A.snapshot, "sichern", None)):
+            p = patch.object(ziel, name, return_value=wert)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_zeilenenden_nicht_verdoppelt(self):
+        A._datei_schreiben({"pfad": str(self.datei), "inhalt": "eins\r\nzwei\n"})
+        ende = os.linesep.encode()
+        self.assertEqual(b"eins" + ende + b"zwei" + ende, self.datei.read_bytes())
+
+    def test_ungueltiger_inhalt_laesst_die_datei_stehen(self):
+        self.datei.write_bytes(b"alt")
+        for action in ({"inhalt": {"a": 1}}, {"inhalt": "x\ud800"}):
+            with self.subTest(action=ascii(action)):
+                r = A._datei_schreiben({"pfad": str(self.datei), **action})
+                self.assertIs(r.ok, False)
+        r = A._datei_bearbeiten({"pfad": str(self.datei), "suchen": "alt", "ersetzen": "x\ud800"})
+        self.assertIs(r.ok, False)
+        self.assertEqual(b"alt", self.datei.read_bytes())
+
+    def test_fehlende_sicherung_wird_gesagt(self):
+        self.assertNotIn("kein Undo", A._datei_schreiben({"pfad": str(self.datei), "inhalt": "neu"}))
+        self.assertIn("kein Undo", A._datei_schreiben({"pfad": str(self.datei), "inhalt": "lang\n" * 3}))
+        self.assertIn("kein Undo", A._datei_bearbeiten({"pfad": str(self.datei), "suchen": "lang", "ersetzen": "k"}))
+
+    def test_abgebrochenes_schreiben_bringt_den_alten_inhalt_zurueck(self):
+        self.datei.write_bytes(b"alter Inhalt")
+        echt, aufrufe = A._alles_schreiben, []
+
+        def einmal_voll(f, daten):
+            aufrufe.append(1)
+            if len(aufrufe) == 1:
+                f.write(daten[:3])
+                raise OSError("Speicher voll")
+            echt(f, daten)
+        with patch.object(A, "_alles_schreiben", einmal_voll), self.assertRaises(OSError):
+            A._datei_ersetzen(self.datei, b"ganz neuer und laengerer Inhalt")
+        self.assertEqual(b"alter Inhalt", self.datei.read_bytes())
+
+
+class SandboxErgebnisTests(unittest.TestCase):
+    def test_abbruch_ist_kein_exitcode(self):
+        e = NS(code=None, ausgabe="", fehler="", zeit_ueberschritten=False, abgebrochen=True)
+        r = A._sandbox_ergebnis(e, Path("lauf"), 60)
+        self.assertIs(r.ok, False)
+        self.assertIn("abgebrochen", r.text)
+        self.assertNotIn("Exitcode", r.text)
+
+    def test_paket_installieren_reicht_den_abbruch_durch(self):
+        import sandbox
+        e = NS(code=0, ausgabe="", fehler="", zeit_ueberschritten=False, abgebrochen=False)
+        with patch.object(sandbox, "pakete_installieren", return_value=e) as lauf:
+            A._paket_installieren({"pakete": "beispiel"})
+        self.assertIs(A._BEFEHL_STOPP, lauf.call_args.kwargs["stopp"])
+
+
+class EntpacktLesbarTests(unittest.TestCase):
+    def test_nur_ohne_eigenen_daten_ordner(self):
+        import paths
+        with tempfile.TemporaryDirectory() as tmp:
+            basis = Path(tmp)
+            with patch.object(paths, "DATEN", basis), patch.object(paths, "INSTALL", basis):
+                namen = {p.name for p in A._daten_bereiche()}
+            with patch.object(paths, "DATEN", basis), patch.object(paths, "INSTALL", basis / "programm"):
+                getrennt = {p.name for p in A._daten_bereiche()}
+        self.assertIn("Entpackt", namen)
+        self.assertNotIn("Assistenz", namen)
+        self.assertNotIn("Entpackt", getrennt)
+
+
 class SystemDirTabuTests(unittest.TestCase):
     """Windows-/Systemordner: nachschauen ja, ändern nie.
     Lesende Werkzeuge und `abfragen` kommen hin, `befehl` und alles Ändernde nicht."""
@@ -543,6 +675,16 @@ class LeseEinstufungTests(unittest.TestCase):
     def test_lesende_abfragen_kommen_durch(self):
         for cmd in self.LESEND:
             self.assertIsNone(A._guard_command(cmd) or A._nur_lesend(cmd), cmd)
+
+    def test_native_programme_in_jeder_schreibweise(self):
+        for cmd in ("ipconfig -all", "ipconfig.exe /all", "tasklist /svc", "netsh interface show interface",
+                    "powercfg /l", "nvidia-smi", "nvidia-smi.exe -L", "nvidia-smi -q"):
+            self.assertIsNone(A._nur_lesend(cmd), cmd)
+        abfrage = "nvidia-smi.exe --query-gpu=name,memory.used --format=csv"
+        self.assertIsNone(A._NATIV_VERBOTEN.search(A._nativ_text(abfrage)))
+        for cmd in ("ipconfig -flushdns", "ipconfig.exe /flushdns", 'ipconfig "/flushdns"', "powercfg -h off",
+                    "nvidia-smi -pl 200", "netsh.exe interface set interface x"):
+            self.assertIsNotNone(A._nur_lesend(cmd), cmd)
 
     def test_powershell_variablen_sind_keine_umgebung(self):
         with patch.dict(A.os.environ, {"_": r"C:\Program Files\Git\usr\bin\x.exe",
@@ -750,6 +892,16 @@ class WindowsPfadeImJson(unittest.TestCase):
         text = '```aktion\n{"tool": "datei_schreiben", "pfad": "F:\\\\Daten\\\\x.md", "inhalt": "Zeile 1\\nZeile 2"}\n```'
         acts, _ = A.parse_actions(text)
         self.assertEqual({"tool": "datei_schreiben", "pfad": r"F:\Daten\x.md", "inhalt": "Zeile 1\nZeile 2"}, acts[0])
+
+    def test_reparatur_laesst_zeilenumbrueche_im_inhalt(self):
+        roh = r'{"tool": "datei_schreiben", "pfad": "C:\Users\x.txt", "inhalt": "eins\nzwei \\d"}'
+        acts, _ = A.parse_actions(f"```aktion\n{roh}\n```")
+        self.assertEqual("eins\nzwei \\d", acts[0]["inhalt"])
+        self.assertEqual(r"C:\Users\x.txt", acts[0]["pfad"])
+
+    def test_backslash_am_pfadende(self):
+        acts, _ = A.parse_actions('```aktion\n' + r'{"tool": "ordner_auflisten", "pfad": "C:\Daten\"}' + '\n```')
+        self.assertEqual("C:\\Daten\\", acts[0]["pfad"])
 
     def test_wirklich_kaputt_bleibt_kaputt(self):
         acts, rest = A.parse_actions('```aktion\n{"tool": "datei_lesen", "pfad": \n```')

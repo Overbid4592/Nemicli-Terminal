@@ -146,7 +146,7 @@ class Takt(_Ort, unittest.IsolatedAsyncioTestCase):
         self.ns = {"asyncio": asyncio, "time": time, "fehlertext": fehlertext,
                    "TURN_LOCK": asyncio.Lock(), "_LERN_AUFGABEN": set(),
                    "SE_RUHE_S": 120.0, "_FREMD_MARKEN": ("EXTERNER WEB-INHALT",), "lernschleife": LS,
-                   "PS": NS(active=lambda: NS(key="test", name="Test")),
+                   "PS": NS(active=lambda: NS(key="test", name="Test"), ist_leer=lambda *_a: False),
                    "sicherheit": NS(vordergrund_grund=lambda: self.vordergrund),
                    "actions": NS(parse_actions=parse_actions, run=run, describe=lambda a: f"Selbstentwurf: {a}"),
                    "protokoll": NS(schreibe=lambda *a, **k: self.protokoll.append((a, k))),

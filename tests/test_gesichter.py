@@ -364,6 +364,11 @@ class Einbindung(unittest.TestCase):
         self.assertEqual((o["prompt"], o["gesicht"], o["seed"]), ("eine Katze", False, 3))
         self.assertNotIn("gesicht", imagegen.parse_opts("eine Katze"))
 
+    def test_cfg_mit_komma(self):
+        for wert, soll in (("3,5", 3.5), ("3.5", 3.5), ("2", 2.0)):
+            o = imagegen.parse_opts(f"eine Katze --cfg {wert} --seed 3")
+            self.assertEqual((o["prompt"], o["cfg"], o["seed"]), ("eine Katze", soll, 3))
+
     def test_bild_malen_oeffnet_die_nachgebesserte_fassung(self):
         import actions
         with mock.patch.object(imagegen, "missing_reason_aktiv", return_value=None), \

@@ -229,6 +229,19 @@ class Lernen(unittest.TestCase):
         self.sp.messwerte_setzen(a.id, {"herkunft": herkunft})
         return a
 
+    def test_laeuft_nicht_bei_neu_vergebener_pid(self):
+        import json
+        import psutil
+        datei = self.L.lauf_ordner() / "laeuft.json"
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        datei.write_text(json.dumps({"pid": 4242, "start": 1000.0}), encoding="utf-8")
+        with mock.patch.object(psutil, "pid_exists", return_value=True), \
+                mock.patch.object(psutil, "Process") as p:
+            p.return_value.create_time.return_value = 995.0
+            self.assertEqual(4242, self.L.laeuft()["pid"])
+            p.return_value.create_time.return_value = 5000.0     # jünger als der Eintrag: ein anderes Programm
+            self.assertIsNone(self.L.laeuft())
+
     def test_lernstoff_nur_fremde_urteile_erlaubter_regeln(self):
         for i in range(20):
             self.urteil(i)

@@ -181,6 +181,55 @@ class ZImage(unittest.TestCase):
                          z.call_args.kwargs["ueber"])
 
 
+class KreaRaw(unittest.TestCase):
+    """Krea 2 Raw neben Turbo: eigene Schritte, CFG und Verschiebung, eigene Config-Schlüssel."""
+
+    def setUp(self):
+        self.cfg = {"bild_krea_model": "k2", "bild_krea_shift": 1.4, "bild_krea_sampler": "euler_ancestral"}
+        for p in (mock.patch("config.load", side_effect=lambda: dict(self.cfg)),
+                  mock.patch("config.update", side_effect=lambda **k: self.cfg.update(k)),
+                  mock.patch.object(AT, "zimage_modelle", lambda: []),
+                  mock.patch.object(krea, "discover", lambda: {"k2": Path("k2"), "k2_raw": Path("k2_raw")})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_wechsel_bringt_die_eigenen_werte(self):
+        w = AT.auswahl()
+        self.assertEqual({"k2": "krea", "k2_raw": "krea_raw"}, w["arten"])
+        neu = AT.beim_wechsel(w, "k2", "k2_raw")
+        self.assertEqual((krea.RAW_SCHRITTE, 1 + krea.RAW_CFG, "euler"), (neu["schritte"], neu["cfg"], neu["sampler"]))
+        self.assertAlmostEqual(krea.raw_mu(*krea.DEFAULTS["size"]), neu["shift"], places=2)
+        zurueck = AT.beim_wechsel(w, "k2_raw", "k2")
+        self.assertEqual((krea.schritte(), 1.0, 1.4), (zurueck["schritte"], zurueck["cfg"], zurueck["shift"]))
+        self.cfg["bild_krea_model"] = "k2_raw"
+        self.assertEqual(1 + krea.RAW_CFG, AT.standard()["cfg"])
+
+    def test_vorgabe_folgt_der_bildgroesse(self):
+        w = AT.auswahl()
+        args = AT.malen_args(AT.einst_pruefen({"modell": "k2_raw"}, w))
+        self.assertEqual((None, None), (args["shift"], args["ueber"]["cfg"]))            # rechnet der Motor
+        args = AT.malen_args(AT.einst_pruefen({"modell": "k2_raw", "shift": 2, "cfg": 3}, w))
+        self.assertEqual((2.0, 3.0), (args["shift"], args["ueber"]["cfg"]))
+        self.assertEqual(1.4, AT.malen_args(AT.einst_pruefen({"modell": "k2"}, w))["shift"])
+
+    def test_als_standard_laesst_turbo_in_ruhe(self):
+        AT.als_standard_speichern(AT.einst_pruefen({"modell": "k2_raw", "cfg": 3, "shift": 2, "schritte": 40},
+                                                   AT.auswahl()))
+        self.assertEqual((2.0, 40), (self.cfg["bild_krea_raw_cfg"], self.cfg["bild_krea_raw_schritte"]))
+        self.assertEqual((1.4, "euler_ancestral"), (self.cfg["bild_krea_shift"], self.cfg["bild_krea_sampler"]))
+        self.assertNotIn("bild_krea_cfg", self.cfg)
+
+
+class GegenPrompt(unittest.TestCase):
+    def test_ohne_den_festen_teil(self):
+        import bildsperre
+        for feld in ("negative_prompt", "neg"):
+            self.assertEqual("text, blur", AT.gegen_lesen({feld: bildsperre.gegenprompt("text, blur")}))
+        self.assertEqual("", AT.gegen_lesen({"negative_prompt": bildsperre.gegenprompt("")}))
+        self.assertEqual("text", AT.gegen_lesen({"neg": "text"}))
+        self.assertEqual("", AT.gegen_lesen({}))
+
+
 class KiAnleitung(unittest.TestCase):
     def test_werkzeuge_und_pruefung(self):
         self.assertIsNone(AT.aktion_pruefen({"tool": "einstellen", "feld": "cfg", "wert": 2}, WAHL))
@@ -338,6 +387,28 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((7, 7), (a["seed"], b["seed"]))                                # gleicher Seed
         self.assertEqual(("simple", "beta"), (a["ueber"]["zeitplan"], b["ueber"]["zeitplan"]))
         self.assertEqual(["A", "B"], [e["seite"] for e in self.bruecke.ereignisse if e["t"] == "bild"][1:])
+
+    async def test_zwei_klicks_ein_bild(self):
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox"}})
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox"}})
+        await self.warten("fertig", 2)
+        texte = [e["text"] for e in self.bruecke.ereignisse if e["t"] == "fertig"]
+        self.assertEqual(1, sum("malt gerade schon" in t for t in texte))
+        self.assertEqual(1, len(self.gemalt))
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "  "}})                     # abgelehnt …
+        await self.warten("fertig", 3)
+        self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox"}})              # … sperrt nicht
+        self.assertTrue((await self.warten("fertig", 4))["ok"])
+
+    async def test_gesicht_scheitert_das_bild_bleibt(self):
+        import imagegen
+        with mock.patch.object(imagegen, "gesicht_nachbessern", side_effect=RuntimeError("Karte belegt")):
+            self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox", "gesicht": True},
+                                            "ab": {"feld": "zeitplan", "wert": "beta"}})
+            fertig = await self.warten("fertig")
+        self.assertTrue(fertig["ok"], fertig)
+        self.assertEqual((2, 2), (len(fertig["pfade"]), len(self.gemalt)))              # B wird trotzdem gemalt
+        self.assertEqual(1, fertig["text"].count("Gesicht wurde nicht nachgemalt"))
 
     async def test_gegen_prompt_ohne_wirkung_wird_gesagt(self):
         self.bruecke.handlers["malen"]({"einst": {"prompt": "a red fox", "negativ": "text"}})

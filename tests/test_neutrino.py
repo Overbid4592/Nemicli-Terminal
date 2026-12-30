@@ -132,7 +132,9 @@ class Anbindung(unittest.TestCase):
 
         async def lesen():
             return [t async for t in NeutrinoChat()._auswerten(strom())]
-        rufe = {t["index"]: [t["name"], t["argumente"]] for t in asyncio.run(lesen())}
+        with mock.patch.object(neutrino, "benutzt") as benutzt:
+            rufe = {t["index"]: [t["name"], t["argumente"]] for t in asyncio.run(lesen())}
+        self.assertEqual(3, benutzt.call_count)                    # jedes Stück hält den Server wach
         text = _als_aktionen(rufe)
         self.assertIn('"tool": "bild_malen", "prompt": "a fox"', text)
         self.assertIn('"tool": "wetter", "ort": "Berlin"', text)

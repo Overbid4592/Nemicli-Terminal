@@ -232,6 +232,14 @@ class SelteneAbschnitteTests(unittest.TestCase):
         self.assertIn("Bildsperre", klein)                                     # feste Grenzen bleiben immer
         self.assertIn("erwachsen", klein)
 
+    def test_motiv_regel_folgt_dem_geschlecht_der_persoenlichkeit(self):
+        voll = persona.base_prompt()
+        for wer in ("w", "m", "n"):
+            with self.subTest(wer), patch("persoenlichkeiten.geschlecht", return_value=wer):
+                klein = persona.kompakt(voll)
+                self.assertIn(f"des Nutzers; {persona._MOTIV_WER[wer]}; immer erwachsen", klein)
+                self.assertNotIn("«WER»", klein)
+
     def test_jedes_thema_ist_lesbar(self):
         r = A._anleitung_lesen({"thema": "gibtsnicht"})
         for thema in ("plan", "orte", "debugbericht"):

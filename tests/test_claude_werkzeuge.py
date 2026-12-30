@@ -133,6 +133,72 @@ class ClaudeWerkzeugKetteTests(unittest.TestCase):
         self.assertEqual(client.aufrufe[1]["messages"], kette[:len(client.aufrufe[1]["messages"])])  # wächst nur
         self.assertEqual({"type": "ephemeral"}, client.aufrufe[0]["extra_body"]["cache_control"])
 
+    def _chat(self, client):
+        for ziel, name, wert in ((C, "AsyncAnthropic", lambda **kw: client),
+                                 (C.persona, "build_system_prompt_async", mock.AsyncMock(return_value="SYS")),
+                                 (C.persona, "runden_teile", lambda *_a: []),
+                                 (C.persona, "mit_gesetzbuch", lambda s: s),
+                                 (C.pricing, "kuerzen", lambda b: None),
+                                 (C.pricing, "aufraeum_hinweis", lambda b: None)):
+            p = mock.patch.object(ziel, name, wert)
+            p.start()
+            self.addCleanup(p.stop)
+        return C.Chat(model="claude-test")
+
+    def test_bilder_eines_werkzeugs_gehen_mit(self):
+        aufruf = _Block(type="tool_use", id="t1", name="bild_ansehen", input={"pfad": "a.png"})
+        client = _Client([([], [aufruf]), (["Ein Baum."], [_Block(type="text", text="Ein Baum.")])])
+        chat = self._chat(client)
+        self._lauf(chat, "Sieh dir a.png an")
+
+        async def los():
+            return [e async for e in chat.stream("Ergebnis von 'bild_ansehen' (erfolgreich):\nda",
+                                                 ["data:image/png;base64,AAAA"])]
+        asyncio.run(los())
+        inhalt = client.aufrufe[1]["messages"][-1]["content"]
+        self.assertEqual(["tool_result", "image"], [b["type"] for b in inhalt])
+        self.assertEqual("AAAA", inhalt[1]["source"]["data"])
+
+    def test_arbeit_laeuft_als_stream(self):
+        client = _Client([([], [_Block(type="text", text="fertig")])] * 2)
+        chat = self._chat(client)
+        self.assertEqual(("fertig", False), asyncio.run(chat.ask_arbeit("p", "s", mehr=True)))
+        asyncio.run(chat.ask_arbeit("p", "s"))
+        self.assertEqual([32000, 16000], [a["max_tokens"] for a in client.aufrufe])
+        self.assertEqual({"output_config": {"effort": "low"}}, client.aufrufe[0]["extra_body"])
+
+    def test_verbindungsabbruch_behaelt_teiltext(self):
+        class Bruch(_Strom):
+            async def get_final_message(self):
+                raise OSError("Verbindung weg")
+        for texte, erwartet in ((["Halb"], ["user", "assistant"]), ([], [])):
+            client = _Client([])
+            client.messages = NS(stream=lambda texte=texte, **kw: Bruch(texte, []))
+            chat = self._chat(client)
+            with self.assertRaises(OSError):
+                self._lauf(chat, "Hallo")
+            self.assertEqual(erwartet, [m["role"] for m in chat.messages])
+
+    def test_denkoptionen_nach_faehigkeiten_des_modells(self):
+        ja, nein = NS(supported=True), NS(supported=False)
+
+        def info(effort, adaptiv, hoechste):
+            return NS(capabilities=NS(effort=NS(supported=effort, low=ja, medium=ja, high=ja, max=hoechste),
+                                      thinking=NS(types=NS(adaptive=adaptiv))))
+        for antwort, effort, denkt in ((info(True, ja, ja), "max", True), (info(True, ja, nein), "high", True),
+                                       (info(False, nein, nein), None, False), (OSError("offline"), "max", True)):
+            client = _Client([(["a"], [_Block(type="text", text="a")])] * 2)
+            client.models = NS(retrieve=mock.AsyncMock(side_effect=[antwort]))
+            client.with_options = lambda **_: client
+            chat = self._chat(client)
+            chat.strength = "max"
+            self._lauf(chat, "eins")
+            self._lauf(chat, "zwei")                    # gefragt wird nur einmal
+            for a in client.aufrufe:
+                self.assertEqual(effort, a["extra_body"].get("output_config", {}).get("effort"))
+                self.assertEqual(denkt, "thinking" in a["extra_body"])
+            self.assertEqual(denkt, chat.denkt_selbst)
+
     def test_nutzung_zaehlt_den_cache_mit(self):
         n = C.nutzung(NS(input_tokens=100, output_tokens=7, cache_read_input_tokens=9000,
                          cache_creation_input_tokens=500))

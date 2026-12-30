@@ -89,6 +89,48 @@ class Profile(unittest.TestCase):
         self.assertIsNotNone(memory.ersetzen(lehre["id"], "Vor dem Löschen immer auflisten."))
         self.assertIn("Vor dem Löschen immer auflisten.", memory.kern_block())
 
+    def _sieht(self, wer):
+        self.wer[0] = wer
+        return [(e["id"], e["kind"], e["text"]) for e in memory.all_entries()]
+
+    def test_neue_art_verlegt_die_notiz(self):
+        nr = memory.remember("Erst auflisten.", "fakt")["id"]
+        memory.ersetzen(nr, "Vorher auflisten.", "lektion")
+        self.assertEqual([], self._sieht("Beta"))
+        self.assertEqual([(nr, "lektion", "Vorher auflisten.")], self._sieht("Alpha"))
+        memory.ersetzen(nr, "Immer auflisten.", "fakt")
+        self.assertEqual([(nr, "fakt", "Immer auflisten.")], self._sieht("Beta"))
+        self.assertEqual([(nr, "fakt", "Immer auflisten.")], self._sieht("Alpha"))
+
+    def test_abbruch_beim_verlegen_verliert_nichts(self):
+        nr = memory.remember("Erst auflisten.", "fakt")["id"]
+        echt = memory._save
+
+        def speichern(data, datei=None):
+            if datei == memory._FILE:
+                raise memory.NichtGespeichert("voll")
+            echt(data, datei)
+        with mock.patch.object(memory, "_save", side_effect=speichern):
+            self.assertIsNone(memory.ersetzen(nr, "Vorher auflisten.", "lektion"))
+        self.assertEqual([(nr, "fakt", "Erst auflisten.")], self._sieht("Alpha"))
+
+    def test_zurueckholen_nach_dem_verlegen(self):
+        nr = memory.remember("Erst auflisten.", "fakt")["id"]
+        memory.ersetzen(nr, "Vorher auflisten.", "lektion")
+        self.assertEqual("Erst auflisten.", memory.zurueckholen(nr)["text"])
+        self.assertEqual([(nr, "fakt", "Erst auflisten.")], self._sieht("Alpha"))
+        self.assertEqual([(nr, "fakt", "Erst auflisten.")], self._sieht("Beta"))
+
+    def test_details_ziehen_mit_in_den_gemeinsamen_ordner(self):
+        memory.detail_schreiben("ablauf", "Schritt eins, Schritt zwei.", eigen=True)
+        nr = memory.remember("Ablauf beachten.", "lektion", detail="ablauf")["id"]
+        self.wer[0] = "Beta"
+        self.assertIsNone(memory.detail_lesen("ablauf"))
+        self.wer[0] = "Alpha"
+        memory.ersetzen(nr, "Ablauf beachten!", "fakt")
+        self.wer[0] = "Beta"
+        self.assertIn("Schritt zwei", memory.detail_lesen("ablauf") or "")
+
     def test_skills_eigen_und_fuer_alle(self):
         skills.schreiben("Alphas Trick", "nur für Alpha", "immer", "Schritt 1.")
         skills.schreiben("Gemeinsam", "für alle", "immer", "Schritt 1.", fuer_alle=True)

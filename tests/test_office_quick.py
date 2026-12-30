@@ -204,7 +204,7 @@ class Office(unittest.TestCase):
         self.b.wiederherstellen()
         self.assertIn("Absturz-Text", self.f.aktuelle_seite().feld.toPlainText())
         self.assertEqual("", self.b.start["rettung"])
-        self.assertEqual([], SI.vorhanden(self.f.ordner))
+        self.assertEqual(1, len(SI.vorhanden(self.f.ordner)))                     # bleibt bis zum Speichern
 
     def test_gruss(self):
         self.f._ereignis({"t": "stand", "name": "Nemi", "modell": True})

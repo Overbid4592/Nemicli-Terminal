@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for _d in ("", "core", "engines", "tools", "ui"):
@@ -84,6 +85,39 @@ class LayoutNachbesserungTests(unittest.TestCase):
                             '<div style="width:20px;height:30px"></div></div></div>')
         self.assertAlmostEqual(100, lz.dok.nach_id("innen").box[3], delta=1)
         self.assertAlmostEqual(100, lz.dok.nach_id("a").box[3], delta=1)
+
+    def test_tief_verschachteltes_flex_bleibt_bezahlbar(self):
+        for richtung in ("row", "column"):
+            body = "x"
+            for i in range(16):
+                body = (f'<div style="display:flex;flex-direction:{richtung}"><div style="width:5px;height:{20 + i}px">'
+                        f'</div>{"<div>x</div>" if i == 0 else body}</div>')
+            echt = Layout._block
+            with self.subTest(richtung=richtung), \
+                    mock.patch.object(Layout, "_block", autospec=True, side_effect=echt) as block:
+                self.legen(body)
+                self.assertLess(block.call_count, 5000)            # ohne Merken verdoppelt es sich je Ebene
+
+    def test_grid_zelle_mit_polster_bleibt_in_der_spalte(self):
+        lz, _L = self.legen('<div style="display:grid;width:200px;grid-template-columns:1fr 1fr">'
+                            '<div id="z" style="padding:10px">a</div><div>b</div></div>')
+        self.assertAlmostEqual(100, lz.dok.nach_id("z").box[2], delta=0.1)
+
+    def test_treffer_fester_kasten_beim_scrollen(self):
+        lz, L = self.legen('<div id="lang" style="height:2000px"></div><div id="fest" style="position:fixed;left:0;'
+                           'top:0;width:50px;height:50px"><b id="innen">x</b></div>')
+        fest, lang = lz.dok.nach_id("fest"), lz.dok.nach_id("lang")
+        self.assertIs(fest, L.treffer(40, 540, 500))
+        self.assertIs(lang, L.treffer(100, 540, 500))
+        self.assertIs(lang, L.treffer(40, 40, -500))                # im Dokument dort, im Fenster woanders
+        self.assertTrue(L.ist_fest(fest) and L.ist_fest(lz.dok.nach_id("innen")))
+        self.assertFalse(L.ist_fest(lang))
+
+    def test_treffer_folgt_der_malreihenfolge(self):
+        lage = "position:absolute;left:0;top:0;width:50px;height:50px"
+        lz, L = self.legen(f'<div style="{lage};z-index:1"><div style="{lage};z-index:99"></div></div>'
+                           f'<div id="oben" style="{lage};z-index:2"></div>')
+        self.assertIs(lz.dok.nach_id("oben"), L.treffer(10, 10))
 
 
 if __name__ == "__main__":

@@ -374,6 +374,40 @@ class Fenster(unittest.TestCase):
         self.assertEqual({"op": "liste"}, self.lt.gesendet[-1])
         self.assertIn("Figur0", self.st["status"])
 
+    def test_ergebnis_gehoert_seinem_entwurf(self):
+        self.b.erschaffen()
+        self._vorschlaege()
+        self.b.vorschlagAnsehen(0)
+        self.b.setzen("f_wesen", "eigener Text")
+        self.b.verbessern("kern")
+        nr = self.lt.gesendet[-1]["nr"]
+        self.b.neuMalen(True)
+        self.assertEqual(nr, self.lt.gesendet[-1]["nr"])
+        self.b.zurueck()
+        self.b.vorschlagAnsehen(1)
+        kern = self.b.texte["f_kern"]
+        self.lt.ereignis.emit({"t": "verbessert", "feld": "kern", "text": "curly dark hair", "nr": nr})
+        self.lt.ereignis.emit({"t": "bild", "pfad": "neu.png", "seed": 77, "nr": nr})
+        self.assertEqual((kern, ""), (self.b.texte["f_kern"], self.b.bild))
+        self.assertIn("Figur0", self.st["status"])
+        self.b.zurueck()
+        self.b.vorschlagAnsehen(0)
+        self.assertEqual(("eigener Text", "curly dark hair", "77", "neu.png"),
+                         (self.b.texte["f_wesen"], self.b.texte["f_kern"], self.b.texte["seed"], self.b.bild))
+        self.lt.ereignis.emit({"t": "bild", "pfad": "x.png", "seed": 1, "nr": 9999})   # Entwurf gibt es nicht mehr
+        self.assertEqual(("neu.png", "warn"), (self.b.bild, self.st["status_farbe"]))
+
+    def test_ergebnis_kommt_nach_dem_zurueckgehen(self):
+        self.b.erschaffen()
+        self._vorschlaege()
+        self.b.vorschlagAnsehen(0)
+        self.b.verbessern("kern")
+        nr = self.lt.gesendet[-1]["nr"]
+        self.b.zurueck()
+        self.lt.ereignis.emit({"t": "verbessert", "feld": "kern", "text": "curly dark hair", "nr": nr})
+        self.b.vorschlagAnsehen(0)
+        self.assertEqual("curly dark hair", self.b.texte["f_kern"])
+
     def test_name_waehlen(self):
         a = CG.aussehen_pruefen(AUSSEHEN, "w")
         entwurf = {**VORSCHLAEGE[0], "kern": CG.kern_aus(a) + ", freckles", "geschlecht": "w", "alter": 25,

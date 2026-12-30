@@ -49,6 +49,11 @@ class ProtokollTests(unittest.TestCase):
         self.assertEqual(len(alle), 10)
         self.assertEqual(alle[-1]["sha"], "11")
 
+    def test_ungueltige_bytes_und_zeilentrenner_im_text(self):
+        self.datei.write_bytes(b"\xff\xfe kaputt\n")
+        SP.eintragen("C:/x/a.png", "1", None, "oben\u2028unten", 1, "Alpha")
+        self.assertEqual([e["text"] for e in SP.lesen()], ["oben\u2028unten"])
+
     def test_fuer_ki_gerahmt_und_gefiltert(self):
         self.assertIn("leer", SP.fuer_ki())
         SP.eintragen("C:/x/a.png", "1", None, "Ein langer Text " * 20, 1, "Alpha")
@@ -95,6 +100,11 @@ class BeschreibenMitProtokollTests(unittest.TestCase):
         self.assertEqual([x["frage"] for x in e], ["", "Welche Farbe?"])
         self.assertEqual(e[0]["modell"], "Alpha")
         self.assertEqual(len(e[0]["sha"]), 64)
+
+    def test_antwort_kommt_auch_ohne_protokoll(self):
+        for fehler in (OSError("gesperrt"), ValueError("nicht als UTF-8 schreibbar")):
+            with patch.object(B, "fragen_roh", return_value="Rot."), patch.object(SP, "eintragen", side_effect=fehler):
+                self.assertEqual(B.beschreiben(self.bild), "Rot.")
 
     def test_leere_antwort_nicht_gemerkt(self):
         with patch.object(B, "fragen_roh", return_value=""):

@@ -3,11 +3,13 @@
 Ohne Registry-Zugriff: die Bausteine bekommen synthetische Werte.
 """
 
+import locale
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for sub in ("core", "engines", "tools", "ui"):
@@ -117,6 +119,79 @@ class Inventar(unittest.TestCase):
         self.assertEqual(1, erg["verschwunden"])
         self.assertEqual({I.DIENST: 1}, sp.inventar_zaehlung())
         self.assertEqual({I.DIENST, SL.FIREWALL}, sp.inventar_arten())
+
+    def _speicher(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sp = S.Speicher(Path(tmp.name) / "w.db")
+        self.addCleanup(sp.schliessen)
+        return sp
+
+    def test_nicht_gelesen_ist_nicht_verschwunden(self):
+        sp = self._speicher()
+        fw = SL.eintrag(SL.FIREWALL, "r", "TCP 1", "fw|1")
+        dienst = I.Eintrag(I.DIENST, "d", r"C:\d.exe")
+        sp.inventar_abgleichen([dienst, fw])
+        self.assertEqual(1, sp.inventar_abgleichen([], gescheitert={SL.FIREWALL})["verschwunden"])
+        self.assertEqual({SL.FIREWALL: 1}, sp.inventar_zaehlung())
+
+    def test_bereich_ohne_stand_wird_still_aufgenommen(self):
+        sp = self._speicher()
+        konto = SL.eintrag(SL.KONTO, "Konto user", "aktiv", "konto|1", stufe=SL.MITTEL)
+        self.assertEqual(set(), sp.inventar_ohne_stand([konto], {"konto:admins"}))
+        sp.inventar_abgleichen([konto], gescheitert={"konto:admins"})
+        admin = SL.eintrag(SL.KONTO, "Administrator user", "Mitglied", "admin|1", stufe=SL.HOCH)
+        ohne = sp.inventar_ohne_stand([konto, admin], set())
+        self.assertEqual({"konto:admins"}, ohne)
+        self.assertEqual([], I.neue_als_ereignisse([konto, admin], sp.inventar_ids(), {SL.KONTO}, set(), ohne))
+        sp.inventar_abgleichen([konto, admin])
+        zweiter = SL.eintrag(SL.KONTO, "Administrator gast", "Mitglied", "admin|2", stufe=SL.HOCH)
+        ohne = sp.inventar_ohne_stand([konto, admin, zweiter], set())
+        self.assertEqual(1, len(I.neue_als_ereignisse([konto, admin, zweiter], sp.inventar_ids(), {SL.KONTO}, set(),
+                                                      ohne)))
+
+    def test_rueckkehr_meldet_hoch_aber_nicht_udp(self):
+        admin = SL.eintrag(SL.KONTO, "Administrator user", "Mitglied", "admin|1", stufe=SL.HOCH)
+        udp = SL.eintrag(SL.UDP, "0.0.0.0:5000", "x.exe", "udp|1", stufe=SL.HOCH)
+        ids = {admin.id, udp.id}
+        self.assertEqual(["inventory_new_konto"], [e.aktion for e in I.neue_als_ereignisse(
+            [admin, udp], ids, {SL.KONTO, SL.UDP}, ids)])
+        self.assertEqual([], I.neue_als_ereignisse([admin, udp], ids, {SL.KONTO, SL.UDP}, set()))
+
+    def test_portbereiche(self):
+        einzeln = SL.firewall_regel(regel(App=PF, Protocol="6", Name="R", LPort="80"), "lokal")
+        mit = SL.firewall_regel(regel(App=PF, Protocol="6", Name="R", LPort="80", LPort2_10="5000-5010"), "lokal")
+        self.assertIn("80,5000-5010", mit.detail)
+        self.assertEqual(einzeln.id, mit.id)
+        nur = SL.firewall_regel(regel(App=PF, Protocol="6", Name="R", LPort2_10="5000-5010"), "lokal")
+        self.assertEqual(SL.KEINE, nur.extra["stufe"])
+        alle = SL.firewall_regel(regel(Protocol="6", Name="R", LPort2_10="1-65535"), "lokal")
+        self.assertEqual(SL.HOCH, alle.extra["stufe"])
+
+    def test_scan_nennt_gescheiterte_teile(self):
+        teile = ("schutzprogramme", "firewall_profile", "schalter", "zertifikate", "freigaben", "geraete",
+                 "erweiterungen", "udp_ports")
+        fehler, gescheitert = [], set()
+        with mock.patch.multiple(SL, winreg=object(), firewall_regeln=mock.Mock(side_effect=OSError("zu")),
+                                 _powershell=lambda: {"netz": [], "konten": [], "admins_fehler": "verweigert"},
+                                 **{t: mock.Mock(return_value=[]) for t in teile}):
+            SL.scan(fehler, gescheitert)
+        self.assertEqual({SL.FIREWALL, "konto:admins"}, gescheitert)
+        self.assertEqual(2, len(fehler))
+
+    @unittest.skipUnless(sys.platform == "win32", "OEM-Codepage nur unter Windows")
+    def test_aufgaben_umlaute_und_fehlschlag(self):
+        zeile = '"\\Prüfung","N/A","Bereit"\n'
+        inv = I.Inventar()
+        with mock.patch.object(I.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=zeile)) as run:
+            a = inv.aufgaben()[0]
+        self.assertEqual("oem", run.call_args.kwargs["encoding"])
+        self.assertEqual("\\Prüfung", a.name)
+        alt = "\\Prüfung".encode("oem", "replace").decode(locale.getpreferredencoding(False), "replace")
+        self.assertEqual(I.Eintrag(I.AUFGABE, alt, "").id, a.id)          # wie im bisherigen Bestand
+        with mock.patch.object(I.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertEqual([], inv.aufgaben())
+        self.assertIn(I.AUFGABE, inv.gescheitert)
 
 
 class Regeln(unittest.TestCase):

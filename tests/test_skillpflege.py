@@ -251,6 +251,8 @@ class Schleife(unittest.TestCase):
     def test_antwort_lesen(self):
         text = f"```\n---\nname: A\nbeschreibung: B\nwann: C\n---\n{SCHRITTE}\n```"
         self.assertEqual("A", LS.skill_lesen(text)["name"])
+        beispiel = f"---\nname: A\nbeschreibung: B\nwann: C\n---\n{SCHRITTE}\n```\nBeispiel\n```"
+        self.assertTrue(LS.skill_lesen(beispiel)["anleitung"].rstrip().endswith("```"))   # gehört zur Anleitung
         self.assertIsNone(LS.skill_lesen("KEINE"))
         self.assertIsNone(LS.skill_lesen("---\nname: A\n---\n"))
 

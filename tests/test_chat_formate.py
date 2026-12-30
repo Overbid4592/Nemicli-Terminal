@@ -130,6 +130,27 @@ class ChatFormatTests(unittest.TestCase):
             ids = ChatFormatter(tok(), fmt).encode(v)
             self.assertIn([7, 8, 9], [ids[i:i + 3] for i in range(len(ids))], fmt)
 
+    def test_alte_antwort_behaelt_ihren_denk_kopf(self):
+        """Wechselt der Denk-Schalter, steht vor den Token einer früheren Antwort weiter der Kopf, hinter dem
+        sie entstanden – der Verlauf beginnt genau wie damals (Kopf + Token)."""
+        t = tok()
+        t.bos_id = 5
+        for i, s in enumerate(("<think>", "</think>", "<ifm|think>", "</ifm|think>", "<|ifm|im_start|>",
+                               "<|ifm|im_end|>", "<role>", "</role>", "<|role_end|>")):
+            t.special[s] = 200 + i
+        frage = [Message("user", "a")]
+        for fmt in ("chatml", "granite4", "lfm3", "k2", "bailing", "harmony"):
+            for damals in (False, True):
+                f = ChatFormatter(t, fmt, thinking=damals)
+                kopf = f.encode(frage)[len(f.encode(frage, add_generation_prompt=False)):]
+                f.thinking = not damals
+                ids = f.encode(frage + [Message("assistant", "x", ids=[7, 8, 9], denkend=damals), Message("user", "b")])
+                stueck = kopf + [7, 8, 9]
+                self.assertIn(stueck, [ids[i:i + len(stueck)] for i in range(len(ids))], (fmt, damals))
+                neu = f.encode(frage)[len(f.encode(frage, add_generation_prompt=False)):]
+                self.assertNotEqual(kopf, neu, fmt)
+                self.assertEqual(ids[-len(neu):], neu, fmt)          # die neue Antwort folgt dem Schalter
+
     def test_nutzertext_bleibt_text(self):
         """Sondertoken im Nutzertext werden nie zu echten Steuertoken."""
         t = tok()

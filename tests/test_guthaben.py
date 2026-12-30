@@ -106,7 +106,9 @@ class Regel(_Config):
 
     def test_spontane_runde_braucht_guthaben(self):
         with mock.patch.object(vonsichaus, "vram_frei_mb", return_value=12000):
-            self.assertTrue(vonsichaus.bild_erlaubt()[0])        # ausgeschaltet: nur die Grafikspeicher-Regel
+            self.setze(guthaben_an=False, guthaben_bilder=7)
+            self.assertIn("ausgeschaltet", vonsichaus.bild_erlaubt()[1])      # aus heißt: gar nicht
+            self.assertIn("kein Bild", vonsichaus.hinweis())
             self.setze(guthaben_an=True, guthaben_bilder=0)
             ok, grund = vonsichaus.bild_erlaubt()
             self.assertFalse(ok)
@@ -114,6 +116,29 @@ class Regel(_Config):
             self.setze(guthaben_bilder=2)
             self.assertTrue(vonsichaus.bild_erlaubt()[0])
             self.assertIn("noch 2 Bilder", vonsichaus.hinweis())
+
+    def test_ohne_guthaben_modul_kein_bild(self):
+        with mock.patch.object(vonsichaus, "vram_frei_mb", return_value=20000), \
+                mock.patch.object(G, "bild_erlaubt", side_effect=OSError):
+            self.assertFalse(vonsichaus.bild_erlaubt()[0])
+
+    def test_null_schaltet_aus_und_fuellt_nicht_auf(self):
+        self.setze(guthaben_an=True, guthaben_bilder=3, guthaben_auto=True, guthaben_tag="2000-01-01")
+        self.assertIsNone(KZ.einstell_speichern({G.BILDER: 0}))
+        self.assertFalse(G.an())
+        self.setze(guthaben_tag="2000-01-01")                     # auch am nächsten Tag
+        self.assertEqual(0, G.verfuegbar())
+        self.assertIsNone(KZ.einstell_speichern({G.BILDER: 4}))
+        self.assertTrue(G.an())
+        self.assertEqual(4, G.verfuegbar())
+
+    def test_kein_eigener_wecker_im_freien_moment(self):
+        import actions
+        from wache import erinnerungen as ER
+        self.addCleanup(vonsichaus.runde, False)
+        vonsichaus.runde(True)
+        with mock.patch.object(ER, "anlegen", side_effect=AssertionError("angelegt")):
+            self.assertFalse(actions._erinnern({"text": "malen", "fuer": "selbst", "in_minuten": 5}).ok)
 
     def test_gemalt_bucht_nur_mit_guthaben_ab(self):
         self.setze(guthaben_an=False, guthaben_bilder=3)

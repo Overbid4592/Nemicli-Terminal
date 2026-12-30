@@ -239,6 +239,41 @@ class Lauf(unittest.TestCase):
         self.assertEqual(len(dateien), 1)
         self.assertIn("abgebrochen", dateien[0].read_text(encoding="utf-8"))
 
+    def test_modellfehler_kostet_nur_den_schritt(self):
+        for kaputt in (R.PLAN_SYSTEM, R.NOTIZ_SYSTEM, R.LUECKEN_SYSTEM, R.BERICHT_SYSTEM):
+            for parallel in (False, True):
+                async def ask(prompt, system, kaputt=kaputt):
+                    if system == kaputt:
+                        raise RuntimeError("Kontingent erschöpft")
+                    return await self.ask(prompt, system)
+                with self.subTest(kaputt=kaputt[:30], parallel=parallel):
+                    umg = R.Umgebung(ask=ask, parallel=parallel)
+                    stand = asyncio.run(R.lauf("Was ist X?", umg, self.ordner, tiefe=2))
+                    text = stand.pfad.read_text(encoding="utf-8")
+                    self.assertIn("Modellfehler", text.splitlines()[2])
+                    if kaputt == R.BERICHT_SYSTEM:
+                        self.assertIn("- Fakt A: 42", text)                      # die Notizen sind nicht verloren
+                        self.assertNotIn("Tokenbudget", text)
+
+    def test_abbruch_beendet_auch_die_anderen_teilfragen(self):
+        stand = R.Stand("X", teilfragen=[{"frage": "a"}, {"frage": "b"}])
+        beendet = []
+
+        async def bearbeiten(_stand, _umg, idx, _ende):
+            if idx == 0:
+                raise RuntimeError("Fehler")
+            try:
+                await asyncio.sleep(60)
+            finally:
+                beendet.append(idx)
+
+        async def ablauf():
+            with self.assertRaises(RuntimeError):
+                await R._runde(stand, R.Umgebung(ask=self.ask, parallel=True), [1, 0], 0.0)
+        with mock.patch.object(R, "_teilfrage_bearbeiten", bearbeiten):
+            asyncio.run(ablauf())
+        self.assertEqual(beendet, [1])
+
     def test_esc_zwischen_den_schritten(self):
         gedrueckt = iter([False, False, True])
         umg = self._umgebung()

@@ -361,6 +361,32 @@ class TabelleUndSicherung(_Basis):
         for art in DG.ARTEN:
             self.assertFalse(DG.zeichnen(art, namen, reihen, "Titel").isNull())
 
+    def test_diagramm_luecken_und_doppelte_namen(self):
+        import math
+        import office_diagramm as DG
+        namen, reihen = DG.daten_aus([["Monat", "Wert", "Wert"], ["Sep", 5.0, 1.0], ["Okt", "offen", -2.0],
+                                      ["Nov", 7.0, 3.0]])
+        self.assertEqual(["Wert", "Wert (2)"], list(reihen))
+        self.assertTrue(math.isnan(reihen["Wert"][1]))                # Text ist keine Null
+        self.assertIn("1 Feld ohne Zahl", DG.hinweis("linie", reihen))
+        self.assertIn("1 negativer Wert", DG.hinweis("torte", {"Wert": reihen["Wert (2)"]}))
+        self.assertEqual("", DG.hinweis("balken", {"Wert": [1.0]}))
+        for art in DG.ARTEN:
+            self.assertFalse(DG.zeichnen(art, namen, reihen).isNull())
+        f = DG.DiagrammFenster(None, "linie", namen, reihen, str(self.ordner))
+        self.addCleanup(f.dialog.deleteLater)
+        self.assertTrue(f.speichern(str(self.ordner / "d.png")))
+        self.assertFalse(f.speichern(str(self.ordner / "fehlt" / "d.png")))
+        self.assertIn("Nicht gespeichert", f.meldung.text())
+
+    def test_pdf_zahl_nie_abgeschnitten(self):
+        import office_seiten as S
+        from PySide6.QtGui import QFont
+        font = QFont()
+        font.setPixelSize(14)
+        self.assertEqual("1", S.zahl_einpassen("1", font, 100)[0])
+        self.assertEqual("###", S.zahl_einpassen("123456789012", font, 1)[0])
+
     def test_sicherung_und_wiederherstellen(self):
         s = self.schreiben("Wichtiger Entwurf")
         s.feld.document().setModified(True)
@@ -379,7 +405,82 @@ class TabelleUndSicherung(_Basis):
         neu = self.fenster.aktuelle_seite()
         self.assertIn("Absturz-Text", neu.feld.toPlainText())
         self.assertIsNone(neu.pfad)
+        self.assertEqual(1, len(SI.vorhanden(self.fenster.ordner)))     # erst nach Speichern oder Schließen weg
+        self.fenster.start.sicherungen_zeigen()
+        self.assertFalse(self.fenster.start.rettung.isVisibleTo(self.fenster.start))
+        neu.als_pdf(str(self.ordner / "nur.pdf"))
+        self.assertEqual(1, len(SI.vorhanden(self.fenster.ordner)))     # PDF ist nur eine Ausgabe
+        neu.pfad = str(self.ordner / "fertig.docx")
+        self.assertTrue(neu.speichern())
         self.assertEqual([], SI.vorhanden(self.fenster.ordner))
+
+    def test_pdf_beim_schliessen_ist_nicht_gespeichert(self):
+        import office_tabelle as OT
+        s = self.schreiben("Text")
+        s.feld.document().setModified(True)
+        self.fenster.neu("tabelle")
+        t = self.fenster.aktuelle_seite()
+        t.modell.setzen([(0, 0, "1")])
+        for seite, modul in ((s, OS), (t, OT)):
+            ziel = str(self.ordner / f"{seite.app}.pdf")
+            with mock.patch.object(modul, "frage_speichern", return_value="speichern"), \
+                    mock.patch.object(modul.QFileDialog, "getSaveFileName", return_value=(ziel, "")):
+                self.assertFalse(seite.schliessen_ok(), seite.app)
+            self.assertTrue(Path(ziel).is_file())
+
+    def test_getipptes_beim_speichern_uebernehmen(self):
+        s = self.schreiben("Text")
+        s.eigenschaften.kopf.setText("Entwurf A")
+        s.eigenschaften.kopf.setModified(True)
+        s.pfad = str(self.ordner / "kopf.docx")
+        self.assertTrue(s.speichern())
+        self.assertEqual("Entwurf A", docx.lesen(s.pfad).kopf)
+        self.fenster.neu("tabelle")
+        t = self.fenster.aktuelle_seite()
+        t.formelfeld.setText("42")
+        t.formelfeld.setModified(True)
+        t.pfad = str(self.ordner / "t.ods")
+        self.assertTrue(t.speichern())
+        t.raster.setCurrentIndex(t.modell.index(1, 0))
+        t.raster.edit(t.modell.index(1, 0))
+        t.raster.indexWidget(t.modell.index(1, 0)).setText("43")
+        self.assertTrue(t.speichern())
+        r = tabformate.ods_lesen(t.pfad)
+        self.assertEqual(["42", "43"], [r.roh(r.blaetter[0], z, 0) for z in range(2)])
+
+    def test_csv_meldet_fehlende_blaetter(self):
+        self.fenster.neu("tabelle")
+        t = self.fenster.aktuelle_seite()
+        t.modell.setzen([(0, 0, "1")])
+        t.pfad = str(self.ordner / "eins.csv")
+        self.assertTrue(t.speichern())
+        self.assertFalse(t.ungespeichert())
+        t._blatt_dazu()
+        t.modell.setzen([(0, 0, "2")])
+        self.assertTrue(t.speichern())
+        self.assertIn("andere Blätter", t.status.links.text())
+        self.assertTrue(t.ungespeichert())
+
+    def test_quelltext_nennt_verlust_und_behaelt_bilder(self):
+        from PySide6.QtGui import QImage
+        import office_markdown as MD
+        s = self.schreiben("Text")
+        s.feld.selectAll()
+        s.schriftart("Georgia")
+        s.feld.moveCursor(QTextCursor.MoveOperation.End)
+        bild = QImage(20, 10, QImage.Format.Format_RGB32)
+        bild.fill(0xFF8800)
+        OS.bild_einfuegen(s.feld, bild)
+        s.k_quelle.setChecked(True)
+        self.assertIn("Schriftarten", s.status.links.text())
+        s.quelle.setPlainText(s.quelle.toPlainText() + "\n\nMehr")
+        s.k_quelle.setChecked(False)
+        namen = MD.bilder_namen(s.feld.document())
+        self.assertEqual(1, len(namen))
+        self.assertIsNotNone(MD.bild_von(s.feld.document(), namen[0]))
+        s.pfad = str(self.ordner / "nur.txt")
+        self.assertTrue(s.speichern())
+        self.assertIn("Bilder kann .txt nicht", s.status.links.text())
 
     def test_sicherung_enthaelt_text_aus_der_quellansicht(self):
         from buero import docx as DX

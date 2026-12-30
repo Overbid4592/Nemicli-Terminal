@@ -90,7 +90,7 @@ class Baum(_Config):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(set(KZ._SEITEN) <= set(ids))                                  # jede Seite erreichbar
         unter = {a["id"]: a["unter"] for a in aeste if a.get("unter")}
-        self.assertEqual({"kennzeichnung": "bild", "nachbearbeitung": "krea", "krea_raw": "krea", "passt": "loras",
+        self.assertEqual({"kennzeichnung": "bild", "nachbearbeitung": "krea", "krea_raw": "krea", "passt": "loras", "wissen": "netz",
                           "thema:Schutzregeln": "freigaben", "office": "thema:Apps & Werkzeuge",
                           "thema:Version & Updates": "system"}, unter)
         gruppe, zahl = "", {}
@@ -351,6 +351,14 @@ class Fenster(_Config):
         self.assertIsNotNone(self.f._item("gesundheit"))
         self.assertFalse(self.f.gesundheit.test.isEnabled())         # Testbild schon gemacht
         self.assertIn("Test", self.f.start.gruss.text())
+
+    def test_gescheitertes_testbild_zaehlt_nicht(self):
+        self.f._ereignis({"t": "stand", "name": "Test", "testbilder": 0, "testbild_max": 1})
+        self.f._ereignis({"t": "testbild_laeuft"})
+        self.assertFalse(self.f.gesundheit.test.isEnabled())
+        self.f._ereignis({"t": "testbild_frei", "testbilder": 0})
+        self.assertTrue(self.f.gesundheit.test.isEnabled())
+        self.assertEqual(0, self.f.testbilder)
 
     def test_modernes_aussehen_gruppen_und_kacheln(self):
         self.f._ereignis({"t": "stand", "name": "Test", "baum": KZ.baum(), "modus": "favoriten",

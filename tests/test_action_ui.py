@@ -116,6 +116,24 @@ class ActionReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.screen._modal)
         self.assertIs(self.screen.app.layout.current_window, self.screen._input_win)
 
+    async def test_zweite_rueckfrage_ueberschreibt_die_offene_nicht(self):
+        erste = asyncio.create_task(self.screen.select("Welche?", [("a", "A"), ("b", "B")]))
+        await asyncio.sleep(0)
+        with self.assertRaises(RuntimeError):
+            await self.screen.select("Noch eine?", [("c", "C")])
+        with self.assertRaises(RuntimeError):
+            await self.screen.text_input("Text?")
+        self.screen._modal_resolve("a")
+        self.assertEqual("a", await erste)
+
+    async def test_offener_denktext_weicht_der_rueckfrage(self):
+        self.screen._modal = {"kind": "thinking"}
+        frage = asyncio.create_task(self.screen.select("Welche?", [("a", "A")]))
+        await asyncio.sleep(0)
+        self.assertEqual("select", self.screen._modal["kind"])
+        self.screen._modal_resolve("a")
+        self.assertEqual("a", await frage)
+
     async def test_classic_review_is_fullscreen_readonly_and_f8_only(self):
         preview = "Letzte Zeile\n" * 1200
         app = CONFIRM._review_app("Synthetische Aktion", preview)

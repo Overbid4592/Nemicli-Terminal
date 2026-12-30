@@ -27,6 +27,14 @@ class Ablage(unittest.TestCase):
             p.write_bytes(b"neu")
             ablage.sicherung_vor_ueberschreiben(p)                     # die erste Sicherung bleibt
             self.assertEqual(s.read_bytes(), b"original")
+            zweite = Path(t) / "Brief (Original vor Nemi 2).docx"      # geändertes Original: weitere Sicherung
+            self.assertEqual(zweite.read_bytes(), b"neu")
+            ablage.sicherung_vor_ueberschreiben(p)
+            self.assertEqual(len(list(Path(t).iterdir())), 3)
+            from buero.textmodell import Dokument
+            ablage.text_speichern(p, "docx", Dokument())               # eigene Fassung: keine neue
+            self.assertEqual(ablage.sicherung_vor_ueberschreiben(p), s)
+            self.assertEqual(len(list(Path(t).iterdir())), 3)
             self.assertIsNone(ablage.sicherung_vor_ueberschreiben(Path(t) / "fehlt.docx"))
 
 

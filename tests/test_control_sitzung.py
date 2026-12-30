@@ -106,6 +106,39 @@ class Sitzung(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Controllcenter:", ev["ausgabe"])
         self.assertFalse(self.main.OHNE_MENUE.get())                               # gilt nur im Befehl
 
+    async def test_startseite_und_besuche(self):
+        import stats
+        with mock.patch.object(stats, "page_counts", return_value={"krea": 9.0}), \
+                mock.patch.object(stats, "record_page") as gezaehlt:
+            self.bruecke.handlers["lage"]({})
+            ev = await self.warten("startseite")
+            self.assertEqual("krea", ev["kacheln"][0]["id"])
+            self.assertIn("Kein Modell gewählt", [f["text"] for f in ev["fakten"]])
+            self.assertIn("Modell", [p["bereich"] for p in ev["lage"]["punkte"]])
+            self.bruecke.handlers["startwerte"]({})                     # nur Werte: ohne Prüfung und Neuordnung
+            ev = await self.warten("startseite", 2)
+            self.assertNotIn("lage", ev)
+            self.assertIn("gesundheit", ev["werte"])
+            for kennung in ("start", "suche", "", "x" * 99, "krea"):
+                self.bruecke.handlers["besucht"]({"id": kennung})
+        gezaehlt.assert_called_once_with("krea")
+
+    async def test_wissensnetz(self):
+        import tempfile
+        import wissensnetz as W
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(W, "DATEI", Path(d) / "w.json"):
+            self.bruecke.handlers["netz_speichern"]({"titel": "Licht", "text": "Weiches Licht hilft", "art": "bild"})
+            ev = await self.warten("netz")
+            self.assertEqual(("nutzer", "✓ Gespeichert"), (ev["notizen"][0]["von"], ev["meldung"]))
+            self.bruecke.handlers["netz_speichern"]({"titel": "", "text": "x"})
+            self.assertIn("Titel", (await self.warten("netz_meldung"))["text"])
+            self.bruecke.handlers["netz_loeschen"]({"nr": ev["nr"]})
+            ev = await self.warten("netz", 2)
+            self.assertEqual(([], True), (ev["notizen"], ev["zurueck"]))
+            self.bruecke.handlers["netz_zurueck"]({})
+            ev = await self.warten("netz", 3)
+            self.assertEqual((1, False), (len(ev["notizen"]), ev["zurueck"]))
+
     async def test_rueckfrage_im_fenster(self):
         self.bruecke.handlers["ausfuehren"]({"befehl": "/frag", "zusatz": "x"})
         frage = await self.warten("frage_fenster")

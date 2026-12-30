@@ -168,6 +168,12 @@ class AufrufTests(Basis):
         self.assertTrue(all(1 <= x <= 20 for x in e["augen"]))
         self.assertEqual(sum(e["augen"]), e["summe"])
 
+    def test_wuerfeln_mit_leeren_feldern_nimmt_die_vorgabe(self):
+        ok, text = AS.aufrufen("wuerfel", "wuerfeln", {"seiten": "", "anzahl": None})
+        self.assertTrue(ok, text)
+        e = json.loads(text.split(": ", 1)[1])
+        self.assertEqual((1, 6), (len(e["augen"]), e["seiten"]))
+
     def test_mischen_und_fehler_der_app(self):
         ok, text = AS.aufrufen("farbmischer", "mischen", {"a": "#000000", "b": "#ffffff", "anteil": 0.5})
         self.assertTrue(ok, text)

@@ -112,7 +112,6 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
         parser = {"json": json, "re": re,
                   # Backslash-Reparatur für Windows-Pfade
-                  "_UNGUELTIGES_ESCAPE": re.compile(r'\\(?!["\\/bfnrtu])'),
                   "_PFAD_FELDER": ("pfad", "von", "nach", "ziel", "quelle", "path", "ordner"),
                   "_STEUER_ZURUECK": {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f"},
                   "UNLESBAR_KI": "[System] unlesbar ({grund})", "MAX_JE_BLOCK": 8,
@@ -123,7 +122,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                                                "_mehrere_aktionen", "_felder_ascii", "_invoke_aktion",
                                                "_parameter_wert", "einheitlich", "_bekannt",
                                                "_muttersprache_marke", "_im_code", "_zaunreste_weg"}, parser)
-        extract_assignments("tools/actions.py", {"_VORSATZ", "_INVOKE", "_PARAMETER", "_HUELLE", "_INVOKE_OPEN",
+        extract_assignments("tools/actions.py", {"_UNGUELTIGES_ESCAPE", "_PFAD_ENDE", "_VORSATZ", "_INVOKE", "_PARAMETER", "_HUELLE", "_INVOKE_OPEN",
                                                  "_ALS_JSON", "_BLOCK", "_FENCE_OPEN", "_BLOCK_NAME", "_SCHNITT",
                                                  "_ZAUN_HUELLE", "_ZAUN_ZEILE", "_ZAUN_DANACH", "_ZAUN_DAVOR"}, parser)
         import privatschutz
@@ -192,6 +191,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        _abbruch_taste=lambda: self.taste(), _stopp_taste=lambda: False,
                        ersatzbank=NS(abholen=lambda: None, wechsel_offen=lambda: False,
                                      sperre=lambda *a, **k: False, MELDUNG="herausgefiltert"),
+                       erlebnisse=NS(fuer_runde=lambda neu: "", nach_runde=lambda frage, antwort: None),
                        indexdb=NS(unterbrechen=lambda: None), persona=NS(runde_beginnt=lambda t: None, mal_vorschlag=lambda text: ''),
                        plan=NS(runde_neu=lambda: False, marke=lambda: None, aktuell=lambda: None,
                                verwerfen=lambda: None,
@@ -210,7 +210,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        config=NS(load=lambda: self.config),
                        Group=lambda *args: args, SESSION={"tokens": 0},
                        reasoning=reasoning, M=NS(anzeige=lambda s: f"auto · {reasoning.auto_stufe()}" if s == "auto" else s),
-                       _AUTO_WEITER_NOTE=" [AUTO {stufe}]",
+                       _AUTO_WEITER_NOTE=" [AUTO {stufe}]", _LEER_NOTE="[LEER]", LEER_MAX=2,
                        _esc_pressed=lambda: False, _update_session_meters=lambda *args: None,
                        _render=lambda thinking, answer, *args, **kwargs: answer,
                        review_action_confirm=review, ask_confirm=confirm,
@@ -223,6 +223,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                                   needs_confirm=lambda act: act["tool"] != "datei_lesen",
                                   confirmation_preview=preview_for, run=run,
                                   reset_taint=lambda *a: None, fremd_im_verlauf=lambda m: False,
+                                  fremdinhalt=lambda: None,
                                   fremd_grund=lambda act: None, befehl_status=lambda: None,
                                   befehl_stoppen=lambda: None, _befehl_text=lambda act: act.get("befehl", ""),
                                   SKILL_AENDERN={"skill_schreiben", "skill_ausbessern"},
@@ -337,6 +338,29 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         weiter = next(i for i, t in enumerate(texte) if "macht mit normal weiter" in t)
         meldung = next(i for i, t in enumerate(texte) if "jetzt normal" in t)
         self.assertLess(weiter, meldung)                        # erst die abgeschnittene Antwort, dann die Meldung
+
+    async def test_leere_antwort_mitten_in_der_aufgabe_geht_weiter(self):
+        for web in (False, True):
+            with self.subTest(web=web):
+                self.setup_flow([action("befehl"), "", "Alles geprüft."])
+                self.mode_decide = lambda act, need: "run"
+                await self.run_flow(web)
+                self.assertEqual(3, len(self.backend.inputs))
+                self.assertIn("[LEER]", self.backend.inputs[2])
+                self.assertEqual(1, len(self.calls))               # der Befehl läuft nicht noch einmal
+        self.setup_flow(["", "", "", "zu spät"])
+        await self.run_flow(False)
+        self.assertEqual(3, len(self.backend.inputs))              # höchstens zweimal nachfragen
+        self.assertTrue(any("leere Antwort" in str(o) for o in self.output))
+
+    async def test_leere_antwort_nach_filter_oder_vollem_budget_nicht_nachfragen(self):
+        for merkmal in ("gefiltert", "abgeschnitten"):
+            with self.subTest(merkmal):
+                self.setup_flow(["", "zu spät"])
+                self.backend.strength = "normal"
+                setattr(self.backend, merkmal, True)
+                await self.run_flow(False)
+                self.assertEqual(1, len(self.backend.inputs))
 
     async def test_ohne_auto_kein_hochschalten(self):
         self.setup_flow(["Abgeschnittene Antw"])
@@ -762,6 +786,67 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([{"tool": "datei_lesen", "status": "success"},
                                   {"tool": "datei_lesen", "status": "not_run"}], rows)
                 self.assertIn("dup", self.backend.inputs[2])               # Hinweis geht ans Modell
+
+    async def test_nach_einer_aenderung_darf_erneut_gelesen_werden(self):
+        for web in (False, True):
+            with self.subTest(web=web):
+                self.setup_flow([action("datei_lesen"), action("befehl"), action("datei_lesen"), "Gut."])
+                self.mode_decide = lambda act, need: "run"
+                await self.run_flow(web)
+                self.assertEqual(["datei_lesen", "befehl", "datei_lesen"], [c["tool"] for c in self.calls])
+
+    async def test_gescheitertes_lesen_darf_wiederholt_werden(self):
+        for web in (False, True):
+            with self.subTest(web=web):
+                self.setup_flow([action("datei_lesen"), action("datei_lesen"), "Das Lesen ist fehlgeschlagen.",
+                                 "Das Lesen ist fehlgeschlagen."], NS(text="gesperrt", ok=False, returncode=None))
+                await self.run_flow(web)
+                self.assertEqual(2, len(self.calls))
+
+    def _haengendes_backend(self, stopp: bool):
+        """Liefert einen Teiltext und schweigt dann; stopp=True: währenddessen kommt der Not-Stopp."""
+        be = self.backend
+
+        async def stream(text, images=None):
+            be.messages.append({"role": "user", "content": text})
+            yield {"type": "text", "text": "Teil der Antwort"}
+            await asyncio.sleep(0.05)
+            if stopp:
+                notstopp.ausloesen()
+            await asyncio.sleep(30)
+        be.stream = stream
+
+    async def test_stopp_im_fenster_behaelt_den_teiltext(self):
+        self.setup_flow([])
+        self._haengendes_backend(stopp=True)
+        await asyncio.wait_for(self.run_flow(True), 5)
+        self.assertEqual({"role": "assistant", "content": "Teil der Antwort"}, self.backend.messages[-1])
+        ende = [ev for ev in self.events if ev["t"] == "answer_end"]
+        self.assertEqual(["Teil der Antwort"], [ev["clean"] for ev in ende])
+        self.assertTrue(ende[0]["abgebrochen"])
+
+    async def test_zeitlimit_des_aufrufers_schliesst_den_verlauf(self):
+        self.setup_flow([])
+        self._haengendes_backend(stopp=False)
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(self.run_flow(True), 0.3)
+        self.assertEqual({"role": "assistant", "content": "(abgebrochen)"}, self.backend.messages[-1])
+
+    async def test_fenster_runde_bekommt_dieselben_hinweise(self):
+        for fremd in (False, True):
+            with self.subTest(fremd=fremd):
+                self.setup_flow(["Gut."])
+                gemerkt = []
+                self.backend.messages = [{"role": "assistant", "content": "vorige"}]
+                self.ns["kiwertung"] = NS(notiz_abholen=lambda: " [WERTUNG]")
+                self.ns["gesetzbuch"] = NS(erinnerung=lambda antwort="": f" [GESETZ {antwort}]")
+                self.ns["erlebnisse"] = NS(fuer_runde=lambda neu: f" [ERLEBT {neu}]",
+                                           nach_runde=lambda frage, antwort: gemerkt.append((frage, antwort)))
+                await self.ns["web_converse"](self.backend, "Hallo", None, self.events.append, self.confirm,
+                                              fremd=fremd)
+                for teil in (" [WERTUNG]", " [ERLEBT False]", " [GESETZ vorige]"):
+                    self.assertIn(teil, self.backend.inputs[0])
+                self.assertEqual([] if fremd else [("Hallo", "Gut.")], gemerkt)
 
     async def test_step_limit_gets_summary_round_without_execution(self):
         """Nach MAX_STEPS Aktionen: eine Extra-Runde nur zum Zusammenfassen; eine dort

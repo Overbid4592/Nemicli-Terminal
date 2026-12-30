@@ -64,6 +64,25 @@ class MarkupTests(unittest.TestCase):
                         pass
                 self.assertIn(name, gerendert(gedruckt[0]))
 
+    def test_tabellen_zeigen_fremden_text_woertlich(self):
+        from types import SimpleNamespace as NS
+        for name in FREMD:
+            modell = NS(name="m", anbieter=name, downloads=1, groesse_text="4B", bauart=name, kontext=0)
+            datei = NS(name=name, groesse=1)
+            paket = NS(grund="update", luecken=[], hinweis=name, neu="2", name="paket", installiert="1",
+                       entfernen=False, spez="paket")
+            thema = {**ui.THEMES[ui.current_theme()], "label": name}
+            with self.subTest(name=name), mock.patch.object(ui.console, "print") as druck, \
+                    mock.patch.dict(ui.THEMES, {"probe": thema}):
+                ui.web_menu([{"tier": 1, "domain": "example.org", "note": name}])
+                ui.theme_menu()
+                ui.hf_modell(modell, datei, None, ("✓", "passt"), "1 GB", "C:/x")
+                ui.update_tabelle([paket])
+                self.assertEqual(4, druck.call_count)
+                for ruf in druck.call_args_list:
+                    self.assertIn(name, gerendert(ruf.args[0]))
+                self.assertIn(name, gerendert(ui.tool_result(name, "ok")))
+
     def test_auswahl_knoepfe_zeigen_text_woertlich(self):
         from textual.app import App
         from textual.widgets import Button

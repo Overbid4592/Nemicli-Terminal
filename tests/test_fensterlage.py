@@ -15,6 +15,7 @@ for _d in ("core", "tools", "engines", "ui"):
     if str(ROOT / _d) not in sys.path:
         sys.path.insert(0, str(ROOT / _d))
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import fensterlage as L   # noqa: E402
@@ -60,6 +61,13 @@ class Lage(unittest.TestCase):
         f.showMaximized()
         f.close()
         self.assertTrue(self.fenster().isMaximized())
+
+    def test_nach_vorne_behaelt_maximiert(self):
+        f = self.fenster()
+        f.showMaximized()
+        f.setWindowState(f.windowState() | Qt.WindowState.WindowMinimized)
+        L.nach_vorne(f)
+        self.assertEqual((True, False, True), (f.isMaximized(), f.isMinimized(), f.isVisible()))
 
     def test_startgroesse_passt_auf_den_bildschirm(self):
         frei = app.primaryScreen().availableGeometry()

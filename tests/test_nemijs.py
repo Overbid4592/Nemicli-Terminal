@@ -150,6 +150,20 @@ class ZahlenUndDatumTests(unittest.TestCase):
                      ("(Infinity).toString(2)", "Infinity"),
                      ("Math.exp(1000)", "Infinity"), ("Math.sinh(-1000)", "-Infinity")])
 
+    def test_zahlen_als_text(self):
+        self.pruefe([("(1234.5).toLocaleString('de-DE')", "1.234,5"), ("(0.1 + 0.2).toLocaleString()", "0,3"),
+                     ("(2).toLocaleString('de-DE', {minimumFractionDigits: 2})", "2,00"),
+                     ("(1234.5678).toLocaleString('en-US', {maximumFractionDigits: 2})", "1,234.57"),
+                     ("(-1234567).toLocaleString('de-DE')", "-1.234.567"),
+                     ("(1.5).toPrecision(4)", "1.500"), ("(123456).toPrecision(2)", "1.2e+5"),
+                     ("(0.000001).toPrecision(2)", "0.0000010"), ("(1e20).toFixed(2)", "100000000000000000000.00"),
+                     ("(1.5).toFixed(40).length", "42")])
+
+    def test_riesige_zahlen_werden_unendlich(self):
+        self.pruefe([("parseInt('9'.repeat(400))", "Infinity"), ("parseInt('-' + '9'.repeat(6000))", "-Infinity"),
+                     ("parseInt('z'.repeat(6000), 36)", "Infinity"), ("JSON.parse('1' + '0'.repeat(6000))", "Infinity"),
+                     ("parseInt('ff', 16)", "255"), ("JSON.parse('[7]')[0]", "7")])
+
     def test_map_set_size_und_suche_ab_index(self):
         self.pruefe([("new Map([[1, 'a'], [2, 'b']]).size", "2"),
                      ("(() => { const s = new Set([1, 1, 2]); s.add(3); return s.size })()", "3"),

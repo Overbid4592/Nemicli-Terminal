@@ -1,8 +1,11 @@
 """Bau: nur die neuesten Setup-Dateien (nach Versionsnummer, nicht nach Text) bleiben liegen."""
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -40,6 +43,15 @@ class SetupsAufraeumen(unittest.TestCase):
             self.assertTrue((d / f"{stabil}.sha256").is_file())
 
 
+class Vorpruefung(unittest.TestCase):
+    def test_fehlendes_paket_haelt_den_bau_an(self):
+        aus = io.StringIO()
+        with mock.patch.object(build_exe.importlib.util, "find_spec",
+                               side_effect=lambda name, *_: None if name == "textual" else object()), \
+                contextlib.redirect_stdout(aus):
+            self.assertFalse(build_exe.check())
+        self.assertIn("FEHLT: textual", aus.getvalue())
+        self.assertNotIn("FEHLT: rich", aus.getvalue())
 
 
 class GesperrteBuilds(unittest.TestCase):

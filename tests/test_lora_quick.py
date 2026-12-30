@@ -113,6 +113,21 @@ class Bruecke(unittest.TestCase):
         self.b.loesen(0)
         self.assertEqual(self.l.gesendet[-1], {"op": "loesen", "charakter": "P1"})
 
+    def test_nebenaktion_laesst_das_training_laufen(self):
+        self.b.ereignis({"t": "fortschritt", "prozent": 40, "schritt": 400, "schritte": 1000})
+        for ev in ({"t": "status", "text": "gepackt", "neben": True}, {"t": "fehler", "text": "x", "neben": True},
+                   {"t": "gebunden", "lora": "x", "charakter": "P1", "sha256": "ab"},
+                   {"t": "fehler", "text": "läuft schon", "laeuft": True}):
+            self.b.ereignis(ev)
+            self.assertTrue(self.b.stand["laeuft"], ev)
+        self.b.ereignis({"t": "fehler", "text": "Training: x"})
+        self.assertFalse(self.b.stand["laeuft"])
+
+    def test_fertig_mit_hinweis(self):
+        self.b.ereignis({"t": "fertig", "name": "x", "sha256": "ab" * 32, "proben": [], "hinweis": "Probebilder nicht fertig"})
+        self.assertIn("fertig", self.b.stand["status"])
+        self.assertIn("Probebilder nicht fertig", self.b.stand["status"])
+
     def test_esc_pausiert_nur_ein_laufendes_training(self):
         self.b.stoppen()
         self.assertNotIn({"op": "pause"}, self.l.gesendet)

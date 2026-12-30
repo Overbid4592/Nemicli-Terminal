@@ -105,7 +105,9 @@ class Bildnetz(unittest.TestCase):
         from bildmotoren import sd_netz
         unet = self._sd15()
         sd = original_namen(unet)
-        self.assertEqual(sd_netz.bauart({k: tuple(v.shape) for k, v in sd.items()}), "sd15")
+        formen = {k: tuple(v.shape) for k, v in sd.items()}
+        self.assertEqual(sd_netz.bauart(formen), "sd15")
+        self.assertIsNone(sd_netz.bauart({**formen, "input_blocks.0.0.weight": (32, 9, 3, 3)}))   # Inpainting
         g = torch.Generator().manual_seed(1)
         x, text = torch.randn(2, 4, 8, 8, generator=g), torch.randn(2, 77, 768, generator=g)
         t = torch.tensor([10, 900])

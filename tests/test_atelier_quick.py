@@ -204,6 +204,12 @@ class Fenster(unittest.TestCase):
         self.b.seedFuerFigur()
         self.assertEqual({"op": "figur_seed", "seed": 4242, "pfad": pfad}, self.gesendet[-1])
 
+    def test_uebernehmen_leert_den_alten_gegen_prompt(self):
+        self.b.setzen("negativ", "text")
+        self.b.zeigen(self._bild_mit_angaben("steps=8, cfg=1, seed=5, sampler=euler"))
+        self.b.uebernehmen()
+        self.assertEqual(("a cat", ""), (self.b.einst["prompt"], self.b.einst["negativ"]))
+
     def test_seedkern_fragt_alt_gegen_neu(self):
         pfad = self._bild_mit_angaben("steps=8, seed=4242, sampler=euler")
         self.b.ereignis({**STAND, "seedkern": 1111})

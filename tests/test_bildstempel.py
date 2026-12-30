@@ -223,6 +223,23 @@ class Schutz(_Basis):
         self.assertFalse(self.ziel.exists())
         self.assertIsNotNone(G.stand())
 
+    def test_grosse_unterlage_bleibt_lesbar(self):
+        self.cfg.update(bild_stempel_name="Studio Example", bild_stempel_groesse=B.GROESSE_MAX)
+        arr = _bild(2560, 2560)                                  # Rauschen lässt sich nicht packen
+        B.speichern(arr, self.ziel)
+        self.assertIsNone(G.stand())
+        self.assertTrue(B.pruefen(self.ziel.read_bytes()))
+        with Image.open(self.ziel) as im:
+            self.assertGreater(len(im.text["stempel_unterlage"]), 1 << 20)
+            self.fast_gleich(B.sauber(im), arr)
+
+    def test_lesefehler_schaltet_nicht_ab(self):
+        with mock.patch.object(B, "_lesbar", side_effect=ValueError("zu groß")):
+            with self.assertRaisesRegex(B.StempelFehler, "nicht prüfen"):
+                B.speichern(_bild(320, 320), self.ziel)
+        self.assertFalse(self.ziel.exists())
+        self.assertIsNone(G.stand())
+
     def test_ohne_config_gilt_er_im_prozess(self):
         with mock.patch("config.update", return_value=False):
             G.abschalten("Test")

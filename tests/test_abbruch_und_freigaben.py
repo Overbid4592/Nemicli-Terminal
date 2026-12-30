@@ -129,10 +129,27 @@ class GitVerwirft(unittest.TestCase):
             self.assertTrue(S._git_verwirft(befehl), befehl)
             self.assertTrue(S._option_gefaehrlich(befehl), befehl)
 
+    def test_weitere_befehle_und_schreibweisen(self):
+        with mock.patch.object(S, "ausfuehrungsordner", return_value=None):
+            for befehl in ("git checkout a.py", "git checkout main a.py", "git restore a.py", "git stash drop",
+                           "git stash clear", "git clean -fd", "git reset --hard", "git rm -f a.py",
+                           "git checkout --forc main", 'git -C "mein repo" stash clear'):
+                self.assertTrue(S._git_verwirft(befehl), befehl)
+
+    def test_datei_ohne_endung_im_ordner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "LIESMICH").write_text("x", encoding="utf-8")
+            with mock.patch.object(S, "ausfuehrungsordner", return_value=Path(tmp)):
+                self.assertTrue(S._git_verwirft("git checkout LIESMICH"))
+                self.assertFalse(S._git_verwirft("git checkout main"))
+
     def test_normale_arbeit(self):
-        for befehl in ("git checkout main", "git checkout -b neu", "git switch -c neu", "git branch", "git status",
-                       "git pull", "git tag v1.0", "git fetch", "git --no-pager checkout main"):
-            self.assertFalse(S._git_verwirft(befehl), befehl)
+        with mock.patch.object(S, "ausfuehrungsordner", return_value=None):
+            for befehl in ("git checkout main", "git checkout -b neu", "git switch -c neu", "git branch", "git status",
+                           "git pull", "git tag v1.0", "git fetch", "git --no-pager checkout main", "git stash",
+                           "git stash pop", "git restore --staged a.py", "git clean -n", "git reset a.py",
+                           "git fetch --prune", "git checkout -b neu origin/main"):
+                self.assertFalse(S._git_verwirft(befehl), befehl)
 
 
 class DateiUrlFreigabe(unittest.TestCase):

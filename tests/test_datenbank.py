@@ -181,12 +181,21 @@ class PlanerTest(_Ordner):
         sport = [v.start.day for v in self.pl.vorkommen(dt.date(2026, 11, 1), dt.date(2026, 11, 30))
                  if v.termin["titel"] == "Sport"]
         self.assertEqual(sport, [2, 9, 16, 23, 30])
-        miete = [v.start.month for v in self.pl.vorkommen(dt.date(2026, 1, 1), dt.date(2026, 12, 31))
+        miete = [(v.start.month, v.start.day) for v in self.pl.vorkommen(dt.date(2026, 1, 1), dt.date(2026, 6, 30))
                  if v.termin["titel"] == "Miete"]
-        self.assertEqual(miete, [1, 3, 5, 7, 8, 10, 12])          # nur Monate mit einem 31.
-        schalt = [v.start.year for v in self.pl.vorkommen(dt.date(2024, 1, 1), dt.date(2029, 12, 31))
+        self.assertEqual(miete, [(1, 31), (2, 28), (3, 31), (4, 30), (5, 31), (6, 30)])     # kein Monat fällt aus
+        schalt = [v.start.date().isoformat() for v in self.pl.vorkommen(dt.date(2024, 1, 1), dt.date(2028, 12, 31))
                   if v.termin["titel"] == "Schalttag"]
-        self.assertEqual(schalt, [2024, 2028])
+        self.assertEqual(schalt, ["2024-02-29", "2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"])
+
+    def test_ende_nach_mitternacht(self):
+        nr = self.pl.termin_dazu(titel="Feier", datum="31.12.2026", von="20:00", bis="02:00")
+        self.assertEqual(self.pl.zeile("termine", nr)["ende"], "2027-01-01T02:00")
+        self.pl.termin_setzen(nr, datum="30.12.2026")
+        self.assertEqual(self.pl.zeile("termine", nr)["ende"], "2026-12-31T02:00")
+        self.pl.termin_setzen(nr, bis="21:00")
+        self.pl.termin_setzen(nr, von="22:00")                     # altes Ende passt nicht mehr: ohne Ende, nicht 23 Stunden
+        self.assertEqual(self.pl.zeile("termine", nr)["ende"], "")
 
     def test_erinnerung_kommt_genau_einmal(self):
         self.pl.termin_dazu(titel="Zahnarzt", datum="30.11.2026", von="15:00", erinnern=30)

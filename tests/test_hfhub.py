@@ -131,6 +131,27 @@ class Dateien(unittest.TestCase):
         self.assertEqual({e.pfad for e in d["eintraege"] if e.vorgewaehlt}, {"M-Q4_K_M.gguf", "mmproj-F16.gguf",
                                                                              "README.md"})
 
+    @staticmethod
+    def _gguf(name, groesse=4):
+        return {"type": "file", "path": name, "size": 1, "lfs": {"oid": SHA, "size": groesse}}
+
+    def test_geteilte_gguf_nur_zusammen(self):
+        teile = [f"M-Q4_K_M-{i:05d}-of-00002.gguf" for i in (1, 2)]
+        d = hfhub.dateien("example/M-GGUF", "chat", self._holen([self._gguf(t) for t in teile]
+                                                               + [self._gguf("imatrix_M.gguf", 1)]))
+        self.assertEqual({e.pfad for e in d["eintraege"] if e.vorgewaehlt}, set(teile))
+        d = hfhub.dateien("example/M-GGUF", "chat", self._holen([self._gguf(teile[0]), self._gguf("M-Q8_0.gguf")]))
+        nach = {e.pfad: e for e in d["eintraege"]}
+        self.assertIn("Teil fehlt", nach[teile[0]].gesperrt)
+        self.assertTrue(nach["M-Q8_0.gguf"].vorgewaehlt)
+
+    def test_gekuerzte_liste_wird_gemeldet(self):
+        baum = [self._gguf(f"d{i}.gguf") for i in range(3)]
+        with mock.patch.object(hfhub, "MAX_DATEIEN", 2):
+            d = hfhub.dateien("example/M", "", self._holen(baum))
+        self.assertEqual(len(d["eintraege"]), 2)
+        self.assertIn("nur die ersten 2", d["hinweis"])
+
     def test_lizenz_hinweise(self):
         self.assertIn("nicht-kommerziell", hfhub.lizenz_hinweis("cc-by-nc-4.0"))
         self.assertIn("Modellseite", hfhub.lizenz_hinweis("other"))

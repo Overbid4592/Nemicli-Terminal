@@ -191,6 +191,55 @@ class Rechnen(unittest.TestCase):
         self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 3, "zu_beleg": 1}))
         self.assertEqual(U.auswerten(b, HEUTE)["posten"][0]["offen"], 37078)
 
+    def test_eigene_nummer_geht_vor_kundennummer(self):
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "bezug": "K-5555"}
+        zwei = [{**r, "aktenzeichen": "R-1001", "offen": "100", "datum": "01.12.2026"},
+                {**r, "aktenzeichen": "R-1002", "offen": "250", "datum": "05.12.2026"}]
+        m = {**r, "art": "mahnung", "datum": "15.12.2026", "offen": "255"}
+        for mahnung, soll, prüfen in (({**m, "aktenzeichen": "R-1002"}, 35500, 0), ({**m, "bezug": "K-5555, R-1002"}, 35500, 0),
+                                      ({**m, "aktenzeichen": "M-7777"}, 60500, 1), ({**m, "aktenzeichen": "M-7777", "offen": "250"}, 35000, 0)):
+            a = U.auswerten(belege(*zwei, mahnung), HEUTE)
+            self.assertEqual((a["offen"], sum("mehreren Forderungen" in U.kontakt_hinweis(p) for p in a["posten"])), (soll, prüfen), mahnung)
+        # schon vergebene Kennungen bleiben, auch wenn die Mahnung vorher bei der anderen Rechnung stand
+        b = belege(*zwei, {**m, "aktenzeichen": "R-1002"})
+        for x, k in zip(b, ("1.1", "1.2", "1.1")):
+            x["kennung"] = k
+        a = U.auswerten(b, HEUTE, {"1.1": {"notiz": "eins"}, "1.2": {"notiz": "zwei"}})
+        self.assertEqual([(p["kennung"], p["offen"], p["notiz"]) for p in a["posten"]], [("1.1", 10000, "eins"), ("1.2", 25500, "zwei")])
+
+    def test_guthaben(self):
+        for roh, soll in (("-50,00", -5000), ("50,00-", -5000), ("Guthaben 12,50 €", -1250), ("12,--", 1200), ("50", 5000)):
+            self.assertEqual(U.cent(roh, True), soll, roh)
+        b = belege(MAHNUNG, {"art": "rechnung", "absender": "Stadtwerke", "offen": "-50,00", "datum": "05.12.2026"})
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual((a["offen"], a["posten"][1]["offen"], a["posten"][1]["rate"], a["posten"][1]["termin"]), (37078, -5000, None, None))
+        self.assertIn("50 € zurück", U.kontakt_hinweis(a["posten"][1]))
+        self.assertIn("Guthaben 50 €", U.uebersicht_text(b, HEUTE))
+
+    def test_ueberweisung_nur_bei_ganzer_nummer(self):
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "datum": "01.12.2026"}
+        b = belege({**r, "aktenzeichen": "R-1001", "offen": "100"}, {**r, "aktenzeichen": "R-10012", "offen": "80"},
+                   {**ZAHLUNG, "betreff": "Rechnung R 10012", "betrag": "30"})
+        self.assertEqual([p["offen"] for p in U.auswerten(b, HEUTE)["posten"]], [10000, 5000])
+        b = belege({**r, "absender": "Stadtwerke Musterort", "offen": "100"}, {**ZAHLUNG, "absender": "Stadt", "betreff": "Danke"},
+                   {**ZAHLUNG, "absender": "Stadtwerke", "betreff": "Strom"})
+        a = U.auswerten(b, HEUTE)
+        self.assertEqual((a["ohne_posten"], a["offen"]), ([2], 5000))
+
+    def test_zuordnung_ueber_mehrere_belege(self):
+        m = {"art": "mahnung", "absender": "Beispiel GmbH"}
+        b = belege({**m, "aktenzeichen": "P-1111", "offen": "10", "datum": "01.12.2026"},
+                   {**m, "aktenzeichen": "P-2222", "offen": "20", "datum": "10.12.2026"},
+                   {**m, "aktenzeichen": "P-3333", "offen": "30", "datum": "05.12.2026"})
+        self.assertEqual(len(U.auswerten(b, HEUTE)["posten"]), 3)
+        b[1]["gehoert_zu"], b[2]["gehoert_zu"] = 1, 2
+        self.assertEqual([p["offen"] for p in U.auswerten(b, HEUTE)["posten"]], [2000])
+        b[0]["gehoert_zu"] = 3                                                 # Kreis
+        self.assertEqual(len(U.auswerten(b, HEUTE)["posten"]), 1)
+        b[0].pop("gehoert_zu")
+        b[1]["weg"] = True                                                     # das Zwischenglied fehlt
+        self.assertEqual([p["offen"] for p in U.auswerten(b, HEUTE)["posten"]], [3000])
+
     def test_naechste_rate(self):
         self.assertEqual(U._naechste_rate("2026-01-31", dt.date(2026, 2, 5)), "2026-02-28")
         self.assertEqual(U._naechste_rate("2026-01-05", dt.date(2026, 12, 20)), "2027-01-05")
@@ -392,6 +441,25 @@ class Listen(unittest.TestCase):
         self.assertEqual((self._stand()["1.1"]["Notiz"], len(self._stand()), len(list(self.d.iterdir()))), ("spät", 2, 2))
 
 
+    def test_fehler_in_einer_datei_laesst_die_andere_und_die_angaben(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        self._tab(lambda setze: setze("Übersicht", "1.1", "Notiz", "wichtig"))
+        with mock.patch.object(L, "_db_auffrischen", side_effect=RuntimeError("x")):
+            m, h = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual((an["1.1"]["notiz"], any("ließ sich nicht" in x for x in h)), ("wichtig", True))
+        L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual(self._stand()["1.1"]["Notiz"], "wichtig")
+
+    def test_beschaedigte_datenbank_wird_einmal_beiseitegelegt(self):
+        b, an = belege(KONTO), {}
+        m, _ = L.schreiben(self.d, b, {}, HEUTE, an)
+        (self.d / L.NEMIDB).write_bytes(b"kaputt")
+        for _ in range(2):
+            m, _h = L.schreiben(self.d, b, m, HEUTE, an)
+        self.assertEqual((sorted(self._stand()), len(list(self.d.iterdir()))), (["1.1"], 3))
+
+
 class Ki(unittest.TestCase):
     def test_lesen(self):
         self.assertEqual(K.gelesen('Gern:\n```json\n{"art": "mahnung", "offen": "1"}\n```')["art"], "mahnung")
@@ -452,6 +520,24 @@ class FachTest(unittest.TestCase):
         self.assertRaises(U.Unlesbar, self.fach.lesen)
         self.assertRaises(U.Unlesbar, U.Fach(self.d).anlegen)
         self.assertEqual(vorher, {q: q.read_bytes() for q in self.d.rglob("*") if q.is_file()})
+
+    def test_gesperrt_ist_nicht_beschaedigt(self):
+        self.fach.speichern({"belege": belege(MAHNUNG), "gespraech": []})
+        self.fach.speichern({"belege": belege(MAHNUNG, PLAN), "gespraech": []})
+        echt, wie_oft = Path.read_bytes, []
+
+        def lesen(p):
+            if p.name == U.STAND_DATEI:
+                wie_oft.append(1)
+                if len(wie_oft) <= sperren:
+                    raise PermissionError
+            return echt(p)
+        with mock.patch.object(Path, "read_bytes", lesen), mock.patch.object(U.time, "sleep"):
+            sperren = 99
+            self.assertRaises(U.Unlesbar, self.fach.lesen)                     # nicht still die alte Fassung nehmen
+            wie_oft.clear()
+            sperren = 2
+            self.assertEqual(len(self.fach.lesen()["belege"]), 2)
 
     def test_nur_ein_fenster(self):
         self.assertTrue(self.fach.belegen())

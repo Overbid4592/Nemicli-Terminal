@@ -456,6 +456,11 @@ class AndereModelle(unittest.TestCase):
             self.assertEqual(male.call_args.args[4], 52)
             krea.generate("x", model="krea2_raw", steps=30)
             self.assertEqual(male.call_args.args[4], 30)
+            krea.generate("x", model="krea2_raw", ueber={"cfg": 3.0})        # Atelier: 1 = aus, gilt auch für Raw
+            self.assertEqual(male.call_args.kwargs["cfg"], 2.0)
+            krea.generate("x", model="krea2_raw", ueber={"cfg": None})
+            self.assertEqual(male.call_args.kwargs["cfg"], 3.5)
+            self.assertEqual((krea.cfg_wert("krea2_raw"), krea.cfg_wert("turbo")), (4.5, 1.0))
             krea.generate("x", model="turbo")
             self.assertEqual((male.call_args.kwargs["cfg"], male.call_args.args[6]), (0.0, krea.DEFAULTS["shift"]))
 

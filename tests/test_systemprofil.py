@@ -22,8 +22,16 @@ class KartenTests(unittest.TestCase):
         faelle = {"NVIDIA GeForce RTX 5070": ("nvidia", False),
                   "AMD Radeon RX 7900 XTX": ("amd", False),
                   "AMD Radeon(TM) Graphics": ("amd", True),
+                  "AMD Radeon 780M Graphics": ("amd", True),
+                  "AMD Radeon RX 6800M": ("amd", False),
+                  "AMD Radeon(TM) RX Vega 11 Graphics": ("amd", True),
+                  "AMD Radeon(TM) Vega 8 Graphics": ("amd", True),
+                  "Radeon RX Vega 64": ("amd", False),
                   "Intel(R) Arc(TM) A770 Graphics": ("intel", False),
                   "Intel(R) Arc(TM) Graphics": ("intel", True),
+                  "Intel(R) Arc(TM) B580 Graphics": ("intel", False),
+                  "Intel(R) Arc(TM) Pro B60 Graphics": ("intel", False),
+                  "Intel(R) Arc(TM) B390 GPU": ("intel", True),
                   "Intel(R) UHD Graphics": ("intel", True)}
         for name, (h, integriert) in faelle.items():
             with self.subTest(name):
@@ -33,6 +41,50 @@ class KartenTests(unittest.TestCase):
     def test_generation(self):
         for cap, gen in (("12.0", "Blackwell"), ("8.9", "Ada"), ("8.6", "Ampere"), ("7.5", "Turing"), ("", "")):
             self.assertEqual(SP.Grafikkarte("x", "nvidia", cuda_cap=cap).generation, gen)
+
+
+class EingebauteKarten(unittest.TestCase):
+    """Nachgebildete Registry: (PCI-Hersteller, Name, Speicher in GB oder None = ohne Treiber, Problemcode)."""
+
+    def gpu(self, *karten):
+        import setup as S
+        reg, codes = {}, {}
+        for i, (ven, name, gb, code) in enumerate(karten):
+            instanz = rf"PCI\VEN_{ven}&DEV_{i:04d}\0"
+            codes[instanz] = code
+            geraet = reg[rf"{SP._GERAETE}\{instanz}"] = {"DeviceDesc": f"@x.inf,%y%;{name}", "CompatibleIDs": [r"PCI\CC_0300"]}
+            if gb is not None:
+                geraet.update(ClassGUID=SP._GRAFIK_GUID, Driver=rf"{SP._GRAFIK_GUID}\{i:04d}")
+                reg[rf"{SP._KLASSEN}\{SP._GRAFIK_GUID}\{i:04d}"] = {
+                    "DriverDesc": name, "DriverVersion": "1.0", "HardwareInformation.qwMemorySize": gb * 2**30}
+
+        def unter(pfad):
+            return list(dict.fromkeys(p[len(pfad) + 1:].split("\\")[0] for p in reg if p.startswith(pfad + "\\")))
+        with mock.patch.object(SP, "_reg", lambda p, w: reg.get(p, {}).get(w)), \
+                mock.patch.object(SP, "_unterschluessel", unter), \
+                mock.patch.object(SP, "_geraet_problem", codes.get), mock.patch.object(S, "_nvidia", lambda: None):
+            return S.gpu_info()
+
+    def test_beste_eingebaute_karte(self):
+        chip, rx = ("1002", "AMD Radeon 780M Graphics", 1, 0), ("1002", "AMD Radeon RX 9070 XT", 16, 0)
+        g = self.gpu(chip, rx)
+        self.assertEqual((g["vendor"], g["name"], g["vram_mb"], g["hinweis"]), ("amd", rx[1], 16384, ""))
+        g = self.gpu(("10DE", "NVIDIA GeForce RTX 3060", 12, None), rx)            # ausgebaut
+        self.assertEqual((g["vendor"], g["hinweis"]), ("amd", ""))
+        self.assertEqual(self.gpu(("8086", "Intel(R) UHD Graphics", 1, 22), rx)["hinweis"], "")
+        self.assertEqual(self.gpu()["vendor"], "cpu")
+        aus = (*rx[:3], 22)                                                        # gleiche Karte, eine deaktiviert
+        for paar in ((aus, rx), (rx, aus)):
+            g = self.gpu(*paar)
+            self.assertEqual((g["vendor"], g["vram_mb"], g["hinweis"]), ("amd", 16384, ""))
+
+    def test_ohne_treiber_und_deaktiviert(self):
+        g = self.gpu(("10DE", "Videocontroller", None, 28))
+        self.assertEqual((g["vendor"], g["hinweis"]), ("cpu", "NVIDIA-Grafik: Treiber des Herstellers fehlt"))
+        g = self.gpu(("10DE", "Microsoft Basic Display Adapter", 0, 0), ("1002", "AMD Radeon 780M Graphics", 1, 0))
+        self.assertEqual((g["vendor"], g["hinweis"]), ("amd", "NVIDIA-Grafik: Treiber des Herstellers fehlt"))
+        g = self.gpu(("1002", "AMD Radeon RX 9070 XT", 16, 22))
+        self.assertEqual((g["vendor"], g["hinweis"]), ("cpu", "AMD Radeon RX 9070 XT: im Geräte-Manager deaktiviert"))
 
 
 class ProfilTests(unittest.TestCase):

@@ -149,6 +149,16 @@ class Gewichte(unittest.TestCase):
 
 
 class Zuschnitt(unittest.TestCase):
+    def test_exif_drehung_gilt(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            for endung, art in ((".jpg", "RGB"), (".png", "RGBA")):
+                pfad = Path(d) / f"bild{endung}"
+                exif = Image.Exif()
+                exif[0x0112] = 6                                # hochkant aufgenommen, quer gespeichert
+                Image.new(art, (80, 40), (10, 20, 30, 128)[:len(art)]).save(pfad, exif=exif)
+                self.assertEqual((80, 40), gesicht.bild_und_alpha(pfad)[0].shape[:2], endung)
+
     def test_verziehen_wie_warpaffine(self):
         try:
             import cv2

@@ -114,6 +114,17 @@ class StimmeJePersoenlichkeit(unittest.TestCase):
         self.assertFalse(res.ok)
 
 
+    def test_probe_gibt_das_modell_immer_frei(self):
+        for wav in (np.zeros(0, dtype="float32"), np.zeros(2400, dtype="float32"), RuntimeError("x")):
+            with mock.patch.object(S, "verfuegbar", return_value=True), \
+                    mock.patch.object(S, "erzeugen", side_effect=[wav]), \
+                    mock.patch.object(S, "stimmhoehe", return_value=110.0), \
+                    mock.patch.object(S, "nach_dem_sprechen") as danach:
+                res = actions._stimme_probe({"beschreibung": "Eine tiefe Stimme", "satz": "Hallo.", "seed": 4})
+            self.assertFalse(res.ok)
+            danach.assert_called_once()
+
+
 class Stimmhoehe(unittest.TestCase):
     def test_reine_toene(self):
         t = np.arange(S.ABTASTRATE) / S.ABTASTRATE
@@ -205,6 +216,16 @@ class Sprechen(unittest.TestCase):
         self.assertTrue(S.sagen("Erster Satz. " + "Wort " * 80 + "Ende.", S.STARTSTIMME))
         self.warten(2)
         self.assertGreaterEqual(len(self.gespielt), 2)
+
+    def test_fehler_gilt_nur_fuer_seinen_auftrag(self):
+        with mock.patch.object(S, "erzeugen", side_effect=RuntimeError("Speicher voll")):
+            self.assertTrue(S.sagen("Ein Satz.", S.STARTSTIMME))
+            ende = time.time() + 5
+            while not S.letzter_fehler() and time.time() < ende:
+                time.sleep(0.02)
+            self.assertEqual("Speicher voll", S.letzter_fehler())
+        self.assertTrue(S.sagen("Noch einer.", S.STARTSTIMME))
+        self.assertEqual("", S.letzter_fehler())
 
     def test_nur_im_grossen_nemicli(self):
         with mock.patch.object(S, "AKTIV", False):

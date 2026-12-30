@@ -128,7 +128,20 @@ class MitSchluessel(Grundlage):
         self.responses.antworten = [[{"type": "response.output_text.delta", "delta": "Halb"}]]
         with self.assertRaises(R.ResponsesFehler):
             await self.sammeln()
-        self.assertEqual(self.chat.messages, [])                        # die Frage fällt wieder raus
+        self.assertEqual([(m["role"], m["content"]) for m in self.chat.messages],
+                         [("user", "Hallo"), ("assistant", "Halb")])   # Teiltext bleibt samt Frage
+        self.chat.messages = []
+        self.responses.antworten = [[]]
+        with self.assertRaises(R.ResponsesFehler):
+            await self.sammeln()
+        self.assertEqual(self.chat.messages, [])                        # ohne Teiltext fällt die Frage raus
+
+    async def test_office_mit_mehr_luft(self):
+        for mehr in (False, True):
+            self.responses.antworten = [[{"type": "response.output_text.delta", "delta": "x"}, _fertig()]]
+            self.assertEqual(await self.chat.ask_arbeit("p", "s", mehr=mehr), ("x", False))
+        self.assertEqual([a["max_output_tokens"] for a in self.responses.aufrufe], [32768, 65536])
+        self.assertEqual(self.responses.aufrufe[1]["reasoning"], {"effort": "low"})
 
     async def test_zusammenfassung_nicht_erlaubt_dann_ohne(self):
         self.responses.antworten = [_status_fehler(400, "unsupported_value",

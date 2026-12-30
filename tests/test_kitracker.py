@@ -72,10 +72,15 @@ class Erkennen(unittest.TestCase):
             c.name.return_value, c.exe.return_value, c.cmdline.return_value = "x.exe", "", []
         sensor = K.KiProzessSensor(b)
         sensor._gescannt, sensor._erster = float("inf"), False
-        with mock.patch.object(K.psutil, "Process") as prozess:
+        with mock.patch.object(K.prozessliste, "lesen", return_value=None), \
+                mock.patch.object(K.psutil, "Process") as prozess:
             prozess.return_value.children.return_value = kinder
+            prozess.return_value.create_time.return_value = 1.0
             self.assertEqual([102], [e.pid for e in sensor.sammeln()])
             self.assertEqual([], sensor.sammeln())                    # jeder nur einmal
+            prozess.return_value.create_time.return_value = 500.0     # PID neu vergeben: keine KI mehr
+            self.assertEqual([], sensor.sammeln())
+            self.assertEqual({}, b.wurzeln)
 
     def test_ki_am_gespraech_erkannt_browser_nicht(self):
         b = K.KiBaum(eigen_pid=99)

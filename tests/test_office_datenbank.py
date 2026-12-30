@@ -1,6 +1,7 @@
 """Nemi Office (offscreen): 🗃 Datenbank und 📅 Planer im Fenster, mit der OfficeAI und den Erinnerungen."""
 import datetime as dt
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -126,6 +127,42 @@ class DatenbankSeiteTest(_Basis):
         janein = s.formular.eingaben[s.db.feld("Lieblingsrezept").id]
         janein.setChecked(True)
         self.assertIs(s.db.eintrag(s.nr)[s.db.feld("Lieblingsrezept").id], True)
+
+    def test_notiz_nur_bei_eingabe_schreiben(self):
+        s = self._datenbank()
+        nr = s.neuer_eintrag({"Name": "Kontakt A", "Notiz": "alt"})
+        s.ansicht("formular")
+        f = s.db.feld("Notiz")
+        feld = s.formular.eingaben[f.id]
+        s.db.eintrag_setzen(nr, {"Notiz": "neuer"})
+        feld.fertig.emit()                                     # nur Fokus verloren
+        self.assertEqual(s.db.eintrag(nr)[f.id], "neuer")
+        feld.setPlainText("getippt")
+        feld.document().setModified(True)
+        with mock.patch.object(s.db, "eintrag_setzen", side_effect=sqlite3.OperationalError("locked")):
+            feld.fertig.emit()
+        self.assertEqual(feld.toPlainText(), "getippt")         # bleibt stehen
+        feld.fertig.emit()
+        self.assertEqual(s.db.eintrag(nr)[f.id], "getippt")
+
+    def test_offene_zelle_beim_schliessen(self):
+        s = self._datenbank()
+        nr = s.neuer_eintrag({"Name": "Kontakt A"})
+        f = s.db.feld("Geburtstag")
+        spalte = [x.id for x in s.modell.felder].index(f.id)
+
+        def tippen(text):
+            i = s.modell.index(0, spalte)
+            s.liste.setCurrentIndex(i)
+            s.liste.edit(i)
+            s.liste.indexWidget(i).setText(text)
+        tippen("3.5.1990")
+        self.assertTrue(s.schliessen_ok())
+        self.assertEqual(s.db.eintrag(nr)[f.id], "1990-05-03")
+        tippen("irgendwann")
+        self.assertFalse(s.schliessen_ok())                    # erst melden
+        self.assertIn("nicht gespeichert", s.status.links.text())
+        self.assertTrue(s.schliessen_ok())                     # dann nicht mehr aufhalten
 
     def test_loeschen_felder_rueckgaengig(self):
         s = self._datenbank()

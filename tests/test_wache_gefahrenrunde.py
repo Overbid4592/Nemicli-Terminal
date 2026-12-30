@@ -154,7 +154,12 @@ class Runde(_Dateien):
             erg = GR.runde(lambda u: _seite(_cve("CVE-2026-1")), osv_kaputt, jetzt, pause=lambda s: None)
             self.assertEqual(1, erg["kev"]["cves"])
             self.assertIn("Pakete/OSV", erg["fehler"][0])
-            self.assertEqual({}, GR.runde(lambda u: _seite(), osv_kaputt, jetzt + 3600))   # nicht fällig
+            self.assertEqual({}, GR.runde(lambda u: _seite(), osv_kaputt, jetzt + 600))    # nicht fällig
+            # nach VERSUCH_S nur, was gescheitert ist
+            erg = GR.runde(lambda u: [], lambda p: {}, jetzt + GR.VERSUCH_S, pause=lambda s: None)
+            self.assertEqual({"zeit", "fehler", "pakete", "server"}, set(erg))
+            self.assertEqual([], erg["fehler"])
+            self.assertFalse(GR.faellig(jetzt + 3 * GR.VERSUCH_S))
             self.assertTrue(GR.faellig(jetzt + GR.TAKT_S))
         self.assertIn("1 aktiv angegriffene Lücken", GR.stand_zeile())
 

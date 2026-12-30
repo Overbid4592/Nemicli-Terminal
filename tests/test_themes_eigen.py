@@ -75,6 +75,12 @@ class Speichern(unittest.TestCase):
                                           "kaputt": {"brand": "lila"}}), encoding="utf-8")
         self.assertEqual(list(T.laden()), ["gut"])
 
+    def test_unlesbare_datei_wird_nicht_ueberschrieben(self):
+        self.datei.write_text('{"wald": {"label": "x"', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            T.anlegen("meer", "", "#7ddf9a", "#ffffff")
+        self.assertEqual('{"wald": {"label": "x"', self.datei.read_text(encoding="utf-8"))
+
     def test_hoechstzahl(self):
         with mock.patch.object(T, "HOECHSTENS", 1):
             T.anlegen("eins", "", "#7ddf9a", "#ffffff")

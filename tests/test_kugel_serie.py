@@ -98,6 +98,15 @@ class KugelSerie(unittest.TestCase):
         self.assertEqual(3, len(vonsichaus.runden_bilder()))
         actions.os.startfile.assert_not_called()
 
+    def test_serie_haelt_an_wenn_ein_spiel_startet(self):
+        self.addCleanup(vonsichaus.runde, False)
+        vonsichaus.runde(True)
+        frei = lambda *_a: (len(vonsichaus.runden_bilder()) < 2, "spiel.exe belegt die Grafikkarte")
+        with mock.patch.object(vonsichaus, "bild_erlaubt", side_effect=frei):
+            ergebnis = self._runde(_serie(4), "Für dich!")
+        self.assertEqual(2, len(vonsichaus.runden_bilder()))
+        self.assertIn("Ab Bild 3 nicht gemalt", ergebnis)
+
 
 if __name__ == "__main__":
     unittest.main()

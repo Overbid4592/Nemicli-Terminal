@@ -194,6 +194,21 @@ class Sofortcheck(Projekt):
         self.assertEqual("", sofortcheck.pruefen(self.p / "r.js", js))
         self.assertIn("Zeile 2", sofortcheck.pruefen(self.p / "d.js", "let q = (a + b) / 2;\nf(q;\n"))
 
+    def test_verschachtelte_template_strings_und_tags(self):
+        js = ("el.innerHTML = items.map(i => `\n <li>${i.a ? `<b>${i.b}</b>` : ''}</li>\n`).join('');\n"
+              "const t = `${f({a: 1})}`;\n")
+        self.assertEqual("", sofortcheck.pruefen(self.p / "t.js", js))
+        self.assertIn("Zeile 5", sofortcheck.pruefen(self.p / "u.js", js + "f(q;\n"))
+
+    def test_vom_js_angelegte_ids(self):
+        html = ("<html><body><div id='box'></div><script>\nbox.innerHTML = `<b id=\"neu\"></b><i id=\"zeile-${n}\"></i>`;\n"
+                "document.getElementById('neu'); document.getElementById('zeile-1');\n"
+                "document.getElementById('fehlt');\n</script></body></html>")
+        funde = sofortcheck.pruefen(self.p / "ids.html", html)
+        self.assertIn("'fehlt'", funde)
+        self.assertNotIn("'neu'", funde)
+        self.assertNotIn("'zeile-1'", funde)
+
     def test_python_und_json(self):
         self.assertIn("Syntaxfehler", sofortcheck.pruefen(self.p / "a.py", "def f(:\n  pass\n"))
         self.assertIn("Zeile 1", sofortcheck.pruefen(self.p / "a.json", '{"a": 1,}'))

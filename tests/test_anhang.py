@@ -279,6 +279,18 @@ class PDF(Basis):
         self.assertIn("pypdf", (ROOT / "requirements.txt").read_text(encoding="utf-8"))
 
 
+class BildpfadeImText(Basis):
+    def test_freigaben_werden_nicht_angefasst(self):
+        from unittest.mock import patch
+        with patch.object(Path, "is_file", side_effect=AssertionError("Zugriff")):
+            for text in (r"\\rechner\freigabe\a.png", "//rechner/freigabe/a.png", r'"\/rechner\freigabe\a.png"'):
+                self.assertEqual(vision.find_images(text), [], text)
+
+    def test_nur_die_anfuehrungszeichen_am_pfad_fallen_weg(self):
+        p = self.datei("a.png", b"\x89PNG")
+        self.assertEqual('Was heißt "Hallo" hier?', vision.strip_paths(f'"{p}" Was heißt "Hallo" hier?', [p]))
+
+
 class MehrBildformate(unittest.TestCase):
     def test_vision_kennt_jetzt_mehr_formate(self):
         for e in (".tiff", ".ico", ".heic", ".jfif", ".psd"):

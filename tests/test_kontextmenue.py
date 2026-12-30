@@ -33,6 +33,11 @@ class BefehlTests(unittest.TestCase):
             self.assertIsNotNone(p)
             self.assertTrue(p.exists() and p.suffix == ".png")
 
+    def test_laufwerkswurzel_mit_haengendem_anfuehrungszeichen(self):
+        self.assertEqual("C:\\", K._laufwerk_richten('C:"'))
+        self.assertEqual("C:\\", K._laufwerk_richten("C:\\"))
+        self.assertEqual("C:\\Daten", K._laufwerk_richten("C:\\Daten"))
+
     def test_bild_fehlend(self):
         K._hinweis = lambda *a, **k: None
         self.assertFalse(K.bild("C:/gibt/es/nicht.png"))

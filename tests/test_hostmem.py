@@ -157,6 +157,7 @@ class AuslagernTests(unittest.TestCase):
         def decoder():
             d = GraphDecoder.__new__(GraphDecoder)
             d._haupt, d._name, d._graphs, d._pool, d.pool_mehr = None, None, {1: "alt"}, "pool", None
+            d._knapp = set()
             return d
 
         class Modell:
