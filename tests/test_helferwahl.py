@@ -13,6 +13,7 @@ for _d in ("", "core", "engines", "tools", "ui", "tests"):
     if str(ROOT / _d) not in sys.path:
         sys.path.insert(0, str(ROOT / _d))
 
+import fehlertext                                      # noqa: E402
 import main_quelle                                     # noqa: E402
 from einrichtungshelfer import gemmahelfer as GH       # noqa: E402
 
@@ -25,6 +26,7 @@ def _funktionen(*namen: str, **ns) -> dict:
     knoten = [n for n in ast.parse(main_quelle.text()).body
               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in namen]
     ns.setdefault("asyncio", asyncio)
+    ns.setdefault("fehlertext", fehlertext)
     exec(compile(ast.Module(body=knoten, type_ignores=[]), "main.py", "exec"), ns)
     return ns
 
