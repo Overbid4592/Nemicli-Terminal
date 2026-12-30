@@ -562,6 +562,9 @@ async def pick_model(current: str | None) -> str | None:
                 opts.append((_RESERVE_MARKE + M.make_ref("gguf", name),
                              f"🦙 {name}  ·  über llama.cpp {llamareserve.aktiv()} (Reserve"
                              + (", 👁 sieht Bilder)" if gguflokal.sieht(name) else ")")))
+        # Im Faden: die Vorgabe fragt die Grafikkarte ab. Ohne CUDA rechnet nur llama.cpp auf der Karte.
+        if reserve and await asyncio.to_thread(gguflokal.motor_vorgabe) == gguflokal.LLAMACPP:
+            opts.sort(key=lambda o: not o[0].startswith(_RESERVE_MARKE))
         opts.append(("__cancel__", "Zurück / Abbrechen"))
         n = gguflokal.kontext() if gguflokal.kontext_einstellung() > 0 else 0
         ref = await ask_suche(f"Welches lokale Modell?  (Kontext {f'{n:,} Token' if n else 'max'})"
@@ -2088,9 +2091,12 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
             if GUI_BRUECKE is not None:
                 GUI_BRUECKE.senden({"t": "nutzer", "text": getippt, "quelle": "terminal"})
                 GUI_BRUECKE.senden({"t": "busy", "on": True})
-            records = await converse(ctx.backend, text, images=imgs)
-            if ersatzbank.wechsel_offen():
-                await _rauswurf_uebernehmen(ctx)
+            vorher = _letzte_nachricht(ctx)
+            try:
+                records = await converse(ctx.backend, text, images=imgs)
+            except Exception:
+                await _runde_retten(ctx, text, vorher)
+                raise
             aus_dem_netz = actions.web_tainted()
             ctx.current_prompts.append(text)
             await _chat_speichern(ctx)
@@ -2098,7 +2104,10 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
             await bibliothekar(ctx.current_chat, erzwingen=_chat_jetzt(ctx))
             await _prompt_vektoren_nachrechnen()
             memory.release_encoder()
-        lernen_planen(ctx, getippt, records, aus_dem_netz, pricing.weggefallen_holen(ctx.backend))
+            weg = pricing.weggefallen_holen(ctx.backend)
+            if ersatzbank.wechsel_offen():       # erst nach dem Speichern: ohne Ersatz gibt es danach kein Backend
+                await _rauswurf_uebernehmen(ctx)
+        lernen_planen(ctx, getippt, records, aus_dem_netz, weg)
         pflege_planen(ctx)
         selbstentwurf_planen(ctx)
         if n_code:
@@ -2119,9 +2128,28 @@ async def handle_line(ctx: Ctx, text: str) -> str | None:
     return None
 
 
+def _letzte_nachricht(ctx: "Ctx"):
+    return (getattr(ctx.backend, "messages", None) or [None])[-1]
+
+
+async def _runde_retten(ctx: "Ctx", prompt: str, vorher) -> None:
+    """Die Runde endete mit einem Fehler: speichern, was von ihr schon im Verlauf steht (ausgeführte Schritte).
+    `vorher`: die letzte Nachricht vor der Runde – hat das Backend alles zurückgenommen, gibt es nichts."""
+    letzte = _letzte_nachricht(ctx)
+    if letzte is None or letzte is vorher:
+        return
+    ctx.current_prompts.append(prompt)
+    try:
+        await _chat_speichern(ctx)
+    except Exception as e:                       # der eigentliche Fehler wird danach gemeldet
+        ui.warn(f"Die abgebrochene Runde ließ sich nicht speichern: {fehlertext.klar(e)}")
+
+
 async def _chat_speichern(ctx: "Ctx") -> None:
     """Verlauf speichern – im Faden: JSON aller Nachrichten + SHA-256 jedes Bildes brauchen bei langen Chats
     spürbar Zeit. Hat ein anderes Fenster denselben Chat weitergeschrieben, geht es als neuer Chat weiter."""
+    if ctx.backend is None:
+        return
     nr = await asyncio.to_thread(chatstore.save, ctx.current_chat, list(ctx.backend.messages),
                                  list(ctx.current_prompts), ctx.model or "—",
                                  stand=getattr(ctx.backend, "stand", None))
@@ -2414,8 +2442,9 @@ async def reflektieren_befehl(ctx: "Ctx", arg: str) -> None:
     saved = await do_reflect(ctx)
     if saved:
         ui.success(f"🪞 {len(saved)} Lehre(n) gemerkt:")
+        from rich.markup import escape
         for art, t in saved:
-            ui.console.print(f"  [muted]{art}[/muted]  {t}")
+            ui.console.print(f"  [muted]{escape(str(art))}[/muted]  {escape(str(t))}")
     else:
         ui.info("🪞 Nichts Bleibendes zum Lernen gefunden – alles gut.")
     await selbstentwurf_jetzt(ctx)
@@ -2480,9 +2509,10 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 ui.info("Das Archiv ist leer.")
             else:
                 ui.info(f"🗄 Archiv – die {len(archiv)} jüngsten (ersetzt, vergessen, zusammengelegt):")
+                from rich.markup import escape
                 for a in archiv:
-                    ui.console.print(f"  [muted]#{a.get('id')} · {a.get('archiviert', '?')} · {a.get('grund', '')}[/muted]"
-                                     f"  {a.get('text', '')}")
+                    kopf = escape(f"#{a.get('id')} · {a.get('archiviert', '?')} · {a.get('grund', '')}")
+                    ui.console.print(f"  [muted]{kopf}[/muted]  {escape(str(a.get('text', '')))}")
                 ui.info("Zurückholen: /gedaechtnis zurueck <nummer>")
         elif sub.split()[:1] in (["zurueck"], ["zurück"], ["wiederherstellen"]):
             rest = sub.split(maxsplit=1)
@@ -2514,8 +2544,9 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 from rich.markup import escape
                 for e in entries:
                     von = escape(memory.herkunft_text(e))
-                    ui.console.print(f"  [muted]#{e['id']} · {e['ts']} · {e['kind']}[/muted]  {e['text']}"
-                                     + (f"  [muted]📎 {e['detail']}[/muted]" if e.get("detail") else "")
+                    kopf = escape(f"#{e['id']} · {e['ts']} · {e['kind']}")
+                    ui.console.print(f"  [muted]{kopf}[/muted]  {escape(str(e['text']))}"
+                                     + (f"  [muted]📎 {escape(str(e['detail']))}[/muted]" if e.get("detail") else "")
                                      + (f"  [muted]✍ {von}[/muted]" if von else ""))
                 ui.info("Löschen: /gedaechtnis vergiss <nummer>  ·  alles: /gedaechtnis leeren  ·  "
                         "Archiv: /gedaechtnis archiv")
@@ -2540,11 +2571,12 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
             if erg.get("zusammen") or erg.get("veraltet"):
                 await bibliothekar(sofort=True)
             ui.info("🗜 " + GP.bericht_text(erg))
+            from rich.markup import escape
             for z in erg.get("zusammen") or []:
                 ui.console.print(f"  [muted]#{z['behalten']} + {', '.join('#' + str(w) for w in z['weg'])}[/muted]  "
-                                 f"{z['text']}")
+                                 f"{escape(str(z['text']))}")
             for v in erg.get("veraltet") or []:
-                ui.console.print(f"  [muted]#{v['nr']} archiviert[/muted]  {v['grund']}")
+                ui.console.print(f"  [muted]#{v['nr']} archiviert[/muted]  {escape(str(v['grund']))}")
         else:
             with ui.thinking("räumt das Gedächtnis auf"):
                 r = await asyncio.to_thread(memory.consolidate)
@@ -2885,7 +2917,7 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 ui.success("🔊 Sprachmodus an – du hörst jede Antwort, auf dem Bildschirm steht nur der "
                            "Anfang. Esc stoppt, /voice text zeigt alles, /voice knopf oder aus beendet.")
         elif sub in ("aus", "off"):
-            stimme.modus_setzen("aus")
+            await asyncio.to_thread(stimme.modus_setzen, "aus")      # wartet, bis die Stimme entladen ist
             ui.info("🔇 Stimme aus – bleibt aus, bis du /voice an oder /voice knopf sagst. "
                     "Nichts lädt mehr in den Grafikspeicher, auch nicht auf Wunsch der KI.")
         elif sub in ("jetzt", "now", "vorlesen"):

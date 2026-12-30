@@ -23,7 +23,8 @@ BEKANNT = VERERBT | {
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
     "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
-    "background-color", "background-image", "opacity", "box-shadow", "outline", "outline-offset",
+    "background-color", "background-image", "background-position", "background-size", "background-repeat",
+    "opacity", "box-shadow", "outline", "outline-offset",
     "overflow", "overflow-x", "overflow-y", "text-decoration", "text-overflow", "vertical-align",
     "flex-direction", "flex-wrap", "justify-content", "align-items", "align-content", "align-self", "flex-grow",
     "flex-shrink", "flex-basis", "order", "row-gap", "column-gap", "grid-template-columns", "grid-template-rows",
@@ -68,6 +69,16 @@ img, svg, canvas { display: inline-block; }
 # Lesen
 # ---------------------------------------------------------------------------
 
+URL = re.compile(r"""url\(\s*(["']?)([^"')]+)\1\s*\)""", re.I)      # Gruppe 2: der Pfad
+_AUFSCHUB = "\0"                   # Marke vor einer Kurzform, deren var() noch offen ist
+# Kurzform → Probewert, mit dem kurzformen() alle Langformen nennt
+_KURZ_PROBE = {"margin": "0", "padding": "0", "inset": "0", "border-width": "0", "border-color": "red",
+               "border-style": "solid", "border": "0", "border-top": "0", "border-right": "0", "border-bottom": "0",
+               "border-left": "0", "border-radius": "0", "background": "none", "font": "1px x", "flex": "1",
+               "flex-flow": "row wrap", "gap": "0", "grid-gap": "0", "place-items": "center",
+               "place-content": "center", "place-self": "center", "list-style": "disc"}
+
+
 class Regel:
     __slots__ = ("selektoren", "dekl", "reihe", "media")
 
@@ -82,7 +93,7 @@ def _kommentare_weg(css: str) -> str:
 def deklarationen(text: str) -> list[tuple[str, str, bool]]:
     """'a: b; c: d !important' → [(eigenschaft, wert, wichtig)] mit aufgelösten Kurzformen."""
     out = []
-    for teil in _teilen(text, ";"):
+    for teil in _teilen(text.replace(_AUFSCHUB, ""), ";"):
         if ":" not in teil:
             continue
         name, _, wert = teil.partition(":")
@@ -93,8 +104,23 @@ def deklarationen(text: str) -> list[tuple[str, str, bool]]:
         if re.search(r"!\s*important\s*$", wert, re.I):
             wichtig = True
             wert = re.sub(r"!\s*important\s*$", "", wert, flags=re.I).strip()
+        if "var(" in wert and name in _KURZ_PROBE:
+            # Was der Wert setzt, zeigt sich erst mit den Variablen: je Langform vormerken, Kaskade.stil teilt auf.
+            for n, _w in kurzformen(name, _KURZ_PROBE[name]):
+                out.append((n, f"{_AUFSCHUB}{name}{_AUFSCHUB}{wert}", wichtig))
+            continue
         for n, w in kurzformen(name, wert):
             out.append((n, w, wichtig))
+    return out
+
+
+def stil_eigenschaften(text: str) -> dict[str, str]:
+    """Deklarationen für element.style: {Eigenschaft: Wert}; Kurzformen mit var() bleiben, wie sie dastehen."""
+    out = {}
+    for n, w, _wichtig in deklarationen(text):
+        if w.startswith(_AUFSCHUB):
+            _leer, n, w = w.split(_AUFSCHUB, 2)
+        out[n] = w
     return out
 
 
@@ -138,7 +164,7 @@ def stylesheet(css: str, start_reihe: int = 0) -> list[Regel]:
             j = text.find("{", i)
             if j < 0:
                 break
-            kopf = text[i:j].strip()
+            kopf = _teilen(text[i:j], ";")[-1].strip()     # davor: @charset …; @import …; ohne Block
             tiefe, k = 1, j + 1
             while k < len(text) and tiefe:
                 if text[k] == "{":
@@ -252,15 +278,26 @@ def kurzformen(name: str, wert: str) -> list[tuple[str, str]]:
         return [(f"border-{e}-radius", v) for e, v in
                 zip(("top-left", "top-right", "bottom-right", "bottom-left"), _vier(werte(haupt)))]
     if name == "background":
-        out = [("background-color", "transparent"), ("background-image", "none")]
-        for x in w:
-            if "gradient(" in x or x.startswith("url("):
-                out[1] = ("background-image", x)
-            elif ist_farbe(x) or x.startswith("var("):
-                out[0] = ("background-color", x)
-        if len(w) == 1 and w[0].lower() == "none":
-            out = [("background-color", "transparent"), ("background-image", "none")]
-        return out
+        farbe, bilder, lagen, groessen, wiederholungen = "transparent", [], [], [], []
+        for ebene in _teilen(wert, ","):
+            bild, lage, wdh = "none", [], "repeat"
+            for x in werte(ebene):
+                if "gradient(" in x or x.lower().startswith("url("):
+                    bild = x
+                elif ist_farbe(x):
+                    farbe = x
+                elif x.lower() in ("repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"):
+                    wdh = x.lower()
+                elif x.lower() not in ("none", "scroll", "fixed", "local", "border-box", "padding-box", "content-box"):
+                    lage.append(x)
+            ort, _, groesse = " ".join(lage).partition("/")
+            bilder.append(bild)
+            lagen.append(ort.strip() or "0% 0%")
+            groessen.append(groesse.strip() or "auto")
+            wiederholungen.append(wdh)
+        return [("background-color", farbe), ("background-image", ", ".join(bilder)),
+                ("background-position", ", ".join(lagen)), ("background-size", ", ".join(groessen)),
+                ("background-repeat", ", ".join(wiederholungen))]
     if name == "font":
         return _font(wert)
     if name == "flex":
@@ -607,8 +644,23 @@ class Kaskade:
                     del s[k]
         for k, v in list(s.items()):
             if "var(" in v and not k.startswith("--"):
-                s[k] = variablen(v, s)
+                neu = _eingesetzt(k, v, s)
+                if neu:
+                    s[k] = neu
+                elif k in VERERBT and k in eltern_stil:     # Variable fehlt: wie nicht gesetzt
+                    s[k] = eltern_stil[k]
+                else:
+                    del s[k]
         return s
+
+
+def _eingesetzt(name: str, wert: str, s: dict) -> str | None:
+    """Wert mit eingesetzten Variablen; bei einer vorgemerkten Kurzform der Teil für die Langform `name`."""
+    if not wert.startswith(_AUFSCHUB):
+        return variablen(wert, s).strip()
+    _leer, kurz, wert = wert.split(_AUFSCHUB, 2)
+    wert = variablen(wert, s).strip()
+    return dict(kurzformen(kurz, wert)).get(name) if wert else None
 
 
 def variablen(wert: str, s: dict, tiefe: int = 0) -> str:

@@ -375,6 +375,11 @@ def raw_cfg() -> float:
     return min(max(g, 0.0), 10.0)
 
 
+def cfg_wert(model: str | None = None) -> float:
+    """Gespeicherte CFG des Modells (ohne: des gewählten), gezählt wie in der Oberfläche: 1 = ohne Gegen-Prompt."""
+    return 1.0 + raw_cfg() if ist_raw(model or chosen_model()) else einstellungen()["cfg"]
+
+
 def raw_mu(W: int, H: int) -> float:
     x1, y1, x2, y2 = _RAW_MU
     return y1 + (y2 - y1) / (x2 - x1) * ((W // 16) * (H // 16) - x1)
@@ -1796,9 +1801,11 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
     ueber = dict(ueber or {})
     if "negativ" in ueber:
         ein["negativ"] = " ".join(str(ueber["negativ"] or "").split())[:NEGATIV_MAX]
+    eigene_cfg = False
     if "cfg" in ueber:
         try:
             ein["cfg"] = min(max(float(ueber["cfg"]), CFG_BEREICH[0]), CFG_BEREICH[1])
+            eigene_cfg = True
         except (TypeError, ValueError):
             pass
     if str(ueber.get("zeitplan") or "").lower() in ZEITPLAENE:
@@ -1839,7 +1846,7 @@ def generate(prompt: str, *, model: str | None = None, steps: int | None = None,
         steps = min(max(int(steps), SCHRITTE_MIN), SCHRITTE_MAX) if steps else schritte()
         sampler = (sampler or ein["sampler"]).lower()
         shift = ein["shift"] if shift is None else float(shift)
-    cfg = raw_cfg() if raw else ein["cfg"] - 1.0
+    cfg = raw_cfg() if raw and not eigene_cfg else ein["cfg"] - 1.0
     # Gegen-Prompt mit dem festen Teil der Bildsperre; Raw ohne eigenen bleibt beim leeren wie im Original.
     gegen = bildsperre.gegenprompt(neg) if cfg > 0 and (neg or not raw) else ""
     if seed is None:

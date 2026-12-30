@@ -506,14 +506,17 @@ class LlamaCppEngine:
             if tail := dec.flush():
                 yield tail
         finally:
-            self._pos = len(ids) + len(self.last_ids)
+            zeiten = getattr(self, "_timings", {}) or {}
+            eingabe = len(ids)
+            if prompt is not None:                   # ein Bild ist hier nur ein Platzhalter: der Server kennt die Länge
+                eingabe = max(eingabe, _zahl(zeiten.get("cache_n")) + _zahl(zeiten.get("prompt_n")))
+            self._pos = eingabe + len(self.last_ids)
             # mit Bild zerlegt der Server den Text selbst: die eigenen Token sagen dann nichts über seinen Cache
             self._keys = [] if prompt is not None else self._keys[:self._pos]
-            zeiten = getattr(self, "_timings", {}) or {}
             if "cache_n" in zeiten:
                 self.last_cached = int(zeiten["cache_n"])
             gesamt = time.time() - t0
-            self.last_stats = dict(prompt_tokens=len(ids), generated=len(self.last_ids), seconds=gesamt,
+            self.last_stats = dict(prompt_tokens=eingabe, generated=len(self.last_ids), seconds=gesamt,
                                    prefill_seconds=float(zeiten.get("prompt_ms", 0)) / 1000,
                                    decode_seconds=max(float(zeiten.get("predicted_ms", 0)) / 1000, 1e-9),
                                    vorgeschlagen=_zahl(zeiten.get("draft_n")),

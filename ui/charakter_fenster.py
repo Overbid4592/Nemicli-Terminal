@@ -290,7 +290,8 @@ class CharakterFenster(QWidget):
         self.chips: dict[str, Knopf] = {}
         self.auswahl = {"geschlecht": "", "alter": 25, "aussehen": {}, "eigenschaften": [], "idee": ""}
         self.entwurf: dict = {}
-        self.art = "vorschlag"                   # zufall | vorschlag | bestehend
+        self.kennung = 0                         # zuletzt vergebene Kennung eines Entwurfs (entwurf["kennung"])
+        self.art = "vorschlag"                 # zufall | vorschlag | bestehend
         self.zufall = {"wer": "", "anzahl": ZUFALL_ANZAHL_START}
         self.im_ablauf = False                   # beim Erschaffen: Schritt-Leiste, Steckbrief, Gespräch
         self.bild = ""
@@ -415,6 +416,8 @@ class CharakterFenster(QWidget):
     def _zeigen(self, seite: QWidget) -> None:
         if seite in (self.seite_start, self.seite_zentrale):
             self.im_ablauf = False
+        if self.stapel.currentWidget() is self.seite_ansehen and seite is not self.seite_ansehen:
+            self._entwurf_merken()
         if self.stapel.currentWidget() is not seite:
             self.stapel.setCurrentWidget(seite)
             if seite not in (self.seite_start, self.seite_vorschlaege):   # Karten haben eigene Effekte (Glanz)
@@ -1378,8 +1381,64 @@ class CharakterFenster(QWidget):
                 it.widget().deleteLater()
 
     # -- Abläufe: Ansehen, Name, Übernehmen ------------------------------------------------
+    def _neue_kennung(self) -> int:
+        self.kennung += 1
+        return self.kennung
+
+    def _variante(self, kennung) -> "Karte | None":
+        return next((k for k in self.vorschlag_karten if kennung is not None and k.entwurf.get("kennung") == kennung),
+                    None)
+
+    def _entwurf_merken(self) -> None:
+        """Geändertes des offenen Entwurfs in seine Karte zurückschreiben – sonst ginge es beim Zurück verloren."""
+        karte = self._variante(self.entwurf.get("kennung"))
+        if karte is not None:
+            karte.entwurf.update(self._felder())
+            if self.bild and self.bild != karte.bild:
+                karte.bild_setzen(self.bild)
+
+    def _karte_ansehen(self, karte: "Karte") -> None:
+        self._entwurf_merken()                   # ein Ergebnis kann nach dem Zurückgehen gekommen sein
+        self._ansehen(karte.entwurf, karte.bild, self.seite_vorschlaege)
+
+    def _ergebnis(self, ev: dict) -> None:
+        """Verbessertes Feld oder neues Porträt: gehört dem Entwurf, für den es bestellt wurde (`nr`)."""
+        bild, nr = ev.get("t") == "bild", ev.get("nr")
+        feld, text = str(ev.get("feld") or ""), str(ev.get("text") or "")
+        pfad, seed = str(ev.get("pfad") or ""), ev.get("seed")
+        gueltig = bool(text) and feld in self.felder
+        if nr in (None, self.entwurf.get("kennung")):
+            if bild:
+                self.bild = pfad
+                self.entwurf["seed"] = seed
+                self.seed_feld.setText(str(seed or ""))
+                _bild_setzen(self.gross, self.bild, GROSS)
+                return
+            if gueltig:
+                w = self.felder[feld]
+                w.setPlainText(text) if isinstance(w, QPlainTextEdit) else w.setText(text)
+            if feld in self.funken:
+                self.funken[feld].setEnabled(True)
+            self._melden("✨ verbessert – gefällt es dir? Sonst noch einmal ✨ oder selbst ändern.", "ok", False)
+            return
+        was, karte = "Das neue Bild" if bild else "Die Verbesserung", self._variante(nr)
+        if karte is None:
+            self._melden(f"{was} gehört zu einem Entwurf, der nicht mehr offen ist – hier nicht eingesetzt.", "warn",
+                         False)
+            return
+        if bild:
+            karte.entwurf["seed"] = seed
+            karte.bild_setzen(pfad)
+        elif gueltig:
+            karte.entwurf[feld] = text
+        self._melden(f"{was} gehört zu „{karte.entwurf.get('name')}“ und steht dort bei den Varianten.", "ok", False)
+
     def _ansehen(self, entwurf: dict, bild: str, zurueck: QWidget) -> None:
+        self._entwurf_merken()
         self.entwurf, self.bild = dict(entwurf), bild
+        self.entwurf.setdefault("kennung", self._neue_kennung())
+        for f in self.funken.values():           # gesperrt nur, solange der vorige Entwurf wartete
+            f.setEnabled(True)
         self.zurueck_von_ansehen = zurueck
         self.art = "bestehend" if entwurf.get("bestehend") else "zufall" if entwurf.get("zufall") else "vorschlag"
         self.im_ablauf = self.art == "vorschlag"
@@ -1413,10 +1472,11 @@ class CharakterFenster(QWidget):
         self.funken[feld].setEnabled(False)
         self._melden(f"✨ Die KI verbessert „{feld}“ …", "dim", True)
         self.leitung.senden({"op": "verbessern", "feld": feld, "entwurf": self._felder(),
-                             "wunsch": self.wunsch.text().strip()})
+                             "wunsch": self.wunsch.text().strip(), "nr": self.entwurf.get("kennung")})
 
     def _neu_malen(self, neues_gesicht: bool) -> None:
-        self.leitung.senden({"op": "neu_malen", "entwurf": self._felder(), "neues_gesicht": neues_gesicht})
+        self.leitung.senden({"op": "neu_malen", "entwurf": self._felder(), "neues_gesicht": neues_gesicht,
+                             "nr": self.entwurf.get("kennung")})
 
     def _fertig(self) -> None:
         d = self._felder()
@@ -1495,22 +1555,23 @@ class CharakterFenster(QWidget):
             self._leeren(self.vorschlag_raster)
             self.vorschlag_karten = []
             for i, v in enumerate(ev.get("liste") or []):
-                karte = Karte({**v, "bild": ""}, lambda e, b: self._ansehen(e, b, self.seite_vorschlaege))
+                karte = Karte({**v, "bild": "", "kennung": self._neue_kennung()},
+                              lambda _e, _b, x=i: self._karte_ansehen(self.vorschlag_karten[x]))
                 self.vorschlag_karten.append(karte)
                 self.vorschlag_raster.addWidget(karte, i // 3, i % 3)
             self._rahmen_auffrischen()
         elif t == "vorschlag_bild":
             i = int(ev.get("index", -1))
             if int(ev.get("nr") or 0) == self.vorschlag_nr and 0 <= i < len(self.vorschlag_karten):
-                self.vorschlag_karten[i].bild_setzen(str(ev.get("pfad") or ""))
-        elif t == "verbessert":
-            feld, text = str(ev.get("feld") or ""), str(ev.get("text") or "")
-            w = self.felder.get(feld)
-            if w is not None and text:
-                w.setPlainText(text) if isinstance(w, QPlainTextEdit) else w.setText(text)
-            if feld in self.funken:
-                self.funken[feld].setEnabled(True)
-            self._melden("✨ verbessert – gefällt es dir? Sonst noch einmal ✨ oder selbst ändern.", "ok", False)
+                karte, pfad = self.vorschlag_karten[i], str(ev.get("pfad") or "")
+                if karte.entwurf["kennung"] == self.entwurf.get("kennung"):   # schon geöffnet: ein neu gemaltes bleibt
+                    if not self.bild:
+                        self.bild = pfad
+                        _bild_setzen(self.gross, pfad, GROSS)
+                    pfad = self.bild
+                karte.bild_setzen(pfad)
+        elif t in ("verbessert", "bild"):
+            self._ergebnis(ev)
         elif t == "editor":
             self._ki_antwort(ev)
         elif t == "frei":
@@ -1520,11 +1581,6 @@ class CharakterFenster(QWidget):
                 liste = [n for n in ev.get("liste") or [] if isinstance(n, dict) and n.get("name")]
                 self.namen_bisher += [n["name"] for n in liste]
                 self._namen_zeigen(liste)
-        elif t == "bild":
-            self.bild = str(ev.get("pfad") or "")
-            self.entwurf["seed"] = ev.get("seed")
-            self.seed_feld.setText(str(ev.get("seed") or ""))
-            _bild_setzen(self.gross, self.bild, GROSS)
         elif t == "uebernommen":
             self._melden(f"🎭 {ev.get('name')} ist angelegt und jetzt aktiv – Profil, Charakter-Datei und "
                          "Profilbild sind gespeichert.", "ok", False)
@@ -1551,9 +1607,8 @@ class CharakterFenster(QWidget):
             self.wird_aktiv = ""
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
             self._liste_holen()
 
     def _melden(self, text: str, farbname: str, laeuft: bool) -> None:

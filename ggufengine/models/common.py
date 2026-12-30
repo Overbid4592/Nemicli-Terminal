@@ -1055,6 +1055,8 @@ def _kausal_rechts(q: torch.Tensor, kh: torch.Tensor, vh: torch.Tensor, scale: f
                 out = F.scaled_dot_product_attention(qh, kk, vv, attn_mask=kausal, scale=scale)
             _CUDNN_ATTENTION["geht"] = True
             return out[0].transpose(0, 1)
+        except torch.cuda.OutOfMemoryError:      # nur diesmal der sparsamere Kern
+            kk = vv = None
         except RuntimeError:
             if _CUDNN_ATTENTION["geht"] is None:
                 dbg.event("cuDNN-Attention nicht verfügbar – Einlesen über den effizienten Kern")
@@ -1281,6 +1283,7 @@ class GraphDecoder:
         self._puffer: Dict[int, tuple] = {}
         self.mehrere_aus = False          # capturing several tokens failed for this model
         self.einzeln_aus = False          # capturing one token failed: single steps without a graph
+        self._knapp: set = set()          # Aufnahme an vollem Speicher gescheitert: bis leeren() ohne diesen Graph
         self.aufnahmen = 0                # captures so far (a timed step that captured is not typical)
 
     @property
@@ -1355,6 +1358,7 @@ class GraphDecoder:
     def leeren(self) -> None:
         """Drops all captured graphs and their memory (caches moved, model offloaded)."""
         self.graphs.clear()
+        self._knapp.clear()
         self.pool = None
         self.pool_mehr = None
 
@@ -1366,9 +1370,9 @@ class GraphDecoder:
         kv_len = self._kv_len(pos + 1)
         self.tok.fill_(token)
         self.pos.fill_(pos)
-        if self.einzeln_aus:
-            return self.model._run(self.tok, self.pos, kv_len)
         key = self._schluessel(kv_len)
+        if self.einzeln_aus or key in self._knapp:
+            return self.model._run(self.tok, self.pos, kv_len)
         if key not in self.graphs:
             strom = torch.cuda.current_stream(self.tok.device)
             try:
@@ -1377,8 +1381,12 @@ class GraphDecoder:
                 # eine gescheiterte Aufnahme lässt den Aufnahme-Strom aktuell: zurück auf den alten, dann
                 # derselbe Schritt ohne Graph
                 torch.cuda.set_stream(strom)
-                self.einzeln_aus = True
-                dbg.event(f"CUDA-Graph nicht aufnehmbar, Einzelschritte ab jetzt ohne Graph: {e}")
+                if isinstance(e, torch.cuda.OutOfMemoryError):     # sagt nichts über das Modell
+                    self._knapp.add(key)
+                    dbg.event(f"CUDA-Graph bis {kv_len}: Speicher voll, dieser Abschnitt läuft ohne Graph")
+                else:
+                    self.einzeln_aus = True
+                    dbg.event(f"CUDA-Graph nicht aufnehmbar, Einzelschritte ab jetzt ohne Graph: {e}")
                 return self.model._run(self.tok, self.pos, kv_len)
         g, out = self.graphs[key]
         g.replay()
@@ -1391,6 +1399,8 @@ class GraphDecoder:
             return None
         L = len(tokens)
         kv_len = self._kv_len(pos + L, MEHRERE_BUCKET)     # several sizes: fewer captures, longer buckets
+        if self._schluessel(kv_len, L) in self._knapp:
+            return None
         dev = self.tok.device
         if L not in self._puffer:
             self._puffer[L] = (torch.zeros(L, dtype=torch.long, device=dev),
@@ -1415,8 +1425,12 @@ class GraphDecoder:
                 self._capture(kv_len, L)
             except Exception as e:
                 torch.cuda.set_stream(strom)             # wie in __call__: der Aufnahme-Strom bliebe aktuell
-                self.mehrere_aus = True
-                dbg.event(f"CUDA-Graph für {L} Token nicht aufnehmbar, Prüfen ab jetzt ohne Graph: {e}")
+                if isinstance(e, torch.cuda.OutOfMemoryError):
+                    self._knapp.add(key)
+                    dbg.event(f"CUDA-Graph für {L} Token bis {kv_len}: Speicher voll, Prüfen hier ohne Graph")
+                else:
+                    self.mehrere_aus = True
+                    dbg.event(f"CUDA-Graph für {L} Token nicht aufnehmbar, Prüfen ab jetzt ohne Graph: {e}")
                 return None
         g, out = self.graphs[key]
         g.replay()

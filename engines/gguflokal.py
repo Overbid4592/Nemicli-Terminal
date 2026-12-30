@@ -770,18 +770,31 @@ _RESERVE_FEHLER = re.compile(r"architecture .* is not supported|unsupported rope
                              r"|tensor type \S+ is not supported by this engine")
 
 
+def motor_vorgabe() -> str:
+    """Motor ohne eigene Wahl: der eigene. Mit einer AMD- oder Intel-Karte (kein CUDA) und eingerichtetem llama.cpp
+    dieses, denn der eigene Motor rechnete dort nur auf der CPU."""
+    import systemprofil
+    profil = systemprofil.erkennen()
+    karte = profil.haupt_gpu
+    if profil.nvidia or karte is None or karte.integriert or karte.hersteller not in ("amd", "intel"):
+        return EIGEN
+    import llamareserve
+    return LLAMACPP if llamareserve.bereit() else EIGEN
+
+
 def motor_wahl(name: str) -> str:
-    """Config `gguf_motor` {Modell: "eigen"|"llamacpp"}; ohne Eintrag der eigene Motor."""
+    """Config `gguf_motor` {Modell: "eigen"|"llamacpp"}; ohne Eintrag `motor_vorgabe`."""
     wahl = _config().get("gguf_motor")
-    return LLAMACPP if isinstance(wahl, dict) and wahl.get(name) == LLAMACPP else EIGEN
+    eintrag = wahl.get(name) if isinstance(wahl, dict) else None
+    return eintrag if eintrag in (EIGEN, LLAMACPP) else motor_vorgabe()
 
 
 def motor_setzen(name: str, wahl: str) -> None:
     import config
     alt = _config().get("gguf_motor")
     neu = dict(alt) if isinstance(alt, dict) else {}
-    if wahl == LLAMACPP:
-        neu[name] = LLAMACPP
+    if wahl == LLAMACPP or motor_vorgabe() != EIGEN:
+        neu[name] = wahl
     else:
         neu.pop(name, None)
     config.update(gguf_motor=neu)
@@ -1428,21 +1441,23 @@ class _Denktrenner:
     AUF, ZU = "<|channel>", "<channel|>"
 
     KANAL = "thought"
-    weg = ""                                         # Marke, die im Antworttext nur entfernt wird
+    weg: tuple = ()                                  # Marken, die in der Ausgabe nur entfernt werden
 
     def __init__(self, format: str = "gemma4", offen: bool = False):
         if format == "k2":
             self.AUF, self.ZU, self.KANAL = "<ifm|think>", "</ifm|think>", ""
         elif format == "harmony":
             from ggufengine.chat import HARMONY_FINAL
+            from ggufengine.tokenizer import StreamDecoder
             self.AUF, self.ZU, self.KANAL = "<|channel|>analysis<|message|>", HARMONY_FINAL, ""
+            self.weg = StreamDecoder.HARMONY         # übrige Kanalwechsel (z. B. commentary)
         elif format.startswith("mistral"):                  # Magistral / Ministral 3 Reasoning
             self.AUF, self.ZU, self.KANAL = "[THINK]", "[/THINK]", ""
         elif format == "seed_oss":
             self.AUF, self.ZU, self.KANAL = "<seed:think>", "</seed:think>", ""
         elif format == "inkling":                           # Inkling 2: jede Antwort beginnt mit <|content_text|>
             self.AUF, self.ZU, self.KANAL = "<|content_thinking|>", "<|content_text|>", ""
-            self.weg = "<|content_text|>"
+            self.weg = ("<|content_text|>",)
         elif format != "gemma4":
             self.AUF, self.ZU, self.KANAL = "<think>", "</think>", ""
         self.denkt = offen
@@ -1473,9 +1488,13 @@ class _Denktrenner:
             self.anfang = self.denkt
         return raus
 
+    def _ohne_marken(self, text: str) -> str:
+        for marke in self.weg:
+            text = text.replace(marke, "")
+        return text
+
     def _raus(self, raus, text):
-        if self.weg and not self.denkt:
-            text = text.replace(self.weg, "")
+        text = self._ohne_marken(text)
         if not text:
             return
         if self.denkt and self.anfang:               # Kanalname "thought" am Anfang
@@ -1501,7 +1520,7 @@ class _Denktrenner:
             kopf = self._kopf_fertig()
             if kopf:
                 raus.append(("thinking", kopf))
-        rest, self.rest = self.rest, ""
+        rest, self.rest = self._ohne_marken(self.rest), ""
         if rest:
             raus.append(("thinking" if self.denkt else "text", rest))
         return raus
@@ -1710,7 +1729,7 @@ class GgufChat:
                     teile = werkzeugsprache.aktion_teile(dialekt, inhalt)
                     raus.append(Message("assistant", werkzeugsprache.als_text(teile), teile=teile))
                     continue
-                raus.append(Message("assistant", inhalt, ids=ids))
+                raus.append(Message("assistant", inhalt, ids=ids, denkend=self._zusatz.get(m, "denkend")))
             elif rolle == "user":
                 text = self._zusatz.get(m, "gesendet", inhalt)
                 if i < letzte_echte and _ist_ergebnis(inhalt):
@@ -2352,6 +2371,7 @@ class GgufChat:
         # Nach einer Schleife nicht: die Token enthielten den Müll, der Text ist schon gekürzt.
         if not schleife:
             self._zusatz.von(erwiderung)["ids"] = list(engine.last_ids)
+            self._zusatz.von(erwiderung)["denkend"] = bool(self._denkt_jetzt)   # Kopf, hinter dem die Token entstanden
         self._zusatz.von(erwiderung)["gedacht"] = gedacht
         self.messages.append(erwiderung)
         if engine.checkpoint_new:

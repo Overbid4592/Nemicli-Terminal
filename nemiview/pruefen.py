@@ -7,12 +7,13 @@ Ausführen, Konsolenfehler, CSS-Eigenschaften, die NemiView nicht kennt, fehlend
 """
 from __future__ import annotations
 
+import html
 import re
 from pathlib import Path
 
 from . import nemicss
 from .laufzeit import AppLaufzeit
-from .layout import Layout
+from .layout import ERSETZT, Layout
 from .nemijs import intern
 from .nemijs_parser import SyntaxFehler, parsen
 
@@ -28,6 +29,49 @@ def _ausserhalb(ziel: str) -> bool:
         if t.startswith("\\") or re.match(r"^[a-z][a-z0-9+.-]*:", t, re.I):
             return True
     return False
+
+
+def _css_verweise(ordner: Path, index: str) -> list[str]:
+    """url(…) und @import in den Stilen: gezeichnet werden nur Bilder aus dem App-Ordner."""
+    funde = []
+    index = re.sub(r"<script\b.*?</script>|<!--.*?-->", "", index, flags=re.S | re.I)
+    stile = re.findall(r"<style[^>]*>(.*?)</style>", index, re.S | re.I)
+    stile += [html.unescape(a or b) for a, b in re.findall(r"""\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", index, re.I)]
+    quellen = [(ordner, t) for t in stile]
+    quellen += [(p.parent, p.read_text(encoding="utf-8", errors="replace")) for p in sorted(ordner.rglob("*.css"))]
+    wurzel = ordner.resolve()
+    for basis, text in quellen:
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        if re.search(r"@import\b", text, re.I):
+            funde.append("⚠ @import lädt NemiView nicht – die CSS-Datei mit <link> in die index.html aufnehmen")
+        if re.search(r"url\(\s*[\"']?\s*data:", text, re.I):
+            funde.append("⚠ url(data:…) zeigt NemiView nicht – das Bild als Datei in den App-Ordner legen")
+        for m in nemicss.URL.finditer(re.sub(r"@import[^;]*;", "", text, flags=re.I)):
+            ziel = m.group(2).strip()
+            if ziel.startswith("#") or ziel.lower().startswith("data:"):
+                continue
+            if re.match(r"^(https?:)?//", ziel, re.I):
+                funde.append(f"⚠ Adresse ins Internet: {ziel} – gibt es in NemiView nicht (Datei in den App-Ordner legen)")
+            elif _ausserhalb(ziel) or not (datei := (basis / ziel.split("?")[0].split("#")[0]).resolve()
+                                           ).is_relative_to(wurzel):
+                funde.append(f"⚠ Verweis aus dem App-Ordner hinaus: {ziel} – NemiView lädt nur Dateien im App-Ordner")
+            elif not datei.is_file():
+                funde.append(f"❌ Datei fehlt: {ziel}")
+    return funde
+
+
+def _scrollbereiche(layout: Layout) -> list[str]:
+    """Kästen mit overflow: auto/scroll, deren Inhalt nicht hineinpasst – NemiView scrollt nur die ganze Seite."""
+    funde = []
+    for k in layout.alle:
+        if k.el.tag in ("html", "body") or k.el.tag in ERSETZT or k.el.box is None or not any(
+                k.stil.get(e) in ("auto", "scroll") for e in ("overflow", "overflow-y")):
+            continue
+        if k.inhalt_h > k.h - k.polster[0] - k.polster[2] - k.rand[0] - k.rand[2] + 2:
+            name = f"#{k.el.attrs['id']}" if k.el.attrs.get("id") else "".join("." + c for c in k.el.klassen())
+            funde.append(f"⚠ <{k.el.tag}{name}> scrollt nicht: Der Inhalt ist höher als der Kasten, NemiView scrollt "
+                         "nur die ganze Seite – Kasten wachsen lassen oder Inhalt auf Seiten verteilen")
+    return funde
 
 
 def pruefen(ordner: Path) -> tuple[bool, str]:
@@ -64,11 +108,14 @@ def pruefen(ordner: Path) -> tuple[bool, str]:
                     "name", "viewport", "width", "lang", "rel", "type", "id", "class", "style", "hover", "focus",
                     "active", "root", "before", "after", "nth-child", "not", "checked", "disabled"):
                 funde.append(f"⚠ CSS-Eigenschaft „{name}“ kennt NemiView nicht – sie wirkt nicht")
+    funde += _css_verweise(ordner, roh)
     try:
         lz = AppLaufzeit(ordner, 900, 650, virtuelle_zeit=True)
         lz.laden()
         lz.zeitgeber_laufen(3000)
-        Layout(lz.dok, lz.kaskade, 900, 650).rechnen()
+        layout = Layout(lz.dok, lz.kaskade, 900, 650)
+        layout.rechnen()
+        funde += _scrollbereiche(layout)
         for f in lz.fehler:
             funde.append(f)
         for z in lz.js.konsole:

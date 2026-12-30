@@ -406,8 +406,7 @@ class Bruecke(QObject):
             self.melden("Dieses Bild trägt keine Angaben.")
             return
         gesetzt = [AF.NAMEN.get(f, f) for f, wert in felder.items() if self.wert_setzen(f, wert)]
-        if (gegen := meta.get("negative_prompt") or meta.get("neg")):
-            self.wert_setzen("negativ", gegen)
+        self.wert_setzen("negativ", AT.gegen_lesen(meta))         # auch leer: der alte gehört nicht zu diesem Bild
         self.melden("↩ Übernommen: " + ", ".join(gesetzt))
 
     def zeigen(self, pfad: str) -> None:
@@ -558,9 +557,8 @@ class Bruecke(QObject):
             f.nemi.fehler(ev.get("id"), str(ev.get("text") or ""))
             f.zeiger.ausblenden()
         elif t == "vorne":
-            f.showNormal()
-            f.raise_()
-            f.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(f)
 
     def _malt(self, an: bool, ev: dict) -> None:
         self.malt = an

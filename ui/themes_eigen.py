@@ -120,14 +120,23 @@ def vorschau(name, label, brand, accent, verlauf=None, eingebaut=()) -> str:
 def anlegen(name, label, brand, accent, verlauf=None, eingebaut=()) -> tuple[str, dict]:
     """Speichert das Theme (alter Stand in den Papierkorb). Gibt (Name, Palette) zurück."""
     n, palette = bauen(name, label, brand, accent, verlauf, eingebaut)
+    p = datei()
+    if p.is_file():                         # nicht lesbar: laden() meldet leer, Speichern verlöre die anderen Themes
+        try:
+            lesbar = isinstance(json.loads(p.read_text(encoding="utf-8") or "{}"), dict)
+        except (OSError, ValueError):
+            lesbar = False
+        if not lesbar:
+            raise ValueError(f"{p.name} ist gerade nicht lesbar oder beschädigt – nichts gespeichert, "
+                             "damit die vorhandenen Themes erhalten bleiben.")
     alle = laden()
     if n not in alle and len(alle) >= HOECHSTENS:
         raise ValueError(f"Schon {HOECHSTENS} eigene Themes – erst eins überschreiben.")
     alle[n] = palette
-    p = datei()
     if p.is_file():
         import snapshot
         snapshot.sichern(p, "theme_erstellen")
     gespeichert = {k: {f: v[f] for f in ("label", "brand", "accent", "gradient")} for k, v in alle.items()}
-    p.write_text(json.dumps(gespeichert, indent=2, ensure_ascii=False), encoding="utf-8")
+    import atomar
+    atomar.text_schreiben(p, json.dumps(gespeichert, indent=2, ensure_ascii=False))
     return n, palette

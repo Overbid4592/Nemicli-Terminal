@@ -91,6 +91,7 @@ class NeutrinoChat(CloudChat):
     async def _auswerten(self, stream):
         rufe: dict[int, list[str]] = {}
         async for teil in super()._auswerten(stream):
+            neutrino.benutzt()                       # eine lange Antwort ist kein Leerlauf
             if teil["type"] != "werkzeug":
                 yield teil
                 continue

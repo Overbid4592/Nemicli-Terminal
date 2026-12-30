@@ -21,6 +21,7 @@ import functools
 import glob
 import os
 import threading
+import time
 from typing import Optional
 
 import torch
@@ -722,6 +723,27 @@ class _ImageKaputt(RuntimeError):
     """Das CUBIN lässt sich nicht laden oder ihm fehlen Funktionen."""
 
 
+class _SpeicherVoll(RuntimeError):
+    """Kein Grafikspeicher für das Modul – das CUBIN ist in Ordnung."""
+
+
+_CUDA_SPEICHER_VOLL = 2      # CUDA_ERROR_OUT_OF_MEMORY
+KNAPP_WARTEN_S = 30.0        # nach „Speicher voll“ so lange der torch-Weg, dann ein neuer Versuch
+_KNAPP: dict = {}            # Schlüssel in _MODULE -> neuer Versuch ab (time.monotonic)
+
+
+def modul_pruefen(fehler: int) -> None:
+    """Rückgabewert von cuModuleLoadData: voller Speicher ist kein kaputtes Image."""
+    if fehler == _CUDA_SPEICHER_VOLL:
+        raise _SpeicherVoll("cuModuleLoadData: Grafikspeicher voll")
+    if fehler:
+        raise _ImageKaputt(f"cuModuleLoadData: CUDA-Fehler {fehler}")
+
+
+def speicher_voll(exc: BaseException) -> bool:
+    return isinstance(exc, (_SpeicherVoll, torch.cuda.OutOfMemoryError))
+
+
 _SUMME = ".sha256"           # neben jedem CUBIN im Cache: SHA-256 seines Inhalts
 
 
@@ -807,8 +829,7 @@ def _laden(device: torch.device, cubin, fmt: str) -> dict:
     with torch.cuda.device(device):
         torch.zeros(1, device=device)                   # der primäre Kontext von torch ist aktuell
         mod = ctypes.c_void_p()
-        if cu.cuModuleLoadData(ctypes.byref(mod), cubin):
-            raise _ImageKaputt("cuModuleLoadData")
+        modul_pruefen(cu.cuModuleLoadData(ctypes.byref(mod), cubin))
         try:
             def holen(name: str, bytes_: int):
                 fn = ctypes.c_void_p()
@@ -836,14 +857,17 @@ def _funktionen(device: torch.device, fmt: str) -> Optional[dict]:
     key = (idx, fmt)
     if key not in _MODULE:
         with _SPERRE:
-            if key not in _MODULE:
+            if key not in _MODULE and time.monotonic() >= _KNAPP.get(key, 0.0):
                 try:
                     _MODULE[key] = _uebersetzen(torch.device("cuda", idx), fmt)
                     dbg.event(f"GGUF-Kernel ({fmt}) übersetzt (NVRTC)")
                 except Exception as exc:                # stattdessen der torch-Weg
-                    _MODULE[key] = None
+                    if speicher_voll(exc):              # nur vorerst: der Speicher wird wieder frei
+                        _KNAPP[key] = time.monotonic() + KNAPP_WARTEN_S
+                    else:
+                        _MODULE[key] = None
                     dbg.event(f"GGUF-Kernel ({fmt}) nicht verfügbar: {exc}")
-    return _MODULE[key]
+    return _MODULE.get(key)
 
 
 def verfuegbar(device, fmt: str, n_in: int) -> bool:

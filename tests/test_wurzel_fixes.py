@@ -32,8 +32,18 @@ class ControllcenterSperre(unittest.TestCase):
 
     def test_befehle_mit_eigenem_lock(self):
         for befehl, zusatz in (("/compact", ""), ("/compact", "jetzt"), ("/kompakt", "jetzt"), ("/uebung", "jetzt"),
-                               ("/code", "ein kleines Skript bauen"), ("/lernen", "uebung jetzt")):
+                               ("/code", "ein kleines Skript bauen"), ("/lernen", "uebung jetzt"), ("/update", "")):
             self.assertTrue(self.holt(befehl, zusatz), (befehl, zusatz))
+
+    def test_ablauf_abspielen_holt_den_lock_selbst(self):
+        with mock.patch.dict(sys.modules, {"ablauf": NS(namen=lambda: ["morgen"])}):
+            self.assertTrue(self.holt("/ablauf", "Morgen"))
+            for zusatz in ("", "liste", "stopp", "aufnehmen morgen", "loeschen morgen"):
+                self.assertFalse(self.holt("/ablauf", zusatz), zusatz)
+
+    def test_unbekannter_befehl_wird_chat_nachricht(self):
+        self.assertTrue(self.holt("/gibtsnicht", "erkläre das"))
+        self.assertFalse(self.holt("/quit", ""))                 # anderer Name eines bekannten Befehls
 
     def test_andere_bleiben_unter_dem_lock(self):
         for befehl, zusatz in (("/compact", "zeigen"), ("/uebung", "an"), ("/uebung", ""), ("/code", "status"),

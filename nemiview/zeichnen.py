@@ -1,8 +1,8 @@
 """
 zeichnen.py - NemiView zeichnet das Layout mit QPainter (Raster, ohne Grafikkarte).
 
-Hintergründe (Farbe, linear-gradient), Ränder mit Rundung, einfache Schatten, Deckkraft, overflow-Zuschnitt,
-Texte, Listenpunkte, Bilder (PNG/JPG/GIF/WebP, SVG) aus dem App-Ordner und Formular-Elemente
+Hintergründe (Farbe, Verläufe, Bilder aus dem App-Ordner), Ränder mit Rundung, einfache Schatten, Deckkraft,
+overflow-Zuschnitt, Texte, Listenpunkte, Bilder (PNG/JPG/GIF/WebP, SVG) aus dem App-Ordner und Formular-Elemente
 (Textfeld, Zahl, Knopf, Kästchen, Schieberegler, Farbwahl, Auswahlliste, Textbereich, Fortschritt).
 """
 from __future__ import annotations
@@ -151,9 +151,10 @@ def _rund_pfad(x, y, w, h, r) -> QPainterPath:
 
 
 class Maler:
-    def __init__(self, layout, bilder=None):
+    def __init__(self, layout, bilder=None, dateien=None):
         self.layout = layout
         self.bilder = bilder               # Rückruf (el) → QImage | QSvgRenderer | None
+        self.dateien = dateien             # Rückruf (Pfad im App-Ordner) → wie oben, für CSS-url(); None: selbst laden
         self.fokus = None
 
     def malen(self, p: QPainter, scroll_y: float = 0.0, breite=None, hoehe=None):
@@ -221,7 +222,7 @@ class Maler:
     def _radien(self, k):
         out = []
         for e in ("top-left", "top-right", "bottom-right", "bottom-left"):
-            v = k.stil.get(f"border-{e}-radius", "0").split()[0]
+            v = (k.stil.get(f"border-{e}-radius", "").split() or ["0"])[0]
             r = _laenge(v, min(k.w, k.h), k.schrift["size"], self.layout.ctx)
             out.append(r or 0.0)
         return out
@@ -239,15 +240,18 @@ class Maler:
         farbe = qfarbe(s.get("background-color"))
         if farbe is not None and farbe.alpha():
             p.fillPath(pfad, farbe)
-        bild = s.get("background-image", "none")
-        if "linear-gradient(" in bild:
-            g = self._verlauf(bild, x, y, w, h)
-            if g is not None:
-                p.fillPath(pfad, QBrush(g))
-        elif "radial-gradient(" in bild:
-            pinsel = self._kreisverlauf(bild, x, y, w, h)
-            if pinsel is not None:
-                p.fillPath(pfad, pinsel)
+        ebenen = [b.strip() for b in nemicss._teilen(s.get("background-image", "none"), ",")]
+        for nr, bild in reversed(list(enumerate(ebenen))):          # die erste Ebene liegt oben
+            if "linear-gradient(" in bild:
+                g = self._verlauf(bild, x, y, w, h)
+                if g is not None:
+                    p.fillPath(pfad, QBrush(g))
+            elif "radial-gradient(" in bild:
+                pinsel = self._kreisverlauf(bild, x, y, w, h)
+                if pinsel is not None:
+                    p.fillPath(pfad, pinsel)
+            elif (m := nemicss.URL.match(bild)):
+                self._hintergrundbild(p, k, pfad, m.group(2).strip(), nr)
         breiten = k.rand
         if any(breiten):
             fl = [qfarbe(s.get(f"border-{seite}-color", "currentcolor"), _farbe_tupel(s)) for seite in
@@ -279,6 +283,64 @@ class Maler:
             p.setPen(QPen(f, bw))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(_rund_pfad(x - off - bw / 2, y - off - bw / 2, w + 2 * off + bw, h + 2 * off + bw, r))
+
+    def _bild_datei(self, pfad: str):
+        """Bild aus dem App-Ordner; Adressen und Pfade hinaus weist Dokument.datei ab."""
+        if self.dateien is not None:
+            return self.dateien(pfad)
+        daten = self.layout.dok.datei(pfad)
+        return bild_laden(daten, pfad) if daten else None
+
+    def _hintergrundbild(self, p: QPainter, k: Kasten, form: QPainterPath, pfad: str, nr: int):
+        """background-image: url(…) mit background-size, -position und -repeat der Ebene nr."""
+        bild = self._bild_datei(pfad)
+        if bild is None:
+            return
+        groesse = bild.size() if isinstance(bild, QImage) else bild.defaultSize()
+        bw, bh = float(groesse.width()), float(groesse.height())
+        if bw <= 0 or bh <= 0:
+            return
+
+        def ebene(name, vorgabe):
+            teile = nemicss._teilen(k.stil.get(name) or vorgabe, ",")
+            return teile[nr % len(teile)].strip().lower()
+        x, y, w, h, fs = k.x, k.y, k.w, k.h, k.schrift["size"]
+        mass = ebene("background-size", "auto").split()
+        if mass[:1] in (["cover"], ["contain"]):
+            faktor = (max if mass[0] == "cover" else min)(w / bw, h / bh)
+            bw, bh = bw * faktor, bh * faktor
+        elif mass:
+            nw = _laenge(mass[0], w, fs, self.layout.ctx)
+            nh = _laenge(mass[1], h, fs, self.layout.ctx) if len(mass) > 1 else None
+            if nw is not None or nh is not None:
+                bw, bh = (nw if nw is not None else bw * nh / bh), (nh if nh is not None else bh * nw / bw)
+        if bw < 1 or bh < 1:
+            return
+        lage = ["0%" if t == "0" else t for t in ebene("background-position", "0% 0%").split()]
+        fx, fy = _lage(lage, w - bw, h - bh) if lage else (0.0, 0.0)
+        bx, by = x + (w - bw) * fx, y + (h - bh) * fy
+        art = ebene("background-repeat", "repeat")
+        kacheln_x = art in ("repeat", "repeat-x", "space", "round") and bw < w
+        kacheln_y = art in ("repeat", "repeat-y", "space", "round") and bh < h
+        p.save()
+        p.setClipPath(form, Qt.ClipOperation.IntersectClip)
+        if kacheln_x or kacheln_y:                                  # Kachel einmal zeichnen, dann als Muster füllen
+            kachel = QImage(max(1, round(bw)), max(1, round(bh)), QImage.Format.Format_ARGB32_Premultiplied)
+            if kachel.isNull():                                     # Maße jenseits dessen, was ein Bild fasst
+                p.restore()
+                return
+            kachel.fill(0)
+            q = QPainter(kachel)
+            q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            _bild_malen(q, bild, QRectF(0, 0, kachel.width(), kachel.height()))
+            q.end()
+            muster = QBrush(kachel)
+            muster.setTransform(QTransform.fromTranslate(bx, by))
+            p.fillRect(QRectF(x if kacheln_x else bx, y if kacheln_y else by, w if kacheln_x else bw,
+                              h if kacheln_y else bh), muster)
+        else:
+            _bild_malen(p, bild, QRectF(bx, by, bw, bh))
+        p.restore()
 
     def _schatten(self, p, k, text, r):
         teile = nemicss.werte(text.split(",")[0])
@@ -395,11 +457,7 @@ class Maler:
         akzent = qfarbe(k.stil.get("accent-color", "#8b7cff")) or QColor(139, 124, 255)
         farbe = qfarbe(k.stil.get("color", "#000")) or QColor(0, 0, 0)
         if tag == "img":
-            bild = self.bilder(el) if self.bilder else None
-            if isinstance(bild, QImage) and not bild.isNull():
-                p.drawImage(QRectF(x, y, w, h), bild)
-            elif bild is not None and hasattr(bild, "render"):
-                bild.render(p, QRectF(x, y, w, h))
+            _bild_malen(p, self.bilder(el) if self.bilder else None, QRectF(x, y, w, h))
             return
         if tag in ("progress", "meter"):
             try:
@@ -510,6 +568,14 @@ def _laenge(v, bezug, fs, ctx):
 
 def _farbe_tupel(s):
     return nemicss.farbe(s.get("color", "#000"), (0, 0, 0, 255)) or (0, 0, 0, 255)
+
+
+def _bild_malen(p: QPainter, bild, ziel: QRectF) -> None:
+    if isinstance(bild, QImage):
+        if not bild.isNull():
+            p.drawImage(ziel, bild)
+    elif bild is not None and hasattr(bild, "render"):               # QSvgRenderer
+        bild.render(p, ziel)
 
 
 def bild_laden(daten: bytes, name: str):

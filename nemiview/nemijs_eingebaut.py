@@ -530,6 +530,13 @@ def einrichten(js) -> None:
                  "fromCodePoint": _code_punkte})
 
     # -- Number / Boolean ------------------------------------------------------------
+    def _gerundet(x: float, stellen: int) -> str:
+        """Kaufmännisch gerundet mit genau `stellen` Nachkommastellen, ohne Exponent."""
+        from decimal import ROUND_HALF_UP, Decimal, localcontext
+        with localcontext() as c:
+            c.prec = 450                               # 309 Stellen vor dem Komma, 100 danach
+            return format(Decimal(repr(x)).quantize(Decimal(1).scaleb(-stellen), rounding=ROUND_HALF_UP), "f")
+
     def _to_fixed(js_, t, a):
         x = zu_zahl(t)
         n = zu_ganz(_arg(a, 0))
@@ -539,9 +546,7 @@ def einrichten(js) -> None:
             return "NaN"
         if abs(x) >= 1e21:
             return zu_text(x)
-        from decimal import ROUND_HALF_UP, Decimal
-        return str(Decimal(repr(x)).quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP)) if n else \
-            str(int(Decimal(repr(x)).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+        return _gerundet(x, n) if n else str(int(_gerundet(x, 0)))
 
     def _to_precision(js_, t, a):
         x = zu_zahl(t)
@@ -550,7 +555,9 @@ def einrichten(js) -> None:
         p = zu_ganz(a[0])
         if not 1 <= p <= 100:
             js_.werfen("RangeError", "toPrecision: 1 bis 100 Stellen")
-        return f"{x:.{p}g}"
+        mantisse, _, e = f"{x:.{p - 1}e}".partition("e")
+        e = int(e)
+        return f"{mantisse}e{e:+d}" if e < -6 or e >= p else f"{x:.{p - 1 - e}f}"
 
     def _zahl_to_string(js_, t, a):
         x = zu_zahl(t)
@@ -586,12 +593,16 @@ def einrichten(js) -> None:
         if not math.isfinite(x):
             return zu_text(x)
         opt = _arg(a, 1)
-        stellen = None
-        if isinstance(opt, JSObject):
-            m = opt.props.get("maximumFractionDigits", opt.props.get("minimumFractionDigits"))
-            if isinstance(m, float) and math.isfinite(m):
-                stellen = max(0, min(20, int(m)))
-        text = f"{x:,.{stellen}f}" if stellen is not None else (f"{x:,.0f}" if x == int(x) else f"{x:,}")
+
+        def stellen(name):
+            m = opt.props.get(name) if isinstance(opt, JSObject) else None
+            return max(0, min(20, int(m))) if isinstance(m, float) and math.isfinite(m) else None
+        mindestens, hoechstens = stellen("minimumFractionDigits"), stellen("maximumFractionDigits")
+        if hoechstens is None:
+            hoechstens = max(3, mindestens or 0)
+        ganz, _, bruch = _gerundet(abs(x), hoechstens).partition(".")
+        bruch = bruch.rstrip("0").ljust(min(mindestens or 0, hoechstens), "0")
+        text = ("-" if x < 0 else "") + f"{int(ganz):,}" + (f".{bruch}" if bruch else "")
         if zu_text(_arg(a, 0)).startswith("en"):
             return text
         return text.replace(",", " ").replace(".", ",").replace(" ", ".")
@@ -620,7 +631,11 @@ def einrichten(js) -> None:
                 break
         if not n:
             return math.nan
-        return float(-int(n, b) if neg else int(n, b))
+        try:
+            wert = float(n) if b == 10 else float(int(n.lstrip("0") or "0", b))
+        except (OverflowError, ValueError):                 # jenseits von float bzw. der Ziffern-Grenze von int()
+            wert = math.inf
+        return -wert if neg else wert
 
     def _parse_float(js_, t, a):
         m = re.match(r"\s*([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|[+-]?Infinity)", zu_text(_arg(a, 0)))
@@ -754,7 +769,7 @@ def einrichten(js) -> None:
         if len(text) > 20_000_000:
             raise Grenze("JSON zu groß")
         try:
-            return _von_py(js_, json.loads(text))
+            return _von_py(js_, json.loads(text, parse_int=float))      # Riesenzahlen werden Infinity
         except (ValueError, RecursionError) as e:
             js_.werfen("SyntaxError", f"JSON.parse: {str(e)[:120]}")
 

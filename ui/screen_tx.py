@@ -1307,8 +1307,13 @@ class _ReaderScreen(_NemiModal):
 # „NemiCLI möchte ausführen“ steht direkt darüber im Verlauf und bleibt
 # lesbar – man muss ja sehen, was man freigibt.
 # ---------------------------------------------------------------------------
+_TIPP_SCHUTZ_S = 0.7                   # Tippt der Nutzer gerade, wählen Enter und Ziffern erst nach dieser Pause
+
+
 class _InlineSelect(Vertical, can_focus=True):
     """Frage + klickbare Knöpfe; Tastatur: ↑/↓/Tab · Enter · Esc = letzte · 1-9."""
+
+    schutz_bis = 0.0                   # setzt der Screen, wenn die Frage mitten ins Tippen fällt
 
     DEFAULT_CSS = """
     _InlineSelect { height: auto; background: #11131d; padding: 0 1; }
@@ -1358,15 +1363,26 @@ class _InlineSelect(Vertical, can_focus=True):
         self.sel = (self.sel + d) % len(self.options)
         self._draw()
 
+    def _noch_am_tippen(self) -> bool:
+        """Gehört die Taste noch zum Text, der gerade getippt wurde? Jede solche Taste verlängert den Schutz."""
+        jetzt = time.monotonic()
+        if jetzt >= self.schutz_bis:
+            return False
+        self.schutz_bis = jetzt + _TIPP_SCHUTZ_S
+        return True
+
     def action_choose(self) -> None:
-        self._done(self.options[self.sel][0])
+        if not self._noch_am_tippen():
+            self._done(self.options[self.sel][0])
 
     def action_cancel(self) -> None:
         esc_notstopp()                 # ESC in einer Rückfrage stoppt auch die Runde
         self._done(self.options[-1][0])
 
     def on_key(self, event: events.Key) -> None:
-        if event.key.isdigit() and event.key != "0":
+        if event.is_printable and self._noch_am_tippen():
+            event.stop()
+        elif event.key.isdigit() and event.key != "0":
             n = int(event.key) - 1
             if n < len(self.options):
                 event.stop()
@@ -1890,8 +1906,7 @@ class _NemiApp(App):
         """Kachel der Startseite (startseite.KACHELN): den Befehl abschicken wie getippt – nur diese festen."""
         import startseite
         if befehl in startseite.KACHEL_BEFEHLE and not self.nemi.busy and self.nemi._modal is None:
-            self.nemi._input.load_text(befehl)
-            self.nemi._submit(menue=True)
+            self.nemi._abschicken(befehl, menue=True)
 
     def action_musik(self, kennung: str, was: str) -> None:
         """Knöpfe der Musik-Karte (ui.musik_karte): abspielen, als Cover vorbereiten, Ordner öffnen."""
@@ -1907,7 +1922,7 @@ class _NemiApp(App):
             elif was == "ordner":
                 os.startfile(str(Path(pfad).parent))
             elif was == "cover" and self.nemi._input is not None:
-                self.nemi._input.load_text(f"Mach ein Cover von „{ui._songtitel(pfad)}“ im Stil ")
+                self.nemi._vorlegen(f"Mach ein Cover von „{ui._songtitel(pfad)}“ im Stil ")
                 self.nemi._input.move_cursor(self.nemi._input.document.end)
                 self.nemi._input.focus()
         except OSError as e:
@@ -1986,7 +2001,8 @@ class Screen:
         self.thinking_expanded = False
         self._last_thinking = None
         self._thinking_live = False
-        self._review_immer = False            # Prüffenster mit „Immer ja“ (F9)
+        self._denk_aufgabe = None             # zeigt gerade den Denktext (F2)
+        self._review_immer = False           # Prüffenster mit „Immer ja“ (F9)
         self._modal: str | None = None        # "select" | "text" | "review" | "thinking" | None
         self._chrome_stand: dict = {}         # zuletzt gesetzte Kopf-/Leisten-Texte und Rahmenfarbe
         # --- Übungsmodus (Leerlauf) ---
@@ -2018,7 +2034,9 @@ class Screen:
         self._aufgaben_details = False
         self._aufgaben_stand = None
         self._aufgaben_entwurf = ""             # Eingabetext beim Aufklappen
-        self._pending: list = []              # Blöcke, die vor dem Start gedruckt wurden
+        self._pending: list = []              # Blöcke, die noch nicht in den Verlauf konnten (vor dem Start)
+        self._vorlage = ""                    # zuletzt vorgegebener Eingabetext (Strg+K, Kachel, Inbox) …
+        self._entwurf = ""                    # … und was der Nutzer davor getippt hatte
         self._tx_theme_pushed = False
         self._follow = True                   # Verlauf hängt am unteren Ende?
         self._weich = _weich_gewuenscht()     # Blättern in kleinen Schritten statt in einem Sprung
@@ -2155,7 +2173,19 @@ class Screen:
             except Exception:
                 self._pending.append(renderable)
             return
+        self._nachtragen()
         self._mount_block(renderable)
+
+    def _nachtragen(self) -> None:
+        """Blöcke, die aus einem anderen Faden nicht ankamen, einhängen (nur im Faden der Oberfläche)."""
+        if not self._pending:
+            return
+        pending, self._pending = self._pending, []
+        for r in pending:
+            try:
+                self._mount_block(r)
+            except Exception:                       # ein nicht darstellbarer Block hält die übrigen nicht auf
+                pass
 
     def _zeitgeber(self, sekunden: float, fn) -> None:
         """app.set_timer auch aus Aufgaben, die vor der Oberfläche gestartet wurden (Einlese-Balken, Start-Takte):
@@ -2365,8 +2395,8 @@ class Screen:
         self._last_thinking = None
         self._thinking_live = False
         self.live_clear()
+        self._pending.clear()
         if self._log is None:
-            self._pending.clear()
             return
         for w in list(self._log.query(".block")):
             w.remove()
@@ -2447,6 +2477,8 @@ class Screen:
         import modes
         if modes.check_fuse():
             ui.warn(modes.fuse_message())
+        self._nachtragen()
+        self._nachgereichtes_anstossen()
         self._lebenszeichen()
         if self.helfer_aktiv > 0:
             self._pulse_on = int(time.time() * 2) % 2 == 0      # halbe Sekunde hell/dunkel
@@ -2644,7 +2676,7 @@ class Screen:
             self._refresh_chrome()
             if e is None or self._input is None:
                 return
-            self._input.load_text(e.befehl)
+            self._vorlegen(e.befehl)
             self._input.move_cursor((0, e.cursor) if e.cursor >= 0 else self._input.document.end)
             self._input.focus()
             if not e.braucht_eingabe:
@@ -2862,6 +2894,7 @@ class Screen:
     def _on_text_changed(self) -> None:
         self._last_input = time.monotonic()
         self._stop_practice()
+        self._entwurf_zurueck()
         try:
             self._input.styles.height = self._input_height()
         except Exception:
@@ -2877,9 +2910,35 @@ class Screen:
         """Text in die Eingabe (Kompass-Klick) – abgeschickt wird erst mit Enter."""
         if self._input is None or self._modal is not None:
             return
-        self._input.load_text(text)
+        if self._input.text.startswith("/"):        # angefangener Befehl: der Klick vervollständigt ihn
+            self._input.load_text(text)
+        else:
+            self._vorlegen(text)
         self._input.move_cursor(self._input.document.end)
         self._input.focus()
+
+    def _vorlegen(self, text: str) -> None:
+        """Vorgegebenen Text in die Eingabe legen. Schon Getipptes wartet und steht wieder da, sobald die Vorlage
+        abgeschickt oder gelöscht ist."""
+        alt = self._input.text
+        if alt.strip() and alt != self._vorlage:
+            self._entwurf = "\n".join(t for t in (self._entwurf, alt) if t)
+        self._vorlage = text
+        self._input.load_text(text)
+
+    def _entwurf_zurueck(self) -> None:
+        """In die leere Eingabe zurücklegen, was vor einer Vorlage dort stand."""
+        if self._input.text:
+            return
+        entwurf, self._entwurf, self._vorlage = self._entwurf, "", ""
+        if entwurf:
+            self._input.load_text(entwurf)
+            self._input.move_cursor(self._input.document.end)
+
+    def _abschicken(self, text: str, menue: bool = False) -> None:
+        """Vorgegebenen Text wie getippt abschicken; der angefangene Text des Nutzers bleibt erhalten."""
+        self._vorlegen(text)
+        self._submit(menue)
 
     def _candidates(self, text: str) -> list:
         if not text.startswith("/") or "\n" in text:
@@ -3011,6 +3070,7 @@ class Screen:
                 self._nachreichen(text)
             return
         self._input.load_text("")
+        self._entwurf_zurueck()
         self._comp_base = None
         self._update_completions()
         if not text.strip():
@@ -3028,6 +3088,7 @@ class Screen:
                     "fertig ist.")
             return
         self._input.load_text("")
+        self._entwurf_zurueck()
         self._follow = True
         self._echo_user(text)
         ui.info("📨 Der Befehl läuft, sobald die KI fertig ist." if dazwischen.ist_befehl(text) else
@@ -3053,6 +3114,15 @@ class Screen:
             return
         if (text := dazwischen.naechste()):
             self._zug_starten(text, nutzer=True)
+
+    def _nachgereichtes_anstossen(self) -> None:
+        """Im Takt: War am Ende des Zuges ein Fenster oder eine Übung offen, geht Nachgereichtes danach los."""
+        if self.busy or self._zug_aktiv or self._modal is not None or self.handler is None:
+            return
+        try:
+            self._nachgereichtes_weiter()
+        except Exception as e:
+            ui.error(f"Nachgereichte Nachricht: {klar(e)}")
 
     def _zug_starten(self, text: str, nutzer: bool = False, menue: bool = False) -> None:
         """Eine Nachricht an die KI geben und ihren Zug laufen lassen (getippt oder vom Wecker).
@@ -3115,7 +3185,11 @@ class Screen:
             from wache import erinnerungen as ER
             import persoenlichkeiten as PS
             import kugelform                       # als Kugel: die für den Nutzer zeigt sie
-            faellig = ER.abholen(terminal=True, wer=PS.active().name, nur="ki" if kugelform.ist_kugel() else "")
+            # Ihre eigenen nur, wenn sie gleich drankommt: Abgeholtes steht in keiner Datei mehr und ginge beim
+            # Schließen verloren.
+            frei = not (self._wecker or self.busy or self._modal is not None or self.handler is None)
+            faellig = ER.abholen(terminal=True, wer=PS.active().name, nur="ki" if kugelform.ist_kugel() else "",
+                                 ki_max=1 if frei else 0)
         except Exception:
             return
         for d in faellig:
@@ -3168,19 +3242,19 @@ class Screen:
             self._inbox_stamp = now
             try:                                    # Klick aufs Wache-Symbol: fester Befehl, kein Text von außen
                 if self.handler is not None and K.wache_fenster_abholen():
-                    asyncio.get_running_loop().create_task(self.handler(self.ctx, "/wache fenster"))
+                    asyncio.get_running_loop().create_task(self._fester_befehl("/wache fenster"))
             except Exception:
                 pass
             try:                                    # Klick auf die Office-Verknüpfung: fester Befehl
                 import officelink as _OL
                 if self.handler is not None and _OL.abholen():
-                    asyncio.get_running_loop().create_task(self.handler(self.ctx, "/office desktop"))
+                    asyncio.get_running_loop().create_task(self._fester_befehl("/office desktop"))
             except Exception:
                 pass
             try:                                    # Werkzeug atelier_oeffnen der KI: fester Befehl
                 import atelier as _AT
                 if self.handler is not None and _AT.abholen():
-                    asyncio.get_running_loop().create_task(self.handler(self.ctx, "/atelier"))
+                    asyncio.get_running_loop().create_task(self._fester_befehl("/atelier"))
             except Exception:
                 pass
             if self.busy or self._modal is not None:
@@ -3202,8 +3276,15 @@ class Screen:
             # Nur Aufträge in der Form des Kontextmenüs gehen unverändert durch, alles andere gerahmt.
             text, geprueft = K.inbox_auftrag(text)
             ui.info("📥 Auftrag aus dem Kontextmenü" + ("" if geprueft else " (Herkunft ungeprüft)"))
-            self._input.load_text(text)
-            self._submit()
+            self._abschicken(text)
+
+    async def _fester_befehl(self, befehl: str) -> None:
+        """Ein Befehl ohne Eingabe (Klick auf Symbol oder Verknüpfung). Er darf auch während der Arbeit kommen;
+        scheitert er, etwa an einer offenen Rückfrage, steht das im Chat."""
+        try:
+            await self.handler(self.ctx, befehl)
+        except Exception as e:
+            ui.warn(f"{befehl}: {klar(e)}")
 
     def _lebenszeichen_schreiben(self, K) -> None:
         try:
@@ -3231,8 +3312,7 @@ class Screen:
         """--sag: Text ins Eingabefeld und abschicken, sobald die Oberfläche steht."""
         text, self.start_text = self.start_text, None
         if text and not self.busy:
-            self._input.load_text(text)
-            self._submit()
+            self._abschicken(text)
 
     def _on_escape(self) -> None:
         self._last_input = time.monotonic()
@@ -3273,11 +3353,24 @@ class Screen:
         self._refresh_chrome()
 
     async def _show_thinking(self) -> None:
+        if self._modal is not None:                   # F2 doppelt gedrückt
+            return
+        self._denk_aufgabe = asyncio.current_task()
+        fenster = _ReaderScreen(self._last_thinking["text"], review=False)
         try:
-            await self._modal_run("thinking",
-                                  _ReaderScreen(self._last_thinking["text"], review=False))
+            await self._modal_run("thinking", fenster)
         except RuntimeError:
             pass
+
+    async def _denktext_schliessen(self) -> bool:
+        """Vor einer Rückfrage: den offenen Denktext schließen (True) – Rückfragen und Menüs bleiben offen."""
+        if self._modal != "thinking" or self._denk_aufgabe is None:
+            return False
+        fenster = self.app.screen
+        if isinstance(fenster, _ReaderScreen) and not fenster.review:
+            fenster.dismiss(False)
+        await asyncio.wait({self._denk_aufgabe})      # erst danach ist die Eingabe wieder frei
+        return True
 
     # -- Übungsmodus (Leerlauf) – unverändert übernommen ----------------------
     def _stop_practice(self) -> bool:
@@ -3301,7 +3394,10 @@ class Screen:
                 continue
             if time.monotonic() - self._last_input < self._idle_after:
                 continue
-            await self._start_practice()
+            try:
+                await self._start_practice()
+            except RuntimeError:                    # eine andere Rückfrage kam zuvor: beim nächsten Leerlauf wieder
+                self._last_input = time.monotonic()
 
     async def _start_practice(self) -> None:
         prov = M.split_ref(self.ctx.model or "")[0]
@@ -3412,6 +3508,7 @@ class Screen:
     async def _inline_run(self, kind: str, make_widget):
         """Auswahl/Texteingabe im Eingaberahmen: das Eingabefeld weicht solange,
         der Verlauf darüber bleibt komplett sichtbar."""
+        gelesen = await self._denktext_schliessen()
         if self._modal is not None:
             raise RuntimeError("Eine andere Rückfrage ist bereits geöffnet.")
         fut = asyncio.get_running_loop().create_future()
@@ -3421,6 +3518,9 @@ class Screen:
                 fut.set_result(result)
 
         widget = make_widget(_done)
+        # Im Denktext blättert Enter: auch dort darf die Taste nicht als Antwort zählen.
+        if gelesen or (self._input.text.strip() and time.monotonic() - self._last_input < 1.5):
+            widget.schutz_bis = time.monotonic() + _TIPP_SCHUTZ_S
         self._modal = kind
         self._input.display = False
         self._complete.display = False
@@ -3446,6 +3546,7 @@ class Screen:
 
     async def review_action(self, title: str, preview: str, immer: bool = False) -> bool | str:
         """Vollständige Aktionsvorschau: F8 gibt diese Aktion frei, mit immer=True liefert F9 "immer"."""
+        await self._denktext_schliessen()
         self._review_immer = immer
         antwort = await self._modal_run("review", _ReaderScreen(f"{title}\n\n{preview}", review=True, immer=immer))
         return "immer" if immer and antwort == "immer" else antwort is True

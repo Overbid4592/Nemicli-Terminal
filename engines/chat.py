@@ -35,6 +35,7 @@ import pricing
 # Prompt-Caching: Werkzeuge und Systemprompt bleiben über die Runden gleich und werden aus dem Cache gelesen
 # (Lesen kostet ein Zehntel). Was sich je Runde ändert, hängt an der Nachricht.
 CACHE = {"type": "ephemeral"}
+FAEHIGKEITEN_S = 5.0         # so lange wartet die Frage nach den Fähigkeiten des Modells
 
 
 def _claude_content(text: str, images: list[str] | None):
@@ -131,9 +132,32 @@ class Chat:
         # Gedächtnis-Treffer und nachgereichte Anleitungen je Nachricht (id → (Nachricht, Text)). Sie bleiben an
         # ihrer Nachricht: der gesendete Verlauf wächst nur am Ende und kommt aus dem Prompt-Cache.
         self._vorsaetze: dict[int, tuple[dict, str]] = {}
+        self._gefragt, self._faehig = False, None  # was das Modell annimmt (_aufwand)
         self._kette_leeren()
 
-    denkt_selbst = True                            # adaptives Thinking ist immer an
+    denkt_selbst = True                            # adaptives Thinking, solange das Modell es annimmt
+
+    async def _aufwand(self, stufe: str) -> dict:
+        """output_config für diese Denkstufe, passend zum Modell: ältere Modelle lehnen effort, einzelne Stufen
+        oder adaptives Thinking mit 400 ab. Die Models-API sagt es (einmal gefragt); ohne Auskunft gilt alles."""
+        if not self._gefragt:
+            self._gefragt = True
+            try:
+                info = await self.client.with_options(max_retries=0).models.retrieve(
+                    self.model, timeout=FAEHIGKEITEN_S)
+                self._faehig = info.capabilities
+                if self._faehig is not None and not self._faehig.thinking.types.adaptive.supported:
+                    self.denkt_selbst = False
+            except Exception:
+                pass
+        e = getattr(self._faehig, "effort", None)
+        if e is None:
+            return {"output_config": {"effort": stufe}}
+        if not e.supported:
+            return {}
+        if not getattr(getattr(e, stufe, None), "supported", False):
+            stufe = "high"                         # Vorgabe der API
+        return {"output_config": {"effort": stufe}}
 
     def reset(self) -> None:
         self.messages = []
@@ -167,7 +191,10 @@ class Chat:
     def _api_verlauf(self, user_text: str) -> list[dict]:
         """Verlauf für die API: Text, nur die laufende Werkzeug-Kette mit echten Blöcken."""
         if self._offen and self._kette is not None and user_text.startswith("Ergebnis von '"):
-            self._kette.append({"role": "user", "content": ergebnisse_zuordnen(user_text, self._offen)})
+            inhalt = self.messages[-1].get("content") if self.messages else None
+            bilder = [b for b in inhalt if b.get("type") == "image"] if isinstance(inhalt, list) else []
+            self._kette.append({"role": "user",      # Bilder eines Werkzeugs hinter die tool_result-Blöcke
+                                "content": ergebnisse_zuordnen(user_text, self._offen) + bilder})
             self._offen = []
             return self.messages[:self._kette_ab] + self._kette
         self._kette_leeren()
@@ -188,7 +215,7 @@ class Chat:
             system=system,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=2048,
-            extra_body={"output_config": {"effort": "low"}},  # Helfer: schnell & günstig
+            extra_body=await self._aufwand("low"),            # Helfer: schnell & günstig
         )
         return "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
 
@@ -196,13 +223,14 @@ class Chat:
         """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` so viel wie der
         Haupt-Agent; abgeschnitten ergibt (Text, True) statt stillschweigend halber Aktionen."""
         system = persona.mit_gesetzbuch(system)
-        r = await self.client.messages.create(
+        async with self.client.messages.stream(       # ohne Stream lehnt das SDK so große Antworten ab
             model=self.model,
             system=system,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=32000 if mehr else 16000,
-            extra_body={"output_config": {"effort": "low"}},
-        )
+            extra_body=await self._aufwand("low"),
+        ) as strom:
+            r = await strom.get_final_message()
         text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
         return text, getattr(r, "stop_reason", "") == "max_tokens"
 
@@ -215,13 +243,14 @@ class Chat:
             system=system,
             messages=messages,
             max_tokens=4096,
-            extra_body={"output_config": {"effort": "low"}},  # Helfer: schnell & günstig
+            extra_body=await self._aufwand("low"),            # Helfer: schnell & günstig
         )
         return "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
 
     async def stream(self, user_text: str, images: list[str] | None = None) -> AsyncIterator[dict]:
         self.messages.append({"role": "user", "content": _claude_content(user_text, images)})
         self.abgeschnitten = False                     # für /staerke auto: die Hauptschleife schaltet dann höher
+        self.gefiltert = False                         # abgelehnt: eine leere Antwort nicht noch einmal anfragen
 
         # Verlauf kürzen – sonst wächst er hier (anders als bei cloud/local)
         # unbegrenzt weiter und kostet mit jedem Zug mehr.
@@ -242,10 +271,11 @@ class Chat:
 
         # Thinking + Stärke über extra_body -> kompatibel mit allen SDK-Versionen
         extra_body = {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": M.effort_for(self.strength)},
+            **await self._aufwand(M.effort_for(self.strength)),
             "cache_control": CACHE,                 # dritter Cache-Punkt: der Verlauf bis zur neuen Nachricht
         }
+        if self.denkt_selbst:
+            extra_body["thinking"] = {"type": "adaptive", "display": "summarized"}
 
         system_prompt = [{"type": "text", "cache_control": CACHE,
                            "text": await persona.build_system_prompt_async("", kompakt_fuer_lokal=schlank,
@@ -289,9 +319,12 @@ class Chat:
                             break
                 final = None if schleife else await stream.get_final_message()
         except Exception:
-            # Bei einem Fehler den angehängten User-Eintrag entfernen,
-            # damit der Verlauf konsistent bleibt, dann weiterreichen.
-            if self.messages and self.messages[-1]["role"] == "user":
+            # Verlauf konsistent halten: mit angezeigtem Teiltext bleiben Frage und Teiltext stehen,
+            # sonst fällt der angehängte User-Eintrag wieder heraus.
+            if full.strip():
+                self._kette_leeren()
+                self.messages.append({"role": "assistant", "content": full})
+            elif self.messages and self.messages[-1]["role"] == "user":
                 self.messages.pop()
             raise
 
@@ -307,6 +340,7 @@ class Chat:
             return
         aufrufe = [b for b in final.content if getattr(b, "type", "") == "tool_use"]
         self.abgeschnitten = getattr(final, "stop_reason", "") == "max_tokens"
+        self.gefiltert = getattr(final, "stop_reason", "") == "refusal"
         if aufrufe and getattr(final, "stop_reason", "") == "max_tokens":
             # Am Längenlimit abgerissen: der letzte Aufruf hat womöglich nur halbe Felder (z. B. eine
             # halbe Datei als Inhalt) – nichts davon ausführen.

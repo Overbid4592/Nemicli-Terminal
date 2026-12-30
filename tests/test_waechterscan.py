@@ -159,6 +159,24 @@ class Bericht(_Ordner):
         self.assertIn(str(pfad), WS.nachricht_fuer(pfad, erg))
 
 
+    def test_name_mit_ungueltigem_zeichen(self):
+        import sqlite3
+        from wache.zeichen import Verbindung
+        kaputt = "C:\\x\\a\ud800.exe"
+        c = sqlite3.connect(":memory:", factory=Verbindung)
+        self.addCleanup(c.close)
+        c.executescript(VS.SCHEMA)
+        self.assertEqual((False, ""), WS._vollscan_stand(c, kaputt))
+        erg = WS.Ergebnis(pfade=[kaputt], luecken=[(kaputt, "gesperrt")])
+        self.assertIn("a\\ud800.exe", WS.bericht_speichern(erg, self.o).read_text(encoding="utf-8"))
+        with mock.patch.object(WS, "_vollscan_verbinden", return_value=None), \
+                mock.patch.object(WS, "_schutzliste", return_value=None), \
+                mock.patch.object(WS, "dateien", return_value=[("a", None), ("b", None)]), \
+                mock.patch.object(WS, "pruefen", side_effect=[ValueError("x"), WS.Fund("b")]):
+            erg = WS.laufen(["a"])
+        self.assertEqual((["b"], ["a"]), ([f.pfad for f in erg.funde], [p for p, _g in erg.luecken]))
+
+
 class Menue(unittest.TestCase):
     def test_befehle_und_eintraege(self):
         import kontextmenue as K
@@ -227,6 +245,23 @@ class Fenster(_Ordner):
             f.fragen()
         self.assertIn("Wächter-Scan", weiter.call_args[0][0])
         self.assertFalse(f.fragen_k.isEnabled())
+
+    def test_fehler_im_lauf_und_beim_bericht_verschweigt_keine_funde(self):
+        waechterscan_fenster.app_vorbereiten("NemiCLI.Test")
+        f = waechterscan_fenster.ScanFenster([str(self.o)], starten=False)
+        rot = WS.Fund("C:\\x\\rechnung.pdf.exe")
+        rot.melden(WS.ROT, "doppelte Endung")
+
+        def laufen(pfade, *, abbruch, fortschritt, erg):
+            erg.funde.append(rot)
+            raise RuntimeError("Abbruch mittendrin")
+        with mock.patch.object(WS, "laufen", laufen), mock.patch.object(WS, "hintergrundmodus"), \
+                mock.patch.object(WS, "bericht_speichern", side_effect=ValueError("x")):
+            f._lauf()
+        texte = [f.liste.item(i).text() for i in range(f.liste.count())]
+        self.assertIn("nicht fertig", texte[0])
+        self.assertTrue(texte[1].startswith("🔴"))
+        self.assertIn("nicht gespeichert", f.stand.text())
 
 
 if __name__ == "__main__":

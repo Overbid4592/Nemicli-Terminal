@@ -475,7 +475,7 @@ def parse_opts(text: str) -> dict:
     take(r'--model\s+"([^"]+)"', lambda v: {"model": v})
     take(r'--model\s+(\S+)', lambda v: {"model": v})
     take(r'--steps\s+(\d+)', lambda v: {"steps": max(1, min(150, int(v)))})
-    take(r'--cfg\s+([\d.]+)', lambda v: {"cfg": max(1.0, min(30.0, float(v)))})
+    take(r'--cfg\s+(\d*[.,]?\d+)', lambda v: {"cfg": max(1.0, min(30.0, float(v.replace(",", "."))))})
     take(r'--seed\s+(\d+)', lambda v: {"seed": int(v)})
     take(r'--size\s+(\d+x\d+)', lambda v: {"size": tuple(int(x) for x in v.lower().split("x"))})
     take(r'--sampler\s+(\S+)', lambda v: {"sampler": v.lower()})

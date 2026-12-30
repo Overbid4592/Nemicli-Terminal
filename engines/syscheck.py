@@ -172,23 +172,17 @@ def torch_plan(gpu: dict | None = None, cap: str = "", installiert: float | None
                 "cmd": f"pip3 install torch torchvision --index-url {_TORCH_URL}{kanal}",
                 "extra": extra, "warnung": warn}
 
-    if vendor == "amd":
-        return {"ok": True, "kanal": "directml", "grund":
-                "AMD unter Windows: ROCm gibt es nur für Linux",
-                "cmd": "pip3 install torch-directml",
-                "extra": extra,
-                "warnung": "AMD auf Windows läuft über DirectML – langsamer und nicht überall stabil."}
-
-    if vendor == "intel":
-        return {"ok": True, "kanal": "cpu",
-                "grund": "Intel-Grafik: läuft praktisch auf der CPU",
-                "cmd": f"pip3 install torch torchvision --index-url {_TORCH_URL}cpu",
-                "extra": extra,
-                "warnung": "Bilder malen dauert damit sehr lange."}
-
-    return {"ok": True, "kanal": "cpu", "grund": "keine nutzbare Grafikkarte gefunden",
-            "cmd": f"pip3 install torch torchvision --index-url {_TORCH_URL}cpu", "extra": extra,
-            "warnung": "Ohne Grafikkarte dauert ein Bild mehrere Minuten."}
+    # AMD und Intel: Die Bild-Motoren rechnen nur mit CUDA oder CPU, ein anderer torch-Bau brächte ihnen nichts.
+    if vendor in ("amd", "intel"):
+        grund = f"{'AMD' if vendor == 'amd' else 'Intel'}-Grafik: Bilder malen läuft auf der CPU"
+        warnung = ("Bilder malen dauert auf der CPU sehr lange. Chatten mit lokalen Modellen kann die Grafikkarte "
+                   "trotzdem beschleunigen: /llamacpp holen (llama.cpp mit Vulkan).")
+    else:
+        grund, warnung = "keine nutzbare Grafikkarte gefunden", "Ohne Grafikkarte dauert ein Bild mehrere Minuten."
+    if gpu.get("hinweis"):
+        grund = f"{gpu['hinweis']} – erst beheben, dann erneut prüfen. Bis dahin: CPU"
+    return {"ok": True, "kanal": "cpu", "grund": grund,
+            "cmd": f"pip3 install torch torchvision --index-url {_TORCH_URL}cpu", "extra": extra, "warnung": warnung}
 
 
 # ===========================================================================
@@ -355,31 +349,37 @@ def report(deep: bool = True) -> dict:
 
 def todo(rep: dict) -> list[str]:
     """Kurze Liste: was fehlt noch? (Klartext, in der Reihenfolge sinnvoll)"""
-    out: list[str] = []
+    return [text for _art, text in todo_arten(rep)]
+
+
+def todo_arten(rep: dict) -> list[tuple[str, str]]:
+    """todo() mit Art: modell · bild (beides freiwillig) · torch · torchbau (kennt die Karte nicht) ·
+    pakete · platz."""
+    out: list[tuple[str, str]] = []
     st = rep["stock"]
     if not st["ollama"] and not st.get("gguf"):
-        out.append("Kein lokales Modell: eine GGUF-Datei in einen Ordner unter KI-Modelle/KI-Chat/Chatmodell/ legen "
-                   "(eigener Motor) oder Ollama einrichten (/model).")
+        out.append(("modell", "Kein lokales Modell: eine GGUF-Datei in einen Ordner unter KI-Modelle/KI-Chat/Chatmodell/ legen "
+                   "(eigener Motor) oder Ollama einrichten (/model)."))
     if st["bildmodelle"] == 0:
-        out.append(f"Zum Bilder-Malen fehlt ein Krea-2-Modell in {st['bild_ordner']} "
-                   "(siehe LIES-MICH dort).")
+        out.append(("bild", f"Zum Bilder-Malen fehlt ein Krea-2-Modell in {st['bild_ordner']} "
+                   "(siehe LIES-MICH dort)."))
     t = rep["torch"]
     if not t.get("da"):
-        out.append("torch ist nicht installiert – ohne das kann NemiCLI keine "
-                   "Bilder malen. Befehl steht oben.")
+        out.append(("torch", "torch ist nicht installiert – ohne das kann NemiCLI keine "
+                   "Bilder malen. Befehl steht oben."))
     else:
         # Nur, wenn torch wirklich geprüft wurde: die schnelle Prüfung (deep=False) kennt „gpu_nutzbar“ nicht.
         if "gpu_nutzbar" in t and not t["gpu_nutzbar"] and rep["gpu"].get("vendor") == "nvidia":
-            out.append("torch sieht deine Grafikkarte nicht – es rechnet auf der "
-                       "CPU. Mit dem Befehl oben neu installieren.")
+            out.append(("torch", "torch sieht deine Grafikkarte nicht – es rechnet auf der "
+                       "CPU. Mit dem Befehl oben neu installieren."))
         if rep.get("torch_passt") is False:
-            out.append(f"Dein torch kennt {rep['sm']} nicht (deine Karte ist zu neu "
-                       "für diese torch-Version). Befehl oben nutzen.")
+            out.append(("torchbau", f"Dein torch kennt {rep['sm']} nicht (deine Karte ist zu neu "
+                       "für diese torch-Version). Befehl oben nutzen."))
     if rep["transformers_ok"] is False:
-        out.append("transformers ist älter als 5.10 (bekannte Sicherheitslücken) – "
-                   "/update räumt es auf.")
+        out.append(("pakete", "transformers ist älter als 5.10 (bekannte Sicherheitslücken) – "
+                   "/update räumt es auf."))
     if st["frei_gb"] and st["frei_gb"] < 20:
-        out.append(f"Nur noch {st['frei_gb']} GB frei – Modelle brauchen viel Platz.")
+        out.append(("platz", f"Nur noch {st['frei_gb']} GB frei – Modelle brauchen viel Platz."))
     return out
 
 

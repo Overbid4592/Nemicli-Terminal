@@ -9,6 +9,7 @@ nie aus innerHTML. Jede Änderung setzt `dok.geaendert` – das Fenster zeichnet
 from __future__ import annotations
 
 import html
+import posixpath
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -109,6 +110,10 @@ class Element(Knoten):
 
     # -- Baum ------------------------------------------------------------------
     def anhaengen(self, k: Knoten, vor: Knoten | None = None):
+        if isinstance(k, Element) and k.tag == "#fragment":        # DocumentFragment: nur die Kinder ziehen um
+            for kind in list(k.kinder):
+                self.anhaengen(kind, vor)
+            return
         if isinstance(k, Element) and (k is self or k.enthaelt(self)):
             raise JSFehler(self.dok.js.fehler("Error", "Ein Element kann sich nicht selbst enthalten"))
         if k.eltern is not None:
@@ -306,7 +311,7 @@ class Element(Knoten):
             self.attrs[_ATTR_ALS_EIGENSCHAFT[key]] = zu_text(wert)
             d.aendern()
         elif key == "style":
-            self.stil_js = {n: w for n, w, _i in nemicss.deklarationen(zu_text(wert))}
+            self.stil_js = nemicss.stil_eigenschaften(zu_text(wert))
             d.aendern()
         elif key == "selectedIndex" and self.tag == "select":
             opts = [o for o in self.alle() if o.tag == "option"]
@@ -593,7 +598,7 @@ class StilObjekt(Wirt):
 
     def js_set(self, key, wert, js):
         if key == "cssText":
-            self.el.stil_js = {n: w for n, w, _i in nemicss.deklarationen(zu_text(wert))}
+            self.el.stil_js = nemicss.stil_eigenschaften(zu_text(wert))
         else:
             name = self._css_name(key)
             text = zu_text(wert) if wert is not None and wert is not UNDEF else ""
@@ -721,7 +726,7 @@ class Dokument(Element):
                 f = f.eltern
             return False
         if pseudo == "active":
-            return el is self.gedrueckt
+            return self.gedrueckt is not None and el.enthaelt(self.gedrueckt)
         return False
 
     @property
@@ -755,21 +760,33 @@ class Dokument(Element):
         return UNDEF
 
     def klick(self, el):
-        if "disabled" in el.attrs:
+        """Klick auf el; die Wirkung (umschalten, absenden, Feld zum label) hat das nächste Bedienelement darüber –
+        getroffen wird oft nur das Bild oder der Text darin."""
+        ziel_el = el                                               # hier kommt das click-Ereignis an
+        while el is not None and el.tag not in ("button", "input", "select", "textarea", "label"):
+            el = el.eltern_element()
+        if "disabled" in ziel_el.attrs or (el is not None and "disabled" in el.attrs):
             return UNDEF
-        ev = Ereignis("click", el)
-        self.ausloesen(el, ev)
+        umschalten = el is not None and el.tag == "input" and el.attrs.get("type") in ("checkbox", "radio")
+        vorher = []
+        if umschalten:                                             # vor dem Ereignis: click-Hörer lesen den neuen Stand
+            gruppe = el.attrs.get("name") if el.attrs.get("type") == "radio" else None
+            betroffen = [r for r in self.alle() if r.tag == "input" and r.attrs.get("type") == "radio"
+                         and r.attrs.get("name") == gruppe] if gruppe else []          # ohne name: keine Gruppe
+            vorher = [(r, r.checked) for r in dict.fromkeys([el, *betroffen])]
+            neu = True if el.attrs.get("type") == "radio" else not el.checked
+            for r in betroffen:
+                r.checked = False
+            el.checked = neu
+        ev = Ereignis("click", ziel_el)
+        self.ausloesen(ziel_el, ev)
         if ev.abgebrochen:
+            for r, stand in vorher:                                # preventDefault: wie zuvor
+                r.checked = stand
             return UNDEF
-        if el.tag == "input" and el.attrs.get("type") in ("checkbox", "radio"):
-            if el.attrs.get("type") == "radio":
-                gruppe = el.attrs.get("name")
-                for r in self.alle() if gruppe else ():          # ohne name: keine Gruppe
-                    if r.tag == "input" and r.attrs.get("type") == "radio" and r.attrs.get("name") == gruppe:
-                        r.checked = False
-                el.checked = True
-            else:
-                el.checked = not el.checked
+        if el is None:
+            return UNDEF
+        if umschalten:
             self.ausloesen(el, Ereignis("input", el))
             self.ausloesen(el, Ereignis("change", el))
             self.aendern()
@@ -880,6 +897,20 @@ class Dokument(Element):
 # HTML lesen
 # ---------------------------------------------------------------------------
 
+def _bilder_ab(css: str, href: str) -> str:
+    """url(…) einer CSS-Datei im Unterordner auf den App-Ordner beziehen (in CSS gelten sie ab der CSS-Datei)."""
+    ordner = posixpath.dirname(href.split("?")[0].replace("\\", "/"))
+    if not ordner:
+        return css
+
+    def neu(m):
+        ziel = m.group(2).strip()
+        if re.match(r"[a-z][a-z0-9+.-]*:|[/\\#]", ziel, re.I):
+            return m.group(0)
+        return f'url("{posixpath.normpath(posixpath.join(ordner, ziel))}")'
+    return re.sub(nemicss.URL, neu, css)
+
+
 class _Leser(HTMLParser):
     def __init__(self, dok: Dokument, wurzel: Element, fragment: bool):
         super().__init__(convert_charrefs=True)
@@ -918,7 +949,7 @@ class _Leser(HTMLParser):
         if tag == "link" and "stylesheet" in a.get("rel", "").lower():
             daten = self.dok.datei(a.get("href", ""))
             if daten is not None:
-                self.dok.css_texte.append(daten.decode("utf-8", "replace"))
+                self.dok.css_texte.append(_bilder_ab(daten.decode("utf-8", "replace"), a.get("href", "")))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)

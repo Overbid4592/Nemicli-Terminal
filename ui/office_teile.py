@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QMenu, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemDelegate, QAbstractItemView, QDialog, QFrame, QHBoxLayout,
+                               QLabel, QLayout, QMenu, QToolButton, QVBoxLayout, QWidget)
 
 from design import FARBE, farbe, schrift
 
@@ -377,6 +377,15 @@ class Statuszeile(QFrame):
 
     def rechts(self, text: str) -> None:
         self.rechts_lb.setText(text)
+
+
+def editor_uebernehmen(ansicht) -> None:
+    """Offenen Zelleditor einer Tabellenansicht übernehmen: Strg+S und Schließen nehmen ihm den Fokus nicht."""
+    i = ansicht.currentIndex()
+    if ansicht.state() == QAbstractItemView.State.EditingState and i.isValid() and \
+            (editor := ansicht.indexWidget(i)) is not None:
+        ansicht.commitData(editor)
+        ansicht.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
 
 
 def melden(parent=None) -> Statuszeile:

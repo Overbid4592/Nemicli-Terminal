@@ -37,6 +37,9 @@ class Message:
     danach: Optional[List[Tuple[str, bool]]] = None
     # Material zum Lesen statt Anweisung (Werkzeug-Ergebnis); LLMON stellt es als data-Block dar
     fremd: bool = False
+    # Zu `ids`: war das Denken bei der Erzeugung an?  Der Kopf vor den Tokens muss derselbe sein wie damals,
+    # sonst steht die Antwort in einem nie geschlossenen Denkblock.  None: wie der aktuelle Schalter
+    denkend: Optional[bool] = None
 
 
 IMAGE_MARKS = {                                   # Anfang, Platzhalter, Ende
@@ -161,6 +164,10 @@ class ChatFormatter:
             else:
                 ids += [b] + [p] * int(img.shape[0]) + [e]
         return ids
+
+    def _denkend(self, m: Message) -> bool:
+        """Mit welchem Denk-Schalter die Tokens (`ids`) dieser Antwort entstanden."""
+        return self.thinking if m.denkend is None else m.denkend
 
     @property
     def opens_thinking(self) -> bool:
@@ -376,7 +383,8 @@ class ChatFormatter:
         """Ling / Bailing V3: <role>NAME</role> ... <|role_end|>; der erste System-Turn endet mit
         "detailed thinking on|off", frühere Antworten tragen einen leeren Think-Block."""
         denken = "detailed thinking " + ("on" if self.thinking else "off")
-        oeffnen = ("\n", "<think>") if self.thinking else ("\n", "<think>", "</think>")
+        def oeffnen(an):
+            return ("\n", "<think>") if an else ("\n", "<think>", "</think>")
         ende = self._stuecke(("<|role_end|>",))
         ids: List[int] = []
         rest = list(messages)
@@ -398,7 +406,7 @@ class ChatFormatter:
             ids += self._stuecke(("<role>", rolle, "</role>"))
             if m.role == "assistant":
                 if m.ids is not None:
-                    ids += self._stuecke(oeffnen) + list(m.ids)
+                    ids += self._stuecke(oeffnen(self._denkend(m))) + list(m.ids)
                 else:
                     inhalt = m.content.split("</think>")[-1].lstrip("\n") if "</think>" in m.content else m.content
                     ids += self._stuecke(("\n", "<think>", "</think>")) + self._inhalt(m, inhalt, strip=False)
@@ -406,7 +414,7 @@ class ChatFormatter:
                 ids += self._inhalt(m, strip=False)
             ids += ende
         if gen:
-            ids += self._stuecke(("<role>", "ASSISTANT", "</role>") + oeffnen)
+            ids += self._stuecke(("<role>", "ASSISTANT", "</role>") + oeffnen(self.thinking))
         return ids
 
     # Inkling 2: Denkstärke 0 schaltet das Denken ab, 0.9 ist die Vorgabe der Vorlage
@@ -504,7 +512,7 @@ class ChatFormatter:
             if m.role == "user":
                 ids += kopf("user") + tok.encode(m.content) + ende
             elif m.role == "assistant" and m.ids is not None:      # mit Denkkanal, wie erzeugt
-                ids += kopf("assistant", "analysis" if self.thinking else "final") + list(m.ids) + ende
+                ids += kopf("assistant", "analysis" if self._denkend(m) else "final") + list(m.ids) + ende
             elif m.role == "assistant":
                 inhalt = m.content.split(HARMONY_FINAL)[-1] if HARMONY_FINAL in m.content else m.content
                 ids += kopf("assistant", "final") + tok.encode(inhalt.strip()) + ende
@@ -520,8 +528,7 @@ class ChatFormatter:
         tok = self.tok
         s, e = tok.special_id("<|im_start|>"), tok.special_id("<|im_end|>")
         nl = tok.encode("\n")
-        oeffnen = self._stuecke(("<think>", "\n") if self.thinking else ("<think>", "</think>"))
-        leer = self._stuecke(("<think>", "</think>"))
+        auf, leer = self._stuecke(("<think>", "\n")), self._stuecke(("<think>", "</think>"))
         ids: List[int] = []
         for m in messages:
             if m.role not in ("system", "user", "assistant"):
@@ -529,14 +536,14 @@ class ChatFormatter:
             ids += [s] + tok.encode(m.role + "\n")
             if m.role == "assistant":
                 if m.ids is not None:
-                    ids += oeffnen + list(m.ids) + [e] + nl
+                    ids += (auf if self._denkend(m) else leer) + list(m.ids) + [e] + nl
                     continue
                 content = m.content.split("</think>")[-1] if "</think>" in m.content else m.content
                 ids += leer + self._inhalt(m, content) + [e] + nl
                 continue
             ids += self._inhalt(m, strip=False) + [e] + nl
         if gen:
-            ids += [s] + tok.encode("assistant\n") + oeffnen
+            ids += [s] + tok.encode("assistant\n") + (auf if self.thinking else leer)
         return ids
 
     def _llmon(self, messages, gen):
@@ -625,8 +632,7 @@ class ChatFormatter:
         tok = self.tok
         s, e = tok.special_id("<|im_start|>"), tok.special_id("<|im_end|>")
         nl = tok.encode("\n")
-        oeffnen = self._stuecke(("<think>",) if self.thinking else ("<think>", "</think>"))
-        leer = self._stuecke(("<think>", "</think>"))
+        auf, leer = self._stuecke(("<think>",)), self._stuecke(("<think>", "</think>"))
         ids: List[int] = [tok.bos_id] if tok.bos_id is not None else []
         for m in messages:
             if m.role not in ("system", "user", "assistant"):
@@ -635,7 +641,7 @@ class ChatFormatter:
             ids += [s] + tok.encode(rolle + "\n")
             if m.role == "assistant":
                 if m.ids is not None:
-                    ids += oeffnen + list(m.ids) + [e] + nl
+                    ids += (auf if self._denkend(m) else leer) + list(m.ids) + [e] + nl
                     continue
                 content = m.content.split("</think>")[-1].strip() if "</think>" in m.content else m.content
                 ids += leer + self._inhalt(m, content) + [e] + nl
@@ -644,7 +650,7 @@ class ChatFormatter:
                 ids += self._image_ids(m.images)
             ids += self._inhalt(m, strip=False) + [e] + nl
         if gen:
-            ids += [s] + tok.encode("assistant\n") + oeffnen
+            ids += [s] + tok.encode("assistant\n") + (auf if self.thinking else leer)
         return ids
 
     def _chatml(self, messages, gen):
@@ -657,7 +663,7 @@ class ChatFormatter:
                 raise ValueError(f"unsupported role {m.role!r}")
             ids += [s] + tok.encode(m.role + "\n")
             if m.role == "assistant" and m.ids is not None:
-                ids += self._chatml_think(nl) + list(m.ids) + [e] + nl
+                ids += self._chatml_think(nl, self._denkend(m)) + list(m.ids) + [e] + nl
                 continue
             content = m.content.strip()
             if m.role == "assistant" and "</think>" in content:
@@ -667,14 +673,14 @@ class ChatFormatter:
             # Text nach </think> behält führende Leerzeichen; Stücke: nur die Nachrichtenenden
             ids += self._inhalt(m, content, strip=bool(m.teile)) + [e] + nl
         if gen:
-            ids += [s] + tok.encode("assistant\n") + self._chatml_think(nl)
+            ids += [s] + tok.encode("assistant\n") + self._chatml_think(nl, self.thinking)
         return ids
 
-    def _chatml_think(self, nl):
+    def _chatml_think(self, nl, denkt: bool):
         tok = self.tok
         if not self.chatml_denkt:
             return []
-        if self.thinking:
+        if denkt:
             return [tok.special_id("<think>")] + nl
         # "\n\n", wie der Tokenizer es teilt (ein Token bei Qwen) – zwei einzelne Zeilenumbrüche
         # liest das Modell wie einen nicht geschlossenen Think-Block
@@ -735,7 +741,7 @@ class ChatFormatter:
             elif m.role == "assistant":
                 ids += [s] + tok.encode("assistant\n")
                 if m.ids is not None:
-                    ids += [t_auf] + nl + ([] if self.thinking else [t_zu] + nl) + list(m.ids) + [e]
+                    ids += [t_auf] + nl + ([] if self._denkend(m) else [t_zu] + nl) + list(m.ids) + [e]
                     continue
                 content = m.content.split("</ifm|think>")[-1].lstrip("\n")
                 ids += [t_auf] + nl + [t_zu] + tok.encode("\n" + content) + [e]

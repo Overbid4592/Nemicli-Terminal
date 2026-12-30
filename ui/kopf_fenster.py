@@ -194,11 +194,12 @@ class KopfFenster(QWidget):
             return
         for k in self.karten:
             k.markieren(k.i == i)
+        nr = self.nr                      # die Rückfrage lässt Ereignisse durch: eine neue Runde kann ankommen
         titel = self.varianten[i].get("titel") or "dieses Gesicht"
         if ja_nein(self, f"„{titel}“ übernehmen?\n\nKern und Seed werden ersetzt, Haare und Körper bleiben. Der "
                          "alte Kern bleibt gemerkt (/kern zurueck).", "Übernehmen", "Abbrechen"):
             self._melden("💾 übernehme …", "dim", self.laeuft)
-            self.leitung.senden({"op": "uebernehmen", "nr": self.nr, "i": i})
+            self.leitung.senden({"op": "uebernehmen", "nr": nr, "i": i})
         else:
             self.karten[i].markieren(False)
 
@@ -239,9 +240,8 @@ class KopfFenster(QWidget):
             self.kern.setText("Kern jetzt: " + str(ev.get("kern") or ""))
             self._melden(f"✅ „{ev.get('titel') or 'Gesicht'}“ übernommen (Seed {ev.get('seed')}).", "ok", self.laeuft)
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
             if ev.get("name") and ev.get("name") != self.name and not self.laeuft:
                 self.leitung.senden({"op": "start"})
 

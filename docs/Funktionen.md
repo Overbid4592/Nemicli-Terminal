@@ -153,8 +153,9 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
   Punkt oben rechts blinkt, solange sie hinschaut. Bei Banking, Bezahlen, Anmelden, Passwortfeldern, privaten
   Fenstern und Seitenwechsel schließt es sich. Banking erkennt NemiCLI am Fenstertitel, also nicht in jedem Fall.
 - **Bilder von sich aus:** Der Nutzer gibt im Controllcenter unter 🎁 Guthaben eine Zahl an Bildern frei, auf Wunsch
-  täglich neu. Die Persönlichkeit malt dann ab und zu eine Überraschung, einzeln oder als Reihe bis fünf, nur bei
-  freier Grafikkarte. Stand und Wartegrund stehen auf der Seite.
+  täglich neu. Die Persönlichkeit malt dann ab und zu eine Überraschung, einzeln oder als Reihe bis fünf, nur
+  wenn 11 GB Grafikspeicher frei sind (einstellbar). Bei 0 oder ausgeschaltet malt sie nie von sich aus. Stand und
+  Wartegrund stehen auf der Seite.
 - **Bilder in der Kugel:** höchstens fünf je Nachricht nacheinander; ein kleines Schild zeigt, welches entsteht („2/5“).
 - **Gruppenrunde** (`/gruppe`): 2 bis 4 Persönlichkeiten im Gruppenchat – sie reden mit dem Nutzer und
   untereinander, nehmen sich beim Planen Rollen (Ideen, Kritik, Plan, Protokoll) und malen sich selbst, auch zu

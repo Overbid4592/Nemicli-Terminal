@@ -9,7 +9,8 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QBuffer, QIODevice, QMarginsF, QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen)
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPageLayout, QPageSize, QPainter, QPdfWriter,
+                           QPen)
 from PySide6.QtWidgets import QWidget
 
 from design import FARBE, schrift
@@ -171,6 +172,16 @@ def grenzen_malen(raster, p: QPainter) -> None:
             p.drawLine(QPointF(0, y), QPointF(vp.width(), y))
 
 
+def zahl_einpassen(text: str, font: QFont, platz: float) -> tuple[str, QFont]:
+    """Zahl für eine schmale Spalte: erst kleinere Schrift, dann „###“ – abgeschnitten stünde eine falsche Zahl da."""
+    f = QFont(font)
+    for px in range(font.pixelSize(), 7, -1):
+        f.setPixelSize(px)
+        if QFontMetricsF(f).horizontalAdvance(text) <= platz:
+            return text, f
+    return "###", QFont(font)
+
+
 def tabelle_pdf_bytes(mappe, breite: int, hoehe: int) -> bytes:
     """Alle Blätter als PDF auf A4: Seiten wie die Grenzen im Raster (erst nach unten, dann nach rechts), Kopfzeile
     mit Blattname und Seitenzahl, Farben und Fett wie am Bildschirm."""
@@ -221,9 +232,12 @@ def tabelle_pdf_bytes(mappe, breite: int, hoehe: int) -> bytes:
                         if text:
                             p.save()
                             p.setClipRect(r)
-                            p.setFont(fett if f.get("fett") else normal)
-                            p.setPen(QColor("#d93636") if isinstance(v, F.Fehler) else QColor(f.get("fg") or "#1f1f24"))
                             zahl = isinstance(v, (int, float)) and not isinstance(v, bool)
+                            font = fett if f.get("fett") else normal
+                            if zahl:
+                                text, font = zahl_einpassen(text, font, breiten[s] - 10)
+                            p.setFont(font)
+                            p.setPen(QColor("#d93636") if isinstance(v, F.Fehler) else QColor(f.get("fg") or "#1f1f24"))
                             mitte = isinstance(v, (bool, F.Fehler))
                             p.drawText(r.adjusted(5, 0, -5, 0), Qt.AlignmentFlag.AlignCenter if mitte else
                                        rechts if zahl else links, text)

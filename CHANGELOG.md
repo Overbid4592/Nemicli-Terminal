@@ -9,18 +9,65 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 
 | Thema | Versionen |
 |---|---|
-| 🔮 Kugel | 11.68 · 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
-| 🎨 Bilder | 11.75 · 11.74 · 11.71 · 11.70 · 11.66 · 11.65 · 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 |
-| 🛡 Wache und Scans | 11.75 · 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
+| 🔮 Kugel | 11.90 · 11.89 · 11.68 · 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
+| 🎨 Bilder | 11.89 · 11.87 · 11.85 · 11.75 · 11.74 · 11.71 · 11.70 · 11.66 · 11.65 · 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 |
+| 🛡 Wache und Scans | 11.90 · 11.85 · 11.75 · 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
 | 🔒 Schutz und Freigaben | 11.69 · 11.68 · 11.65 · 11.64 · 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 |
-| 🚀 Lokale Modelle | 11.78 · 11.77 · 11.74 · 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
-| 🧠 Gedächtnis | 11.76 · 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
+| 🚀 Lokale Modelle | 11.86 · 11.85 · 11.78 · 11.77 · 11.74 · 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
+| 🧠 Gedächtnis | 11.88 · 11.87 · 11.85 · 11.76 · 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
 | 🎭 Charaktere | 11.75 · 11.73 · 11.72 · 11.71 · 11.54 · 11.49 · 11.43 |
-| 🖥 Terminal und Bedienung | 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
-| 🔧 Werkzeuge und Helfer | 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
-| 🖇 Office und Chrome | 11.84 · 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
+| 🖥 Terminal und Bedienung | 11.90 · 11.87 · 11.85 · 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
+| 🔧 Werkzeuge und Helfer | 11.88 · 11.87 · 11.86 · 11.85 · 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
+| 🖇 Office und Chrome | 11.85 · 11.84 · 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.90 – 30.12.2026: Kugel und Terminal laufen flüssig
+
+- **Kugel ohne Ruckeln:** Die Wache las alle drei Sekunden jeden laufenden Prozess komplett neu und hielt dabei das Zeichnen der Kugel auf. Im Messaufbau stieg die Bildrate von 15 auf 30 Bilder je Sekunde, der längste Hänger sank von 308 auf 36 ms.
+- **Sparsamere Wache:** Alle Prozesse kommen aus einer einzigen Windows-Abfrage, Pfad und Befehl werden einmal je Prozess gelesen. Die beiden Prozess-Sensoren brauchen statt rund 30 % noch 0,6 % eines Kerns und überwachen dasselbe.
+- **Genauer Takt:** Kugel, Randleiste, Office-Kugel und Terminal nutzen den genauen Zeitgeber von Windows.
+- **Schnelleres Terminal:** Farben und Text werden in einem Schritt eingelesen statt Zeichen für Zeichen, bei großen Fenstern etwa fünfmal so schnell.
+- **Größeres Terminal-Fenster:** Die Schrift hat als Vorgabe 16 px (12 Punkt), das Fenster wächst mit. Eine eigene Wahl bleibt.
+
+### 11.89 – 29.12.2026: Guthaben hält, was es sagt
+
+- **0 oder aus heißt kein Bild:** War das Guthaben ausgeschaltet, durfte die Persönlichkeit im freien Moment trotzdem malen. Jetzt entsteht ohne Guthaben kein Bild mehr von sich aus.
+- **0 bleibt 0:** Setzt der Nutzer die Zahl auf 0, ist es ausgeschaltet und füllt sich nicht am nächsten Tag wieder auf. Eine neue Zahl schaltet es wieder ein.
+- **11 GB frei statt 5 GB:** So viel Grafikspeicher muss frei sein, bevor sie von sich aus malt. Der Wert steht im Controllcenter unter Guthaben, bei kleineren Karten reichen drei Viertel ihres Speichers.
+- **Spiel startet, Serie endet:** Guthaben und fremde Programme werden vor jedem Bild einer Serie geprüft.
+- **Freier Moment:** Dort stellt sie sich keinen eigenen Wecker mehr, und auf der Bühne redet sie von sich aus nur.
+
+### 11.88 – 29.12.2026: Das Wissensnetz ist gefüllt
+
+- **213 Notizen von Anfang an:** Bildprompts für Licht, Kamera, Stile und Motive, Tipps zu den Werkzeugen, Lösungen für häufige Probleme und Anleitungen für NemiCLI, Windows, Programmieren, Tabellen und Briefe. NemiCLI legt sie nach dem Start von selbst ins Netz.
+- **Eigenes bleibt:** Notizen des Nutzers und der KIs werden dabei nicht verändert. Gelöschte mitgelieferte Notizen kommen nicht wieder.
+- **Sternenkarte:** Sie passt sich ins Fenster ein, bis selbst gezoomt oder geschoben wird, und zeigt bis zu 600 Notizen statt 220.
+
+### 11.87 – 29.12.2026: Wissensnetz und mitdenkende Startseite
+
+- **Wissensnetz:** Notizen, die der Nutzer und alle KIs gemeinsam benutzen: Bildprompts, Werkzeuge, Lösungen, Anleitungen. Ähnliches verbindet sich von selbst, und was zusammen gebraucht wird, hängt fester zusammen. Zu einer Nachricht legt NemiCLI die passenden Notizen dazu, bei jedem Modell gleich.
+- **Sternenkarte:** Im Controllcenter unter Chat & KI → Wissensnetz ist jede Notiz ein Stern. Dort lässt sich lesen, schreiben, suchen und löschen, ein Klick schaltet das Netz für alle KIs aus.
+- **Was nie hineinkommt:** Namen und Beschreibungen von Charakteren, Persönliches, Schlüssel und Passwörter. Lässt sich eine Notiz nicht prüfen, bleibt sie draußen. Notizen des Nutzers ändert keine KI.
+- **Gelobte Bilder:** Bekommt ein Krea-Bild Lob, wandern Licht, Kamera, Aufbau und Umgebung seines Prompts ins Netz, nie die Figur.
+- **Startseite im Controllcenter:** Oben steht, ob alles in Ordnung ist oder was zu tun ist, mit dem passenden Knopf daneben. Der Schnellzugriff lernt, was oft benutzt wird, und die Kacheln zeigen lebende Werte wie den freien Grafikspeicher.
+- **Suche im Controllcenter:** Sie findet auch bei Tippfehlern und halb getippten Wörtern das Richtige.
+
+### 11.86 – 29.12.2026: Wissenskarten zum Testen
+
+- **Wissenskarten:** NemiCLI sucht zu einer Nachricht selbst die passenden Werkzeuge und Befehle heraus und legt der KI kurze Karten dazu: wofür, Felder, Beispiel, was dazu passt. Schlägt ein Werkzeug fehl, kommt seine Karte. Das gilt für jedes Modell gleich.
+- **Schalter:** Die Karten sind ein Test und stehen auf aus. Einschalten geht mit einem Klick: im Controllcenter unter Chat & KI → Wissenskarten oder in den Einstellungen des Fensters. Dort steht auch, welche Karten zuletzt dazukamen.
+- **Leere Antworten:** Schickte ein Modell mitten in einer Aufgabe eine leere Antwort, war die Runde zu Ende. Jetzt bittet NemiCLI die KI bis zu zweimal, weiterzumachen.
+- **Meldungen und Spiele:** Fehler beim eigenen Bereich, bei Backups und beim Auspacken stehen jetzt als verständlicher Satz da. Der Spiele-Server lehnt einen falschen Zugang sauber ab, statt manchmal die Verbindung abzubrechen.
+
+### 11.85 – 29.12.2026: Große Durchsicht, AMD und Intel erkannt
+
+- **Ordnerwache:** Wurde das erste Einlesen eines Ordners unterbrochen, galten seine Dateien danach als neu und kamen in die Quarantäne. Jetzt zählt nur ein vollständig eingelesener Ordner. Ungültige Zeichen in Dateinamen halten die Wache nicht mehr an.
+- **Gespräch und Chats:** Ein Stopp im Fenster behält die halbe Antwort, und eine abgebrochene Runde wird gespeichert. Eine beschädigte Chat-Datenbank hält den Start nicht mehr auf. Getipptes bleibt beim Wechsel zwischen Hell und Dunkel stehen.
+- **Dateien und Sicherungen:** Gelöschtes verlässt seinen Platz erst, wenn es vollständig im Papierkorb liegt. Umzug und Sicherungen nehmen die Assistenz mit, die Unterlagen bleiben verschlüsselt.
+- **Nemi Office:** Eine Mahnung landet bei der richtigen Rechnung statt doppelt zu zählen, ein Guthaben zählt nicht mehr als Schuld. Beim Speichern gehen offene Zellen und Bilder nicht mehr verloren.
+- **Bilder, LoRA und Gedächtnis:** Scheitert das Nachmalen des Gesichts, bleibt das Bild. Eine fertige LoRA bleibt auch bei Fehlern danach gültig, Krea Raw malt mit eigenen Werten. Kurze Notizen sind wieder über die Suche zu finden.
+- **AMD und Intel:** Grafikkarten beider Hersteller werden erkannt, lokale Modelle laufen dort über llama.cpp. Bilder rechnet dort der Prozessor. Auf echten Karten ist das noch nicht getestet.
 
 ### 11.84 – 28.12.2026: Gleiche Beträge fallen auf
 

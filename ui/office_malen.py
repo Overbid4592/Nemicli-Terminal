@@ -454,8 +454,8 @@ class Leinwand(QWidget):
         self.farbe = QColor("#1f1f24")
         self.dicke = 6
         self.gefuellt = False
-        self.rueck: list[tuple[QImage, list[str]]] = []
-        self.vor: list[tuple[QImage, list[str]]] = []
+        self.rueck: list[tuple[QImage, list[str], QColor]] = []   # Bild, Formenliste, Hintergrundfarbe
+        self.vor: list[tuple[QImage, list[str], QColor]] = []
         self.elemente: list[str] = []
         self.vorschau: tuple[dict, float] | None = None       # Form, die gerade wächst (nicht im Bild)
         self.auswahl: QRect | None = None
@@ -482,9 +482,9 @@ class Leinwand(QWidget):
     # -- Verlauf ---------------------------------------------------------------------------
     def merken(self) -> None:
         self.schwebend_ablegen()
-        self.rueck.append((self.bild.copy(), list(self.elemente)))
+        self.rueck.append((self.bild.copy(), list(self.elemente), self.hintergrund))
         del self.rueck[:-MAX_RUECK]
-        while len(self.rueck) > 2 and sum(b.sizeInBytes() for b, _ in self.rueck) > MAX_RUECK_BYTES:
+        while len(self.rueck) > 2 and sum(s[0].sizeInBytes() for s in self.rueck) > MAX_RUECK_BYTES:
             del self.rueck[0]                    # große Bilder: weniger Schritte statt Gigabytes im Arbeitsspeicher
         self._vor_davor, self.vor = self.vor, []
 
@@ -498,20 +498,21 @@ class Leinwand(QWidget):
         self.schwebend_ablegen()
         if not self.rueck:
             return False
-        self.vor.append((self.bild, self.elemente))
-        self.bild, self.elemente = self.rueck.pop()
+        self.vor.append((self.bild, self.elemente, self.hintergrund))
+        self.bild, self.elemente, self.hintergrund = self.rueck.pop()
         self._nach_wechsel()
         return True
 
     def wiederholen(self) -> bool:
         if not self.vor:
             return False
-        self.rueck.append((self.bild, self.elemente))
-        self.bild, self.elemente = self.vor.pop()
+        self.rueck.append((self.bild, self.elemente, self.hintergrund))
+        self.bild, self.elemente, self.hintergrund = self.vor.pop()
         self._nach_wechsel()
         return True
 
     def _nach_wechsel(self) -> None:
+        self._zug = self.vorschau = None                      # laufender Mauszug gehört zum alten Bild
         self.auswahl = None
         self._groesse_anpassen()
         self.veraendert.emit()
@@ -578,6 +579,18 @@ class Leinwand(QWidget):
         self.update()
         return r
 
+    def deckend(self) -> QImage:
+        """Das Bild auf der Hintergrundfarbe; eine reine Umwandlung machte durchsichtige Stellen schwarz."""
+        neu = QImage(self.bild.size(), QImage.Format.Format_RGB32)
+        neu.fill(self.hintergrund)
+        p = QPainter(neu)
+        p.drawImage(0, 0, self.bild)
+        p.end()
+        if not self.fremd:
+            for k in self.bild.textKeys():
+                neu.setText(k, self.bild.text(k))
+        return neu
+
     def mit_herkunft(self, bild: QImage) -> QImage:
         """Kopie zum Speichern als PNG; ohne fremdes Bild mit der Angabe, die das Umzeichnen erlaubt."""
         import bildsperre
@@ -596,6 +609,7 @@ class Leinwand(QWidget):
     def schwebend_ablegen(self) -> None:
         if self._schwebend is None:
             return
+        self._zug = None                                      # das Verschieben ist damit beendet
         p = QPainter(self.bild)
         p.drawImage(self._schwebend_pos, self._schwebend)
         p.end()
@@ -624,7 +638,7 @@ class Leinwand(QWidget):
             p.fillRect(self.auswahl, self.hintergrund)
             p.end()
         self.eintrag(f"Bereich {self._rechteck_text(self.auswahl)} {'ausgeschnitten' if ausschneiden else 'gelöscht'}")
-        self.auswahl = None
+        self._zug = self.auswahl = None
         self.update()
         self.veraendert.emit()
         return True
@@ -805,6 +819,7 @@ class Leinwand(QWidget):
                     p = QPainter(self.bild)
                     p.fillRect(self.auswahl, self.hintergrund)
                     p.end()
+                    self.veraendert.emit()
                 self._zug = {"art": "verschieben", "griff": punkt - self._schwebend_pos}
             else:
                 self.schwebend_ablegen()
@@ -1196,7 +1211,7 @@ class MalSeite(QWidget):
             raise ValueError(f"Als {end or '(ohne Endung)'} kann Malen nicht speichern")
         bild = self.leinwand.bild
         if end in (".jpg", ".bmp"):
-            bild = bild.convertToFormat(QImage.Format.Format_RGB32)
+            bild = self.leinwand.deckend()
         elif end == ".png":
             bild = self.leinwand.mit_herkunft(bild)
         datei = QSaveFile(pfad)
@@ -1367,8 +1382,7 @@ class MalSeite(QWidget):
         ordner = Path(tempfile.gettempdir()) / "nemicli_office"
         ordner.mkdir(parents=True, exist_ok=True)
         ziel = ordner / f"leinwand_{os.getpid()}_{id(self) & 0xFFFF:x}.png"
-        if not self.leinwand.mit_herkunft(self.leinwand.bild.convertToFormat(QImage.Format.Format_RGB32)).save(
-                str(ziel), "PNG"):
+        if not self.leinwand.mit_herkunft(self.leinwand.deckend()).save(str(ziel), "PNG"):
             raise OSError("Leinwand ließ sich nicht exportieren")
         return str(ziel)
 

@@ -46,6 +46,7 @@ from pathlib import Path
 import pyte
 import pyte.screens
 
+import terminal_schnell
 import terminal_text
 
 
@@ -667,7 +668,7 @@ STEUER_KEY = secrets.token_hex(8)    # je Fenster neu
 NEUSTART_CODE = 75                   # Exit-Code von NemiCLI für /restart: das Fenster startet es neu
 
 
-class Schirm(_NullbreiteAnhaengen, pyte.Screen):
+class Schirm(terminal_schnell.SchnellText, _NullbreiteAnhaengen, pyte.Screen):
     """pyte-Bildschirm, der Antworten (Cursor-Position, Gerätekennung) ans Programm
     zurückgibt und die privaten Modi merkt, die pyte selbst nicht auswertet.
 
@@ -728,12 +729,12 @@ class Schirm(_NullbreiteAnhaengen, pyte.Screen):
 # ---------------------------------------------------------------------------
 
 def _terminal_punkt(c: dict) -> int:
-    """Schrift des Terminal-Fensters in Punkt aus /schriftgröße terminal (px); ohne Wahl 11 pt."""
+    """Schrift des Terminal-Fensters in Punkt aus /schriftgröße terminal (px); ohne Wahl 12 pt."""
     try:
         wert = int((c.get("schriftgroesse") or {}).get("terminal", 0))
     except (AttributeError, TypeError, ValueError):
         wert = 0
-    return max(8, min(27, round(wert * 0.75))) if wert else 11
+    return max(8, min(27, round(wert * 0.75))) if wert else 12
 
 
 def _konfiguration() -> dict:
@@ -814,7 +815,7 @@ def _app_kennung() -> None:
             pass
 
 
-class KiSchirm(_NullbreiteAnhaengen, pyte.HistoryScreen):
+class KiSchirm(terminal_schnell.SchnellText, _NullbreiteAnhaengen, pyte.HistoryScreen):
     """Bildschirm des Reiters „KI“: nur zum Lesen, mit Verlauf zum Zurückrollen. Er antwortet nicht,
     kennt keine Maus- und Steuer-Modi – Ausgaben der Befehle können dort nichts auslösen."""
 
@@ -948,6 +949,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
     """Öffnet das Fenster, startet `befehl` darin und kehrt zurück, wenn es zu ist.
     Weitere Reiter: Kommandozeile (Strg+Umschalt+T) und „🤖 KI“ (Befehle der KI live, nur lesen)."""
     _app_kennung()
+    sys.setswitchinterval(0.001)         # der Lese-Faden gibt früher ab: das Fenster zeichnet im selben Prozess
     from PySide6.QtCore import (QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt, QTimer,
                                 QVariantAnimation, Signal)
     from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
@@ -1004,7 +1006,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.steuerbefehle = []       # aus dem Lese-Thread, ausgeführt im Takt
             self.bilder = {}              # Bild-Nummer -> QPixmap (echte Bilder über Platzhaltern)
             self.bilder_skaliert = {}
-            self.strom = pyte.Stream(self.schirm)
+            self.strom = terminal_schnell.Strom(self.schirm)
             self.neu = False
             self.ende = False
             self.pty = None
@@ -1074,6 +1076,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             self.weckruf.connect(self._wach, Qt.QueuedConnection)
             self.geladen.connect(self._geladen, Qt.QueuedConnection)
             self.takt = QTimer(self)      # läuft nur, solange etwas ansteht; Neues weckt ihn (weckruf)
+            self.takt.setTimerType(Qt.PreciseTimer)
             self.takt.timeout.connect(self._takt)
             self.takt.start(16)
 
@@ -1130,7 +1133,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.ki_bau = None                          # wieder die alte Größe: der Bildschirm passt
                 return
             schirm = KiSchirm(sp, ze)
-            self.ki_bau = {"schirm": schirm, "strom": pyte.Stream(schirm), "groesse": (sp, ze),
+            self.ki_bau = {"schirm": schirm, "strom": terminal_schnell.Strom(schirm), "groesse": (sp, ze),
                            "rest": collections.deque(protokoll_ende(self.protokoll, KiSchirm.VERLAUF + ze))}
             self._antreiben()
 
@@ -1625,7 +1628,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 with self.lock:
                     if self.nur_lesen:
                         self.schirm = KiSchirm(sp, ze)
-                        self.strom = pyte.Stream(self.schirm)
+                        self.strom = terminal_schnell.Strom(self.schirm)
                         self.strom.feed("".join(protokoll_ende(self.protokoll, KiSchirm.VERLAUF + ze)))
                         self.ki_rest.clear()
                         self.ki_bau = None
@@ -1972,15 +1975,16 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self._einfuegen()
                 return
             if strg and not alt and ev.key() == Qt.Key_C:
-                # Wie unter Windows gewohnt: Strg+C kopiert und beendet nie – als Signal
-                # durchgereicht würde es NemiCLI sofort schließen. Abbrechen geht mit Esc.
+                # Im Chat kopiert Strg+C und beendet nie – als Signal durchgereicht würde es NemiCLI
+                # sofort schließen. Abbrechen geht mit Esc.
                 # Ohne eigene Markierung (Umschalt+Ziehen) kopiert NemiCLI seine: dafür Strg+Einfg.
+                # In der Kommandozeile bricht es ohne Markierung das laufende Programm ab, wie dort üblich.
                 if self.auswahl:
                     self._kopieren()
                     self.auswahl = None
                     self.update()
-                elif self.haupt:
-                    self._senden(STRG_EINFG)
+                else:
+                    self._senden(STRG_EINFG if self.haupt else "\x03")
                 return
             if strg and not alt and not shift and ev.key() == Qt.Key_F and not self.haupt:
                 self.fenster.suche_oeffnen(self)         # im Chat sucht NemiCLI selbst (Strg+F geht durch)
@@ -2807,9 +2811,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                 self.tray.show()
                 self.hide()
             else:
-                self.showNormal()
-                self.raise_()
-                self.activateWindow()
+                import fensterlage
+                fensterlage.nach_vorne(self)
                 if self.tray is not None:
                     self.tray.hide()
 

@@ -5,20 +5,20 @@
 **KI-Agent für das Windows-Terminal – mit lokalen und Cloud-Modellen, Werkzeugen, Gedächtnis und eigenen Motoren
 für Bild, Musik und Stimme.**
 
-[![Neueste Version](https://img.shields.io/github/v/release/Overbid4592/Nemicli-Terminal?display_name=release&label=Neueste%20Version&color=8a2be2)](https://github.com/Overbid4592/Nemicli-Terminal/releases/latest)
+[![Neueste Version](https://img.shields.io/github/v/release/Overbid4592/Nemicli?display_name=release&label=Neueste%20Version&color=8a2be2)](https://github.com/Overbid4592/Nemicli/releases/latest)
 ![Lizenz: GPL-3.0](https://img.shields.io/badge/Lizenz-GPL--3.0-blue)
 ![Plattform: Windows](https://img.shields.io/badge/Plattform-Windows%2011-informational)
 ![Python 3.14](https://img.shields.io/badge/Python-3.14-informational)
 ![Status: Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-[📖 Wiki](https://github.com/Overbid4592/Nemicli-Terminal/wiki) · [Handbuch](docs/Handbuch.md) · [Datenschutz](docs/Datenschutz-und-Sicherheit.md) ·
-[Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases) · [English](README_EN.md)
+[📖 Wiki](https://github.com/Overbid4592/Nemicli/wiki) · [Handbuch](docs/Handbuch.md) · [Datenschutz](docs/Datenschutz-und-Sicherheit.md) ·
+[Releases](https://github.com/Overbid4592/Nemicli/releases) · [English](README_EN.md)
 
 </div>
 
 NemiCLI führt Gespräche mit Sprachmodellen und nutzt dabei Werkzeuge: Dateien, Befehle, Web-Recherche,
 Programmieren, Bilder. Jede verändernde Aktion wird vorher gezeigt und erst nach Freigabe ausgeführt. Geschrieben in
-Python, ohne Node.js und ohne transformers. **Alpha, Version 11.84** · Windows 11 (Windows 10 ungetestet).
+Python, ohne Node.js und ohne transformers. **Alpha, Version 11.90** · Windows 11 (Windows 10 ungetestet).
 
 ## Funktionen
 
@@ -48,7 +48,7 @@ Alle Einzelheiten: [Funktionen](docs/Funktionen.md).
 ## Schnellstart
 
 1. `PublicNemiCLI-Setup-<Version>.exe` und `.sha256` von den
-   [Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases/latest) laden und vergleichen:
+   [Releases](https://github.com/Overbid4592/Nemicli/releases/latest) laden und vergleichen:
 
    ```powershell
    Get-FileHash .\PublicNemiCLI-Setup-<Version>.exe -Algorithm SHA256

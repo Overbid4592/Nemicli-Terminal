@@ -22,7 +22,11 @@ def erkennen(alle: dict) -> bool:
 
 
 def bauart(alle: dict) -> str | None:
-    """„sd15“ oder „sdxl“ nach der Breite des Text-Eingangs – sonst None."""
+    """„sd15“ oder „sdxl“ nach der Breite des Text-Eingangs – sonst None. Netze mit mehr als vier Eingangskanälen
+    (Inpainting, Bearbeiten nach Anweisung) brauchen zusätzliche Eingaben und gehören nicht dazu."""
+    eingang = alle.get("input_blocks.0.0.weight")
+    if eingang is not None and len(eingang) == 4 and int(eingang[1]) != 4:
+        return None
     form = alle.get("input_blocks.1.1.transformer_blocks.0.attn2.to_k.weight") \
         or alle.get("input_blocks.4.1.transformer_blocks.0.attn2.to_k.weight")
     if form is None or "time_embed.0.weight" not in alle or "out.2.weight" not in alle:

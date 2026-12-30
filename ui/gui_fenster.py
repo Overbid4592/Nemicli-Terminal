@@ -1319,6 +1319,9 @@ class Textfeld(QPlainTextEdit):
 class Eingabe(QWidget):
     """Runde Eingabe mit +, Textfeld und Senden; darunter (Work) Ordner und Dateien."""
     senden = Signal(str)
+    warnung = Signal(str)
+
+    abgeschickt: dict | None = None                    # gesendeter Entwurf, bis die Sitzung den Zug annimmt
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1420,11 +1423,40 @@ class Eingabe(QWidget):
         # Anhänge gehen als Pfad wie beim Drag & Drop ins Terminal: die Sitzung liest
         # Text/PDF, wandelt Bildformate und nutzt bei Bedarf den Bildbeschreiber.
         pfade = [f'"{os.path.normpath(p)}"' for p in self.anhaenge if os.path.exists(p)]
+        if len(pfade) < len(self.anhaenge):
+            weg = ", ".join(Path(p).name for p in self.anhaenge if not os.path.exists(p))
+            self.warnung.emit(f"Nicht mitgeschickt, die Datei gibt es nicht mehr: {weg}")
         if pfade:
             text = (text + "\n" + " ".join(pfade)).strip()
         if not text:
             return
+        self.abgeschickt = self.entwurf()
         self.senden.emit(text)
+        self._leeren()
+
+    def entwurf(self) -> dict:
+        """Was gerade in der Eingabe steht – zum Zurücklegen oder Mitnehmen in ein neues Fenster."""
+        return {"text": self.feld.toPlainText(), "anhaenge": list(self.anhaenge)}
+
+    def entwurf_setzen(self, e: dict) -> None:
+        """Entwurf einsetzen; schon Getipptes bleibt dahinter stehen."""
+        text = "\n".join(t for t in (e["text"], self.feld.toPlainText()) if t)
+        if text != self.feld.toPlainText():
+            self.feld.setPlainText(text)
+            self.feld.moveCursor(QTextCursor.MoveOperation.End)
+        for pfad in e["anhaenge"]:
+            self._anhaengen(pfad)
+
+    def angenommen(self) -> None:
+        self.abgeschickt = None
+
+    def zug_ende(self) -> None:
+        """Zug zu Ende, ohne dass er je lief (z. B. kein Modell aktiv): die Nachricht kommt zurück."""
+        e, self.abgeschickt = self.abgeschickt, None
+        if e is not None:
+            self.entwurf_setzen(e)
+
+    def _leeren(self) -> None:
         self.feld.clear()
         for i in reversed(range(self.chips.count() - 1)):
             w = self.chips.itemAt(i).widget()
@@ -1482,6 +1514,7 @@ class ChatSeite(QWidget):
 
         self.eingabe = self._eingabe_bauen()
         self.eingabe.senden.connect(self.fenster.senden)
+        self.eingabe.warnung.connect(lambda text: self.hinweis_zeile("⚠  " + text, "warn"))
         v.addWidget(self._mittig(self.eingabe))
         self.markier_leiste = MarkierLeiste(self)      # über markiertem Antworttext
         self.markier_leiste.gewaehlt.connect(self._markiert_gewaehlt)
@@ -2476,10 +2509,13 @@ class Fenster(QWidget):
             if self.kugelform is not None:
                 self.kugelform.stand_setzen("arbeitet", self.beschaeftigt)
             if self.beschaeftigt:
+                c.eingabe.angenommen()
                 c.leer(False)
                 c.tippen.start()
             else:
                 c.tippen.stop()
+        elif t == "turn_end":
+            c.eingabe.zug_ende()
         elif t == "thinking":
             c.ki().denken(str(ev.get("delta") or ""))
         elif t == "answer":
@@ -2560,9 +2596,8 @@ class Fenster(QWidget):
             SkillDialog(str(ev.get("name") or ""), str(ev.get("wann") or ""), str(ev.get("text") or ""),
                         self).exec()
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
         elif t == "galerie":
             self.galerie.fuellen([b for b in ev.get("bilder") or [] if isinstance(b, str)])
 

@@ -158,7 +158,7 @@ ROLLEN: dict[str, tuple[str, str, int]] = {
     "fenster": ("🪟", "Ganze Oberfläche", 14),
     "ki": ("🤖", "Antworten der KI", 15),
     "du": ("💬", "Deine Nachrichten", 15),
-    "terminal": ("🖥", "Terminal-Fenster", 15),
+    "terminal": ("🖥", "Terminal-Fenster", 16),
     "control": ("🎛", "Nemi Controllcenter", 16),
 }
 GROESSEN = (12, 13, 14, 15, 16, 18, 20, 22, 24, 28)    # Auswahl im Menü

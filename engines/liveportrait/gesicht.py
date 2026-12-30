@@ -23,10 +23,10 @@ MAX_KANTE = 1280               # größere Bilder werden verkleinert (wie load_i
 
 
 def bild_laden(pfad) -> np.ndarray:
-    """RGB uint8, längste Kante höchstens MAX_KANTE, Höhe und Breite gerade."""
-    from PIL import Image
+    """RGB uint8, längste Kante höchstens MAX_KANTE, Höhe und Breite gerade; gedreht wie in der EXIF-Angabe."""
+    from PIL import Image, ImageOps
     with Image.open(pfad) as im:
-        im = im.convert("RGB")
+        im = ImageOps.exif_transpose(im).convert("RGB")
         w, h = im.size
         if max(w, h) > MAX_KANTE:
             f = MAX_KANTE / max(w, h)
@@ -39,11 +39,11 @@ def bild_und_alpha(pfad) -> tuple[np.ndarray, np.ndarray | None]:
     """Wie bild_laden, dazu die Deckkraft (H, W) 0–1, wenn das Bild durchsichtige Stellen hat – sonst None.
     Durchsichtige Stellen bekommen für die Netze die Farben vom Rand der Figur (ihre eigenen Farbwerte sind
     beliebig); mit einer festen Farbe malte das Netz einen Saum um Haare und Schultern."""
-    from PIL import Image
+    from PIL import Image, ImageOps
     with Image.open(pfad) as im:
         if "A" not in im.getbands() and "transparency" not in im.info:
             return bild_laden(pfad), None
-        im = im.convert("RGBA")
+        im = ImageOps.exif_transpose(im).convert("RGBA")
         w, h = im.size
         if max(w, h) > MAX_KANTE:
             f = MAX_KANTE / max(w, h)

@@ -17,7 +17,8 @@ from buero import ablage, formel as F
 from buero.tabelle import ZAHLFORMATE, Mappe, aus_markdown, format_sauber, ist_formel
 from design import FARBE, schrift
 import office_seiten as S
-from office_teile import Band, Werkzeugknopf, werkzeug_stil, frage_speichern, fremd_speichern, ja_nein, melden
+from office_teile import (Band, Werkzeugknopf, werkzeug_stil, editor_uebernehmen, frage_speichern, fremd_speichern,
+                          ja_nein, melden)
 
 MIN_ZEILEN, MIN_SPALTEN = 200, 26
 RESERVE_ZEILEN, RESERVE_SPALTEN = 100, 8
@@ -327,6 +328,7 @@ class TabellenSeite(QWidget):
         fx.clicked.connect(self._formel_beginnen)
         self.formelfeld.setPlaceholderText("Wert oder Formel, z. B. =SUMME(B2:B9) · =WENN(B2>100;\"teuer\";\"ok\")")
         self.formelfeld.returnPressed.connect(self._formel_setzen)
+        self.formelfeld.editingFinished.connect(self._formel_uebernehmen)      # Klick in eine andere Zelle
         h.addWidget(self.formelfeld, 1)
         v.addWidget(zeile)
 
@@ -546,6 +548,18 @@ class TabellenSeite(QWidget):
         self.raster.setCurrentIndex(self.modell.index(min(i.row() + 1, self.modell.rowCount() - 1), i.column()))
         self.raster.setFocus()
 
+    def _formel_uebernehmen(self) -> None:
+        """Getipptes aus der Formelzeile in die aktuelle Zelle, ohne weiterzuspringen."""
+        i = self.raster.currentIndex()
+        if self.formelfeld.isModified() and i.isValid():
+            self.formelfeld.setModified(False)
+            self.modell.setzen([(i.row(), i.column(), self.formelfeld.text())])
+
+    def festschreiben(self) -> None:
+        """Offenen Zelleditor und Formelzeile übernehmen (vor Speichern, PDF und Schließen)."""
+        editor_uebernehmen(self.raster)
+        self._formel_uebernehmen()
+
     def rueckgaengig(self) -> None:
         if not self.modell.rueckgaengig():
             self.status.zeigen("Nichts mehr rückgängig zu machen.")
@@ -729,6 +743,7 @@ class TabellenSeite(QWidget):
 
     def _blatt_wechseln(self, nr: int) -> None:
         if 0 <= nr < len(self.modell.mappe.blaetter):
+            self.festschreiben()                             # gehört noch zum bisherigen Blatt
             self.modell.blatt_nr = nr
             self.modell.neu_aufbauen()
             self._breiten_setzen()
@@ -818,8 +833,7 @@ class TabellenSeite(QWidget):
         return self._veraendert
 
     def speichern(self, unter: bool = False) -> bool:
-        if self.raster.state() == QAbstractItemView.State.EditingState:
-            self.raster.setFocus()
+        self.festschreiben()
         pfad = self.pfad
         if pfad and not unter and (verlust := getattr(self, "vereinfacht", None)):
             wahl = fremd_speichern(self, Path(pfad).name, verlust)        # nie still das Original vereinfachen
@@ -840,8 +854,6 @@ class TabellenSeite(QWidget):
         end = Path(pfad).suffix.lower()
         if end == ".pdf":
             return self.als_pdf(pfad)
-        if end in (".csv", ".tsv", ".md") and len(self.modell.mappe.blaetter) > 1:
-            self.status.zeigen(f"{end} speichert nur das Blatt „{self.modell.blatt.name}“.", "warn", 10)
         try:
             ablage.tabelle_speichern(pfad, self.modell.mappe, self.modell.blatt_nr)
         except Exception as e:
@@ -850,13 +862,31 @@ class TabellenSeite(QWidget):
         if end in (".ods", ".xlsx", ".csv", ".tsv", ".md"):
             self.pfad = pfad
             self.vereinfacht = None                          # die Kopie oder das gesicherte Original
-            self._veraendert = False
+            self._veraendert = self._blaetter_fehlen(end)    # die übrigen Blätter stehen in keiner Datei
         self._titel()
-        self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name}", "ok")
+        if (fehlt := self._nicht_dabei(end)):
+            self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name} – ohne {', '.join(fehlt)}; dafür .ods oder .xlsx "
+                               "wählen (Speichern unter).", "warn", 12)
+        else:
+            self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name}", "ok")
         self.gespeichert.emit(pfad)
         return True
 
+    def _blaetter_fehlen(self, end: str) -> bool:
+        return end in (".csv", ".tsv", ".md") and any(b.zellen for b in self.modell.mappe.blaetter
+                                                      if b is not self.modell.blatt)
+
+    def _nicht_dabei(self, end: str) -> list[str]:
+        """Was CSV, TSV und Markdown von dieser Mappe nicht tragen."""
+        if end not in (".csv", ".tsv", ".md"):
+            return []
+        b = self.modell.blatt
+        return ([f"andere Blätter (nur „{b.name}“)"] if self._blaetter_fehlen(end) else []) + (
+            ["Formeln (nur Ergebnisse)"] if any(ist_formel(r) for r in b.zellen.values()) else []) + (
+            ["Farben und Formate"] if b.formate else [])
+
     def als_pdf(self, pfad: str | None = None) -> bool:
+        self.festschreiben()
         if not pfad:
             basis = Path(self.pfad).with_suffix(".pdf") if self.pfad else ablage.neuer_pfad(self.ordner, "Tabelle", ".pdf")
             pfad, _ = QFileDialog.getSaveFileName(self, "Als PDF speichern", str(basis), "PDF (*.pdf)")
@@ -870,7 +900,8 @@ class TabellenSeite(QWidget):
         except Exception as e:
             self.status.zeigen(f"PDF nicht geschrieben: {klar(e)}", "fehler")
             return False
-        self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}", "ok")
+        self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}"
+                           + (" – die Tabelle selbst ist noch nicht gespeichert." if self._veraendert else ""), "ok")
         self.gespeichert.emit(pfad)
         return True
 
@@ -921,10 +952,11 @@ class TabellenSeite(QWidget):
         return f"in {F.zelle_name(i.row(), i.column())} eingetragen"
 
     def schliessen_ok(self) -> bool:
+        self.festschreiben()
         if not self.ungespeichert():
             return True
         wahl = frage_speichern(self, self.name())
         if wahl == "speichern":
-            return self.speichern()
+            return self.speichern() and not self.ungespeichert()     # nur PDF, HTML oder ein einzelnes Blatt: offen
         return wahl == "verwerfen"
 

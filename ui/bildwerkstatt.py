@@ -184,9 +184,8 @@ class BildWerkstatt(QWidget):
             weiche.ereignis.emit(ev)
         elif "bereich" not in ev and ev.get("t") == "vorne":
             self.zeigen(str(ev.get("reiter") or ""))
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     def _getrennt(self) -> None:
         for weiche in self.weichen.values():

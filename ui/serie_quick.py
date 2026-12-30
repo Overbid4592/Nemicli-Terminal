@@ -140,8 +140,12 @@ class Bruecke(QObject):
                 self.format = str(ev.get("format") or "")
             if ev.get("fehlt"):
                 self.melden(str(ev["fehlt"]), "warn")
+            if ev.get("laeuft") and not self.laeuft:       # Fenster neu geöffnet, die Serie malt noch
+                self.laeuft = True
+                self.melden("Eine Serie wird gerade gemalt …")
             self.geaendert.emit()
         elif t == "fortschritt":
+            self.laeuft = True
             self.fertig, self.von = int(ev.get("fertig") or 0), int(ev.get("von") or self.von)
             self.melden(str(ev.get("text") or ""))
         elif t == "bild" and ev.get("pfad"):

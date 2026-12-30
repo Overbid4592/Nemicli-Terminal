@@ -308,8 +308,10 @@ def _rahmen(rahmen, doc: QTextDocument, ziel: list) -> None:
                         b = zelle.firstCursorPosition().block()
                         ende = zelle.lastCursorPosition().block()
                         while b.isValid():
-                            absatz, _ = _absatz(b, doc)
-                            absaetze.append(absatz)
+                            absatz, bilder = _absatz(b, doc)
+                            if absatz.laeufe or not bilder:
+                                absaetze.append(absatz)
+                            absaetze.extend(bilder)
                             if b == ende:
                                 break
                             b = b.next()
@@ -361,12 +363,44 @@ def hat_farben(doc: QTextDocument) -> bool:
         it = b.begin()
         while not it.atEnd():
             cf = it.fragment().charFormat()
-            if pinsel_farbe(cf, QTextFormat.Property.BackgroundBrush) or (
-                    not cf.isAnchor() and pinsel_farbe(cf, QTextFormat.Property.ForegroundBrush)):
+            if not MD.ist_code(cf) and (pinsel_farbe(cf, QTextFormat.Property.BackgroundBrush) or (
+                    not cf.isAnchor() and pinsel_farbe(cf, QTextFormat.Property.ForegroundBrush))):
                 return True
             it += 1
         b = b.next()
     return False
+
+
+def nicht_im_text(doc: QTextDocument) -> list[str]:
+    """Formate des Dokuments, die Markdown und reiner Text nicht tragen (für Hinweise vor bzw. nach dem Verlust)."""
+    raus = ["Farben"] if hat_farben(doc) else []
+    da = set()
+    b = doc.begin()
+    while b.isValid():
+        if ausrichtung(b.blockFormat().alignment()) and QTextCursor(b).currentTable() is None:
+            da.add("Ausrichtung")
+        it = b.begin()
+        while not it.atEnd():
+            cf = it.fragment().charFormat()
+            if not cf.isImageFormat() and not MD.ist_code(cf):
+                if schrift_von(cf) or (groesse_von(cf) and not b.blockFormat().headingLevel()):
+                    da.add("Schriftarten und -größen")
+                if lage_von(cf):
+                    da.add("Hoch-/Tiefstellung")
+            it += 1
+        b = b.next()
+    return raus + sorted(da)
+
+
+def markdown_setzen(doc: QTextDocument, text: str) -> None:
+    """Quelltext ins vorhandene Dokument; Papierfarbe und eingebettete Bilder bleiben (der Import leert beides)."""
+    papier = papier_von(doc)
+    bilder = {n: MD.bild_von(doc, n) for n in MD.bilder_namen(doc)}
+    doc.setMarkdown(text)
+    for name, bild in bilder.items():
+        if bild is not None:
+            doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), bild)
+    papier_setzen(doc, papier)
 
 
 def kopf_fuss(doc: QTextDocument) -> tuple[str, str, bool]:
@@ -640,6 +674,13 @@ class Eigenschaften(QFrame):
         self.zahl.blockSignals(True)
         self.zahl.setChecked(zahl)
         self.zahl.blockSignals(False)
+
+    def festschreiben(self) -> None:
+        """Gerade Getipptes übernehmen – Strg+S und Schließen nehmen dem Feld den Fokus nicht."""
+        if self.kopf.isModified() or self.fuss.isModified():
+            self.kopf.setModified(False)
+            self.fuss.setModified(False)
+            self._uebernehmen()
 
     def _uebernehmen(self) -> None:
         doc = self.seite.feld.document()
@@ -1582,6 +1623,9 @@ class SchreibSeite(QWidget):
             self.quelle.blockSignals(False)
             self.stapel.setCurrentIndex(1)
             self.quelle.setFocus()
+            if (weg := nicht_im_text(self.feld.document())):
+                self.status.zeigen(f"⚠ Nicht im Markdown-Quelltext: {', '.join(weg)}. Änderst du hier etwas, gehen sie "
+                                   "im ganzen Dokument verloren.", "warn", 14)
         else:
             self._quelle_uebernehmen()
             self.stapel.setCurrentIndex(0)
@@ -1591,9 +1635,7 @@ class SchreibSeite(QWidget):
     def _quelle_uebernehmen(self):
         text = self.quelle.toPlainText()
         if text != self._quelle_basis:                 # nur bei echter Änderung neu aufbauen (Formate bleiben sonst)
-            papier = papier_von(self.feld.document())
-            self.feld.document().setMarkdown(text)
-            papier_setzen(self.feld.document(), papier)
+            markdown_setzen(self.feld.document(), text)
             self.feld.document().setModified(True)
             self._quelle_basis = text
 
@@ -1606,8 +1648,7 @@ class SchreibSeite(QWidget):
             return doc
         kopie = doc.clone()
         kopie.setBaseUrl(doc.baseUrl())
-        kopie.setMarkdown(text)
-        papier_setzen(kopie, papier_von(doc))
+        markdown_setzen(kopie, text)
         kopf_fuss_setzen(kopie, *kopf_fuss(doc))
         return kopie
 
@@ -1642,6 +1683,7 @@ class SchreibSeite(QWidget):
         return self.feld.document().isModified() or self.quelle.document().isModified()
 
     def speichern(self, unter: bool = False) -> bool:
+        self.eigenschaften.festschreiben()
         if self.k_quelle.isChecked():
             self._quelle_uebernehmen()
         pfad = self.pfad
@@ -1694,12 +1736,14 @@ class SchreibSeite(QWidget):
         doc.setModified(False)
         self.quelle.document().setModified(False)
         self._titel()
-        if end in (".md", ".markdown", ".txt", ".log") and hat_farben(doc):
-            self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name} – Farben kann {end} nicht speichern; dafür .docx, "
-                               ".odt oder .html wählen.", "warn", 12)
-        elif end in (".md", ".markdown", ".txt", ".log", ".html", ".htm") and any(kopf_fuss(doc)):
-            self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name} – Kopf-/Fußzeile und Seitenzahl kann {end} nicht "
-                               "speichern; dafür .docx, .odt, .rtf oder PDF wählen.", "warn", 12)
+        fehlt = nicht_im_text(doc) if end in (".md", ".markdown", ".txt", ".log") else []
+        if end in (".txt", ".log") and MD.bilder_namen(doc):
+            fehlt.append("Bilder")
+        if end in (".md", ".markdown", ".txt", ".log", ".html", ".htm") and any(kopf_fuss(doc)):
+            fehlt.append("Kopf-/Fußzeile und Seitenzahl")
+        if fehlt:
+            self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name} – {', '.join(fehlt)} kann {end} nicht speichern; "
+                               "dafür .docx oder .odt wählen.", "warn", 12)
         else:
             self.status.zeigen(f"✓ Gespeichert: {Path(pfad).name}", "ok")
         self.gespeichert.emit(pfad)
@@ -1723,6 +1767,7 @@ class SchreibSeite(QWidget):
         return wahl == "mit"
 
     def als_pdf(self, pfad: str | None = None) -> bool:
+        self.eigenschaften.festschreiben()
         if self.k_quelle.isChecked():
             self._quelle_uebernehmen()
         if not pfad:
@@ -1736,7 +1781,8 @@ class SchreibSeite(QWidget):
         except Exception as e:
             self.status.zeigen(f"PDF nicht geschrieben: {klar(e)}", "fehler")
             return False
-        self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}", "ok")
+        self.status.zeigen(f"✓ PDF gespeichert: {Path(pfad).name}"
+                           + (" – das Dokument selbst ist noch nicht gespeichert." if self.ungespeichert() else ""), "ok")
         self.gespeichert.emit(pfad)
         return True
 
@@ -1798,10 +1844,11 @@ class SchreibSeite(QWidget):
         return "ersetzt" if ersetzt else "eingefügt"
 
     def schliessen_ok(self) -> bool:
+        self.eigenschaften.festschreiben()
         if not self.ungespeichert():
             return True
         wahl = frage_speichern(self, self.name())
         if wahl == "speichern":
-            return self.speichern()
+            return self.speichern() and not self.ungespeichert()     # ein PDF allein ist kein Dokument
         return wahl == "verwerfen"
 

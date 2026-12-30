@@ -89,11 +89,12 @@ class Bruecke(QObject):
         if not self.verbunden or not 0 <= i < len(self.varianten) or not self._karten[i]["pfad"]:
             return
         self._markieren(i)
+        nr = self.nr                      # die Rückfrage lässt Ereignisse durch: eine neue Runde kann ankommen
         titel = self.varianten[i].get("titel") or "dieses Gesicht"
         if self.frage(f"„{titel}“ übernehmen?\n\nKern und Seed werden ersetzt, Haare und Körper bleiben. Der alte Kern "
                       "bleibt gemerkt (/kern zurueck).", "Übernehmen", "Abbrechen"):
             self._melden("💾 übernehme …", "dim", self.laeuft)
-            self.leitung.senden({"op": "uebernehmen", "nr": self.nr, "i": i})
+            self.leitung.senden({"op": "uebernehmen", "nr": nr, "i": i})
         else:
             self._markieren(-1)
 
@@ -156,9 +157,8 @@ class Bruecke(QObject):
 
 
 def _nach_vorne(fenster) -> None:
-    fenster.showNormal()
-    fenster.raise_()
-    fenster.activateWindow()
+    import fensterlage
+    fensterlage.nach_vorne(fenster)
 
 
 def fenster_bauen(leitung=None):

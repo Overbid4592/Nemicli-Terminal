@@ -124,6 +124,7 @@ class _Kugel(QAbstractButton):
         self._film: QMovie | None = None
         self._film_rest = 0
         self._takt = QTimer(self)
+        self._takt.setTimerType(Qt.TimerType.PreciseTimer)         # sonst rastet der Takt auf 15,6 ms
         self._takt.timeout.connect(self._tick)
         self.setToolTip("OfficeAI – drüberfahren oder klicken")
         self._takt_planen()

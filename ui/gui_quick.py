@@ -883,6 +883,14 @@ class EingabeQuick(GF.Eingabe):
         super()._abschicken()
         self._chips_zeigen()
 
+    def entwurf(self) -> dict:
+        return {**super().entwurf(), "bild_an": self.bild_an, "bild_anzahl": self.bild_anzahl}
+
+    def entwurf_setzen(self, e: dict) -> None:
+        super().entwurf_setzen(e)
+        self.anzahl_setzen(e["bild_anzahl"])
+        self.bild_setzen(e["bild_an"])
+
     def _anhaengen(self, pfad: str) -> None:
         super()._anhaengen(pfad)
         self._chips_zeigen()
@@ -1904,6 +1912,7 @@ class GuiQuick(GF.Fenster):
         self._esc.setEnabled(False)                    # nur während einer Antwort: dann hat ESC Vorrang
         self._akzent_pfad: str | None = None           # Bild, aus dem die Akzente zuletzt gelesen wurden
         self._akzent_offen: dict | None = None         # neue Akzente, die nach der laufenden Antwort gelten
+        self._umbau_offen: bool | None = None          # anstehender Neubau: in Hell (True) oder Dunkel (False)
         self.farben_aus_bild = False                   # erst beim echten Start (starten) eingeschaltet
 
     def ereignis(self, ev: dict) -> None:
@@ -1929,8 +1938,11 @@ class GuiQuick(GF.Fenster):
         elif t == "busy":
             b.kopf_setzen(art="arbeitet" if ev.get("on") else "ok")
             self._esc.setEnabled(bool(ev.get("on")))
-            if not ev.get("on") and self._akzent_offen is not None:
-                self._akzent_uebernehmen()
+            if not ev.get("on"):
+                if self._akzent_offen is not None:
+                    self._akzent_uebernehmen()
+                if self._umbau_offen is not None:
+                    GF.QTimer.singleShot(0, self, self._umbauen)
         elif t == "modelle":
             b.modelle_setzen(ev.get("liste") or [])
         elif t == "kontext":
@@ -1961,7 +1973,18 @@ class GuiQuick(GF.Fenster):
         neu, self._akzent_offen = self._akzent_offen or {}, None
         if design.akzent_setzen(neu):
             self.leitung.senden({"op": "akzent", "farben": neu})          # merkt die Sitzung für den nächsten Start
-            GF.QTimer.singleShot(0, self, lambda: neu_bauen(self, design.ist_hell()))
+            if self._umbau_offen is None:
+                self._umbau_offen = design.ist_hell()
+            GF.QTimer.singleShot(0, self, self._umbauen)
+
+    def _umbauen(self) -> None:
+        """Anstehenden Neubau ausführen – nie während einer Antwort: Text und offene Nachfrage gingen verloren.
+        Dann holt ihn das Ende der Antwort nach."""
+        if self._umbau_offen is None or self.beschaeftigt:
+            return
+        hell, self._umbau_offen = self._umbau_offen, None
+        if neu_bauen(self, hell) is None:              # nicht gelungen: der Schalter zeigt wieder das Alte
+            self._bruecke().kopf_setzen(hell=design.ist_hell())
 
     def getrennt(self) -> None:
         super().getrennt()
@@ -2023,9 +2046,11 @@ class GuiQuick(GF.Fenster):
 
     def hell_umschalten(self) -> None:
         """Hell/Dunkel: merken (Config gui_hell über die Sitzung) und das Fenster in den neuen Farben neu bauen."""
-        hell = not design.ist_hell()
+        hell = not (design.ist_hell() if self._umbau_offen is None else self._umbau_offen)
         self.leitung.senden({"op": "hell", "an": hell})
-        neu_bauen(self, hell)
+        self._umbau_offen = hell
+        self._bruecke().kopf_setzen(hell=hell)         # der Schalter zeigt die Wahl auch, wenn sie noch wartet
+        self._umbauen()
 
     def suche_fokus(self) -> None:
         """Strg+K: in die Suche der Chatliste (klappt die Seitenleiste dafür auf)."""
@@ -2169,6 +2194,9 @@ def neu_bauen(alt: GuiQuick, hell: bool) -> GuiQuick | None:
         neu.show()
     neu.leiste_umschalten(alt.leiste.isVisible())
     neu.modus(alt.modus_wert)
+    neu.chat.eingabe.entwurf_setzen(alt.chat.eingabe.entwurf())
+    if alt.chat.eingabe.feld.hasFocus():
+        neu.chat.eingabe.feld.setFocus()
     GF._dunkler_rahmen(neu)
     _OFFEN[:] = [neu]
     alt.umbau = True

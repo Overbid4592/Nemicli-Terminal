@@ -181,9 +181,8 @@ def _einzeln(art: str, fenster) -> object | None:
     def vorne():
         while (v := server.nextPendingConnection()) is not None:
             v.disconnectFromServer()
-        fenster.showNormal()
-        fenster.raise_()
-        fenster.activateWindow()
+        import fensterlage
+        fensterlage.nach_vorne(fenster)
     server.newConnection.connect(vorne)
     return server
 

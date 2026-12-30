@@ -259,6 +259,10 @@ _KREIS_WARN = "🔁 Sie dreht sich im Kreis – ich halte an. Sag „weiter“ o
 _AUTO_WEITER_NOTE = ("[System] Deine letzte Antwort wurde am Tokenbudget abgeschnitten. Du hast jetzt mehr Platz "
                      "(Stärke {stufe}). Mach genau dort weiter, wo sie abbrach – ohne zu wiederholen, was schon "
                      "dasteht.")
+_LEER_NOTE = ("[System] Deine letzte Antwort kam leer an: kein Text und keine Aktion. Was nur in deinem Nachdenken steht, "
+              "kommt nicht an und wird nicht ausgeführt. Mach genau dort weiter: Schick jetzt die nächste Aktion als "
+              "```aktion-Block oder deine Antwort. Schon Erledigtes nicht wiederholen.")
+LEER_MAX = 2                             # leere Antworten am Stück, nach denen die KI noch einmal gefragt wird
 _FRAGE_HALT_NOTE =("\n\n[System] 🟠 Eine Frage ist offen. Stell sie dem Nutzer jetzt, kurz und "
                     "klar – ohne Aktion. Dann wartest du auf seine Antwort.")
 # Lesende Werkzeuge, die mit identischen Feldern nichts Neues bringen: eine
@@ -1173,22 +1177,28 @@ async def _mit_notbremse(lauf, backend=None):
                     return None
                 break
             await asyncio.wait({aufgabe}, timeout=0.1)
-    except asyncio.CancelledError:
+    except asyncio.CancelledError:                    # Zeitlimit des Aufrufers oder Programmende, nicht ESC
+        aufgabe.add_done_callback(lambda t: t.cancelled() or t.exception())
         aufgabe.cancel()
+        try:
+            await asyncio.wait({aufgabe}, timeout=notstopp.NOTBREMSE_S)   # das Backend räumt erst seinen Verlauf auf
+        finally:
+            _verlauf_schliessen(backend, "(abgebrochen)", "⏹ Runde abgebrochen.")
         raise
     if aufgabe.cancelled():                           # nicht durch ESC: wie bisher weiterreichen
         raise asyncio.CancelledError()
     return aufgabe.result()
 
 
-def _verlauf_schliessen(backend) -> None:
+def _verlauf_schliessen(backend, text: str = "(mit ESC abgebrochen)",
+                        notiz: str = "⎋ Vom Nutzer mit ESC abgebrochen.") -> None:
     """Nach dem harten Abbruch: Endet der Verlauf mit einer Nachricht an die KI, bekommt sie eine Antwort –
     sonst stünden beim nächsten Mal zwei Nutzer-Nachrichten hintereinander."""
     nachrichten = getattr(backend, "messages", None)
     if nachrichten and nachrichten[-1].get("role") == "user":
-        nachrichten.append({"role": "assistant", "content": "(mit ESC abgebrochen)"})
+        nachrichten.append({"role": "assistant", "content": text})
     try:
-        mitschrift.notiz("⎋ Vom Nutzer mit ESC abgebrochen.")
+        mitschrift.notiz(notiz)
     except Exception:
         pass
 
@@ -1260,13 +1270,14 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
     next_input = user_text
     first = True
     naechste_bilder: list = []
-    seen: set[str] = set()                   # identische Lese-Aktionen nur einmal
+    seen: set[str] = set()                   # geglückte Lese-Aktionen seit der letzten Änderung: nur einmal
     nur_gelesen = True                       # bisher nur Lese-Werkzeuge? -> längere Leine
     basis = 0                                # ab diesem Schritt zählt die Bremse
     marke = (coding.marke(), plan.marke())   # Todo-Fortschritt (Coding-Assistent bzw. Todo-Liste)
     frage_halt = False
     gegenprobe_gemacht = False               # höchstens eine Gegenprobe je Runde
     block_nachgefragt = False                # unlesbarer Aktionsblock: höchstens einmal neu anfordern
+    leer_am_stueck = 0                       # Antworten ohne Text und ohne Aktion hintereinander
     gestupst = False                         # angekündigt, aber nichts aufgerufen: höchstens einmal je Runde
     rolle_gestupst = False                   # dritte Person statt Ich-Form: höchstens einmal je Runde
     coding_frei = coding.frei()              # Coding-Freigabe „frei“: durcharbeiten, nur der Kreis bremst
@@ -1320,6 +1331,13 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
 
         acts, cleaned = actions.parse_actions(r["antwort"])
         _verlauf_einheitlich(backend, r["antwort"])
+        # Mitten in der Aufgabe nichts geschickt: nachfragen statt die Runde als fertig zu werten. Nach Filter oder
+        # vollem Tokenbudget käme dasselbe noch einmal.
+        leer_am_stueck = 0 if acts or r["antwort"].strip() else leer_am_stueck + 1
+        nachfragen = (0 < leer_am_stueck <= LEER_MAX and not letzter and not notstopp.stop_runde()
+                      and not getattr(backend, "abgeschnitten", False) and not getattr(backend, "gefiltert", False))
+        if nachfragen:
+            r["leer_weiter"] = True
         aus["antwort_zeigen"](r, acts, cleaned)
         if auto_weiter:                      # nach der abgeschnittenen Antwort melden, nicht davor
             _auto_anzeigen(backend)
@@ -1336,6 +1354,10 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
         if not acts:
             if auto_weiter and not letzter:  # abgeschnitten und jetzt mehr Platz: genau dort weiter
                 next_input = _AUTO_WEITER_NOTE.format(stufe=auto_weiter)
+                continue
+            if nachfragen:
+                aus["info"]("↻ Leere Antwort – die KI wird gebeten, weiterzumachen.")
+                next_input = _LEER_NOTE
                 continue
             if (hinweis := actions.unparsed_action_note(r["antwort"], acts)):
                 aus["hinweis"](hinweis)      # Zaun da, JSON kaputt: nicht stumm schlucken
@@ -1429,21 +1451,20 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 records.append({"tool": tool, "status": "not_run"})
                 continue
 
-            if tool in _DEDUPE_TOOLS:
-                key = _action_key(act)
-                if key in seen:
-                    aus["info"](f"↩ Wiederholung übersprungen: {actions.describe(act)}")
-                    records.append({"tool": tool, "status": "not_run"})
-                    ergebnisse.append(_result_feedback(
-                        tool, actions.ActionResult(_DUPLICATE_NOTE, ok=None)))
-                    continue
-                seen.add(key)
+            key = _action_key(act) if tool in _DEDUPE_TOOLS else None
+            if key is not None and key in seen:
+                aus["info"](f"↩ Wiederholung übersprungen: {actions.describe(act)}")
+                records.append({"tool": tool, "status": "not_run"})
+                ergebnisse.append(_result_feedback(
+                    tool, actions.ActionResult(_DUPLICATE_NOTE, ok=None)))
+                continue
 
             # --- Menü für den Nutzer öffnen (nur im Terminal): das Menü ist selbst die Rückfrage ---
             if tool == "menue_oeffnen" and aus["menue"] is not None:
                 record = {"tool": tool, "status": "running"}
                 records.append(record)
                 res = await aus["menue"](act)
+                seen.clear()                     # der Nutzer kann dort alles umgestellt haben
                 _finish_record(record, res)
                 if aus["mitschrift"]:
                     mitschrift.aktion(tool, actions.describe(act), res.text, res.ok)
@@ -1455,6 +1476,8 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
                 record = {"tool": tool, "status": "running"}
                 records.append(record)
                 res, kurz = await _entwurf_fuer_ki(act, aus["entwurf"], backend)
+                if res.ok:
+                    seen.clear()
                 _finish_record(record, res)
                 aus["ergebnis"](kurz, res.ok)
                 if aus["mitschrift"]:
@@ -1466,6 +1489,7 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
             if tool == "subagenten":
                 execute = _helfer_executor(records, **aus["helfer"])
                 ergebnisse.append(await _helfer_lauf(act, backend, records, execute, **aus["helfer_lauf"]))
+                seen.clear()                     # Helfer dürfen auch ändern
                 continue
 
             frei_vorher = set(AUTO_ALLOW)
@@ -1526,6 +1550,11 @@ async def _schleife(backend, user_text, images, records, denk, aus: dict) -> Non
             else:
                 res = await aus["ausfuehren"](act, tool, titel)
             _finish_record(record, res)
+            if key is not None:
+                if res.ok is not False:          # ein Fehlschlag darf wiederholt werden
+                    seen.add(key)
+            elif tool not in modes.READ_TOOLS and tool not in ("plan", "todo"):
+                seen.clear()                     # auch ein gescheiterter Befehl kann schon etwas geändert haben
             if coding_frei and _im_kreis(kreis_spur, act, res):
                 im_kreis = True
             fehler_am_stueck = 0 if res.ok is not False else fehler_am_stueck + 1
@@ -1707,6 +1736,8 @@ def _terminal_ausgabe() -> dict:
             display = "⚙ (Aktion vorbereitet)"        # nur wenn wirklich eine Aktion folgt
         elif r.get("auto_weiter"):                     # /staerke auto macht gleich mit mehr Platz weiter
             display = f"_(zu knapp – macht mit {r['auto_weiter']} weiter …)_"
+        elif r.get("leer_weiter"):
+            display = "_(kam leer an – macht weiter …)_"
         else:
             display = "_(leere Antwort – frag ruhig nochmal)_"
         hoeren = bool(cleaned) and not acts and _voice_an()
@@ -1823,9 +1854,38 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
         thinking_txt = ""
         usage = {"input": 0, "output": 0}
         have_usage = False
+        abgebrochen = False
         t0 = time.monotonic()
+        # Wie im Terminal: eigene Aufgabe + Warteschlange. So wirkt der Stopp auch, während das Modell schweigt,
+        # und das Backend beendet seinen Verlauf, bevor die Teilantwort hineinkommt.
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def liefern():
+            try:
+                async for ev in backend.stream(next_input, images=imgs):
+                    queue.put_nowait(("ev", ev))
+            except Exception as exc:
+                queue.put_nowait(("err", exc))
+                return
+            queue.put_nowait(("done", None))
+
+        lieferant = asyncio.create_task(liefern())
         try:
-            async for ev in backend.stream(next_input, images=imgs):
+            while True:
+                if notstopp.ausgeloest():
+                    abgebrochen = True
+                    break
+                try:
+                    art, ev = await asyncio.wait_for(queue.get(), timeout=0.2)
+                except asyncio.TimeoutError:
+                    if lieferant.done() and queue.empty():      # ohne Meldung geendet
+                        lieferant.result()
+                        break
+                    continue
+                if art == "done":
+                    break
+                if art == "err":
+                    raise ev
                 et = ev.get("type")
                 if et == "usage":
                     for k in ("input", "output", "cache_lesen", "cache_schreiben"):
@@ -1845,14 +1905,26 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
         except Exception as exc:
             emit({"t": "error", "text": f"Fehler bei der Antwort: {fehlertext.klar(exc)}"})
             return None
+        finally:
+            if not lieferant.done():
+                lieferant.cancel()
+                with contextlib.suppress(asyncio.CancelledError, notstopp.Abgebrochen, Exception):
+                    await lieferant
         tokens = usage["output"] if (have_usage and usage["output"]) else (len(answer) + len(thinking_txt)) // 4
         return {"antwort": answer, "denken": thinking_txt, "denk_s": None, "note": "", "eingabe": usage["input"],
-                "tokens": tokens, "sekunden": time.monotonic() - t0, "abgebrochen": False,
+                "tokens": tokens, "sekunden": time.monotonic() - t0, "abgebrochen": abgebrochen,
                 "cache_lesen": usage.get("cache_lesen", 0), "cache_schreiben": usage.get("cache_schreiben", 0)}
+
+    def abgebrochen_zeigen(backend, r) -> None:
+        # Teilantwort behalten wie im Terminal; das Fenster schließt damit seine Sprechblase.
+        if backend.messages and backend.messages[-1].get("role") == "user":
+            backend.messages.append({"role": "assistant", "content": r["antwort"] or "(abgebrochen)"})
+        emit({"t": "answer_end", "clean": actions.parse_actions(r["antwort"])[1] or None, "abgebrochen": True,
+              "input": r["eingabe"], "output": r["tokens"], "elapsed": round(r["sekunden"], 2), "tps": None})
 
     def antwort_zeigen(r, acts, cleaned) -> None:
         emit({"t": "answer_end",
-              "clean": cleaned if cleaned else (None if acts else ""),
+              "clean": cleaned if cleaned else (None if acts or r.get("leer_weiter") else ""),
               "input": r["eingabe"], "output": r["tokens"],
               "elapsed": round(r["sekunden"], 2),
               "tps": round(r["tokens"] / r["sekunden"], 1) if r["sekunden"] > 0.3 else None})
@@ -1904,7 +1976,7 @@ def _web_ausgabe(emit, confirm, erlaubt=None) -> dict:
     note = lambda t: emit({"t": "note", "text": t})       # noqa: E731
     warn = lambda t: emit({"t": "warn", "text": t})       # noqa: E731
     return {
-        "antworten": antworten, "abgebrochen": lambda backend, r: None, "antwort_zeigen": antwort_zeigen,
+        "antworten": antworten, "abgebrochen": abgebrochen_zeigen, "antwort_zeigen": antwort_zeigen,
         "info": note, "warn": warn, "hinweis": note,
         "ergebnis": lambda text, ok: emit({"t": "action_result", "ok": ok, "text": text}),
         "frage": confirm, "pruefe": pruefe,
@@ -2012,9 +2084,10 @@ def _web_progress(msg: str) -> dict:
     return ev
 
 
-async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, fremd=False) -> None:
+async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, fremd=False, frage="") -> None:
     """erlaubt: Menge von Werkzeugnamen (None = alle); andere werden nicht ausgeführt.
-    fremd: Nachricht enthält Fremdinhalt – Gedächtnis und Skills nur mit Freigabe."""
+    fremd: Nachricht enthält Fremdinhalt – Gedächtnis und Skills nur mit Freigabe.
+    frage: die Nachricht ohne angehängte Dateien und Anweisungen des Fensters (leer = user_text)."""
     records = []
     ersatzbank.abholen()
     persona.runde_beginnt(user_text)
@@ -2027,16 +2100,40 @@ async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, 
     notstopp.runde_beginnt(stop)                   # die Todo-Liste bleibt für „weiter“
     denk = None if stop else denkwerk.runde(user_text)
     plan.runde_neu()
+    frage_nutzer, antwort = frage or user_text, {"neu": ""}
+    antwort_vorher = next((m["content"] for m in reversed(getattr(backend, "messages", None) or [])
+                           if m.get("role") == "assistant" and isinstance(m.get("content"), str)), "")
+
+    def melden(ev: dict) -> None:
+        if ev.get("t") == "answer_end" and ev.get("clean") and not ev.get("abgebrochen"):
+            antwort["neu"] = ev["clean"]
+        emit(ev)
+
     user_text += "" if stop or images else persona.mal_vorschlag(user_text)
     user_text += plan.runden_hinweis()             # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
     user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
     user_text += _neuigkeiten(PS.active().key)                       # nach einem Update: was neu ist
     user_text += await _runde_beobachten(lambda t: emit({"t": "note", "text": t}))
+    user_text += kiwertung.notiz_abholen()                           # ab hier wie in converse
+    try:
+        user_text += erlebnisse.fuer_runde(not getattr(backend, "messages", None))
+    except Exception:
+        pass
+    user_text += gesetzbuch.erinnerung(antwort=antwort_vorher)
+    if not fremd and coding.aktiv() and coding.ist_ende_ansage(frage_nutzer):
+        _coding_beenden()
     notstopp.runde_aktiv(True)
     try:
-        lauf = _schleife(backend, user_text, images, records, denk, _web_ausgabe(emit, confirm, erlaubt))
+        lauf = _schleife(backend, user_text, images, records, denk, _web_ausgabe(melden, confirm, erlaubt))
         await _mit_notbremse(lauf, backend)
+        if antwort["neu"] and not fremd and not notstopp.ausgeloest():   # Fremdinhalt gehört nicht zu den Erlebnissen
+            try:
+                import buehne
+                if not buehne.still(antwort["neu"]):         # „(still)“: sie wollte nichts sagen
+                    erlebnisse.nach_runde(frage_nutzer, antwort["neu"])
+            except Exception:
+                pass
     finally:
         notstopp.runde_aktiv(False)
         if hasattr(backend, "denk_hinweis"):

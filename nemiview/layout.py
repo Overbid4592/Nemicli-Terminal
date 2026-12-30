@@ -220,17 +220,26 @@ class Layout:
         self.alle: list[Kasten] = []
         self.dok_hoehe = hoehe
         self.bild_groesse = None         # Rückruf (el) → (w, h) für <img>
+        # Messungen eines Laufs. Flex misst jedes Kind, bevor es liegt; ohne Merken verdoppelt sich die Arbeit je Ebene.
+        # Schlüssel mit id(Kasten); der Kasten liegt mit im Wert, damit die id nicht neu vergeben wird.
+        self._breiten: dict = {}
+        self._masse: dict = {}
+        self._folge: list = []           # (Kasten, steht fest) in Malreihenfolge
+        self._feste: set[int] = set()    # id der Elemente in position: fixed
 
     # -- Baum ---------------------------------------------------------------------
     def rechnen(self) -> Kasten:
         html_el = self.dok.html_el
         self.alle = []
+        self._breiten, self._masse = {}, {}
         s_html = self.kaskade.stil(html_el, {}, self.dok.zustand)
         html_el.stil = s_html
         self.ctx.root_fs = schrift_von(s_html, 16, self.ctx)["size"]
         self.wurzel = self._kasten(html_el, s_html, None)
         self._block(self.wurzel, 0, 0, self.breite, self.hoehe, wurzel=True)
         self._absolute(self.wurzel)
+        self._folge = list(self._malfolge(self.wurzel))
+        self._feste = {id(k.el) for k, fest in self._folge if fest}
         self.dok_hoehe = max(self.hoehe, self.wurzel.h + self.wurzel.aussen[0] + self.wurzel.aussen[2])
         self.dok.geaendert = False
         return self.wurzel
@@ -565,6 +574,20 @@ class Layout:
     # -- Ersetzte Elemente ------------------------------------------------------------------
     def _inhalt_breite(self, k: Kasten, cb_w) -> float:
         """Bevorzugte Breite (max-content) des Inhalts ohne Polster/Rand."""
+        gemerkt = self._breiten.get((id(k), cb_w))
+        if gemerkt is None:
+            gemerkt = self._breiten[(id(k), cb_w)] = (k, self._inhalt_breite_messen(k, cb_w))
+        return gemerkt[1]
+
+    def _hoehe_messen(self, k: Kasten, cb_w) -> float:
+        """Höhe des Kastens als Block in der Breite cb_w; legen muss ihn der Aufrufer danach selbst."""
+        gemerkt = self._masse.get((id(k), cb_w))
+        if gemerkt is None:
+            self._block(k, 0, 0, cb_w, None)
+            gemerkt = self._masse[(id(k), cb_w)] = (k, k.h)
+        return gemerkt[1]
+
+    def _inhalt_breite_messen(self, k: Kasten, cb_w) -> float:
         tag = k.el.tag
         fs = k.schrift["size"]
         if tag == "input":
@@ -701,14 +724,12 @@ class Layout:
                     if b is not None and c.stil.get("box-sizing") == "border-box":
                         b = max(0.0, b - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2])
                     if b is None:
-                        self._block(c, 0, 0, w, None)
-                        b = c.h - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2]
+                        b = self._hoehe_messen(c, w) - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2]
             untere = b                                     # Spalte: Mindesthöhe (Inhalt, außer bei overflow)
             if not zeile and aus_basis:
                 untere = 0.0
                 if not c.clip:
-                    self._block(c, 0, 0, w, None)
-                    untere = c.h - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2]
+                    untere = self._hoehe_messen(c, w) - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2]
             # [Kasten, Größe, Rand+Polster, grow, shrink, Mindesthöhe (Spalte), aus flex-basis]
             maße.append([c, b, rp_h, _zahl(c.stil.get("flex-grow"), 0), _zahl(c.stil.get("flex-shrink"), 1), untere,
                          aus_basis])
@@ -750,7 +771,14 @@ class Layout:
             for m in reihe:
                 c = m[0]
                 if zeile:
-                    self._block(c, 0, 0, w, h, fest_w=self._begrenzen(c, m[1], w))
+                    fest = self._begrenzen(c, m[1], w)
+                    gemerkt = self._masse.get((id(c), w, h, fest))
+                    if gemerkt is None:
+                        self._block(c, 0, 0, w, h, fest_w=fest)
+                        self._masse[(id(c), w, h, fest)] = (c, c.w, c.h)
+                    else:                                  # schon gemessen: gelegt wird er unten einmal
+                        c.w, c.h = gemerkt[1:]
+                    m.append(gemerkt is None)
                     quer = max(quer, c.h + c.aussen[0] + c.aussen[2])
                 else:
                     # Hauptachse senkrecht: Höhe aus basis/grow anwenden, nicht unter die Mindesthöhe;
@@ -759,11 +787,12 @@ class Layout:
                     selbst = c.stil.get("align-self", "auto")
                     a = align if selbst == "auto" else selbst
                     fest_w = None
-                    if a not in ("stretch", "normal") and c.stil.get("width") in (None, "auto") and \
+                    rp_w = c.polster[1] + c.polster[3] + c.rand[1] + c.rand[3]
+                    if a == "stretch" and c.stil.get("width") in (None, "auto"):
+                        fest_w = max(0.0, w - c.aussen[1] - c.aussen[3] - rp_w)
+                    elif a not in ("stretch", "normal") and c.stil.get("width") in (None, "auto") and \
                             c.el.tag not in ERSETZT:
-                        rp_w = c.polster[1] + c.polster[3] + c.rand[1] + c.rand[3]
                         fest_w = max(0.0, min(self._inhalt_breite(c, w), w - rp_w - c.aussen[1] - c.aussen[3]))
-                    m.append(fest_h)
                     self._block(c, 0, 0, w, None, fest_w=fest_w, fest_h=fest_h)
                     quer = max(quer, c.w + c.aussen[1] + c.aussen[3])
             reihen_lagen.append((reihe, frei, quer))
@@ -790,24 +819,20 @@ class Layout:
                 selbst = c.stil.get("align-self", "auto")
                 a = align if selbst == "auto" else selbst
                 if zeile:
+                    fest = self._begrenzen(c, m[1], w)
+                    neu_h = quer - c.aussen[0] - c.aussen[2]
+                    if a == "stretch" and c.stil.get("height") in (None, "auto") and abs(neu_h - c.h) > 0.5:
+                        # als feste Inhaltshöhe, nicht im Stil: ein weiterer Lauf streckt sonst nicht neu
+                        innen_h = max(0.0, neu_h - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2])
+                        self._block(c, 0, 0, w, h, fest_w=fest, fest_h=innen_h)
+                    elif not m[7]:
+                        self._block(c, 0, 0, w, h, fest_w=fest)
                     ch = c.h + c.aussen[0] + c.aussen[2]
-                    if a == "stretch" and c.stil.get("height") in (None, "auto"):
-                        neu_h = quer - c.aussen[0] - c.aussen[2]
-                        if abs(neu_h - c.h) > 0.5:
-                            # als feste Inhaltshöhe, nicht im Stil: ein weiterer Lauf streckt sonst nicht neu
-                            fest = self._begrenzen(c, m[1], w)
-                            innen_h = max(0.0, neu_h - c.polster[0] - c.polster[2] - c.rand[0] - c.rand[2])
-                            self._block(c, 0, 0, w, h, fest_w=fest, fest_h=innen_h)
-                        ch = c.h + c.aussen[0] + c.aussen[2]
                     oy = (quer - ch) / 2 if a == "center" else (quer - ch) if a in ("flex-end", "end") else 0.0
                     self._verschieben(c, x + pos + c.aussen[3] - c.x, y + cy + oy + c.aussen[0] - c.y)
                     pos += c.w + c.aussen[1] + c.aussen[3] + gap_h + zwischen
                 else:
                     cw = c.w + c.aussen[1] + c.aussen[3]
-                    if a == "stretch" and c.stil.get("width") in (None, "auto"):
-                        self._block(c, 0, 0, w, None, fest_w=max(0.0, w - c.aussen[1] - c.aussen[3] - c.polster[1] -
-                                                                  c.polster[3] - c.rand[1] - c.rand[3]), fest_h=m[7])
-                        cw = c.w + c.aussen[1] + c.aussen[3]
                     ox = (w - cw) / 2 if a == "center" else (w - cw) if a in ("flex-end", "end") else 0.0
                     self._verschieben(c, x + ox + c.aussen[3] - c.x, y + pos + c.aussen[0] - c.y)
                     pos += c.h + c.aussen[0] + c.aussen[2] + gap_v + zwischen
@@ -855,13 +880,14 @@ class Layout:
                 sw = spalten[i] if i < len(spalten) else w
                 js_ = c.stil.get("justify-self", "auto")
                 j = ji if js_ == "auto" else js_
+                self._abstaende(c, sw)                     # die Breite unten zieht Rand und Polster ab
                 if j in ("center", "start", "end", "left", "right", "flex-start", "flex-end") \
                         or c.stil.get("width") not in (None, "auto"):
-                    self._block(c, 0, 0, sw, None)
                     if c.stil.get("width") in (None, "auto") and c.el.tag not in ERSETZT:
-                        self._abstaende(c, sw)
                         bw = min(self._inhalt_breite(c, sw), sw - c.polster[1] - c.polster[3] - c.rand[1] - c.rand[3])
                         self._block(c, 0, 0, sw, None, fest_w=max(0.0, bw))
+                    else:
+                        self._block(c, 0, 0, sw, None)
                 else:
                     self._block(c, 0, 0, sw, None, fest_w=max(0.0, sw - c.aussen[1] - c.aussen[3] - c.polster[1] -
                                                               c.polster[3] - c.rand[1] - c.rand[3]))
@@ -978,19 +1004,31 @@ class Layout:
             self._absolute(c, (c.x, c.y, c.w, c.h) if c.pos != "static" else (eigener if k.pos != "static" else cb))
 
     # -- Suchen ----------------------------------------------------------------------------
-    def treffer(self, px, py) -> Element | None:
-        """Oberstes Element unter dem Punkt (Dokument-Koordinaten)."""
+    def _malfolge(self, k: Kasten, fest: bool = False):
+        """(Kasten, steht fest) in der Reihenfolge, in der Maler._kasten zeichnet: später = weiter oben."""
+        fest = fest or k.fest
+        yield k, fest
+        kinder = [c for c in k.kinder if isinstance(c, Kasten)]
+        gelegt = sorted((c for c in kinder if c.pos != "static"), key=lambda c: c.z)
+        for c in [c for c in gelegt if c.z < 0] + [c for c in kinder if c.pos == "static"] + \
+                [c for c in gelegt if c.z >= 0]:
+            yield from self._malfolge(c, fest)
+
+    def ist_fest(self, el) -> bool:
+        """Steht el in einem Kasten mit position: fixed (rückt beim Scrollen nicht mit)?"""
+        return id(el) in self._feste
+
+    def treffer(self, px, py, scroll_y: float = 0.0) -> Element | None:
+        """Oberstes Element unter dem Punkt (Dokument-Koordinaten). scroll_y: so weit ist das Dokument gerückt;
+        feste Kästen liegen im Fenster und kennen diesen Versatz nicht."""
         beste = None
-        beste_rang = None
-        for rang, kasten in enumerate(self.alle):
+        for kasten, fest in self._folge:
             el = kasten.el
             if el.box is None or kasten.stil.get("pointer-events") == "none" or kasten.stil.get("visibility") == "hidden":
                 continue
             x, y, w, h = el.box
-            if x <= px < x + w and y <= py < y + h:
-                r = (kasten.z if kasten.pos != "static" else 0, rang)
-                if beste_rang is None or r >= beste_rang:
-                    beste, beste_rang = el, r
+            if x <= px < x + w and y <= (py - scroll_y if fest else py) < y + h:
+                beste = el
         return beste
 
 

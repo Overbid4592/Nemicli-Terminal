@@ -184,9 +184,13 @@ class ResponsesChat(CloudChat):
         if not fertig:
             raise ResponsesFehler("Die Verbindung zu OpenAI brach vor dem Ende der Antwort ab – bitte nochmal.")
 
-    async def _einmal(self, msgs: list[dict]) -> tuple[str, bool]:
-        """Eine Antwort ohne Hauptverlauf (Helfer, Zusammenfassen) – immer als Stream (ChatGPT-Konto verlangt es)."""
-        stream = await self._erstellen(self._anfrage(msgs, helper=True))
+    async def _einmal(self, msgs: list[dict], deckel: int | None = None) -> tuple[str, bool]:
+        """Eine Antwort ohne Hauptverlauf (Helfer, Zusammenfassen) – immer als Stream (ChatGPT-Konto verlangt es).
+        `deckel`: höheres Budget, nur wo ein Deckel gilt und das Modell bekannt ist."""
+        kwargs = self._anfrage(msgs, helper=True)
+        if deckel and "max_output_tokens" in kwargs and "reasoning" in kwargs:
+            kwargs["max_output_tokens"] = max(kwargs["max_output_tokens"], deckel)
+        stream = await self._erstellen(kwargs)
         text, abgeschnitten, gefiltert = "", False, False
         async for teil in self._auswerten(stream):
             if teil["type"] == "text":
@@ -213,10 +217,12 @@ class ResponsesChat(CloudChat):
         return antwort
 
     async def ask_arbeit(self, prompt: str, system: str, mehr: bool = False) -> tuple[str, bool]:
-        """Einzel-Antwort für Arbeits-Agenten (Office): abgeschnitten ergibt (Text, True) statt eines Fehlers."""
+        """Einzel-Antwort für Arbeits-Agenten (Office): mehr Luft als ein Helfer, mit `mehr` noch mehr;
+        abgeschnitten ergibt (Text, True) statt eines Fehlers."""
         import persona
         system = persona.mit_gesetzbuch(system)
-        return await self._einmal([{"role": "system", "content": system}, {"role": "user", "content": prompt}])
+        return await self._einmal([{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                  reasoning.RESPONSES_BUDGETS["stark" if mehr else "normal"])
 
     async def ask_messages(self, system: str, messages: list[dict]) -> str:
         import persona

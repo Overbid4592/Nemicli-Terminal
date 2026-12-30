@@ -10,7 +10,7 @@ Bitte **nicht** öffentlich als Issue, Diskussion oder Pull Request, sondern pri
 Hilfreich sind Version und Build (`/version`), Start aus Quellcode oder exe, Beschreibung, Schritte zum Nachstellen
 und mögliche Auswirkungen. Keine Passwörter, API-Schlüssel, Tokens oder persönlichen Daten mitschicken.
 
-Sicherheitskorrekturen gibt es für die neueste Fassung ([Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases)).
+Sicherheitskorrekturen gibt es für die neueste Fassung ([Releases](https://github.com/Overbid4592/Nemicli/releases)).
 Bestätigte Lücken werden in einer neuen Version behoben und im `CHANGELOG.md` genannt; wer meldet, wird auf Wunsch
 erwähnt. NemiCLI ist ein Ein-Personen-Projekt, feste Antwortzeiten gibt es nicht.
 
@@ -39,7 +39,7 @@ reporting: **Security tab → "Report a vulnerability".**
 Include version and build (`/version`), source or exe, a description, steps to reproduce and the potential impact.
 Do not include passwords, API keys, tokens or personal data.
 
-Fixes are provided for the latest version ([Releases](https://github.com/Overbid4592/Nemicli-Terminal/releases)).
+Fixes are provided for the latest version ([Releases](https://github.com/Overbid4592/Nemicli/releases)).
 Confirmed issues are fixed in a new version and listed in `CHANGELOG.md`; reporters are credited on request.
 NemiCLI is maintained by one developer, so there are no guaranteed response times.
 

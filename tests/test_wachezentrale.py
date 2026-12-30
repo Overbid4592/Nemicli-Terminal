@@ -270,6 +270,24 @@ class Daten(unittest.TestCase):
             self.assertFalse(WZ.ordner_zeigen("a00000000003"))                 # ohne Ereignis
         popen.assert_not_called()
 
+    def test_ordner_bei_vollscan_und_aufgabe(self):
+        from wache import systemstand
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        exe = Path(tmp) / "probe.exe"
+        exe.write_bytes(b"x")
+        self.sp.alarme_schreiben([Alarm(
+            "Vollscan: Verbindung rot", f"verbindung „probe.exe“ – {exe}\nAmpel rot: neu\nSignatur: Valid (Beispiel)\n"
+            "Detail: 1 Ziele: 203.0.113.7:443", Schwere.MITTEL, "VS-001", id="a0000000vs02", quelle="vollscan",
+            subjekt="verbindung · probe.exe")])
+        aid = self._aufgabe_alarm()
+        with mock.patch.object(WZ.subprocess, "Popen") as popen, \
+                mock.patch.object(systemstand, "aufgabe_aufloesen", return_value={"pfad": str(exe)}):
+            self.assertTrue(WZ.ordner_zeigen("a0000000vs02"))
+            self.assertTrue(WZ.ordner_zeigen(aid))
+        self.assertEqual(2, popen.call_count)
+        self.assertEqual(f"/select,{exe}", popen.call_args[0][0][1])
+
 
 class Modell(unittest.TestCase):
     def test_eigene_wahl_sonst_wie_die_wache(self):

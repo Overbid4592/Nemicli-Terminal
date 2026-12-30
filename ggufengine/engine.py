@@ -1337,7 +1337,9 @@ class Engine:
                 break
             common += 1
         common = min(common, len(ids) - 1)          # mindestens ein Token liefert die Logits
-        start = self.model.resume_from(common, len(old)) if common > 0 else None
+        gelesen_bis = getattr(self.model, "gelesen_bis", None)      # nur Modelle mit Ringpuffern
+        ende = max(len(old), gelesen_bis()) if gelesen_bis is not None and common > 0 else len(old)
+        start = self.model.resume_from(common, ende) if common > 0 else None
         cp = self._checkpoint
         if cp is not None and (len(ids) < cp[0] or ids[:cp[0]] != cp[1]):
             cp = self._checkpoint = None             # sein Präfix wird gleich überschrieben

@@ -515,6 +515,10 @@ class Tokenizer:
 
     def encode(self, text: str) -> List[int]:
         """Klartext kodieren.  Spezial-Tokens in `text` werden als gewöhnlicher Text behandelt."""
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:                   # einzelne Surrogate (Windows-Dateinamen) haben keine Bytes
+            text = text.encode("utf-8", "replace").decode("utf-8")
         if self.scores is not None:
             return self._spm_encode(text) if text else []
         ids: List[int] = []
@@ -565,7 +569,11 @@ class StreamDecoder:
     def __init__(self, tok: Tokenizer):
         self.tok = tok
         self.buf = bytearray()
+        # nur bei Harmony-Modellen: anderswo sind gleichnamige Marken bloße Rollen-Zeichen
+        special = getattr(tok, "special", None) or {}
+        self.sichtbar = self.VISIBLE_CONTROL + (self.HARMONY if all(m in special for m in self.HARMONY) else ())
 
+    HARMONY = ("<|start|>", "<|channel|>", "<|message|>", "<|end|>")   # gpt-oss: Kanalwechsel Denken / Antwort
     VISIBLE_CONTROL = ("<think>", "</think>", "<|channel>", "<channel|>", "[THINK]", "[/THINK]",
                        "<|content_thinking|>", "<|content_text|>",                 # Inkling 2: Denken / Antwort
                        # Tool-Calls im eigenen Format des Modells (gelesen von der werkzeugsprache von NemiCLI)
@@ -575,7 +583,7 @@ class StreamDecoder:
     def push(self, tid: int) -> str:
         if self.tok.is_control(tid):
             t = self.tok.tokens[tid]
-            if t not in self.VISIBLE_CONTROL:
+            if t not in self.sichtbar:
                 return ""
             return self.flush() + t      # angefangene UTF-8-Folge vor der Marke ausgeben, nicht dahinter
         self.buf += self.tok.token_bytes(tid)

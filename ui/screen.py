@@ -803,12 +803,17 @@ class Screen:
             raise
 
     # -- Modale Menüs / Eingaben (statt verschachtelter Apps) -------------
-    async def review_action(self, title: str, preview: str, immer: bool = False) -> bool | str:
-        """Vollständige Aktionsvorschau: F8 gibt diese Aktion frei, mit immer=True liefert F9 "immer"."""
+    def _modal_frei(self) -> None:
+        """Vor jeder Rückfrage: den Denktext schließen; eine offene Rückfrage nie überschreiben – ihre Antwort käme
+        nie an."""
         if self._modal is not None and self._modal["kind"] == "thinking":
             self._modal_resolve("")
         if self._modal is not None:
             raise RuntimeError("Eine andere Rückfrage ist bereits geöffnet.")
+
+    async def review_action(self, title: str, preview: str, immer: bool = False) -> bool | str:
+        """Vollständige Aktionsvorschau: F8 gibt diese Aktion frei, mit immer=True liefert F9 "immer"."""
+        self._modal_frei()
         future = asyncio.get_running_loop().create_future()
         self._review_buffer.set_document(
             Document(f"{title}\n\n{preview}", cursor_position=0), bypass_readonly=True)
@@ -828,6 +833,7 @@ class Screen:
 
     async def select(self, question, options):
         """Auswahl-Menü direkt in der Vollbild-App (ersetzt confirm.ask im TUI)."""
+        self._modal_frei()
         fut = asyncio.get_event_loop().create_future()
         self._modal = {"kind": "select", "q": question,
                        "options": list(options), "sel": 0, "future": fut}
@@ -844,6 +850,7 @@ class Screen:
 
     async def text_input(self, question, password=False):
         """Texteingabe (z.B. API-Key) direkt in der Vollbild-App."""
+        self._modal_frei()
         fut = asyncio.get_event_loop().create_future()
         self._modal_buffer.reset()
         self._modal = {"kind": "text", "q": question,

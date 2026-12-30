@@ -200,7 +200,9 @@ class AppAnsicht(QWidget):
         return (self.lz.dok.titel if self.lz and self.lz.dok else "") or self.ordner.name
 
     def _bild(self, el):
-        src = el.attrs.get("src", "")
+        return self._bild_datei(el.attrs.get("src", ""))
+
+    def _bild_datei(self, src: str):
         if src not in self._bilder:
             daten = self.lz.dok.datei(src) if self.lz else None
             self._bilder[src] = bild_laden(daten, src) if daten else None
@@ -251,7 +253,7 @@ class AppAnsicht(QWidget):
             p.fillRect(self.rect(), QColor(DUNKEL))
             p.end()
             return
-        maler = Maler(self.layout_, self._bild)
+        maler = Maler(self.layout_, self._bild, self._bild_datei)
         maler.fokus = self.lz.dok.fokus
         try:
             maler.malen(p, self.scroll, self.width(), self.height())
@@ -263,7 +265,7 @@ class AppAnsicht(QWidget):
                 x, y, w, h = el.box
                 p.setPen(QPen(QColor("#ffd400"), 3))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(QRectF(x - 2, y - 2 - self.scroll, w + 4, h + 4), 4, 4)
+                p.drawRoundedRect(QRectF(x - 2, y - 2 - self._versatz(el), w + 4, h + 4), 4, 4)
         p.end()
 
     def _takt(self):
@@ -277,7 +279,11 @@ class AppAnsicht(QWidget):
     def _treffer(self, pos):
         if self.layout_ is None:
             return None
-        return self.layout_.treffer(pos.x(), pos.y() + self.scroll)
+        return self.layout_.treffer(pos.x(), pos.y() + self.scroll, self.scroll)
+
+    def _versatz(self, el) -> float:
+        """So weit ist el im Fenster gegenüber dem Dokument nach oben gerückt; position: fixed rückt nicht."""
+        return 0.0 if self.layout_ is not None and self.layout_.ist_fest(el) else self.scroll
 
     def mouseMoveEvent(self, ev):
         if self.lz is None:
@@ -367,7 +373,7 @@ class AppAnsicht(QWidget):
             a = menue.addAction(o.text_inhalt().strip())
             a.setData(optionen.index(o))
         x, y, w, h = el.box
-        gewaehlt = menue.exec(self.mapToGlobal(QPointF(x, y + h - self.scroll).toPoint()))
+        gewaehlt = menue.exec(self.mapToGlobal(QPointF(x, y + h - self._versatz(el)).toPoint()))
         if gewaehlt is not None:
             for i, o in enumerate(optionen):
                 if i == gewaehlt.data():

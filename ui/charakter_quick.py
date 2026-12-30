@@ -104,7 +104,8 @@ class Bruecke(QObject):
         self.alter_min, self.alter_max = CG.ALTER_MIN, CG.ALTER_MAX
         self.auswahl = {"geschlecht": "", "alter": 25, "aussehen": {}, "eigenschaften": [], "idee": ""}
         self.entwurf: dict = {}
-        self.art = "vorschlag"                   # zufall | vorschlag | bestehend
+        self.kennung = 0                         # zuletzt vergebene Kennung eines Entwurfs (entwurf["kennung"])
+        self.art = "vorschlag"                 # zufall | vorschlag | bestehend
         self.zufall = {"wer": "", "anzahl": CF.ZUFALL_ANZAHL_START}
         self.im_ablauf = False                   # beim Erschaffen: Schritt-Leiste, Steckbrief, Gespräch
         self.bild = ""
@@ -338,6 +339,8 @@ class Bruecke(QObject):
     def zeigen(self, seite: str) -> None:
         if seite in ("start", "zentrale"):
             self.im_ablauf = False
+        if self.seite == "ansehen" and seite != "ansehen":
+            self._entwurf_merken()
         self.seite = seite
         self._neu()
 
@@ -717,12 +720,60 @@ class Bruecke(QObject):
     @Slot(int)
     def vorschlagAnsehen(self, i: int) -> None:  # noqa: N802
         if 0 <= i < len(self.vorschlaege):
+            self._entwurf_merken()                # ein Ergebnis kann nach dem Zurückgehen gekommen sein
             v = self.vorschlaege[i]
             self.ansehen({k: w for k, w in v.items() if k != "bild"}, str(v.get("bild") or ""), "vorschlaege")
 
     # -- Ansehen, Name, Übernehmen ---------------------------------------------------------
+    def _neue_kennung(self) -> int:
+        self.kennung += 1
+        return self.kennung
+
+    def _variante(self, kennung) -> dict | None:
+        return next((v for v in self.vorschlaege if kennung is not None and v.get("kennung") == kennung), None)
+
+    def _entwurf_merken(self) -> None:
+        """Geändertes des offenen Entwurfs in seine Variante zurückschreiben – sonst ginge es beim Zurück verloren."""
+        v = self._variante(self.entwurf.get("kennung"))
+        if v is not None:
+            v.update(self._felder(), bild=self.bild or v.get("bild") or "")
+            self._karten_neu()
+
+    def _ergebnis(self, ev: dict) -> None:
+        """Verbessertes Feld oder neues Porträt: gehört dem Entwurf, für den es bestellt wurde (`nr`)."""
+        bild, nr = ev.get("t") == "bild", ev.get("nr")
+        feld, text = str(ev.get("feld") or ""), str(ev.get("text") or "")
+        pfad, seed = str(ev.get("pfad") or ""), ev.get("seed")
+        gueltig = bool(text) and feld in {f for f, *_ in ANSEHEN_FELDER}
+        if nr in (None, self.entwurf.get("kennung")):
+            if bild:
+                self.bild = pfad
+                self.bild_nr += 1
+                self.entwurf["seed"] = seed
+                self._text_setzen("seed", str(seed or ""))
+                self._neu()
+                return
+            if gueltig:
+                self._text_setzen("f_" + feld, text)
+            self.funken_aus.discard(feld)
+            self._melden("✨ verbessert – gefällt es dir? Sonst noch einmal ✨ oder selbst ändern.", "ok", False)
+            return
+        was, v = "Das neue Bild" if bild else "Die Verbesserung", self._variante(nr)
+        if v is None:
+            self._melden(f"{was} gehört zu einem Entwurf, der nicht mehr offen ist – hier nicht eingesetzt.", "warn",
+                         False)
+            return
+        if bild:
+            v.update(bild=pfad, seed=seed)
+        elif gueltig:
+            v[feld] = text
+        self._karten_neu()
+        self._melden(f"{was} gehört zu „{v.get('name')}“ und steht dort bei den Varianten.", "ok", False)
+
     def ansehen(self, entwurf: dict, bild: str, zurueck: str) -> None:
+        self._entwurf_merken()
         self.entwurf, self.bild = dict(entwurf), bild
+        self.entwurf.setdefault("kennung", self._neue_kennung())
         self.bild_nr += 1
         self.zurueck_von_ansehen = zurueck
         self.art = "bestehend" if entwurf.get("bestehend") else "zufall" if entwurf.get("zufall") else "vorschlag"
@@ -748,12 +799,13 @@ class Bruecke(QObject):
     def verbessern(self, feld: str) -> None:
         self.funken_aus.add(feld)
         self.senden({"op": "verbessern", "feld": feld, "entwurf": self._felder(),
-                     "wunsch": self.texte.get("wunsch", "").strip()})
+                     "wunsch": self.texte.get("wunsch", "").strip(), "nr": self.entwurf.get("kennung")})
         self._melden(f"✨ Die KI verbessert „{feld}“ …", "dim", True)
 
     @Slot(bool)
     def neuMalen(self, neues_gesicht: bool) -> None:  # noqa: N802
-        self.senden({"op": "neu_malen", "entwurf": self._felder(), "neues_gesicht": neues_gesicht})
+        self.senden({"op": "neu_malen", "entwurf": self._felder(), "neues_gesicht": neues_gesicht,
+                     "nr": self.entwurf.get("kennung")})
 
     @Slot()
     def seedWuerfeln(self) -> None:  # noqa: N802
@@ -822,20 +874,22 @@ class Bruecke(QObject):
             self._liste_zeigen(ev)
         elif t == "vorschlaege":
             self.vorschlag_nr = int(ev.get("nr") or 0)
-            self.vorschlaege = [{**v, "bild": ""} for v in ev.get("liste") or [] if isinstance(v, dict)]
+            self.vorschlaege = [{**v, "bild": "", "kennung": self._neue_kennung()}
+                                for v in ev.get("liste") or [] if isinstance(v, dict)]
             self._karten_neu()
             self._neu()
         elif t == "vorschlag_bild":
             i = int(ev.get("index", -1))
             if int(ev.get("nr") or 0) == self.vorschlag_nr and 0 <= i < len(self.vorschlaege):
-                self.vorschlaege[i]["bild"] = str(ev.get("pfad") or "")
+                v, pfad = self.vorschlaege[i], str(ev.get("pfad") or "")
+                if v["kennung"] == self.entwurf.get("kennung"):       # schon geöffnet: ein neu gemaltes Bild bleibt
+                    self.bild = self.bild or pfad
+                    pfad = self.bild
+                    self._neu()
+                v["bild"] = pfad
                 self._karten_neu()
-        elif t == "verbessert":
-            feld, text = str(ev.get("feld") or ""), str(ev.get("text") or "")
-            if text and feld in {f for f, *_ in ANSEHEN_FELDER}:
-                self._text_setzen("f_" + feld, text)
-            self.funken_aus.discard(feld)
-            self._melden("✨ verbessert – gefällt es dir? Sonst noch einmal ✨ oder selbst ändern.", "ok", False)
+        elif t in ("verbessert", "bild"):
+            self._ergebnis(ev)
         elif t == "editor":
             self._ki_antwort(ev)
         elif t == "frei":
@@ -845,12 +899,6 @@ class Bruecke(QObject):
                 liste = [n for n in ev.get("liste") or [] if isinstance(n, dict) and n.get("name")]
                 self.namen_bisher += [n["name"] for n in liste]
                 self._namen_zeigen(liste)
-        elif t == "bild":
-            self.bild = str(ev.get("pfad") or "")
-            self.bild_nr += 1
-            self.entwurf["seed"] = ev.get("seed")
-            self._text_setzen("seed", str(ev.get("seed") or ""))
-            self._neu()
         elif t == "uebernommen":
             self.zeigen("zentrale")
             self._melden(f"🎭 {ev.get('name')} ist angelegt und jetzt aktiv – Profil, Charakter-Datei und "
@@ -900,9 +948,8 @@ class CharakterQuickFenster(QWidget):
             b.liste_holen()
 
     def nach_vorn(self) -> None:
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
+        import fensterlage
+        fensterlage.nach_vorne(self)
 
     def text_fragen(self, titel: str, text: str) -> str | None:
         wert, ok = QInputDialog.getText(self, titel, text)

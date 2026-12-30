@@ -265,7 +265,7 @@ def beschreiben(pfad, frage: str | None = None) -> str:
     if sha:
         try:
             SP.eintragen(pfad, sha, frage, antwort, time.monotonic() - t0, modell)
-        except OSError as e:
+        except (OSError, ValueError) as e:             # ValueError: Zeichen im Pfad, die UTF-8 nicht kennt
             _DBG.fehler("Seh-Protokoll", e)
     return antwort
 

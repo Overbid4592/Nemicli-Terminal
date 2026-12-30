@@ -28,11 +28,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QVBoxLayout, QWidget)
 
 from fehlertext import klar
+import controlstart
 import design
 import rueckfrage
+import suchnah
 from design import FARBE, schrift
 from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label
 from office_agent import FLUG_MS, Geistzeiger
+from netz_seite import NetzSeite
 from office_kugel import LICHTHOF, OfficeAI
 
 ROLLE_ID = Qt.ItemDataRole.UserRole
@@ -40,27 +43,25 @@ ROLLE_ART = Qt.ItemDataRole.UserRole + 1          # gruppe · ast (Thema) · sei
 ROLLE_NAME = Qt.ItemDataRole.UserRole + 2
 ROLLE_KURZ = Qt.ItemDataRole.UserRole + 3
 ROLLE_ZAHL = Qt.ItemDataRole.UserRole + 4
-KACHELN = (("gesundheit", "🩺", "Gesundheit", "Alles prüfen und reparieren"),
-           ("system", "💻", "System", "Grafikkarte, Speicher, Python"),
-           ("bild", "🖼", "Bilder", "Motor, Kennzeichnung, Nachmalen"),
-           ("modelle", "📦", "Heruntergeladenes", "Modelle und ihre Größe"),
-           ("tresor", "🔐", "Tresor", "Schlüssel und Konten"),
-           ("befehl:/version", "🔢", "Version & Updates", "Stand und Aktualisieren"))
+KACHELN = controlstart.STANDARD        # bis die Sitzung den gelernten Schnellzugriff schickt
+START_TAKT_MS = 10_000                 # so oft holt die offene Startseite ihre lebenden Werte neu
+LAGE_ZEILEN = 4                        # so viele Aufgaben stehen höchstens auf der Startseite
+LAGE_WARTET = {"stufe": "", "titel": "Ich schaue kurz nach …", "satz": "", "punkte": []}
 SCHRIFT_SCHRITT = 2                    # A−/A+ ändern die Schrift um so viele px
 SCHRIFT_MIN, SCHRIFT_MAX = 12, 28
 _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufbau ein neues Objekt)
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
           "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13, "bild": 14,
           "kennzeichnung": 15, "nachbearbeitung": 16, "motoren": 17, "privatschutz": 18, "ressourcen": 19,
-          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23, "passt": 24}
+          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23, "wissen": 24, "passt": 25, "netz": 26}
 EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                    "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
                    "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen",
                    "office": "🗂 Nemi Office", "freigaben": "✅ Freigaben",
-                   "guthaben": "🎁 Guthaben", "krea_raw": "🎞 Krea 2 Raw"}
+                   "guthaben": "🎁 Guthaben", "krea_raw": "🎞 Krea 2 Raw", "wissen": "📇 Wissenskarten"}
 # Seiten, die beim Öffnen ihre Daten von der Sitzung holen ({"op": <id>})
 SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras",
-                "passt")
+                "passt", "netz")
 BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
                 "suche": "Treffer in allen Bereichen."}
 HUB_ALS_MODELL = {"chat": "/model", "bild": "/bildmodel", "sehen": "/vision"}    # „Als Modell wählen“ je Art
@@ -199,11 +200,26 @@ class _Kachel(QFrame):
         texte.setSpacing(1)
         t = label(titel, 11, "text", fett=True)
         t.setStyleSheet("border: none; background: transparent;")
-        u = label(text, 9.5, "dim")
-        u.setStyleSheet("border: none; background: transparent;")
+        self.satz = label(text, 9.5, "dim")
+        self.satz.setStyleSheet("border: none; background: transparent;")
         texte.addWidget(t)
-        texte.addWidget(u)
+        texte.addWidget(self.satz)
+        self.balken = QProgressBar()
+        self.balken.setRange(0, 1000)
+        self.balken.setTextVisible(False)
+        self.balken.setFixedHeight(5)
+        self.balken.setStyleSheet(f"QProgressBar {{ background: {FARBE['flaeche_hoch']}; border: none; border-radius: 2px; }} "
+                                  f"QProgressBar::chunk {{ background: {FARBE['lila']}; border-radius: 2px; }}")
+        self.balken.hide()
+        texte.addWidget(self.balken)
         h.addLayout(texte, 1)
+
+    def wert(self, w: dict) -> None:
+        """Lebender Text und Balken (0–1, negativ = keiner)."""
+        self.satz.setText(str(w.get("text") or ""))
+        anteil = float(w.get("balken", -1))
+        self.balken.setVisible(anteil >= 0)
+        self.balken.setValue(int(max(0.0, anteil) * 1000))
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
@@ -458,7 +474,18 @@ class StartSeite(QWidget):
             chips.addWidget(c)
         chips.addStretch(1)
         v.addLayout(chips)
-        v.addSpacing(34)
+        v.addSpacing(20)
+        self.lage_rahmen = QFrame()
+        self.lage_rahmen.setObjectName("lage")
+        self.lage_rahmen.setFixedWidth(820)
+        self.lage_rahmen.setStyleSheet(_stil_rahmen("lage"))
+        self.lage_lay = QVBoxLayout(self.lage_rahmen)
+        mitte = QHBoxLayout()
+        mitte.addStretch(1)
+        mitte.addWidget(self.lage_rahmen)
+        mitte.addStretch(1)
+        v.addLayout(mitte)
+        v.addSpacing(20)
         titel = label("Schnellzugriff", 10, "blass", fett=True)
         titel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(titel)
@@ -467,16 +494,12 @@ class StartSeite(QWidget):
         breite.addStretch(1)
         kasten = QWidget()
         kasten.setFixedWidth(820)
-        raster = QGridLayout(kasten)
-        raster.setContentsMargins(0, 0, 0, 0)
-        raster.setHorizontalSpacing(12)
-        raster.setVerticalSpacing(12)
+        self.raster = QGridLayout(kasten)
+        self.raster.setContentsMargins(0, 0, 0, 0)
+        self.raster.setHorizontalSpacing(12)
+        self.raster.setVerticalSpacing(12)
         self.kacheln: dict[str, _Kachel] = {}
-        for i, (kennung, zeichen, name, text) in enumerate(KACHELN):
-            k = _Kachel(zeichen, name, text)
-            k.geklickt.connect(lambda kennung=kennung: self.fenster.waehlen_id(kennung))
-            raster.addWidget(k, i // 3, i % 3)
-            self.kacheln[kennung] = k
+        self.setzen(LAGE_WARTET, "", [dict(zip(("id", "zeichen", "titel", "text"), k)) for k in KACHELN], [], {})
         breite.addWidget(kasten)
         breite.addStretch(1)
         v.addLayout(breite)
@@ -487,6 +510,36 @@ class StartSeite(QWidget):
         if text:
             self.eingabe.clear()
             self.fenster.erste_frage(text)
+
+    def setzen(self, lage: dict, meldung: str, kacheln: list[dict], fakten: list[dict], werte: dict) -> None:
+        _layout_leeren(self.lage_lay)
+        kopf = " · ".join(t for t in (f"{ZEICHEN.get(lage['stufe'], '⏳')}  {lage['titel']}", lage["satz"]) if t)
+        self.lage_lay.addWidget(label(kopf, 12.5, "text", fett=True))
+        for i, p in enumerate(lage["punkte"][:LAGE_ZEILEN]):
+            zeile = QHBoxLayout()
+            text = label(f"{p['bereich']}: {p['text']}", 10.5, "dim")
+            text.setWordWrap(True)
+            zeile.addWidget(text, 1)
+            if p["loesung"]["knopf"]:
+                k = Knopf(p["loesung"]["knopf"], "", klein=True)
+                k.akzent = True
+                k.clicked.connect(lambda _=False, i=i: self.fenster.beheben(i))
+                zeile.addWidget(k)
+            self.lage_lay.addLayout(zeile)
+        for text in (meldung, "   ".join(f"{f['zeichen']} {f['text']}" for f in fakten)):
+            if text:
+                self.lage_lay.addWidget(label(text, 10, "dim"))
+        if list(self.kacheln) != [k["id"] for k in kacheln]:
+            _layout_leeren(self.raster)
+            self.kacheln = {}
+            for i, k in enumerate(kacheln):
+                kachel = _Kachel(k["zeichen"], k["titel"], k["text"])
+                kachel.geklickt.connect(lambda kennung=k["id"]: self.fenster.nutzer_waehlt(kennung))
+                self.raster.addWidget(kachel, i // 3, i % 3)
+                self.kacheln[k["id"]] = kachel
+        for kennung, w in werte.items():
+            if kennung in self.kacheln:
+                self.kacheln[kennung].wert(w)
 
     def gruss_setzen(self, name: str) -> None:
         self.gruss.setText(f"Hallo, ich bin {name}! Frag mich alles rund um deine Einstellungen.")
@@ -2973,7 +3026,7 @@ class BereichSeite(_Seite):
         self.lay.addWidget(label("Einstellungen", 11.5, "text", fett=True))
         for seite, titel in self.spruenge:
             k = Knopf(titel, "›", klein=True)
-            k.clicked.connect(lambda _=False, s=seite: self.fenster.waehlen_id(s))
+            k.clicked.connect(lambda _=False, s=seite: self.fenster.nutzer_waehlt(s))
             zeile = QHBoxLayout()
             zeile.addWidget(k)
             zeile.addStretch(1)
@@ -3129,6 +3182,11 @@ class ControlFenster(QWidget):
         self.gruppe_von: dict[str, str] = {}
         self.suchindex: list[dict] = []
         self.testbilder, self.testbild_max = 0, 1
+        self.lage, self.lage_meldung = LAGE_WARTET, ""
+        self.start_kacheln = [dict(zip(("id", "zeichen", "titel", "text"), k)) for k in KACHELN]
+        self.start_fakten: list[dict] = []
+        self.start_werte: dict[str, dict] = {}
+        self._behebt = ""                                     # Befehl, dessen Ergebnis an der Lage erscheint
         self.setObjectName("control")
         self.setWindowTitle("Nemi Controllcenter")
         self.resize(1440, 900)
@@ -3160,12 +3218,13 @@ class ControlFenster(QWidget):
         self.bereich = self._bereich_bauen()
         self.einstell = {k: EinstellSeite(self, k, t) for k, t in EINSTELL_SEITEN.items()}
         self.passt = PasstSeite(self)
+        self.netz = NetzSeite(self, _feld_stil())
         for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
                   self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich,
-                  *self.einstell.values(), self.passt):
+                  *self.einstell.values(), self.passt, self.netz):
             self.stapel.addWidget(s)
         self.reiter = ReiterLeiste()
-        self.reiter.gewaehlt.connect(self.waehlen_id)
+        self.reiter.gewaehlt.connect(self.nutzer_waehlt)
         rechts = QVBoxLayout()
         rechts.setContentsMargins(0, 0, 0, 0)
         rechts.setSpacing(0)
@@ -3181,6 +3240,11 @@ class ControlFenster(QWidget):
         self._kugel_sichtbar(False)
         self._esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._esc_gedrueckt)
         self._suchtasten = [QShortcut(QKeySequence(t), self, self._suche_fokus) for t in ("Ctrl+F", "Ctrl+K")]
+
+        self._start_uhr = QTimer(self)
+        self._start_uhr.setInterval(START_TAKT_MS)
+        self._start_uhr.timeout.connect(self._start_auffrischen)
+        self._start_uhr.start()
 
         if leitung is not None:
             self.verbinden(leitung, fortsetzen)
@@ -3283,6 +3347,50 @@ class ControlFenster(QWidget):
         leitung.ereignis.connect(self._ereignis)
         leitung.getrennt.connect(self._getrennt)
         leitung.senden({"op": "stand" if fortsetzen else "start"})        # start: Testbild-Zähler neu
+        leitung.senden({"op": "lage"})
+
+    # -- Startseite: Lage, Beheben, lebende Werte ------------------------------------------------
+    def _start_auffrischen(self) -> None:
+        if self.leitung is not None and self.isActiveWindow() and self.stapel.currentIndex() == SEITEN["start"]:
+            self.leitung.senden({"op": "startwerte"})
+
+    def _start_zeigen(self) -> None:
+        self.start.setzen(self.lage, self.lage_meldung, self.start_kacheln, self.start_fakten, self.start_werte)
+
+    def beheben(self, nr: int) -> None:
+        """Klick des Nutzers auf die Lösung neben einem Problem."""
+        punkte = self.lage["punkte"]
+        if not 0 <= nr < len(punkte) or self._behebt:
+            return
+        weg = punkte[nr]["loesung"]
+        if weg["art"] == "ausfuehren":
+            if self.leitung is None:
+                return
+            self._behebt = weg["befehl"]
+            self.lage_meldung = f"⏳ {punkte[nr]['bereich']}: wird erledigt …"
+            self._start_zeigen()
+            self.ausfuehren(weg["befehl"], weg["zusatz"])
+        elif weg["art"] == "seite":
+            self.nutzer_waehlt(weg["seite"])
+        elif weg["art"] == "frage":
+            self.erste_frage(weg["frage"], f"💬 {punkte[nr]['bereich']}")
+
+    def _behoben(self, ev: dict) -> None:
+        if not self._behebt or ev.get("befehl", self._behebt) != self._behebt:
+            return
+        self._behebt = ""
+        ausgabe = [z.strip() for z in str(ev.get("ausgabe") or "").splitlines() if z.strip()]
+        rest = str(ev.get("text") or "") or (ausgabe[-1] if ausgabe else "")
+        self.lage_meldung = (("✓ Erledigt" if ev.get("ok") else "⚠ Das hat nicht geklappt")
+                             + (f" – {rest[:160]}" if rest else ""))
+        self._start_zeigen()
+        self.senden({"op": "lage"})
+
+    def nutzer_waehlt(self, kennung: str) -> None:
+        """Seite öffnen und für den Schnellzugriff zählen – nur für eigene Klicks, nicht für das „zeigen“ der KI."""
+        if self.leitung is not None and kennung != "start":
+            self.leitung.senden({"op": "besucht", "id": kennung})
+        self.waehlen_id(kennung)
 
     # -- Schriftgröße ---------------------------------------------------------------------------
     def schrift_aendern(self, schritt: int) -> None:
@@ -3497,6 +3605,22 @@ class ControlFenster(QWidget):
                 raus.append((seite, titel))
         return raus[:n]
 
+    def aehnliche(self, text: str, n: int = 8) -> tuple[list[tuple[str, bool]], list[tuple[str, str]]]:
+        """(Befehle, Seiten) mit ähnlicher Schreibweise oder den meisten Wörtern der Suche, beste zuerst."""
+        frage = suchform(text)
+        befehle = sorted(((suchnah.naehe(frage, suchform(f"{name} {kurz}")), name)
+                          for name, kurz in self.befehl_kurz.items()), key=lambda p: -p[0])
+        seiten: dict[tuple[str, str], float] = {}
+        for e in self.suchindex:
+            ziel = (str(e.get("seite") or ""), str(e.get("titel") or ""))
+            if ziel[0] in SEITEN:
+                p = max(suchnah.naehe(frage, suchform(ziel[1])), 0.9 * suchnah.naehe(frage, suchform(str(e.get("text") or ""))))
+                seiten[ziel] = max(p, seiten.get(ziel, 0.0))
+        for kennung, d in self.bereich_daten.items():
+            seiten[(kennung, d["titel"])] = suchnah.naehe(frage, suchform(d["titel"]))
+        return ([(name, False) for p, name in befehle if p > 0][:n],
+                [z for z, p in sorted(seiten.items(), key=lambda x: -x[1]) if p > 0][:n])
+
     def _suchen(self) -> None:
         text = self.suche.text().strip()
         if not text:
@@ -3510,9 +3634,13 @@ class ControlFenster(QWidget):
         self.stapel.setCurrentIndex(SEITEN["bereich"])
         liste = self.treffer(text)
         self.bereich.spruenge = self.einstell_treffer(text)
+        aehnlich = not liste and not self.bereich.spruenge
+        if aehnlich:
+            liste, self.bereich.spruenge = self.aehnliche(text)
         anzahl = len(liste) + len(self.bereich.spruenge)
         self.bereich.laden(f"suche:{text}", f"🔍 Suche: „{text}“",
-                           f"{anzahl} Treffer in allen Bereichen." if anzahl else "Nichts gefunden – anders "
+                           ("Das könntest du meinen:" if aehnlich else f"{anzahl} Treffer in allen Bereichen.")
+                           if anzahl else "Nichts gefunden – anders "
                            "schreiben oder die KI fragen.", liste)
 
     def _geklickt(self, it: QTreeWidgetItem) -> None:
@@ -3521,7 +3649,7 @@ class ControlFenster(QWidget):
     def _leiste_klick(self, kennung: str) -> None:
         if not kennung or kennung.startswith("gruppe:"):
             return
-        self.waehlen_id(kennung)
+        self.nutzer_waehlt(kennung)
         if kennung == "gesetzbuch":          # nur der eigene Klick des Nutzers, nicht das „zeigen“ der KI
             self.gesetzbuch.nutzer_aktiv()
 
@@ -3542,6 +3670,9 @@ class ControlFenster(QWidget):
         if kennung == "start":
             self._markieren("start")
             self.stapel.setCurrentIndex(SEITEN["start"])
+            if self.leitung is not None:
+                self.lage_meldung = "" if not self._behebt else self.lage_meldung
+                self.leitung.senden({"op": "lage"})
             return
         self._zur_kugel()
         self._markieren(kennung)
@@ -3674,7 +3805,15 @@ class ControlFenster(QWidget):
         elif t == "stempel_vorschau":
             if (seite := self.einstell.get("kennzeichnung")) is not None and seite.vorschau is not None:
                 seite.vorschau.zeigen(ev)
+        elif t == "startseite":
+            if isinstance(ev.get("lage"), dict):
+                self.lage = ev["lage"]
+            if isinstance(ev.get("kacheln"), list) and ev["kacheln"]:
+                self.start_kacheln = ev["kacheln"]
+            self.start_fakten, self.start_werte = list(ev.get("fakten") or []), dict(ev.get("werte") or {})
+            self._start_zeigen()
         elif t == "ausgefuehrt":
+            self._behoben(ev)
             text = ("✓ " if ev.get("ok") else "⚠ ") + str(ev.get("zeile") or "") + (
                 f" – {ev['text']}" if ev.get("text") else "")
             ausgabe = str(ev.get("ausgabe") or "").strip()
@@ -3695,6 +3834,10 @@ class ControlFenster(QWidget):
             self.testbilder += 1
             self.gesundheit.testbild_moeglich(False)
             self.gesundheit.bild_text.setText("🌈 Testbild wird gemalt …")
+        elif t == "testbild_frei":                            # nichts gemalt: noch ein Versuch
+            self.testbilder = int(ev.get("testbilder") or 0)
+            self.gesundheit.testbild_moeglich(self.testbilder < self.testbild_max)
+            self.gesundheit.bild_text.setText("🌈 Das Testbild hat nicht geklappt.")
         elif t == "testbild":
             self.gesundheit.testbild(ev)
         elif t == "hinweis":
@@ -3722,6 +3865,10 @@ class ControlFenster(QWidget):
             self.loras.setzen(ev)
         elif t == "passt" and isinstance(ev.get("familien"), list):
             self.passt.setzen(ev)
+        elif t == "netz" and isinstance(ev.get("notizen"), list):
+            self.netz.setzen(ev)
+        elif t == "netz_meldung":
+            self.netz.meldung.setText(str(ev.get("text") or ""))
         elif t == "lora_civitai":
             self.loras.civitai_antwort(ev)
         elif t == "tresor_zeigen":
@@ -3755,15 +3902,13 @@ class ControlFenster(QWidget):
         elif t == "hub_fehler":
             self.hub.fehler(str(ev.get("text") or ""))
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     def _rueckfrage(self, ev: dict) -> None:
         """Ein Befehl aus dem Fenster fragt nach: Auswahl oder Eingabe hier zeigen und die Antwort zurückgeben."""
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
+        import fensterlage
+        fensterlage.nach_vorne(self)
         dialog = FrageDialog(self, ev)
         dialog.exec()
         self.senden({"op": "frage_antwort", "nr": ev.get("nr"), "wert": dialog.wert})

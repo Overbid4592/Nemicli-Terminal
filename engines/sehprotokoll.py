@@ -37,7 +37,8 @@ def lesen(pfad: Path | None = None) -> list[dict]:
     """Alle Einträge, älteste zuerst. Kaputte Zeilen werden übersprungen."""
     p = pfad or datei(anlegen=False)
     try:
-        zeilen = p.read_text(encoding="utf-8").splitlines()
+        # nur am Zeilenende trennen: splitlines() zerrisse Einträge mit U+2028 & Co. im Text
+        zeilen = p.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
         return []
     raus = []

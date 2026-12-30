@@ -715,7 +715,7 @@ def web_menu(entries: list) -> None:
         t = e.get("tier")
         label = _tier_label.get(t, f"Tier {t}") if t != last else ""
         last = t
-        table.add_row(label, e.get("domain", ""), e.get("note", ""))
+        table.add_row(label, escape(str(e.get("domain") or "")), escape(str(e.get("note") or "")))
     console.print(
         Panel(table, title="[brand]🌐 Internet-Allowlist[/brand]  ·  nur https, lesend",
               title_align="left", box=ROUNDED, border_style="brand.rand", padding=(1, 1))
@@ -790,7 +790,7 @@ def theme_menu() -> None:
         for c in p["gradient"]:
             swatch.append("██", style=c)
         marker = "  ← aktiv" if key == _active else ""
-        table.add_row(key, p["label"] + marker, swatch)
+        table.add_row(key, escape(str(p["label"])) + marker, swatch)
     console.print(
         Panel(table, title="[brand]Themes[/brand]  ·  /theme <name>", title_align="left",
               box=ROUNDED, border_style="brand.rand", padding=(1, 1))
@@ -1243,6 +1243,7 @@ _WERKZEUG_NAMEN = {
     "datei_kopieren": "Kopieren", "ordner_erstellen": "Ordner", "ordner_auflisten": "Ordner ansehen",
     "dateien_suchen": "Finden", "inhalt_suchen": "Suchen", "web_lesen": "Web", "web_suche": "Websuche",
     "web_wiki": "Wiki", "fach_suche": "Fachsuche", "wetter": "Wetter", "bild_malen": "Malen", "bild_ansehen": "Bild ansehen",
+    "netz_suchen": "Wissensnetz", "netz_merken": "Wissensnetz",
     "merken": "Merken", "gedaechtnis_suchen": "Gedächtnis", "cve_suchen": "CVE-Liste", "code_pruefen": "Code prüfen",
     "seite_ansehen": "Seite ansehen", "pdf_erstellen": "PDF", "todo": "Todo", "plan": "Plan",
 }
@@ -1866,7 +1867,7 @@ def tool_result(name: str, result: str):
     preview = result if len(result) <= 800 else result[:800] + "\n… (gekürzt)"
     return Panel(
         Text(preview, style="assistant"),
-        title=f"[ok]✓ {name}[/ok]", title_align="left",
+        title=f"[ok]✓ {escape(str(name))}[/ok]", title_align="left",
         box=ROUNDED, border_style="accent.rand", padding=(0, 2),
     )
 
@@ -2050,6 +2051,8 @@ def _profil_text(profil, body: Text) -> None:
         teile = ([f"{g.vram_mb / 1024:.0f} GB"] if g.vram_mb else []) + (["integriert"] if g.integriert else [])
         if g.cuda_cap:
             teile.append(f"sm_{g.cuda_cap.replace('.', '')}" + (f" · {g.generation}" if g.generation else ""))
+        if g.hinweis:
+            teile.append(g.hinweis)
         body.append(("  ·  " + "  ·  ".join(teile) if teile else "") + "\n", style="muted")
     if not profil.gpus:
         body.append("🎮 keine Grafikkarte erkannt\n", style="muted")
@@ -2059,7 +2062,7 @@ def _profil_text(profil, body: Text) -> None:
         if profil.cuda_max:
             body.append(f" (Treiber kann CUDA {profil.cuda_max:g})", style="muted")
     else:
-        body.append("Lokale Modelle rechnen auf der CPU – CUDA gibt es nur mit einer NVIDIA-Karte", style="muted")
+        body.append(f"Lokale Modelle: {profil.cpu_text}", style="muted")
     body.append(f"\n🪟 {profil.windows} (Build {profil.build})", style="muted")
 
 
@@ -2096,12 +2099,12 @@ def hf_modell(modell, datei, mmproj, passt: tuple[str, str], frei_platte: str, z
     t.add_column(style="muted", no_wrap=True)
     t.add_column()
     t.add_row("Modell", Text(modell.name, style="accent"))
-    t.add_row("Anbieter", f"{modell.anbieter}  ·  ⬇ {modell.downloads:,}".replace(",", "."))
-    t.add_row("Größe", f"{modell.groesse_text}  ·  Bauart {modell.bauart}")
+    t.add_row("Anbieter", escape(f"{modell.anbieter}  ·  ⬇ {modell.downloads:,}".replace(",", ".")))
+    t.add_row("Größe", escape(f"{modell.groesse_text}  ·  Bauart {modell.bauart}"))
     if modell.kontext:
         t.add_row("Kontext", f"{modell.kontext:,} Token".replace(",", "."))
-    t.add_row("Datei", f"{datei.name}  ·  {_gb(datei.groesse)}")
-    t.add_row("Sehen", f"👁 {mmproj.name}  ·  {_gb(mmproj.groesse)}" if mmproj else "–")
+    t.add_row("Datei", escape(f"{datei.name}  ·  {_gb(datei.groesse)}"))
+    t.add_row("Sehen", escape(f"👁 {mmproj.name}  ·  {_gb(mmproj.groesse)}") if mmproj else "–")
     t.add_row("Grafikkarte", f"{passt[0]} {passt[1]}")
     t.add_row("Platte", f"frei {frei_platte}")
     t.add_row("Ziel", Text(ziel, style="muted"))
@@ -2163,7 +2166,7 @@ def update_tabelle(eintraege) -> None:
             warum += f"\n{e.hinweis}"
         danach = (e.neu or ("CUDA-Bau" if e.grund == "torch-bau" else "entfernen" if e.entfernen
                             else "–" if e.grund == "luecke-offen" else e.spez[len(e.name):] or "aktuell"))
-        t.add_row(z, e.name, e.installiert or "–", danach, warum)
+        t.add_row(z, *(escape(str(x)) for x in (e.name, e.installiert or "–", danach, warum)))
     console.print(Panel(t, title="[brand]📦 venv prüfen[/brand]", title_align="left", box=ROUNDED,
                         border_style="brand.rand", padding=(1, 2)))
 

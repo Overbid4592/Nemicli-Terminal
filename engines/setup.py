@@ -81,67 +81,20 @@ def _nvidia() -> dict | None:
     return {"vendor": "nvidia", "name": name, "vram_mb": vram, "cuda_max": cuda_max}
 
 
-_GRAFIK_KLASSE = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
-
-
-def _grafikkarten() -> list[str]:
-    try:
-        import winreg
-    except ImportError:
-        return []
-    namen = []
-    try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _GRAFIK_KLASSE) as klasse:
-            i = 0
-            while True:
-                try:
-                    unter = winreg.EnumKey(klasse, i)
-                except OSError:
-                    break
-                i += 1
-                if not unter.isdigit():
-                    continue
-                try:
-                    with winreg.OpenKey(klasse, unter) as k:
-                        name = str(winreg.QueryValueEx(k, "DriverDesc")[0]).strip()
-                except OSError:
-                    continue
-                if name and name not in namen and "basic" not in name.lower():
-                    namen.append(name)
-    except OSError:
-        return []
-    return namen
-
-
-def _wmi_gpu() -> dict | None:
-    """Fallback (kein NVIDIA): GPU-Name aus der Geräteklasse „Grafikkarten“ der Registry."""
-    names = _grafikkarten()
-    if not names:
-        return None
-    name = names[0]
-    low = name.lower()
-    if any(x in low for x in ("radeon", "amd", "rx ")):
-        vendor = "amd"
-    elif any(x in low for x in ("intel", "arc", "iris", "uhd")):
-        vendor = "intel"
-    elif "nvidia" in low or "geforce" in low or "rtx" in low or "gtx" in low:
-        vendor = "nvidia"
-    else:
-        vendor = "unknown"
-    return {"vendor": vendor, "name": name, "vram_mb": 0, "cuda_max": 0.0}
-
-
 def gpu_info() -> dict:
     """Erkennt die Grafikkarte. Gibt immer ein dict zurück:
-    {vendor, name, vram_mb, cuda_max}. vendor='cpu' = keine (nutzbare) GPU."""
+    {vendor, name, vram_mb, cuda_max, hinweis}. vendor='cpu' = keine (nutzbare) GPU;
+    hinweis = Karte, die noch einen Treiber braucht oder deaktiviert ist."""
     nv = _nvidia()
     if nv:
         return nv
-    wmi = _wmi_gpu()
-    if wmi and wmi["vendor"] in ("amd", "intel", "nvidia"):
-        return wmi
-    return {"vendor": "cpu", "name": (wmi or {}).get("name", "CPU"),
-            "vram_mb": 0, "cuda_max": 0.0}
+    import systemprofil
+    profil = systemprofil.Profil(gpus=systemprofil._registry_karten())
+    g, hinweis = profil.haupt_gpu, profil.karten_hinweis
+    if g and g.hersteller in ("amd", "intel", "nvidia"):
+        return {"vendor": g.hersteller, "name": g.name, "vram_mb": 0 if g.integriert else g.vram_mb,
+                "cuda_max": 0.0, "hinweis": hinweis}
+    return {"vendor": "cpu", "name": g.name if g else "CPU", "vram_mb": 0, "cuda_max": 0.0, "hinweis": hinweis}
 
 
 # ===========================================================================

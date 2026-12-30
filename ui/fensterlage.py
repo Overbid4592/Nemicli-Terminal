@@ -11,7 +11,7 @@ import base64
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QLockFile, QObject, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QLockFile, QObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 
 MERKEN_MS = 700
@@ -97,6 +97,14 @@ def merken(fenster, name: str) -> None:
     """Ab jetzt jede Änderung merken (auch für ein im Betrieb neu aufgebautes Fenster)."""
     if getattr(fenster, "_lage_merker", None) is None:
         fenster._lage_merker = _Merker(fenster, name)
+
+
+def nach_vorne(fenster) -> None:
+    """Fenster zeigen und nach vorn holen; ein maximiertes bleibt maximiert (showNormal() verkleinerte es)."""
+    fenster.setWindowState(fenster.windowState() & ~Qt.WindowState.WindowMinimized)
+    fenster.show()
+    fenster.raise_()
+    fenster.activateWindow()
 
 
 def anwenden(fenster, name: str) -> None:

@@ -6,7 +6,8 @@ import Nemi
 import Steuer
 
 // Startseite des Controllcenters (control_quick.py): Gruß, großes Eingabefeld für die KI (fliegt beim ersten
-// Klick als Kugel nach unten rechts), Aufträge, Schnellzugriff als Kacheln.
+// Klick als Kugel nach unten rechts), Aufträge, Lage mit Lösung,
+// Schnellzugriff als Kacheln mit lebenden Werten.
 Rectangle {
     id: start
     width: 1150
@@ -52,11 +53,20 @@ Rectangle {
         }
     }
 
+    Flickable {                                        // rollt nur, wenn das Fenster zu niedrig ist
+        id: rolle
+        anchors.fill: parent
+        contentHeight: Math.max(height, inhalt.height + 40)
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: rolle.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+
     Column {
         id: inhalt
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(20, (parent.height - height) * 0.42)
-        width: Math.min(parent.width - 60, Math.round(840 * start.f))
+        y: Math.max(20, (rolle.height - height) * 0.42)
+        width: Math.min(rolle.width - 60, Math.round(840 * start.f))
         spacing: Math.round(10 * start.f)
 
         TX {
@@ -146,7 +156,102 @@ Rectangle {
                 }
             }
         }
-        Item { width: 1; height: Math.round(26 * start.f) }
+        Item { width: 1; height: Math.round(8 * start.f) }
+
+        Rectangle {                                    // Lage: alles gut oder was zu tun ist, Lösung daneben
+            id: lageKarte
+            readonly property var lage: control.lage
+            readonly property color ton: lage.stufe === "ok" ? farbe.ok : lage.stufe === "fehler" ? farbe.fehler
+                                         : lage.stufe === "warn" ? farbe.warn : farbe.rand
+            width: parent.width
+            height: lageInhalt.height + Math.round(28 * start.f)
+            radius: 18
+            color: farbe.flaeche
+            border.width: 1
+            border.color: Qt.alpha(ton, 0.55)
+            Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 300 } }
+            Column {
+                id: lageInhalt
+                x: Math.round(18 * start.f)
+                y: Math.round(14 * start.f)
+                width: parent.width - 2 * x
+                spacing: Math.round(9 * start.f)
+                Item {
+                    width: parent.width
+                    height: lageTitel.height
+                    Rectangle {
+                        id: punkt
+                        width: Math.round(11 * start.f); height: width; radius: width / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: lageKarte.ton
+                    }
+                    TX { id: lageTitel; anchors { left: punkt.right; leftMargin: 10 }
+                         text: lageKarte.lage.titel; gr: 17; font.bold: true }
+                    TX {
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        text: lageKarte.lage.mehr || lageKarte.lage.satz
+                        gr: 12
+                        color: satzMaus.containsMouse ? farbe.cyan : farbe.dim
+                        MouseArea { id: satzMaus; anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor; onClicked: control.gesundheit() }
+                    }
+                }
+                Repeater {
+                    model: lageKarte.lage.punkte
+                    delegate: Rectangle {
+                        id: aufgabe
+                        required property var modelData
+                        width: lageInhalt.width
+                        height: Math.max(aufgabeText.height, loesen.height) + Math.round(14 * start.f)
+                        radius: 12
+                        color: farbe.flaeche_hell
+                        Column {
+                            id: aufgabeText
+                            anchors { left: parent.left; leftMargin: 14; right: loesen.left; rightMargin: 12
+                                      verticalCenter: parent.verticalCenter }
+                            TX { width: parent.width; text: aufgabe.modelData.bereich; gr: 13.5; font.bold: true }
+                            TX { width: parent.width; text: aufgabe.modelData.text; gr: 12.5; color: farbe.dim
+                                 wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
+                        }
+                        Knopf {
+                            id: loesen
+                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                            visible: titel !== ""
+                            width: visible ? implicitWidth : 0
+                            titel: aufgabe.modelData.loesung.knopf
+                            akzent: true
+                            enabled: !lageKarte.lage.arbeitet
+                            onGeklickt: control.beheben(aufgabe.modelData.nr)
+                        }
+                    }
+                }
+                TX { visible: text !== ""; width: parent.width; text: lageKarte.lage.meldung; gr: 12.5
+                     color: farbe.dim; wrapMode: Text.WordWrap }
+                Flow {
+                    width: parent.width
+                    spacing: Math.round(20 * start.f)
+                    visible: control.fakten.length > 0
+                    Repeater {
+                        model: control.fakten
+                        delegate: Row {
+                            id: fakt
+                            required property var modelData
+                            required property int index
+                            spacing: 7
+                            TX { text: fakt.modelData.zeichen; gr: 13 }
+                            TX {
+                                text: fakt.modelData.text; gr: 12.5
+                                color: faktMaus.containsMouse ? farbe.cyan : farbe.dim
+                                MouseArea { id: faktMaus; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor; onClicked: control.fakt(fakt.index) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Item { width: 1; height: Math.round(8 * start.f) }
 
         TX {
             width: parent.width
@@ -164,11 +269,12 @@ Rectangle {
             spacing: 12
             readonly property real breite: (Math.min(inhalt.width, Math.round(840 * start.f)) - (columns - 1) * spacing) / columns
             Repeater {
-                model: start.st.kacheln
+                model: control.kacheln
                 delegate: Rectangle {
                     id: kachel
                     required property var modelData
                     required property int index
+                    readonly property var wert: control.werte[modelData.id] || { text: modelData.text, balken: -1 }
                     width: raster.breite
                     height: Math.round(74 * start.f)
                     radius: 16
@@ -211,7 +317,18 @@ Rectangle {
                                       verticalCenter: parent.verticalCenter }
                             spacing: 1
                             TX { width: parent.width; text: kachel.modelData.titel; gr: 14; font.bold: true; elide: Text.ElideRight }
-                            TX { width: parent.width; text: kachel.modelData.text; gr: 12; color: farbe.dim; elide: Text.ElideRight }
+                            TX { width: parent.width; text: kachel.wert.text; gr: 12; color: farbe.dim; elide: Text.ElideRight }
+                            Item { width: 1; height: 4; visible: kachel.wert.balken >= 0 }
+                            Rectangle {                  // Auslastung
+                                visible: kachel.wert.balken >= 0
+                                width: parent.width; height: 5; radius: 2.5
+                                color: farbe.flaeche_hoch
+                                Rectangle {
+                                    width: parent.width * Math.max(0, kachel.wert.balken); height: parent.height; radius: 2.5
+                                    color: kachel.wert.balken > 0.9 ? farbe.warn : farbe.lila
+                                    Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+                                }
+                            }
                         }
                     }
                     MouseArea { id: kMaus; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -219,5 +336,6 @@ Rectangle {
                 }
             }
         }
+    }
     }
 }

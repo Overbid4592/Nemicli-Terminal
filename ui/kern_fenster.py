@@ -154,9 +154,8 @@ class KernFenster(QWidget):
         elif t == "fehler":
             self._melden("⚠ " + str(ev.get("text") or ""), "fehler")
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
             if ev.get("name") and ev.get("name") != self.name:
                 if self.ungespeichert():
                     self._melden(f"Im Terminal ist jetzt {ev['name']} aktiv – „Neu laden“ holt diesen Kern.", "warn")

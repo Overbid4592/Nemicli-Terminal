@@ -20,7 +20,8 @@ MAX_REIHEN = 8
 
 
 def daten_aus(zeilen: list[list]) -> tuple[list[str], dict[str, list[float]]]:
-    """(Namen, {Reihe: Werte}) aus einer Markierung: Zeilen aus Werten (Zahl, Text, None)."""
+    """(Namen, {Reihe: Werte}) aus einer Markierung: Zeilen aus Werten (Zahl, Text, None). Was keine Zahl ist (leer,
+    Text, Fehler), wird eine Lücke (NaN); gleiche Spaltennamen bekommen eine Nummer."""
     if not zeilen:
         return [], {}
     kopf = zeilen[0]
@@ -28,7 +29,12 @@ def daten_aus(zeilen: list[list]) -> tuple[list[str], dict[str, list[float]]]:
     reihen_namen = [str(v).strip() if hat_kopf and isinstance(v, str) and str(v).strip() else f"Reihe {i}"
                     for i, v in enumerate(kopf[1:], 1)] if len(kopf) > 1 else ["Werte"]
     koerper = zeilen[1:] if hat_kopf else zeilen
-    namen, reihen = [], {n: [] for n in reihen_namen[:MAX_REIHEN]}
+    namen, reihen = [], {}
+    for n in reihen_namen[:MAX_REIHEN]:
+        eindeutig, i = n, 2
+        while eindeutig in reihen:
+            eindeutig, i = f"{n} ({i})", i + 1
+        reihen[eindeutig] = []
     for z in koerper[:MAX_PUNKTE]:
         if not z:
             continue
@@ -39,8 +45,21 @@ def daten_aus(zeilen: list[list]) -> tuple[list[str], dict[str, list[float]]]:
                      (str(z[0]) if not isinstance(z[0], float) else F.zahl_text(z[0])))   # Datum als TT.MM.JJJJ
         for n, v in zip(reihen, werte):
             reihen[n].append(float(v) if isinstance(v, float) and not isinstance(v, bool) and math.isfinite(v)
-                             else 0.0)
-    return namen, {n: w for n, w in reihen.items() if w}
+                             else math.nan)
+    return namen, {n: w for n, w in reihen.items() if any(math.isfinite(x) for x in w)}
+
+
+def hinweis(art: str, reihen: dict[str, list[float]]) -> str:
+    """Was das Diagramm nicht zeigt – steht klein darunter, damit nichts still fehlt."""
+    gezeigt = list(reihen.values())[:1] if art == "torte" else list(reihen.values())
+    teile = []
+    if art == "torte" and len(reihen) > 1:
+        teile.append(f"nur die Reihe „{next(iter(reihen))}“")
+    if art == "torte" and (n := sum(1 for w in gezeigt[0] if w < 0)):
+        teile.append(f"{n} negative{'r Wert' if n == 1 else ' Werte'} nicht darstellbar")
+    if (n := sum(1 for ws in gezeigt for w in ws if math.isnan(w))):
+        teile.append(f"{n} Feld{'' if n == 1 else 'er'} ohne Zahl ausgelassen")
+    return "Hinweis: " + "; ".join(teile) if teile else ""
 
 
 def _zahl(v: float) -> str:
@@ -74,6 +93,10 @@ def zeichnen(art: str, namen: list[str], reihen: dict[str, list[float]], titel: 
                    "Keine Zahlen in der Markierung – erste Spalte Namen, daneben Zahlen.")
         p.end()
         return bild
+    if (text := hinweis(art, reihen)):
+        hoehe -= 22
+        p.setPen(QColor("#6b657e"))
+        p.drawText(QRectF(20, hoehe - 2, breite - 40, 20), int(Qt.AlignmentFlag.AlignCenter), text)
     legende_h = 28 if len(reihen) > 1 or art == "torte" else 0
     if art == "torte":
         _torte(p, namen, next(iter(reihen.values())), QRectF(30, oben, breite - 60, hoehe - oben - 20))
@@ -86,7 +109,7 @@ def zeichnen(art: str, namen: list[str], reihen: dict[str, list[float]], titel: 
 
 
 def _achsen(p: QPainter, art: str, namen, reihen, r: QRectF) -> None:
-    werte = [w for ws in reihen.values() for w in ws]
+    werte = [w for ws in reihen.values() for w in ws if math.isfinite(w)] or [0.0]
     lo, hi = min(0.0, min(werte)), max(0.0, max(werte))
     if hi == lo:
         hi = lo + 1
@@ -124,24 +147,28 @@ def _achsen(p: QPainter, art: str, namen, reihen, r: QRectF) -> None:
         if art == "balken":
             breite = feld * 0.72 / k
             for i, w in enumerate(ws):
+                if math.isnan(w):
+                    continue
                 x = r.left() + i * feld + feld * 0.14 + j * breite
                 rect = QRectF(x, min(y(w), y(0)), breite - 2, abs(y(w) - y(0)))
                 pfad = QPainterPath()
                 pfad.addRoundedRect(rect, 3, 3)
                 p.fillPath(pfad, farbe)
         else:
-            punkte = [QPointF(r.left() + (i + 0.5) * feld, y(w)) for i, w in enumerate(ws)]
+            punkte = [None if math.isnan(w) else QPointF(r.left() + (i + 0.5) * feld, y(w)) for i, w in enumerate(ws)]
             p.setPen(QPen(farbe, 2.6))
             for a, b in zip(punkte, punkte[1:]):
-                p.drawLine(a, b)
+                if a is not None and b is not None:           # an einer Lücke bricht die Linie ab
+                    p.drawLine(a, b)
             p.setBrush(farbe)
-            for q in punkte:
+            for q in filter(None, punkte):
                 p.drawEllipse(q, 3.5, 3.5)
             p.setBrush(Qt.BrushStyle.NoBrush)
 
 
 def _torte(p: QPainter, namen, werte, r: QRectF) -> None:
-    werte = [max(0.0, w) for w in werte]
+    paare = [(n, w) for n, w in zip(namen, werte) if w >= 0]    # ohne Lücken (NaN) und negative Werte, siehe hinweis()
+    namen, werte = [n for n, _ in paare], [w for _, w in paare]
     summe = sum(werte) or 1.0
     d = min(r.height(), r.width() * 0.55)
     kreis = QRectF(r.left() + 10, r.top() + (r.height() - d) / 2, d, d)
@@ -208,7 +235,8 @@ class DiagrammFenster:
         self.bild.setMinimumSize(640, 380)
         v.addWidget(self.bild, 1)
         unten = QHBoxLayout()
-        unten.addStretch(1)
+        self.meldung = QLabel("")
+        unten.addWidget(self.meldung, 1)
         kopieren, speichern, zu = QPushButton("📋 Kopieren"), QPushButton("💾 Als PNG speichern"), QPushButton("Schließen")
         kopieren.setToolTip("In die Zwischenablage – in ✍️ Schreiben mit Strg+V einfügen")
         for k in (kopieren, speichern, zu):
@@ -224,10 +252,16 @@ class DiagrammFenster:
             pfad, _ = QFileDialog.getSaveFileName(d, "Diagramm speichern", str(Path(self.ordner) / "Diagramm.png"),
                                                   "PNG (*.png)")
             if pfad:
-                self.aktuell().save(pfad if pfad.lower().endswith(".png") else pfad + ".png", "PNG")
+                self.speichern(pfad if pfad.lower().endswith(".png") else pfad + ".png")
         speichern.clicked.connect(png)
         self.zeigen()
         d.resize(1000, 680)
+
+    def speichern(self, pfad: str) -> bool:
+        ok = self.aktuell().save(pfad, "PNG")
+        self.meldung.setText("✓ Gespeichert" if ok else
+                             "⚠ Nicht gespeichert – ist der Ordner beschreibbar und die Datei nirgends geöffnet?")
+        return ok
 
     def aktuell(self) -> QImage:
         return zeichnen(self.art.currentData(), self.namen, self.reihen, " ".join(self.titel.text().split())[:120])

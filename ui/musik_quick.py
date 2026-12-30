@@ -207,9 +207,8 @@ class Bruecke(QObject):
 
 
 def _nach_vorne(fenster) -> None:
-    fenster.showNormal()
-    fenster.raise_()
-    fenster.activateWindow()
+    import fensterlage
+    fensterlage.nach_vorne(fenster)
 
 
 def fenster_bauen(leitung=None):

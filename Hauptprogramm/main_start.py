@@ -533,8 +533,10 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
                         "832×1216, 14 Schritte. /bildmodel wechselt das Modell.")
             elif akt_backend == "krea":
                 import krea
-                ui.info(f"🟣 Krea 2 – kein Negativ-Prompt, CFG 1, {krea.schritte()} Schritte "
-                        f"(/bild schritte ändert das). Modelle in {krea.krea_dir()}. "
+                raw, cfg = krea.ist_raw(krea.chosen_model()), krea.cfg_wert()
+                gegen = "--neg wirkt" if cfg > 1 else "--neg wirkt erst mit CFG über 1 (Controllcenter → 🎛 Krea 2)"
+                ui.info(f"🟣 Krea 2 – CFG {cfg:g}, {gegen}, {krea.raw_schritte() if raw else krea.schritte()} Schritte"
+                        + ("" if raw else " (/bild schritte ändert das)") + f". Modelle in {krea.krea_dir()}. "
                         "/bildmodel wechselt das Modell.")
                 ui.info(f"✨ Gesichts-Korrektur {'✔️' if krea.gesicht_an() else '🛑'}  (/bild gesicht schaltet um)")
             import bildstempel
@@ -592,6 +594,9 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             if imagegen.gegen_ohne_wirkung(opts.get("neg"), opts.get("cfg"), modell):
                 ui.info("🚫 Der Negativ-Prompt hat nicht gewirkt: dafür muss CFG über 1 stehen, z. B. --cfg 2.")
             import krea
+            if akt_backend == "krea" and opts.get("neg") and krea.cfg_wert(modell) <= 1:
+                ui.info("🚫 Der Negativ-Prompt hat nicht gewirkt: Krea 2 braucht dafür CFG über 1 "
+                        "(Controllcenter → 🎛 Krea 2).")
             if akt_backend == "krea" and (zuviel := krea.ueberlang(opts["prompt"])):
                 ui.info(f"✂ Der Prompt war {zuviel} Token zu lang – Krea 2 liest höchstens {krea.MAX_TEXT} "
                         "(etwa 380 englische Wörter), der Rest fiel weg.")
@@ -795,8 +800,8 @@ async def _befehl_ausfuehren_2(ctx: "Ctx", cmd: str, arg: str, text: str):
             _bildmotor_waehlen(name)
         elif art == "krea":
             krea.set_chosen_model(name)
-            ui.success(f"🟣 Bild-Modell (Krea 2): {name}  ·  kein Negativ-Prompt, CFG 1, "
-                       f"{krea.schritte()} Schritte, "
+            ui.success(f"🟣 Bild-Modell (Krea 2): {name}  ·  CFG {krea.cfg_wert(name):g}, "
+                       f"{krea.raw_schritte() if krea.ist_raw(name) else krea.schritte()} Schritte, "
                        f"{krea.DEFAULTS['size'][0]}×{krea.DEFAULTS['size'][1]}")
         elif art == "comfy":
             comfyui.set_chosen_model(name)
@@ -872,6 +877,17 @@ async def _antwort_einfuegen(ctx: "Ctx", hwnd: int, vorher: list) -> None:
             return
     kontextmenue.in_zwischenablage(text)
     ui.info("📋 Antwort in der Zwischenablage (Zielfenster nicht erreichbar) – Strg+V zum Einfügen.")
+
+
+async def netz_grundstock_legen(warten_s: float = 20.0) -> None:
+    """Mitgelieferte Notizen ins Wissensnetz legen, wenn der Start vorbei ist."""
+    try:
+        await asyncio.sleep(warten_s)
+        import wissensnetz
+        await asyncio.to_thread(wissensnetz.grundstock)
+    except Exception as e:                             # Zugabe: beim nächsten Start erneut
+        import debugbericht
+        debugbericht.ereignis(f"Grundstock des Wissensnetzes übersprungen: {type(e).__name__}: {e}", speicher=False)
 
 
 def _start_nachricht() -> str | None:
@@ -1644,11 +1660,12 @@ def wache_lauf() -> int:
         for _ in range(1 + ersatzbank.MAX_ERSATZ):      # herausgefiltert: der Ersatz übernimmt den Weckruf
             if (wahl := _weck_ref()) is None:
                 print(f"[{time.strftime('%H:%M:%S')}] Weckruf: {len(alarme)} Alarme warten – kein Cloud-Modell")
-                return raus_hinweis + KEIN_CLOUD_WECKRUF
+                return _wecker.NichtGeweckt(raus_hinweis + KEIN_CLOUD_WECKRUF)
             try:
                 ref, backend = await _backend_neu(wahl)
             except Exception as e:
-                return raus_hinweis + f"❌ Die Wache kann niemanden wecken: {fehlertext.klar(e)}"
+                return _wecker.NichtGeweckt(
+                    raus_hinweis + f"❌ Die Wache kann niemanden wecken: {fehlertext.klar(e)}")
             mitschrift.leeren()
             mitschrift.setze_quelle(lambda: {"chat": "Wache", "model": ref, "persona": name,
                                              "modus": modes.label(), "ordner": str(Path.cwd())})
@@ -1664,10 +1681,12 @@ def wache_lauf() -> int:
                 break
             raus_hinweis += f"⚠️ {ersatzbank.meldung(_weck_ref())} ({raus['alt']})\n\n"
             if _weck_ref() is None:
-                return (raus_hinweis + KEIN_CLOUD_WECKRUF).strip()
-        antwort = raus_hinweis + (mitschrift.letzte_antwort() or "")
-        if not antwort:
-            antwort = "❌ Kein Bericht – " + (fehler or "die Persönlichkeit hat nichts geantwortet.")
+                return _wecker.NichtGeweckt((raus_hinweis + KEIN_CLOUD_WECKRUF).strip())
+        letzte = mitschrift.letzte_antwort() or ""
+        antwort = raus_hinweis + letzte
+        if not letzte:
+            antwort = _wecker.NichtGeweckt(
+                raus_hinweis + "❌ Kein Bericht – " + (fehler or "die Persönlichkeit hat nichts geantwortet."))
         elif fehler:
             antwort = f"⚠️ {fehler}\n\n{antwort}"
         try:                                     # Stand NACH den Urteilen, nicht der vom Weckruf
@@ -2022,8 +2041,11 @@ async def main():
                 ui.error(f"Gemerktes Modell '{gemerkt}' ließ sich nicht laden: {fehlertext.klar(e)}")
     # Sonst kein Modell: der Nutzer wählt mit /model (kein festes, womöglich kostenpflichtiges Modell).
 
+    with start.schritt("Chats prüfen"):              # vor dem Fortsetzen: geladen wird aus der reparierten Datenbank
+        chat_nummer = chatstore.next_id()
+        chat_meldung = chatstore.beim_start()
     ctx = Ctx(backend=backend, model=model, strength=strength,
-              current_chat=chatstore.next_id(), current_prompts=[])
+              current_chat=chat_nummer, current_prompts=[])
     _weiter = None
     with start.schritt("Gespräch fortsetzen"):
         _weiter = _gespraech_fortsetzen(ctx)
@@ -2070,9 +2092,8 @@ async def main():
             await _wache_beim_start(False)
         else:
             _WACHE_KARTE["start"] = asyncio.create_task(_wache_beim_start(True))
-    with start.schritt("Chats prüfen"):
-        if (meldung := chatstore.beim_start()):
-            ui.warn("🛟 " + meldung)
+    if chat_meldung:
+        ui.warn("🛟 " + chat_meldung)
     with start.schritt("Auto-Backup"):
         import autobackup
         if (meldung := autobackup.beim_start()):
@@ -2136,6 +2157,7 @@ async def main():
     asyncio.get_running_loop().create_task(von_sich_aus_abholen())   # Nachrichten aus dem freien Moment
     asyncio.get_running_loop().create_task(lernen_takt(ctx))         # Lern-LoRA: nachts im Leerlauf
     asyncio.get_running_loop().create_task(tresor_waechter(ctx))     # Siegel des Tresors im Takt prüfen
+    asyncio.get_running_loop().create_task(netz_grundstock_legen())  # 🕸 mitgelieferte Notizen, nach dem Start
     asyncio.get_running_loop().create_task(planer_erinnerungen(ctx))  # 📅 Erinnerungen aus dem Office-Planer
     asyncio.get_running_loop().create_task(selbstentwurf_takt(ctx))  # Selbstentwurf: dreimal am Tag im Leerlauf
     with start.schritt("Sprüche"):

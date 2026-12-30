@@ -225,4 +225,8 @@ def anleitungen_fuer(text: str, gesendet: list[str]) -> str:
     for t in dict.fromkeys(themen):
         if t not in gezeigt:
             teile.append(ANLEITUNG_MARKE.format(t) + "\n" + persona.anleitung(t))
+    import wissenskarten
+    import wissensnetz
+    teile += [k for k in wissenskarten.teile(text, themen) if not any(k in g for g in gesendet)]
+    teile += [k for k in wissensnetz.teile(text) if not any(k in g for g in gesendet)]
     return "\n\n".join(teile)

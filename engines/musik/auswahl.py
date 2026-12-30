@@ -19,9 +19,11 @@ def _modul(kennung: str):
 def erkennen(name) -> str | None:
     """Kennung zu einer freien Angabe („Flash“, „ACE-Step 1.5“) – None, wenn keins gemeint ist."""
     t = "".join(c for c in str(name or "").lower() if c.isalnum())
-    if "flash" in t or "v1" in t:
+    if "flash" in t:
         return "flash"
-    return "acestep" if "step" in t or "15" in t else None
+    if "step" in t or "15" in t:                    # vor „v1“: „ACE-Step v1.5“ enthält beides
+        return "acestep"
+    return "flash" if "v1" in t else None
 
 
 def vorhanden() -> list[str]:

@@ -144,6 +144,9 @@ class Bruecke(QObject):
     leisteGeaendert = Signal()
     auswahlGeaendert = Signal()
     startGeaendert = Signal()
+    lageGeaendert = Signal()
+    kachelnGeaendert = Signal()
+    werteGeaendert = Signal()
     bereichGeaendert = Signal()
     sucheNeu = Signal(str)
     sucheFokus = Signal()
@@ -166,13 +169,23 @@ class Bruecke(QObject):
 
     def _start(self) -> dict:
         return {"gruss": self.gruss,
-                "auftraege": [{"nr": i, "zeichen": z, "text": t, "tipp": a} for i, (z, t, a) in enumerate(CF.AUFTRAEGE)],
-                "kacheln": [{"id": k, "zeichen": z, "titel": t, "text": u} for k, z, t, u in CF.KACHELN]}
+                "auftraege": [{"nr": i, "zeichen": z, "text": t, "tipp": a} for i, (z, t, a) in enumerate(CF.AUFTRAEGE)]}
+
+    def _lage(self) -> dict:
+        f = self.fenster
+        rest = len(f.lage["punkte"]) - CF.LAGE_ZEILEN
+        return {**f.lage, "punkte": [{"nr": i, **p} for i, p in enumerate(f.lage["punkte"][:CF.LAGE_ZEILEN])],
+                "mehr": f"und {rest} weitere unter Gesundheit" if rest > 0 else "", "meldung": f.lage_meldung,
+                "arbeitet": bool(f._behebt)}
 
     kopf = Property("QVariant", _kopf, notify=kopfGeaendert)
     leiste = Property("QVariant", lambda self: self.zeilen, notify=leisteGeaendert)
     auswahl = Property(str, lambda self: self._auswahl, notify=auswahlGeaendert)
     start = Property("QVariant", _start, notify=startGeaendert)
+    lage = Property("QVariant", _lage, notify=lageGeaendert)
+    kacheln = Property("QVariant", lambda self: self.fenster.start_kacheln, notify=kachelnGeaendert)
+    werte = Property("QVariant", lambda self: self.fenster.start_werte, notify=werteGeaendert)
+    fakten = Property("QVariant", lambda self: self.fenster.start_fakten, notify=werteGeaendert)
     bereich = Property("QVariant", lambda self: self.bereich_kopf, notify=bereichGeaendert)
     bloeckeModell = Property(QObject, lambda self: self.bloecke, constant=True)
 
@@ -206,8 +219,21 @@ class Bruecke(QObject):
 
     @Slot(str)
     def kachel(self, kennung: str) -> None:
-        if any(k == kennung for k, *_ in CF.KACHELN):
-            self.fenster.waehlen_id(kennung)
+        if any(k["id"] == kennung for k in self.fenster.start_kacheln):
+            self.fenster.nutzer_waehlt(kennung)
+
+    @Slot(int)
+    def beheben(self, nr: int) -> None:
+        self.fenster.beheben(nr)
+
+    @Slot(int)
+    def fakt(self, nr: int) -> None:
+        if 0 <= nr < len(self.fenster.start_fakten):
+            self.fenster.nutzer_waehlt(self.fenster.start_fakten[nr]["seite"])
+
+    @Slot()
+    def gesundheit(self) -> None:
+        self.fenster.nutzer_waehlt("gesundheit")
 
     @Slot(str)
     def fragen(self, text: str) -> None:
@@ -252,7 +278,7 @@ class Bruecke(QObject):
     @Slot(str)
     def springen(self, seite: str) -> None:
         if any(s == seite for s, _t in self.fenster.bereich.spruenge):
-            self.fenster.waehlen_id(seite)
+            self.fenster.nutzer_waehlt(seite)
 
 
 class QuickTeil(QWidget):
@@ -288,6 +314,16 @@ class StartQuick(QuickTeil):
 
     def __init__(self, bruecke: Bruecke):
         super().__init__(START_QML, bruecke)
+        self._stand = (None, None, None)
+
+    def setzen(self, lage: dict, meldung: str, kacheln: list[dict], fakten: list[dict], werte: dict) -> None:
+        """Meldet nur, was sich geändert hat – neue Kacheln blenden sich sonst jedes Mal neu ein."""
+        b = self.bruecke
+        neu = ((lage, meldung, b.fenster._behebt), kacheln, (fakten, werte))
+        for alt, jetzt, signal in zip(self._stand, neu, (b.lageGeaendert, b.kachelnGeaendert, b.werteGeaendert)):
+            if alt != jetzt:
+                signal.emit()
+        self._stand = neu
 
     def gruss_setzen(self, name: str) -> None:
         self.bruecke.gruss_setzen(f"Hallo, ich bin {name}! Frag mich alles rund um deine Einstellungen.")

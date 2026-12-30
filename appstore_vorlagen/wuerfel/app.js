@@ -1,6 +1,7 @@
 // Würfel: dieselbe Funktion für den Knopf und für die KI.
 const zahl = (wert, von, bis, vorgabe) => {
-  const n = Math.round(Number(wert));
+  const leer = wert === undefined || wert === null || String(wert).trim() === "";   // Number("") wäre 0
+  const n = leer ? NaN : Math.round(Number(wert));
   return Number.isFinite(n) ? Math.min(bis, Math.max(von, n)) : vorgabe;
 };
 

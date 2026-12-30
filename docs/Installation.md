@@ -19,7 +19,7 @@ gehen keine Bilder.
 ## Setup-Datei (empfohlen)
 
 1. `PublicNemiCLI-Setup-<Version>.exe` und `PublicNemiCLI-Setup-<Version>.exe.sha256` von der
-   [Release-Seite](https://github.com/Overbid4592/Nemicli-Terminal/releases) laden.
+   [Release-Seite](https://github.com/Overbid4592/Nemicli/releases) laden.
 2. Prüfsumme vergleichen – beide Werte müssen gleich sein:
 
    ```powershell
@@ -42,8 +42,8 @@ gehen keine Bilder.
 Voraussetzung: Python 3.14.
 
 ```powershell
-git clone https://github.com/Overbid4592/Nemicli-Terminal.git
-cd Nemicli-Terminal
+git clone https://github.com/Overbid4592/Nemicli.git
+cd Nemicli
 .\installer.bat
 ```
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import torch
 
-from . import gewichte
+from . import gewichte, motor
 from .wunsch import INSTRUMENTAL, titel_vorschlag
 
 NAME = "ACE Music V1 Flash"
@@ -281,6 +281,7 @@ def latents(dit, codes: list[int], text: torch.Tensor, lied: torch.Tensor, seed:
     return x
 
 
+@motor._aufraeumend
 def komponieren(stil: str, text: str = INSTRUMENTAL, sekunden: float | None = None, bpm: int | None = None,
                 tonart: str | None = None, takt: str | None = None, sprache: str | None = None,
                 seed: int | None = None, ziel: Path | None = None, on_status=None, abbruch=None,
@@ -288,7 +289,7 @@ def komponieren(stil: str, text: str = INSTRUMENTAL, sekunden: float | None = No
                 **_andere) -> dict:
     """Einen Song erzeugen; Rückgabe wie motor.komponieren. Ohne `sekunden` wählt das Modell die Länge.
     Was der Plan offenlässt (Tempo, Tonart, Takt), entscheidet ebenfalls das Modell."""
-    from . import flashnetze, motor
+    from . import flashnetze
     if (grund := fehlt()):
         raise RuntimeError(grund)
     d = ordner()

@@ -21,6 +21,7 @@ und nichts angeklinkt.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -182,12 +183,13 @@ def _neuheit_je_chat(refs: list[str]) -> dict[str, float]:
         return {}
 
 
-def beispiele() -> list[dict]:
-    """Beispiele der aktiven Persönlichkeit (nur ihre eigenen Gespräche, nicht die gemeinsamen von früher)."""
+def beispiele(alle: bool = False) -> list[dict]:
+    """Beispiele der aktiven Persönlichkeit (nur ihre eigenen Gespräche, nicht die gemeinsamen von früher) – die
+    neuesten bis CHATS_MAX und BEISPIELE_MAX, mit `alle` ohne diese Grenzen."""
     import chatstore
     import profilordner
     eigen = profilordner.ordner("Chats", anlegen=False).parent.name
-    chats = [c for c in chatstore.list_chats() if c.get("profil") == eigen][:CHATS_MAX]
+    chats = [c for c in chatstore.list_chats() if c.get("profil") == eigen][:None if alle else CHATS_MAX]
     neuheit = _neuheit_je_chat([chatstore.index_ref(c["id"]) for c in chats])
     system = SYSTEM.format(name=_persona())
     raus: list[dict] = []
@@ -198,9 +200,14 @@ def beispiele() -> list[dict]:
         gewicht = 1.0 + neuheit.get(chatstore.index_ref(c["id"]), 0.0)
         for f, a in runden(daten.get("messages") or []):
             raus.append({"system": system, "frage": f, "antwort": a, "gewicht": round(gewicht, 3)})
-        if len(raus) >= BEISPIELE_MAX:
+        if len(raus) >= BEISPIELE_MAX and not alle:
             break
-    return raus[:BEISPIELE_MAX]
+    return raus if alle else raus[:BEISPIELE_MAX]
+
+
+def _abdruck(b: dict) -> str:
+    """Kurzer Fingerabdruck eines Beispiels: erkennt es wieder, ohne den Gesprächstext aufzubewahren."""
+    return hashlib.sha256(f"{b['frage']}\0{b['antwort']}".encode("utf-8", "replace")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -308,56 +315,106 @@ def modell_pruefen(gguf: str | Path) -> None:
         gg.close()
 
 
-def trainieren(gguf: str | Path, on_status=None, abbruch=None) -> dict:
-    """Beispiele sammeln, Themen bilden, je Thema ein LoRA trainieren, themen.json schreiben.
-    Gibt {themen: [(name, beispiele)], beispiele} zurück. Angehalten: RuntimeError – der Zwischenstand bleibt,
-    die bisherigen Themen gelten weiter (neue LoRAs entstehen als thema_<n>.neu.safetensors)."""
-    from . import training as T
-    gguf = Path(gguf)
-    modell_pruefen(gguf)
+def _plan_datei(gguf: str | Path) -> Path:
+    return ordner(gguf) / "lauf.json"
+
+
+def _plan_laden(gguf: str | Path) -> dict | None:
+    """Der Plan eines angehaltenen Trainings für diesen Stand der GGUF-Datei – sonst None."""
+    try:
+        d = json.loads(_plan_datei(gguf).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or not A.basis_passt(d.get("basis"), gguf):
+        return None
+    themen = d.get("themen")
+    if not isinstance(themen, list) or not themen or not all(isinstance(t, dict) and t.get("beispiele") for t in themen):
+        return None
+    return d if all(isinstance(d.get(k), list) for k in ("gelernt", "fertig")) else None
+
+
+def _plan_themen(plan: dict) -> list[dict] | None:
+    """Die Themen des Plans mit ihren Beispielen aus den Gesprächen. None, wenn eins fehlt (Gespräch gelöscht oder
+    Antwort korrigiert): dann lernt ein neuer Lauf ohne es."""
+    da = {_abdruck(b): b for b in beispiele(alle=True)}
+    themen = []
+    for t in plan["themen"]:
+        if any(a not in da for a, _g in t["beispiele"]):
+            return None
+        themen.append({**t, "beispiele": [{**da[a], "gewicht": g} for a, g in t["beispiele"]]})
+    return themen
+
+
+def _plan_neu(gguf: Path) -> tuple[dict, list[dict]]:
+    """(Plan, Themen) aus den heutigen Gesprächen. Der Plan hält nur Fingerabdrücke, keine Texte."""
     bsp = beispiele()
     if len(bsp) < MIN_BEISPIELE:
         raise ValueError(f"Erst {len(bsp)} geeignete Gesprächsrunden – mindestens {MIN_BEISPIELE} "
                          "(direkte Antworten ohne Werkzeug und ohne Korrektur danach).")
     themen = themen_bilden(bsp)
+    kennung = ""
+    if any(t["mitte"] for t in themen):
+        try:
+            import memory
+            kennung = memory.modell_kennung()
+        except Exception:
+            kennung = ""
+    return {"basis": A.basis_kennung(gguf), "embed": kennung, "gelernt": [_abdruck(b) for b in bsp], "fertig": [],
+            "themen": [{**t, "beispiele": [[_abdruck(b), b["gewicht"]] for b in t["beispiele"]]}
+                       for t in themen]}, themen
+
+
+def trainieren(gguf: str | Path, on_status=None, abbruch=None) -> dict:
+    """Beispiele sammeln, Themen bilden, je Thema ein LoRA trainieren, themen.json schreiben.
+    Gibt {themen: [(name, beispiele)], beispiele} zurück. Angehalten: RuntimeError – der Zwischenstand, die schon
+    fertigen neuen Themen und der Plan (lauf.json) bleiben, der nächste Lauf macht dort weiter. Die bisherigen Themen
+    gelten solange weiter (neue LoRAs entstehen als thema_<n>.neu.safetensors)."""
+    import atomar
+
+    from . import training as T
+    gguf = Path(gguf)
+    modell_pruefen(gguf)
+    plan = _plan_laden(gguf)
+    themen = _plan_themen(plan) if plan else None
+    if themen is None:
+        plan, themen = _plan_neu(gguf)
     ziel = ordner(gguf, anlegen=True)
     ziel.mkdir(parents=True, exist_ok=True)
+    plan_datei = _plan_datei(gguf)
     fertig = []
     neu: list[Path] = []                                     # erst nach allen Themen an ihren Platz (zu themen.json)
     try:
         for i, t in enumerate(themen, 1):
             schritte = max(SCHRITTE_MIN, min(SCHRITTE_MAX, SCHRITTE_JE_BEISPIEL * len(t["beispiele"])))
             neu.append(ziel / f"thema_{i}.neu.safetensors")
-            T.trainieren(gguf=gguf, beispiele=t["beispiele"], ziel=neu[-1],
-                         titel=f"Lern-LoRA {i}/{len(themen)} ({t['name']})", schritte=schritte, rang=RANG,
-                         lr=LERNRATE, on_status=on_status, abbruch=abbruch)
+            if neu[-1].name not in plan["fertig"] or not neu[-1].is_file():
+                T.trainieren(gguf=gguf, beispiele=t["beispiele"], ziel=neu[-1],
+                             titel=f"Lern-LoRA {i}/{len(themen)} ({t['name']})", schritte=schritte, rang=RANG,
+                             lr=LERNRATE, on_status=on_status, abbruch=abbruch)
+                plan["fertig"].append(neu[-1].name)
             fertig.append({"datei": f"thema_{i}.safetensors", "name": t["name"], "stichworte": t["stichworte"],
                            "mitte": t["mitte"], "beispiele": len(t["beispiele"])})
-    except BaseException:
-        for p in neu:                                        # die alten Themen bleiben gültig
+    except BaseException as e:
+        if isinstance(e, RuntimeError) and str(e).startswith("Angehalten bei Schritt"):
+            atomar.text_schreiben(plan_datei, json.dumps(plan, ensure_ascii=False))
+            raise
+        for p in (*neu, plan_datei):                         # die alten Themen bleiben gültig
             p.unlink(missing_ok=True)
         raise
-    kennung = ""
-    if any(t["mitte"] for t in fertig):
-        try:
-            import memory
-            kennung = memory.modell_kennung()
-        except Exception:
-            kennung = ""
-    import atomar
-    inhalt = json.dumps({"basis": A.basis_kennung(gguf), "modell": gguf.name, "embed": kennung,
-                         "zeit": time.strftime("%Y-%m-%d %H:%M"), "beispiele": len(bsp), "themen": fertig},
-                        ensure_ascii=False)
+    inhalt = json.dumps({"basis": A.basis_kennung(gguf), "modell": gguf.name, "embed": plan.get("embed") or "",
+                         "zeit": time.strftime("%Y-%m-%d %H:%M"), "beispiele": len(plan["gelernt"]),
+                         "gelernt": plan["gelernt"], "themen": fertig}, ensure_ascii=False)
     for p, t in zip(neu, fertig):                            # direkt hintereinander: Dateien und themen.json
         p.replace(ziel / t["datei"])
     atomar.text_schreiben(ziel / "themen.json", inhalt)
+    plan_datei.unlink(missing_ok=True)
     for alt in ziel.glob("thema_*.safetensors"):            # Themen eines früheren Trainings, die es nicht mehr gibt
         if alt.name not in {t["datei"] for t in fertig} and not alt.name.endswith("_stand.safetensors"):
             alt.unlink(missing_ok=True)
-    _stand_merken(zuletzt=time.strftime("%Y-%m-%d"), beispiele=len(bsp), modell=gguf.name)
+    _stand_merken(zuletzt=time.strftime("%Y-%m-%d"), beispiele=len(plan["gelernt"]), modell=gguf.name)
     with _sperre:
         _gewaehlt.clear()
-    return {"themen": [(t["name"], t["beispiele"]) for t in fertig], "beispiele": len(bsp)}
+    return {"themen": [(t["name"], t["beispiele"]) for t in fertig], "beispiele": len(plan["gelernt"])}
 
 
 def nacht_faellig(jetzt: time.struct_time | None = None) -> bool:
@@ -369,12 +426,17 @@ def nacht_faellig(jetzt: time.struct_time | None = None) -> bool:
 
 
 def lohnt(gguf: str | Path) -> bool:
-    """Genug neue Beispiele seit dem letzten Training (oder noch keins für dieses Modell)?"""
+    """Genug neue Beispiele seit dem letzten Training (oder noch keins für dieses Modell, oder ein angehaltenes)?"""
     s = stand()
-    if themen_laden(gguf) is None:
+    d = themen_laden(gguf)
+    if d is None or _plan_laden(gguf) is not None:
         return True
     try:
-        return len(beispiele()) - int(s.get("beispiele") or 0) >= MIN_NEU
+        bsp = beispiele()
+        if isinstance(d.get("gelernt"), list):               # die Anzahl allein bleibt ab BEISPIELE_MAX gleich
+            gelernt = set(map(str, d["gelernt"]))
+            return sum(_abdruck(b) not in gelernt for b in bsp) >= MIN_NEU
+        return len(bsp) >= BEISPIELE_MAX or len(bsp) - int(s.get("beispiele") or 0) >= MIN_NEU
     except Exception as exc:
         A._melden(f"Lern-LoRA: neue Beispiele nicht zählbar ({exc}) – kein Training")
         return False

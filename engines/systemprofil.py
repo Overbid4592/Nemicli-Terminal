@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import Optional
 
 WINDOWS_VRAM_MB = 1740           # belegt Windows selbst dauerhaft auf der Hauptkarte
-_GRAFIK_KLASSE = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+_GRAFIK_GUID = "{4d36e968-e325-11ce-bfc1-08002be10318}"
+_KLASSEN = r"SYSTEM\CurrentControlSet\Control\Class"
+_GERAETE = r"SYSTEM\CurrentControlSet\Enum"
+_PCI_HERSTELLER = {"10DE": "nvidia", "1002": "amd", "1022": "amd", "8086": "intel"}
+_GERAET_AUS = 22                 # Problemcode: deaktiviert
 _CPU_SCHLUESSEL = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
 _KEINE_KARTE = ("basic", "virtual", "remote", "parsec", "idd", "mirror", "displaylink", "citrix", "vmware")
 _PF_AVX2, _PF_AVX512F = 40, 41    # IsProcessorFeaturePresent
@@ -54,6 +58,7 @@ class Grafikkarte:
     integriert: bool = False
     cuda_cap: str = ""            # z. B. "12.0" (= sm_120), nur NVIDIA
     treiber: str = ""
+    hinweis: str = ""             # warum die Karte nicht nutzbar ist (Treiber fehlt, deaktiviert)
 
     @property
     def generation(self) -> str:
@@ -84,15 +89,24 @@ class Profil:
 
     @property
     def nvidia(self) -> Optional[Grafikkarte]:
-        karten = [g for g in self.gpus if g.hersteller == "nvidia"]
+        karten = [g for g in self.gpus if g.hersteller == "nvidia" and not g.hinweis]
         return max(karten, key=lambda g: g.vram_mb) if karten else None
 
     @property
     def haupt_gpu(self) -> Optional[Grafikkarte]:
         if self.nvidia:
             return self.nvidia
-        eigene = [g for g in self.gpus if not g.integriert] or self.gpus
+        nutzbar = [g for g in self.gpus if not g.hinweis]
+        eigene = [g for g in nutzbar if not g.integriert] or nutzbar
         return max(eigene, key=lambda g: g.vram_mb) if eigene else None
+
+    @property
+    def karten_hinweis(self) -> str:
+        """Eine Karte, die noch nicht nutzbar ist. Eine abgeschaltete Chipgrafik neben einer Karte ist normal."""
+        for g in self.gpus:
+            if g.hinweis and not (g.integriert and self.haupt_gpu):
+                return f"{g.name}: {g.hinweis}"
+        return ""
 
     @property
     def motor(self) -> str:
@@ -103,6 +117,15 @@ class Profil:
     def vram_nutzbar_mb(self) -> int:
         g = self.nvidia
         return max(0, g.vram_mb - WINDOWS_VRAM_MB) if g else 0
+
+    @property
+    def cpu_text(self) -> str:
+        """Warum lokale Modelle ohne CUDA auf der CPU rechnen, und was mit einer anderen Karte hilft."""
+        g = self.haupt_gpu
+        text = "CPU – CUDA braucht eine NVIDIA-Karte"
+        if g and not g.integriert and g.hersteller in ("amd", "intel"):
+            text += f"; mit eingerichtetem llama.cpp (/llamacpp holen) rechnet die {g.name}"
+        return text
 
     def zeilen(self) -> list[str]:
         """Kurzer Text, z. B. für die KI."""
@@ -119,12 +142,14 @@ class Profil:
                 teile.append(f"sm_{g.cuda_cap.replace('.', '')}" + (f" {g.generation}" if g.generation else ""))
             if g.treiber:
                 teile.append(f"Treiber {g.treiber}")
+            if g.hinweis:
+                teile.append(g.hinweis)
             z.append("GPU:     " + " · ".join(teile))
         if not self.gpus:
             z.append("GPU:     keine erkannt")
         z.append("Motor:   " + (f"CUDA auf {self.nvidia.name}" + (f" (bis CUDA {self.cuda_max:g})" if self.cuda_max
                                                                      else "") if self.nvidia
-                                else "CPU – CUDA braucht eine NVIDIA-Karte"))
+                                else self.cpu_text))
         z.append(f"System:  {self.windows} (Build {self.build}) · frei auf der Platte {self.platte_frei / 2**30:.0f} GB")
         return z
 
@@ -178,56 +203,81 @@ def _hersteller(name: str) -> str:
 
 def _integriert(name: str, hersteller: str) -> bool:
     n = name.lower()
-    if hersteller == "intel":                      # Arc A770/B580 sind eigene Karten, „Arc Graphics“ nicht
-        return not re.search(r"arc(?:\(tm\))?\s+[ab]\d{3}", n)
+    if hersteller == "intel":                      # Arc A770/B580/Pro B60 sind eigene Karten, „Arc Graphics“ und B370/B390 nicht
+        return not re.search(r"arc(?:\(tm\))?\s+(?:pro\s+)?(?!b3[79]0)[ab]\d{2,3}", n)
     if hersteller == "amd":
-        return bool(re.search(r"radeon\(tm\)\s+graphics|radeon\s+graphics|vega\s+\d+\s+graphics", n)) \
+        if re.search(r"vega\s+(?:[2-9]|1[01])\s+graphics", n):      # Chipgrafik, auch als „RX Vega 11 Graphics“
+            return True
+        return bool(re.search(r"radeon\(tm\)\s+graphics|radeon\s+graphics|radeon(?:\(tm\))?\s+(?:\d{3}m|80\d0s)\b", n)) \
             and not re.search(r"\brx\b", n)
     return False
 
 
-def _registry_karten() -> list[Grafikkarte]:
+def _unterschluessel(pfad: str) -> list[str]:
     try:
         import winreg
-    except ImportError:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, pfad) as k:
+            return [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+    except (ImportError, OSError):
         return []
-    karten: list[Grafikkarte] = []
+
+
+def _geraet_problem(instanz: str) -> Optional[int]:
+    """Problemcode des Geräte-Managers (0 = in Ordnung), None = nicht eingebaut."""
     try:
-        klasse = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _GRAFIK_KLASSE)
-    except OSError:
-        return []
-    with klasse:
-        i = 0
-        while True:
-            try:
-                unter = winreg.EnumKey(klasse, i)
-            except OSError:
-                break
-            i += 1
-            if not unter.isdigit():
-                continue
-            try:
-                with winreg.OpenKey(klasse, unter) as k:
-                    def wert(n):
-                        try:
-                            return winreg.QueryValueEx(k, n)[0]
-                        except OSError:
-                            return None
-                    name = str(wert("DriverDesc") or "").strip()
-                    if not name or any(x in name.lower() for x in _KEINE_KARTE):
-                        continue
-                    if any(g.name == name for g in karten):
-                        continue
-                    speicher = wert("HardwareInformation.qwMemorySize") or wert("HardwareInformation.MemorySize")
-                    if isinstance(speicher, (bytes, bytearray)):
-                        speicher = int.from_bytes(speicher[:8], "little")
-                    h = _hersteller(name)
-                    karten.append(Grafikkarte(name=name, hersteller=h,
-                                              vram_mb=int(speicher or 0) // 2**20,
-                                              integriert=_integriert(name, h),
-                                              treiber=str(wert("DriverVersion") or "")))
-            except OSError:
-                continue
+        cfg = ctypes.WinDLL("cfgmgr32")
+        knoten, status, problem = ctypes.c_uint32(), ctypes.c_uint32(), ctypes.c_uint32()
+        if cfg.CM_Locate_DevNodeW(ctypes.byref(knoten), ctypes.c_wchar_p(instanz), 0) \
+                or cfg.CM_Get_DevNode_Status(ctypes.byref(status), ctypes.byref(problem), knoten, 0):
+            return None
+        return problem.value
+    except (OSError, AttributeError):
+        return 0
+
+
+def _karte(kennung: str, geraet: str, problem: int) -> Optional[Grafikkarte]:
+    """Karte aus ihrem Geräte-Eintrag. Der Hersteller steht in der PCI-Nummer, auch ohne Treiber."""
+    pfad = str(_reg(geraet, "Driver") or "")
+    t = rf"{_KLASSEN}\{pfad}" if pfad else ""
+    name = str((_reg(t, "DriverDesc") if t else None) or _reg(geraet, "DeviceDesc") or "").rsplit(";", 1)[-1].strip()
+    m = re.search(r"VEN_([0-9A-Z]{4})", kennung.upper())
+    h = _PCI_HERSTELLER.get(m.group(1) if m else "", "")
+    ohne_treiber = not t or "basic display" in name.lower()
+    if ohne_treiber and h:
+        name = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel"}[h] + "-Grafik"
+    elif ohne_treiber or not name or any(x in name.lower() for x in _KEINE_KARTE):
+        return None
+    h = h or _hersteller(name)
+    speicher = (_reg(t, "HardwareInformation.qwMemorySize") or _reg(t, "HardwareInformation.MemorySize")) if t else 0
+    if isinstance(speicher, (bytes, bytearray)):
+        speicher = int.from_bytes(speicher[:8], "little")
+    hinweis = ("im Geräte-Manager deaktiviert" if problem == _GERAET_AUS else
+               "Treiber des Herstellers fehlt" if ohne_treiber else
+               f"der Geräte-Manager meldet ein Problem (Code {problem})" if problem else "")
+    return Grafikkarte(name=name, hersteller=h, vram_mb=int(speicher or 0) // 2**20, integriert=_integriert(name, h),
+                       treiber="" if ohne_treiber else str(_reg(t, "DriverVersion") or ""), hinweis=hinweis)
+
+
+def _registry_karten() -> list[Grafikkarte]:
+    """Alle eingebauten Karten. Ausgebaute stehen weiter in der Registry und werden über den Geräte-Manager
+    ausgelassen."""
+    karten: list[Grafikkarte] = []
+    for bus in ("PCI", "ACPI"):
+        for kennung in _unterschluessel(rf"{_GERAETE}\{bus}"):
+            for nummer in _unterschluessel(rf"{_GERAETE}\{bus}\{kennung}"):
+                geraet = rf"{_GERAETE}\{bus}\{kennung}\{nummer}"
+                if str(_reg(geraet, "ClassGUID") or "").lower() != _GRAFIK_GUID and not any(
+                        "CC_03" in str(x).upper() for x in _reg(geraet, "CompatibleIDs") or ()):
+                    continue
+                problem = _geraet_problem(rf"{bus}\{kennung}\{nummer}")
+                g = _karte(kennung, geraet, problem) if problem is not None else None
+                if g is None:
+                    continue
+                i = next((i for i, x in enumerate(karten) if x.name == g.name), None)
+                if i is None:
+                    karten.append(g)
+                elif karten[i].hinweis and not g.hinweis:      # von zwei gleichen zählt die nutzbare
+                    karten[i] = g
     return karten
 
 

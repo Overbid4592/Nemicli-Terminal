@@ -276,9 +276,8 @@ class MusikFenster(QWidget):
             for p in ev.get("liste") or []:
                 self._eintrag(str(p))
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     # -- Anzeige ---------------------------------------------------------------------
     def _melden(self, text: str, farbname: str, laeuft: bool):

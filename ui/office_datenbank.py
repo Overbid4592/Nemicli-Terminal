@@ -6,6 +6,7 @@ CSV, Excel, OpenDocument, Markdown und HTML.
 """
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QBuffer, QIODevice, QModelIndex, Qt, Signal
@@ -20,7 +21,7 @@ from buero import ablage
 from buero import datenbank as D
 from buero.tabelle import Blatt, Mappe
 from design import FARBE, schrift
-from office_teile import Band, Werkzeugknopf, ja_nein, melden, werkzeug_stil
+from office_teile import Band, Werkzeugknopf, editor_uebernehmen, ja_nein, melden, werkzeug_stil
 
 MAX_BILD_SEITE = 1600                 # Bilder werden vor dem Speichern höchstens so groß
 VORSCHAU_ZEILE = 24                   # Bildchen in der Liste
@@ -353,7 +354,7 @@ class FormularAnsicht(QScrollArea):
         if f.art == "notiz":
             e = _Notiz()
             e.setFixedHeight(110)
-            e.fertig.connect(lambda f=f, e=e: self._uebernehmen(f, e.toPlainText()))
+            e.fertig.connect(lambda f=f, e=e: self._notiz_fertig(f, e))
             return e
         if f.art == "janein":
             e = QCheckBox("Ja")
@@ -418,13 +419,23 @@ class FormularAnsicht(QScrollArea):
     def _zeile_fertig(self, f: D.Feld, e: QLineEdit) -> None:
         """Getipptes einmal übernehmen; zurückgesetzt wird vorher, sonst schriebe festschreiben() es erneut."""
         if e.isModified():
+            text = e.text()
             e.setModified(False)
-            self._uebernehmen(f, e.text())
+            if not self._uebernehmen(f, text) and e.text() == text:
+                e.setModified(True)                        # Datei nicht beschreibbar: beim nächsten Mal erneut
 
-    def _uebernehmen(self, f: D.Feld, wert) -> None:
+    def _notiz_fertig(self, f: D.Feld, e: _Notiz) -> None:
+        """Nur Getipptes schreiben: ein bloßer Fokuswechsel überschriebe sonst neuere Werte mit dem alten Text."""
+        if e.document().isModified():
+            text = e.toPlainText()
+            e.document().setModified(False)
+            if not self._uebernehmen(f, text) and e.toPlainText() == text:
+                e.document().setModified(True)
+
+    def _uebernehmen(self, f: D.Feld, wert) -> bool:
         if self._fuellen or self.nr is None:
-            return
-        self.seite.wert_setzen(self.nr, f, wert)
+            return True
+        return self.seite.wert_setzen(self.nr, f, wert)
 
     def festschreiben(self) -> None:
         """Was gerade im Fokus getippt wurde, sofort übernehmen (vor dem Blättern, Schließen, Wechsel)."""
@@ -451,6 +462,7 @@ class FormularAnsicht(QScrollArea):
                 wert = (werte or {}).get(f.id)
                 if f.art == "notiz":
                     w.setPlainText(str(wert or ""))
+                    w.document().setModified(False)
                 elif f.art == "janein":
                     w.setChecked(bool(wert))
                 elif f.art == "auswahl":
@@ -489,6 +501,8 @@ class DatenbankSeite(QWidget):
         self.vereinfacht = None
         self.db: D.Datenbank | None = None
         self._veraendert = False                 # gibt es hier nicht (alles sofort gespeichert) – für das Fenster
+        self._abgelehnt = ""                     # warum die letzte Eingabe nicht in die Datei kam
+        self._gewarnt = False                    # Schließen deshalb schon einmal angehalten
         self.suche_text = ""
         self.filter: tuple[int, str, str] | None = None
         self.nr: int | None = None               # aktueller Eintrag
@@ -623,9 +637,17 @@ class DatenbankSeite(QWidget):
         return False
 
     def speichern(self, unter: bool = False) -> bool:
-        self.formular.festschreiben()
+        if not self.festschreiben():
+            return False                         # der Grund steht schon unten
         self.status.zeigen("✓ Alles ist schon gespeichert – jede Änderung landet sofort in der Datei.", "ok")
         return True
+
+    def festschreiben(self) -> bool:
+        """Offenen Zelleditor und Formularfeld übernehmen; False, wenn ein Wert nicht gespeichert werden konnte."""
+        self._abgelehnt = ""
+        editor_uebernehmen(self.liste)
+        self.formular.festschreiben()
+        return not self._abgelehnt
 
     def name(self) -> str:
         return Path(self.pfad).stem if self.pfad else "Neue Datenbank"
@@ -634,8 +656,12 @@ class DatenbankSeite(QWidget):
         self.titel_geaendert.emit(self.name())
 
     def schliessen_ok(self) -> bool:
-        self.formular.festschreiben()
-        return True
+        if self.festschreiben() or self._gewarnt:
+            return True
+        self._gewarnt = True
+        self.status.zeigen(f"⚠ Noch offen: Die letzte Eingabe wurde nicht gespeichert ({self._abgelehnt}). "
+                           "Noch einmal schließen verwirft sie.", "warn", 15)
+        return False
 
     def beenden(self) -> None:
         """Beim Schließen des Reiters: verwaiste Bilder entfernen und die Datei freigeben."""
@@ -761,9 +787,15 @@ class DatenbankSeite(QWidget):
         try:
             self.db.eintrag_setzen(nr, {f.id: wert})
         except D.WertFehler as e:
-            self.status.zeigen(f"⚠ {klar(e)}", "warn", 8)
+            self._abgelehnt = klar(e)
+            self.status.zeigen(f"⚠ {self._abgelehnt}", "warn", 8)
             self._auswahl_zeigen()
             return False
+        except (sqlite3.Error, OSError) as e:              # gesperrt, voll, Laufwerk weg: Eingabe bleibt stehen
+            self._abgelehnt = klar(e)
+            self.status.zeigen(f"⚠ Nicht gespeichert: {self._abgelehnt}", "fehler", 12)
+            return False
+        self._gewarnt = False
         werte = self.db.eintrag(nr) or {}
         self.modell.zeile_neu(nr, werte)
         if self.nr == nr and self.stapel.currentWidget() is self.liste:

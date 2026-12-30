@@ -83,6 +83,25 @@ class Abholen(_MitOrdner):
         self.assertTrue(ER.loeschen(d["id"]))
         self.assertEqual(ER.offen(), [])
 
+    def test_kaputte_datei_haelt_die_anderen_nicht_auf(self):
+        jetzt = time.time()
+        ER.anlegen("Wäsche", jetzt + 60)
+        for name, inhalt in (("a1", '{"zeit": "bald", "text": "x"}'), ("a2", '{"zeit": null}'), ("a3", "[1]"),
+                             ("a4", '{"zeit": NaN}'), ("a5", '{"zeit": 1e300}')):
+            (self.ordner / f"{name}.json").write_text(inhalt, encoding="utf-8")
+        (self.ordner / "b1.json").write_text('{"zeit": 5, "text": "alt", "alle": "oft"}', encoding="utf-8")
+        self.assertEqual(["alt", "Wäsche"], [d["text"] for d in ER.abholen(jetzt + 61)])
+
+    def test_hoechstens_so_viele_der_ki(self):
+        jetzt = time.time()
+        for text in ("a", "b"):
+            ER.anlegen(text, jetzt + 60, wer="Mira", fuer=ER.FUER_KI)
+        ER.anlegen("Tee", jetzt + 60)
+        hole = lambda n: [d["text"] for d in ER.abholen(jetzt + 61, terminal=True, wer="Mira", ki_max=n)]
+        self.assertEqual(["Tee"], hole(0))
+        self.assertEqual(1, len(hole(1)))
+        self.assertEqual(1, len(ER.offen()))
+
     def test_wiederholte_erinnerung_an_den_nutzer_und_obergrenze(self):
         jetzt = time.time()
         ER.anlegen("Trinken", jetzt + 60, alle=3600)
@@ -199,7 +218,8 @@ class ImVollbild(_MitOrdner):
                     sc._erinnerungen_pruefen()
                     await pilot.pause(0.2)
                     self.assertEqual(bekommen[-1], "warte")
-                    self.assertEqual(len(sc._wecker), 1)
+                    self.assertEqual(sc._wecker, [])                            # bleibt auf der Platte liegen
+                    self.assertIn("schau nach der Seite", [d["text"] for d in ER.offen()])
                     frei.set()
                     await pilot.pause(0.3)
                     sc._erinnerungen_pruefen()

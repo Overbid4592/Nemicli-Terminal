@@ -525,7 +525,8 @@ class OfficeFenster(QWidget):
             self.reiter.setTabIcon(nr, QIcon(mal_icon(32)))
         seite.titel_geaendert.connect(lambda t, s=seite: self._titel(s, t))
         seite.gespeichert.connect(lambda pfad, s=seite: self._gemerkt(s, pfad))
-        seite.gespeichert.connect(lambda _p, s=seite: SI.entfernen(s, self.ordner))
+        seite.gespeichert.connect(lambda _p, s=seite: None if s.ungespeichert()     # nur PDF/HTML ausgegeben
+                                  else SI.entfernen(s, self.ordner))
         if hasattr(seite, "bild_wunsch"):
             seite.bild_wunsch.connect(lambda text, s=seite: self._bild_wunsch(text, s.app))
         if hasattr(seite, "vorlesen_wunsch"):
@@ -898,9 +899,8 @@ class OfficeFenster(QWidget):
                 self._fertig(nr)
             self.nemi.fehler(nr, str(ev.get("text") or ""))
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     def _getrennt(self) -> None:
         self.leitung = None
@@ -968,9 +968,9 @@ class OfficeFenster(QWidget):
                 seite.feld.document().setModified(True)
             else:
                 seite._veraendert = True
+            seite._sicherung_id = Path(e["datei"]).stem    # die Kopie bleibt, bis gespeichert oder geschlossen ist
             self._dazu(seite, seite.name())
             seite._titel()
-            SI.verwerfen(e)
         self.start.sicherungen_zeigen()
 
 

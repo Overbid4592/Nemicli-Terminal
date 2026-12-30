@@ -368,6 +368,17 @@ class GrenzfallTests(unittest.TestCase):
         self.assertEqual([t for t, b in teile if b].count("<tool_response>"), 2)
 
 
+class JsonReparaturTests(unittest.TestCase):
+    def test_pfad_wird_gerettet_und_zeilenumbruch_bleibt(self):
+        roh = r'{"pfad": "E:\Projekt\x.txt", "inhalt": "eins\nzwei"} rest'
+        obj, ende = W.json_ab(roh, 0)
+        self.assertEqual("eins\nzwei", obj["inhalt"])
+        self.assertEqual("E:\\Projekt\\x.txt", obj["pfad"])
+        self.assertEqual(" rest", roh[ende:])
+        with self.assertRaises(ValueError):
+            W.json_ab('{"a": }', 0)
+
+
 class TiefeTests(unittest.TestCase):
     """Verschachtelte Werte haben eine Grenze (MAX_TIEFE): ValueError statt Rekursionsfehler."""
     d = W.dialekt("gemma4")

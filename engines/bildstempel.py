@@ -11,7 +11,8 @@ Grund: Die EU-KI-Verordnung verlangt in Art. 50 Abs. 2 von Anbietern eine maschi
 beruflichen Nutzern die Offenlegung von Deepfakes. Der sichtbare Stempel auf jedem Bild geht darüber hinaus.
 
 Gespeichert wird nur ein geprüftes Bild (`pruefen`). Fehlt danach eine Kennzeichnung, entsteht keine Datei und der
-Bildgenerator schaltet sich ab (generatorschutz).
+Bildgenerator schaltet sich ab (generatorschutz). Lässt sich das fertige Bild gar nicht lesen, entsteht ebenfalls keine
+Datei, der Bildgenerator bleibt aber an.
 
 Die Pixel unter dem Stempel liegen im PNG (`stempel_unterlage`); `sauber()` setzt sie zurück, damit
 Weiterverarbeitung (Nachmalen, LoRA-Training, Bildtexte) den Stempel nicht mitlernt oder mitmalt.
@@ -38,7 +39,8 @@ XMP = ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns
        'xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpExt:DigitalSourceType='
        '"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/></rdf:RDF></x:xmpmeta>'
        '<?xpacket end="w"?>')
-HOEHE_ANTEIL = 0.034                     # Stempelhöhe je kürzere Bildseite bei 100 %
+TEXT_GEPACKT_MAX = 1_000_000             # Pillow liest gepackte Textblöcke nur bis 1 MiB, ungepackte auch größer
+HOEHE_ANTEIL = 0.034                    # Stempelhöhe je kürzere Bildseite bei 100 %
 GROESSE_MIN, GROESSE_MAX = 60, 300       # Prozent
 FORMATE = {"hoch": ("Hochformat", (832, 1216)), "quadrat": ("Quadrat", (1024, 1024)),
            "quer": ("Querformat", (1216, 832))}                                     # Beispielbilder der Vorschau
@@ -275,6 +277,13 @@ def vermerk():
     return info
 
 
+def _lesbar(daten: bytes) -> None:
+    """Bildpunkte und Textblöcke einmal ganz lesen; wirft, wenn das nicht geht."""
+    from PIL import Image
+    with Image.open(io.BytesIO(daten)) as im:
+        im.load()
+
+
 def pruefen(daten: bytes) -> bool:
     """Trägt dieses fertige PNG Vermerk, XMP und einen Stempel, der die Pixel wirklich verändert hat?"""
     from PIL import Image, ImageChops
@@ -312,9 +321,14 @@ def speichern(arr, ziel, info=None) -> None:
     bild = wasserzeichen.einbetten(bild)
     texte["wasserzeichen"] = wasserzeichen.KENNUNG
     for k, v in texte.items():
-        neu.add_text(k, v, zip=True)
+        neu.add_text(k, v, zip=len(v) < TEXT_GEPACKT_MAX)
     puffer = io.BytesIO()
     bild.save(puffer, format="PNG", pnginfo=neu)
+    try:
+        _lesbar(puffer.getvalue())
+    except Exception as e:                   # nicht prüfbar ist nicht dasselbe wie nicht gekennzeichnet
+        raise StempelFehler(f"Das fertige Bild ließ sich nicht prüfen ({type(e).__name__}) – ohne geprüfte "
+                            "KI-Kennzeichnung wird es nicht gespeichert.") from e
     if not pruefen(puffer.getvalue()):
         import generatorschutz
         generatorschutz.abschalten("Einem Bild fehlte die KI-Kennzeichnung")

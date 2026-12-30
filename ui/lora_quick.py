@@ -266,8 +266,9 @@ class Bruecke(QObject):
             self._proben[i] = {"url": _bild_url(str(p.get("pfad") or "")), "text": f"Stärke {p.get('staerke')}"}
         sha = str(ev.get("sha256") or "")
         gebunden = f" · gebunden an {ev['gebunden']}" if ev.get("gebunden") else ""
-        self._melden(f"✅ „{ev.get('name')}“ fertig{gebunden} · SHA-256 {sha[:16]}… · im Prompt: [{ev.get('name')}] …",
-                     "ok", False)
+        hinweis = f"\n⚠ {ev['hinweis']}" if ev.get("hinweis") else ""
+        self._melden(f"✅ „{ev.get('name')}“ fertig{gebunden} · SHA-256 {sha[:16]}… · im Prompt: [{ev.get('name')}] …"
+                     + hinweis, "warn" if hinweis else "ok", False)
         self.leitung.senden({"op": "stand"})
 
     # -- Bibliothek --------------------------------------------------------------------
@@ -310,10 +311,12 @@ class Bruecke(QObject):
     # -- Ereignisse --------------------------------------------------------------------
     def ereignis(self, ev: dict) -> None:
         t = ev.get("t")
+        # neben: Binden, Packen … während eines Trainings – dessen Knöpfe bleiben
+        laeuft = self.laeuft if ev.get("neben") else bool(ev.get("laeuft"))
         if t == "status":
-            self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
+            self._melden(str(ev.get("text") or ""), "dim", laeuft)
         elif t == "fehler":
-            self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
+            self._melden("⚠ " + str(ev.get("text") or ""), "fehler", laeuft)
         elif t == "pausiert":
             self._melden("⏸ angehalten – der Stand ist gesichert. ▶ Weiter macht dort weiter.", "warn", False)
         elif t == "pruefung":
@@ -325,7 +328,7 @@ class Bruecke(QObject):
             self._fertig(ev)
         elif t == "gebunden":
             self._melden(f"🔗 [{ev.get('lora')}] an {ev.get('charakter')} gebunden · SHA-256 "
-                         f"{str(ev.get('sha256') or '')[:16]}…", "ok", False)
+                         f"{str(ev.get('sha256') or '')[:16]}…", "ok", self.laeuft)
         elif t == "stand":
             self._stand_setzen(ev)
 
@@ -334,9 +337,8 @@ class Bruecke(QObject):
 
 
 def _nach_vorne(fenster) -> None:
-    fenster.showNormal()
-    fenster.raise_()
-    fenster.activateWindow()
+    import fensterlage
+    fensterlage.nach_vorne(fenster)
 
 
 def fenster_bauen(leitung=None):

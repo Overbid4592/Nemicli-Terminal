@@ -63,7 +63,7 @@ STARTSTIMME = {
 }
 MIN_HZ = 150                       # darunter klingt eine Stimme männlich
 MAX_SATZ = 280                     # Zeichen je Stück: kurze Stücke = schneller erster Ton
-MAX_VORLESEN = 6000                # Zeichen je Vorlese-Auftrag
+MAX_VORLESEN = 20_000              # Zeichen je Vorlese-Auftrag
 
 AKTIV = False                      # main.py setzt True: nur das große NemiCLI spricht (nicht die Wache)
 
@@ -527,6 +527,7 @@ def sagen(text: str, st: Optional[dict] = None) -> bool:
         if _faden is None or not _faden.is_alive():
             _faden = threading.Thread(target=_arbeiter, daemon=True, name="stimme")
             _faden.start()
+    _zustand["fehler"] = ""                            # letzter_fehler() gilt für diesen Auftrag
     _auftraege.put((_generation, str(text)[:MAX_VORLESEN], st or stimme()))
     return True
 

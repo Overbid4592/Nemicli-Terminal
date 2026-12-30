@@ -282,6 +282,12 @@ class Gemma4Model:
         the rings, i.e. at most PREFILL_CHUNK tokens may be taken back."""
         return common if old_len - common < PREFILL_CHUNK else None
 
+    def gelesen_bis(self) -> int:
+        """Eins hinter der höchsten Position, die in den Ringen steht. Nach einem Rücksprung liegt sie über der
+        Länge des Verlaufs: die Plätze, die sie belegt, fehlen einem weiteren Rücksprung."""
+        return max((int(l.cache.pos.max()) + 1 for l in self.layers if l.has_kv and l.cache.pos is not None),
+                   default=0)
+
     def checkpoint_state(self):
         """Copies of the rings (~40 MB for E4B); full-attention caches need no copy –
         their slots below the checkpoint are not overwritten while the prefix matches."""

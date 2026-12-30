@@ -25,6 +25,7 @@ Die großen Modelle kommen NICHT mit – jeder sucht sich selbst aus, welche.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
@@ -69,10 +70,10 @@ def check() -> bool:
     except ImportError:
         print("FEHLT: PyInstaller.  ->  python -m pip install pyinstaller")
         ok = False
-    for mod in ("rich", "textual", "prompt_toolkit", "httpx", "openai", "anthropic", "dotenv"):
-        try:
-            __import__(mod)
-        except ImportError:
+    # Fehlt eines davon, baut PyInstaller ohne Fehler – die Lücke zeigt sich erst in der fertigen exe.
+    for mod in ("rich", "textual", "prompt_toolkit", "httpx", "openai", "anthropic", "dotenv", "PySide6", "psutil",
+                "watchdog", "yaml", "pyte", "pypdf", "regex", "packaging"):
+        if importlib.util.find_spec(mod) is None:
             print(f"FEHLT: {mod}  ->  python -m pip install -r requirements.txt")
             ok = False
     if not (ROOT / "NemiCLI.spec").exists():
@@ -94,7 +95,7 @@ def eigene_daten_im_ziel() -> list[str]:
     von_selbst = {"folder_model.json", "Anleitung.txt"}     # legt NemiCLI beim Start ohne Zutun an
     sys.path.insert(0, str(ROOT / "core"))
     import paths                                            # alles, was zum Daten-Ordner gehört
-    for n in dict.fromkeys(list(paths.DATEN_INHALT) + ["KI-Modelle", "Backup", "Cache", "ModelGGUF", "Vision"]):
+    for n in dict.fromkeys(list(paths.UMZUG_INHALT) + ["KI-Modelle", "Backup", "Cache", "ModelGGUF", "Vision"]):
         d = ZIEL / n
         if d.is_file():
             gefunden.append(n)

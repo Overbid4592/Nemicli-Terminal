@@ -872,8 +872,7 @@ class AtelierFenster(QWidget):
             self.status.setText("Dieses Bild trägt keine Angaben.")
             return
         gesetzt = [NAMEN.get(f, f) for f, wert in felder.items() if self.wert_setzen(f, wert)]
-        if (gegen := meta.get("negative_prompt") or meta.get("neg")):
-            self.wert_setzen("negativ", gegen)
+        self.wert_setzen("negativ", AT.gegen_lesen(meta))         # auch leer: der alte gehört nicht zu diesem Bild
         self.status.setText("↩ Übernommen: " + ", ".join(gesetzt))
 
     # -- Vorlagen --------------------------------------------------------------------------
@@ -1100,9 +1099,8 @@ class AtelierFenster(QWidget):
             self.nemi.fehler(ev.get("id"), str(ev.get("text") or ""))
             self.zeiger.ausblenden()
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     def _malt(self, an: bool, ev: dict) -> None:
         self.malt = an

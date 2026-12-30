@@ -89,7 +89,6 @@ class ScanFenster(QWidget):
             threading.Thread(target=self._lauf, daemon=True, name="waechterscan").start()
 
     def _lauf(self) -> None:
-        WS.hintergrundmodus()
         letzte = [0.0]
 
         def melden(n: int, pfad: str) -> None:
@@ -98,7 +97,12 @@ class ScanFenster(QWidget):
                 letzte[0] = time.time()
                 self.bote.fortschritt.emit(n, pfad)
 
-        erg = WS.laufen(self.pfade, abbruch=self._stopp.is_set, fortschritt=melden)
+        erg = WS.Ergebnis(pfade=list(self.pfade))
+        try:
+            WS.hintergrundmodus()
+            WS.laufen(self.pfade, abbruch=self._stopp.is_set, fortschritt=melden, erg=erg)
+        except Exception as e:                           # die Funde bis hierhin trotzdem zeigen
+            erg.abgebrochen, erg.fehler = True, klar(e)
         self.bote.fertig.emit(erg)
 
     def _fortschritt(self, n: int, pfad: str) -> None:
@@ -111,19 +115,23 @@ class ScanFenster(QWidget):
         self.stopp_k.setEnabled(False)
         try:
             self.bericht_pfad = WS.bericht_speichern(erg)
-        except OSError as e:
+        except Exception as e:
             self.stand.setText(f"⚠ Bericht nicht gespeichert: {klar(e)}")
         else:
             self.stand.setText(f"Bericht: {self.bericht_pfad}")
             self.bericht_k.setEnabled(True)
             self.fragen_k.setEnabled(True)
         self.zusammen.setText(WS.zusammenfassung(erg))
+        if erg.fehler:
+            item = QListWidgetItem(f"⚠  Der Scan wurde nicht fertig: {erg.fehler}")
+            item.setForeground(farbe("fehler"))
+            self.liste.addItem(item)
         auff = erg.auffaellig()
         for f in auff[:2000]:
             item = QListWidgetItem(f"{_ZEICHEN[f.ampel]}  {f.pfad}\n      {'; '.join(f.gruende)}")
             item.setForeground(farbe("fehler" if f.ampel == WS.ROT else "warn"))
             self.liste.addItem(item)
-        if not auff:
+        if not auff and not erg.fehler:
             item = QListWidgetItem("🟢  Nichts Auffälliges gefunden.")
             item.setForeground(farbe("ok"))
             item.setFlags(Qt.ItemFlag.NoItemFlags)

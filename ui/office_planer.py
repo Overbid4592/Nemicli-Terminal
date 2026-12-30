@@ -113,7 +113,10 @@ def termin_dialog(parent, termin: dict | None = None, tag: _dt.date | None = Non
     erinnern = QComboBox()
     for k, t in PL.ERINNERUNG.items():
         erinnern.addItem(t, k)
-    erinnern.setCurrentIndex(max(0, erinnern.findData(int((termin or {}).get("erinnern", 15 if not termin else -1)))))
+    minuten = int((termin or {}).get("erinnern", 15 if not termin else -1))
+    if erinnern.findData(minuten) < 0:                     # von der KI gesetzter Wert: sonst ginge er beim Speichern verloren
+        erinnern.addItem(f"{minuten} Minuten vorher", minuten)
+    erinnern.setCurrentIndex(erinnern.findData(minuten))
     notiz = QPlainTextEdit((termin or {}).get("notiz", ""))
     notiz.setFixedHeight(80)
     for name, w in (("Titel", titel), ("Tag", datum), ("", ganztags), ("Zeit", zeiten), ("Ort", ort),

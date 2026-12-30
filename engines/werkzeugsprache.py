@@ -91,8 +91,8 @@ def _wert_text(wert) -> str:
 
 
 # Windows-Pfade mit EINEM Backslash ("E:\Bilder") sind kein gültiges JSON. Repariert wird wie bei ```aktion-Blöcken
-# (actions._json_reparieren): erst ungültige Escapes verdoppeln, zur Not alle Backslashes.
-_UNGUELTIGES_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+# (actions._json_reparieren): nur ungültige Escapes verdoppeln – gültige wie \n im Inhalt bleiben.
+_UNGUELTIGES_ESCAPE = re.compile(r'(\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))|\\')      # Gruppe 1: gültig, bleibt
 
 
 def _objekt_ende(text: str, pos: int) -> int | None:
@@ -125,12 +125,7 @@ def json_ab(text: str, pos: int):
         if not text.startswith("{", pos) or (ende := _objekt_ende(text, pos)) is None:
             raise
     roh = text[pos:ende]
-    for kandidat in (_UNGUELTIGES_ESCAPE.sub(r"\\\\", roh), roh.replace("\\", "\\\\")):
-        try:
-            return json.loads(kandidat), ende
-        except ValueError:
-            continue
-    raise ValueError("JSON nicht lesbar")
+    return json.loads(_UNGUELTIGES_ESCAPE.sub(lambda m: m.group(1) or "\\\\", roh)), ende
 
 
 def _wert_lesen(text: str):

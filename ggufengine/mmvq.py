@@ -16,6 +16,7 @@ import contextlib
 import ctypes
 import functools
 import threading
+import time
 from typing import Optional
 
 import torch
@@ -969,6 +970,7 @@ __device__ __forceinline__ void mmq_kern(const u8* __restrict__ w, const u16* __
 
 _SPERRE = threading.Lock()
 _MODULE: dict = {}
+_KNAPP: dict = {}            # Geräteindex -> neuer Versuch ab, nach vollem Speicher (wie in cudakern)
 
 
 def _makros() -> str:
@@ -1002,8 +1004,7 @@ def _laden(device: torch.device, cubin) -> dict:
     with torch.cuda.device(device):
         torch.zeros(1, device=device)
         mod = ctypes.c_void_p()
-        if cu.cuModuleLoadData(ctypes.byref(mod), cubin):
-            raise cudakern._ImageKaputt("cuModuleLoadData")
+        cudakern.modul_pruefen(cu.cuModuleLoadData(ctypes.byref(mod), cubin))
         try:
             fns = {"_cubin": cubin}
             for name in (*SCHRITT_KERNE, *(f"aus_{f}" for f in FORMATE),
@@ -1025,14 +1026,17 @@ def _funktionen(device: torch.device) -> Optional[dict]:
     idx = device.index if device.index is not None else torch.cuda.current_device()
     if idx not in _MODULE:
         with _SPERRE:
-            if idx not in _MODULE:
+            if idx not in _MODULE and time.monotonic() >= _KNAPP.get(idx, 0.0):
                 try:
                     _MODULE[idx] = _uebersetzen(torch.device("cuda", idx))
                     dbg.event("MMVQ-Kernel übersetzt (NVRTC)")
                 except Exception as exc:
-                    _MODULE[idx] = None
+                    if cudakern.speicher_voll(exc):     # nur vorerst: der Speicher wird wieder frei
+                        _KNAPP[idx] = time.monotonic() + cudakern.KNAPP_WARTEN_S
+                    else:
+                        _MODULE[idx] = None
                     dbg.event(f"MMVQ-Kernel nicht verfügbar: {exc}")
-    return _MODULE[idx]
+    return _MODULE.get(idx)
 
 
 def verfuegbar(device, fmt: str, n_in: int) -> bool:

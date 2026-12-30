@@ -642,6 +642,7 @@ class CloudChat:
         # damit im Verlauf nur die echte Antwort landet.
         truncated = gefiltert = schleife = False
         self.abgeschnitten = False                   # für /staerke auto: die Hauptschleife schaltet dann höher
+        self.gefiltert = False                       # leere Antwort durch den Filter: nicht noch einmal fragen
         waechter = wiederholung.Waechter()
         try:
             for versuch in range(2):
@@ -712,9 +713,12 @@ class CloudChat:
                     if full else
                     "⚠ Tokenbudget erreicht, bevor eine Antwort fertig war.")}
             if gefiltert:
+                self.gefiltert = True
                 yield {"type": "note", "text": "⚠ " + FILTER_TEXT}
         except Exception:
-            if self.messages and self.messages[-1]["role"] == "user":
+            if full.strip():                          # schon angezeigter Teiltext bleibt samt Frage im Verlauf
+                self.messages.append({"role": "assistant", "content": full})
+            elif self.messages and self.messages[-1]["role"] == "user":
                 self.messages.pop()
             raise
 

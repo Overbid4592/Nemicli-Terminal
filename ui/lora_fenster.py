@@ -354,8 +354,9 @@ class LoraFenster(QWidget):
             unter.setText(f"Stärke {p.get('staerke')}")
         sha = str(ev.get("sha256") or "")
         gebunden = f" · gebunden an {ev['gebunden']}" if ev.get("gebunden") else ""
-        self._melden(f"✅ „{ev.get('name')}“ fertig{gebunden} · SHA-256 {sha[:16]}… · im Prompt: [{ev.get('name')}] …",
-                     "ok", False)
+        hinweis = f"\n⚠ {ev['hinweis']}" if ev.get("hinweis") else ""
+        self._melden(f"✅ „{ev.get('name')}“ fertig{gebunden} · SHA-256 {sha[:16]}… · im Prompt: [{ev.get('name')}] …"
+                     + hinweis, "warn" if hinweis else "ok", False)
         self.leitung.senden({"op": "stand"})
 
     # -- Bibliothek ----------------------------------------------------------------------------------
@@ -401,10 +402,12 @@ class LoraFenster(QWidget):
     # -- Ereignisse ----------------------------------------------------------------------------------
     def _ereignis(self, ev: dict):
         t = ev.get("t")
+        # neben: Binden, Packen … während eines Trainings – dessen Knöpfe bleiben
+        laeuft = self.laeuft if ev.get("neben") else bool(ev.get("laeuft"))
         if t == "status":
-            self._melden(str(ev.get("text") or ""), "dim", bool(ev.get("laeuft")))
+            self._melden(str(ev.get("text") or ""), "dim", laeuft)
         elif t == "fehler":
-            self._melden("⚠ " + str(ev.get("text") or ""), "fehler", False)
+            self._melden("⚠ " + str(ev.get("text") or ""), "fehler", laeuft)
         elif t == "pausiert":
             self._melden("⏸ angehalten – der Stand ist gesichert. ▶ Weiter macht dort weiter.", "warn", False)
         elif t == "pruefung":
@@ -416,13 +419,12 @@ class LoraFenster(QWidget):
             self._fertig(ev)
         elif t == "gebunden":
             self._melden(f"🔗 [{ev.get('lora')}] an {ev.get('charakter')} gebunden · SHA-256 "
-                         f"{str(ev.get('sha256') or '')[:16]}…", "ok", False)
+                         f"{str(ev.get('sha256') or '')[:16]}…", "ok", self.laeuft)
         elif t == "stand":
             self._stand(ev)
         elif t == "vorne":
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            import fensterlage
+            fensterlage.nach_vorne(self)
 
     # -- Anzeige -------------------------------------------------------------------------------------
     def _melden(self, text: str, farbname: str, laeuft: bool):
