@@ -23,7 +23,7 @@ EINSTELLUNGEN = (("core.hooksPath", "NUL"), ("core.fsmonitor", "false"), ("core.
 _GIT = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?(?![\w.\\/-])")     # auch mit vollem Pfad davor
 _PFAD = re.compile(r"\"([^\"]+)\"|'([^']+)'|((?:[a-zA-Z]:)?[^\s\"';|&()]*[\\/][^\s\"';|&()]*)")
 # Ziele ohne Schrägstrich: git -C repo, --git-dir=x, --work-tree x, cd repo, Set-Location repo …
-_ZIEL = re.compile(r"(?i)(?:(?<![\w-])-C|--(?:git-dir|work-tree)|(?:^|[;|&(\r\n])\s*(?:cd|chdir|sl|set-location|"
+_ZIEL = re.compile(r"(?i)(?:(?<![\w-])-C|--(?:git-dir|work-tree)|(?:(?:^|[;|&(])\s*+|[\r\n][^\S\r\n]*+)(?:cd|chdir|sl|set-location|"
                    r"push-location|pushd))(?:\s+|=)(\"[^\"]+\"|'[^']+'|[^\s;|&()]+)")
 _STUFEN_MAX = 40
 

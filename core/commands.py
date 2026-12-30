@@ -17,7 +17,7 @@ from prompt_toolkit.completion import Completer, Completion
 # ---------------------------------------------------------------------------
 # Die Befehlsliste - EINZIGE Quelle
 # ---------------------------------------------------------------------------
-# Vorschlags-Menü und Hilfe bauen sich beide hieraus (help_rows()).
+# Vorschlags-Menü und Hilfe bauen sich beide hieraus.
 
 
 @dataclass(frozen=True)
@@ -856,7 +856,6 @@ THEMEN: list[tuple[str, str, tuple[str, ...]]] = [
     ("🔌", "Ordner & Verbindungen", ("/start", "/ordner", "/zeitplan", "/chrome", "/kontextmenue")),
     ("🔢", "Version & Updates", ("/update",)),      # steht immer zuletzt
 ]
-INFO_THEMA = "Version & Updates"
 REST_THEMA = "Ordner & Verbindungen"          # hierhin kommen Befehle, die noch kein Thema haben
 # Kurzwort je Thema für „/help <thema>“ (Titel → Wort)
 THEMA_KURZ: dict[str, str] = {"Chat": "chat", "Aussehen & Bedienung": "bedienung", "Modell & Wissen": "modell",
@@ -1305,11 +1304,6 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
 }
 UNTERMENUES["/schlüssel"] = UNTERMENUES["/schluessel"]
 ZURUECK = "__zurueck__"
-
-
-def help_rows() -> list[tuple[str, str]]:
-    """Zeilen für die /help-Tabelle: (Befehl mit Argument, Beschreibung)."""
-    return [(c.usage, c.help_text) for c in COMMAND_LIST]
 
 
 def help_gruppen() -> list[tuple[str, list[tuple[str, str]]]]:

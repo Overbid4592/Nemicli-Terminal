@@ -616,7 +616,7 @@ def _pfad_entfernen(text: str, p: Path, getippt: list[str] | tuple[str, ...] = (
     namen = list(dict.fromkeys([str(p), str(p).replace("\\", "/"), *getippt]))
     for form in [f'"{n}"' for n in namen] + [f"'{n}'" for n in namen] + namen:
         if form:
-            text = re.sub(r"[ \t]*(?<![\w\\/])" + re.escape(form) + r"(?!\.?[\w\\/-])[ \t]*", " ", text)
+            text = re.sub(r"(?:(?<![ \t])[ \t]++)?(?<![\w\\/])" + re.escape(form) + r"(?!\.?[\w\\/-])[ \t]*", " ", text)
     return text
 
 

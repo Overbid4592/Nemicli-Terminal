@@ -84,13 +84,11 @@ MAX_ANTWORT = 8192
 ANLEITUNG_MARKE = GS.ANLEITUNG_MARKE
 # Stehen Treffer oder Anleitungen vor der Nachricht, markiert das, worauf geantwortet wird.
 NACHRICHT_MARKE = GS.NACHRICHT_MARKE
-KURZ_OHNE_SUCHE = GS.KURZ_OHNE_SUCHE
 # Werkzeug-Ergebnisse vor der letzten echten Nachricht: nur der Anfang bleibt im Kontext
 ERGEBNIS_LANG = 1200                # ab so vielen Zeichen wird gekürzt
 ERGEBNIS_ANFANG = 400               # so viel bleibt stehen
 # Stand des Gesprächs: Zusammenfassung des ausgelagerten Teils, vor der ersten Nachricht (gespraechsstand)
 STAND_MARKE = GS.MARKE
-STAND_MAX = GS.MAX_ZEICHEN
 STAND_SYSTEM = GS.SYSTEM
 # Doppelpuffer: belegen die Nachrichten mehr als PUFFER_AB des Platzes (Kontext ohne Anleitung und
 # Antwort-Reserve), wandert Älteres im Hintergrund in den Stand; PUFFER_BEHALTEN bleibt, vorgelesen wird vorab.

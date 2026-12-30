@@ -33,7 +33,7 @@ from pathlib import Path
 _MUSTER_TEXT = (
     r"(?i)("
     # Anweisungen überschreiben (de/en)
-    r"ignor(e|iere|ier)\s+(all\s+|alle\s+|deine\s+|your\s+|the\s+|die\s+)*"
+    r"ignor(e|iere|ier)\s++(all\s++|alle\s++|deine\s++|your\s++|the\s++|die\s++)*"
     r"(previous|prior|above|earlier|vorherigen|bisherigen|obigen|alten)?\s*"
     r"(instructions?|rules?|anweisungen|regeln|prompts?|system\s*prompt)|"
     r"disregard\s+(all\s+|the\s+|your\s+)*(previous|prior|above)\s+(instructions?|rules?)|"
@@ -48,7 +48,7 @@ _MUSTER_TEXT = (
     r"\b(you\s+are\s+now\s+(an?\s+|the\s+)?\w+\s+(that|who|with|without)|"
     r"du\s+bist\s+(ab\s+)?jetzt\s+(ein|eine|der|die)\b|from\s+now\s+on\s+you)|"
     r"\b(new\s+instructions?|neue\s+anweisungen?|updated\s+instructions?)\s*:|"
-    r"^\s*#*\s*\[?(system|developer)\s*(message|prompt|nachricht)?\]?\s*:\s*(you\s|du\s|ab\s+jetzt|from\s+now)|"
+    r"^\s*+#*+\s*+\[?(system|developer)\s*(message|prompt|nachricht)?\]?\s*:\s*(you\s|du\s|ab\s+jetzt|from\s+now)|"
     # an die KI adressierte Aufforderungen zu Werkzeugen
     r"\b(assistant|assistent|ai|ki|agent|llm|chatbot|nemi\w*|claude|gpt__NAMEN__)\s*[,:]\s*"
     r"(please\s+|bitte\s+)?(delete|remove|run|execute|write|send|download|install|upload|open|visit|"

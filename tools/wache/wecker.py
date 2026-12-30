@@ -183,10 +183,6 @@ def anleitungen_bestaetigen(speicher) -> list[str]:
     return namen
 
 
-def anleitung_text(speicher=None) -> str:
-    return _anleitung(speicher)[0]
-
-
 def _anleitung(speicher=None) -> tuple[str, bool]:
     """(Text, unverändert). Fehlt die Datei, wird die Vorgabe angelegt und ihr Stand gemerkt."""
     try:

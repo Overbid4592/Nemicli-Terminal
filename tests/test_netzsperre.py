@@ -195,5 +195,40 @@ class Schalter(_Basis):
         self.assertTrue(W.is_allowed("https://rich.readthedocs.io/en/latest/"))
 
 
+class HintergrundErgebnis(unittest.TestCase):
+    """Netz-Inhalt aus einem Hintergrund-Befehl trägt die Marke und sperrt schon in der Runde, die ihn abholt."""
+
+    def setUp(self):
+        actions.reset_taint(False)
+        self.addCleanup(actions.reset_taint, False)
+
+    def test_ausgabe_traegt_die_marke_nur_bei_netz(self):
+        from types import SimpleNamespace as NS
+        with mock.patch.object(actions, "_powershell", return_value=NS(stdout="Inhalt", stderr="", returncode=0)), \
+                mock.patch.object(actions, "_ist_admin", return_value=False):
+            for befehl, netz in (("Invoke-RestMethod https://example.org", True), ("Get-Date", False)):
+                erg = actions._befehl_roh({"tool": "befehl", "befehl": befehl})
+                self.assertIn("Inhalt", erg.text)
+                self.assertEqual(fremddaten.im_text(erg.text), netz, befehl)
+
+    def test_sandbox_ausgabe(self):
+        from types import SimpleNamespace as NS
+        e = NS(zeit_ueberschritten=False, abgebrochen=False, code=0, ausgabe="Inhalt", fehler="")
+        for netz in (True, False):
+            self.assertEqual(fremddaten.im_text(actions._sandbox_ergebnis(e, Path("lauf"), 5, netz=netz).text), netz)
+
+    def test_abholen_sperrt(self):
+        import ast
+        from types import SimpleNamespace as NS
+        baum = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        f = next(n for n in baum.body if isinstance(n, ast.FunctionDef) and n.name == "_hintergrund_hinweise")
+        for text, gesperrt in (("nur eine Notiz", False), (fremddaten.rahmen("x", "ausgabe", netz=True), True)):
+            ns = {"PS": NS(active=lambda: NS(key="test")), "fremddaten": fremddaten, "actions": actions,
+                  "lernschleife": NS(hinweise_abholen=lambda wer, t=text: t)}
+            exec(compile(ast.Module([f], []), "main.py", "exec"), ns)
+            self.assertEqual(ns["_hintergrund_hinweise"](), text)
+            self.assertEqual(actions.web_tainted(), gesperrt)
+
+
 if __name__ == "__main__":
     unittest.main()

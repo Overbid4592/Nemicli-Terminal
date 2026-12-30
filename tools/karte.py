@@ -31,7 +31,7 @@ FRAGE_MAX = 300
 FRIST_S = 15.0
 _TREFFER_MAX = 500
 
-MARKE = re.compile(r"\[\[\s*karte\s*:\s*([^\]\n]{1,300}?)\s*\]\]", re.I)
+MARKE = re.compile(r"\[\[\s*karte\s*:\s*+([^\]\s][^\]\n]{0,299}?|(?<=\s))\s*\]\]", re.I)
 _MARKE_OFFEN = re.compile(r"\[\[(?:[^\]\n]{0,300})\]?$")          # beim Streamen: noch unvollständig
 _ZOOM = re.compile(r"^(.+?)\s*\|\s*(\d{1,2})\s*$", re.S)
 

@@ -66,7 +66,6 @@ STABILITY = "https://api.stability.ai/v2beta"
 RECRAFT = "https://external.api.recraft.ai/v1"
 TOGETHER = "https://api.together.ai/v1"
 REPLICATE = "https://api.replicate.com/v1"
-MINIMAX = "https://api.minimax.io"
 LUMA = "https://agents.lumalabs.ai/v1"
 _SEITEN_LUMA_BILD = ("16:9", "3:2", "1:1", "2:3", "9:16", "2:1", "1:2", "3:1", "1:3")
 _SEITEN_STABILITY = ("1:1", "16:9", "9:16", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21")
@@ -231,12 +230,6 @@ def _fehlertext(r) -> str:
         return (r.text or "")[:400]
 
 
-def _fehlertext_json(j) -> str:
-    if isinstance(j, dict):
-        return str(j.get("error") or (j.get("base_resp") or {}).get("status_msg") or j)[:300]
-    return str(j)[:300]
-
-
 def _pruefen(r, wer: str):
     if getattr(r, "is_redirect", False):
         raise CloudFehler(f"{wer} leitet die Anfrage um ({r.status_code}) – abgelehnt.")
@@ -385,11 +378,6 @@ def _luma(c, koerper: dict, schluessel: str, *, zeit: float, on_status=None, abb
                    on_status=on_status, abbruch=abbruch, text=text)
 
 
-def _bild_daten_uri(pfad: str) -> str:
-    daten64, mime = _bild_b64(pfad)
-    return f"data:{mime};base64,{daten64}"
-
-
 def _inhalte(antwort, art: str) -> list[dict]:
     """Inhalts-Blöcke vom Typ `art` aus einer Interactions-Antwort (steps[] mit model_output)."""
     gefunden = []
@@ -450,13 +438,6 @@ def _ablegen(daten: bytes, texte: dict) -> str:
     Path(ziel).parent.mkdir(parents=True, exist_ok=True)
     bildstempel.fremdes_speichern(daten, ziel, texte)
     return str(ziel)
-
-
-def _bild_b64(pfad: str) -> tuple[str, str]:
-    p = Path(pfad)
-    daten = p.read_bytes()
-    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix.lower(), "image/png")
-    return base64.b64encode(daten).decode("ascii"), mime
 
 
 # ---------------------------------------------------------------------------

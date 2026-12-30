@@ -266,7 +266,7 @@ class Ueberraschung(_Config):
         self._pruefen("gelb")
         self.assertTrue(self.warten(lambda: self.gesendet and not self.k._beschaeftigt))
         self.assertTrue(self.warten(lambda: G.stand()["bilder"] == 1))
-        self.assertIn("ein Bild gemalt", G.lage_text())
+        self.assertTrue(self.warten(lambda: "ein Bild gemalt" in G.lage_text()))
         self.assertIn("frühestens um", G.lage_text())
 
     def test_grund_wird_gemeldet(self):

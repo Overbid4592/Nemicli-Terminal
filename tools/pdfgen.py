@@ -721,7 +721,7 @@ def markdown_to_pdf(markdown: str, out_path: str | Path,
             continue
 
         # Tabelle (| ... | mit Trenn-Zeile darunter)
-        if "|" in line and i + 1 < n and re.match(r"^\s*\|?[\s:\-|]+\|?\s*$", lines[i + 1]) \
+        if "|" in line and i + 1 < n and re.match(r"^[\s:\-|]+$", lines[i + 1]) \
                 and "-" in lines[i + 1]:
             rows = []
             header = [c.strip() for c in stripped.strip("|").split("|")]

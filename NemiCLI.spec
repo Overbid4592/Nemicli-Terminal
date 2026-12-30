@@ -34,7 +34,7 @@ HIDDEN += ["ggufengine.models"]
 # LoRA-Motor (Coding-LoRA, getrennt vom GGUF-Motor)
 HIDDEN += ["loramotor"] + ["loramotor." + f.stem for f in sorted((ROOT / "loramotor").glob("*.py"))
                            if f.stem != "__init__"]
-# Einrichtungs-Helfer: Gespräch und Gemma-Anbindung; Lernstoff/Training bleiben in der Werkstatt
+# Installations-Assistent: Gespräch und Gemma-Anbindung; Lernstoff/Training bleiben in der Werkstatt
 HIDDEN += ["einrichtungshelfer"] + ["einrichtungshelfer." + m for m in ("schema", "gespraech", "gemmahelfer")]
 EXCLUDES_HELFER = ["einrichtungshelfer." + m for m in ("daten", "daten_notfall", "gemmalernstoff")]
 # NemiView: eigener App-Viewer (JavaScript-Interpreter, HTML/CSS, Fenster) – reines Python
@@ -174,6 +174,20 @@ a = AnalysisTeile(
 for _name, _quelle, _ in a.pure:
     if _name in ("main_dienste", "main_befehle", "main_start") and Path(_quelle).parent.name != "Hauptprogramm":
         raise SystemExit(f"ABBRUCH: {_name} kommt aus {_quelle} statt aus Hauptprogramm/.")
+
+# Qt-Teile, die NemiCLI nicht benutzt (rund 45 MB): Die Fenster nehmen nur den Stil Basic, keine QML-Dialoge und keine
+# Qt-Übersetzungen. opengl32sw.dll bleibt – Rückfall für Rechner ohne Grafiktreiber.
+import re as _re
+_QT_WEG = _re.compile(
+    r"(?i)^PySide6/(?:translations/|plugins/(?:qmltooling/|generic/qtuiotouch|platforms/(?:qdirect2d|qminimal)\.)|"
+    r"qml/(?:Qt/|QtTest/|QtNetwork/|QtQml/(?:XmlListModel|DesignSupport)/|"
+    r"QtQuick/(?:Dialogs|LocalStorage|NativeStyle|Particles|Timeline|VectorImage|VirtualKeyboard|tooling)/|"
+    r"QtQuick/Controls/(?:FluentWinUI3|Fusion|Imagine|Material|Native|Universal|Windows|designer)/|.*\.qmltypes$)|"
+    r"Qt6(?:Labs\w*|QmlDesignSupport|QmlLocalStorage|QmlNetwork|QmlXmlListModel|"
+    r"QuickControls2(?:FluentWinUI3|Fusion|Imagine|Material|Native|Universal|Windows)\w*|"
+    r"QuickDialogs2\w*|QuickNativeStyle|QuickParticles|QuickTest|QuickTimeline\w*|QuickVectorImage\w*|Sql|Test)\.dll$)")
+a.binaries = [e for e in a.binaries if not _QT_WEG.match(e[0].replace("\\", "/"))]
+a.datas = [e for e in a.datas if not _QT_WEG.match(e[0].replace("\\", "/"))]
 
 pyz = PYZ(a.pure)
 

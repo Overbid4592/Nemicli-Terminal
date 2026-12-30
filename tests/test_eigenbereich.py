@@ -221,7 +221,6 @@ class Eigenbereich(unittest.TestCase):
 
     def test_jede_persoenlichkeit_kennt_ihren_bereich(self):
         import persona
-        import versionsbericht
         for key, name in ((PS.NEMI_KEY, PS.NEMI.name), ("persona", "PersonA"), ("personb", "PersonB")):
             self._wechseln(key)
             ort = str(self.daten / "Profile" / name / E.ORDNER)
@@ -230,8 +229,6 @@ class Eigenbereich(unittest.TestCase):
                 self.assertIn("# Dein eigener Bereich", text, (key, kompakt))
                 self.assertIn(ort, text, (key, kompakt))
                 self.assertIn("/eigenes", text, (key, kompakt))
-        # Der Bericht zeigt nur die neuesten Versionen; der Eintrag bleibt in der Liste
-        self.assertTrue(any("Eigenes/" in text for _v, _t, text in versionsbericht.EINTRAEGE))
 
     def test_ohne_bereich_sperrt_nichts(self):
         self.assertIsNone(E.sperre_aktiv(str(self.a / "x.md")))

@@ -60,7 +60,7 @@ EXTRA_AUSWAHL = {
                    ("cloud", "☁ Bilder-Cloud: Stand", None),
                    ("cloud neu", "☁ Cloud-Anbieter hinzufügen", None),
                    ("cloud aus", "💻 Zurück auf lokal", None)],
-    "/einrichten": [("", "🧭 Einrichtungs-Helfer starten", None),
+    "/einrichten": [("", "🧭 Installations-Assistent starten", None),
                     ("modelle", "📦 Modelle einrichten", None),
                     ("venv", "🐍 Python-Umgebung (venv) prüfen", None),
                     ("doku", "📚 Offline-Doku", None)],
@@ -1396,7 +1396,7 @@ def system_prompt(name: str, kurz: str = "") -> str:
 
 def _rein(text, grenze: int) -> str:
     t = str(text or "")[:grenze]
-    return re.sub(r"</(gewaehlt|befunde|stand)", r"<\\/\1", t, flags=re.IGNORECASE)
+    return re.sub(r"<(\s*/\s*)(gewaehlt|befunde|stand)", r"<\\\1\2", t, flags=re.IGNORECASE)
 
 
 def prompt(a: dict, schritte: list[tuple[dict, bool, str]] | None = None) -> str:

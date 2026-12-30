@@ -73,11 +73,6 @@ def csv_lesen(pfad, trenner: str | None = None) -> Mappe:
     return m
 
 
-def _zellen_text(m: Mappe, b: Blatt) -> list[list[str]]:
-    zeilen, spalten = b.groesse()
-    return [[m.anzeige(b, z, s) for s in range(spalten)] for z in range(zeilen)]
-
-
 def _csv_sicher(m: Mappe, b: Blatt, z: int, s: int) -> str:
     """Angezeigter Wert; Text, der in anderen Programmen als Formel liefe, bekommt ein ' davor."""
     t = m.anzeige(b, z, s)

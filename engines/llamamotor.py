@@ -63,7 +63,6 @@ class _Bild:
         self.grid = (1, int(token))
 
 
-LADE_PHASEN = {"file": "Datei", "tokenizer": "Tokenizer", "llamacpp": "llama.cpp"}
 
 
 def _zahl(wert) -> int:

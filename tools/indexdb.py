@@ -866,12 +866,6 @@ def ingest_file(kind: str, path: Path, ref: str | None = None, datum: str | None
     return _upsert(kind, ref or f"{kind}:{path.name}", [f"{path.name}\n{text}"], datum)
 
 
-def ingest_note(note_id: int, text: str, kind: str = "fakt") -> int:
-    global _kontext
-    _kontext = f"Notiz {note_id}"
-    return _upsert("note", f"note:{note_id}", [f"({kind}) {text}"])
-
-
 def _chat_datum(data: dict) -> str:
     """Datum eines geladenen Chats wie _datum_fuer ('' wenn unbekannt)."""
     return str(data.get("updated") or "")[:16]
@@ -916,11 +910,6 @@ def _chat_laden(chat_id) -> dict:
 
 def _tokens_von(data: dict) -> int:
     return sum(len(_msg_text(m)) for m in data.get("messages") or []) // 4
-
-
-def chat_tokens(chat_id: int) -> int:
-    """Geschätzte Token aller gespeicherten Nachrichten des Chats (~4 Zeichen je Token)."""
-    return _tokens_von(_chat_laden(chat_id))
 
 
 def chat_geaendert(chat_id: int, data: dict | None = None) -> bool:

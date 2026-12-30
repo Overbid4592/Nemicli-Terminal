@@ -47,7 +47,6 @@ APP_NAME = "NemiCLI"
 WARTEN_S = 300.0
 ABBRUCH_TAKT_S = 0.2                    # so oft fragt das Warten auf den Browser nach einem Abbruch
 ERNEUERN_VORHER_S = 120                 # so lange vor Ablauf wird erneuert
-NUTZUNG_URL = "https://chatgpt.com/#settings"
 SPERRE_WARTEN_S = 75.0                  # länger als ein Erneuern (Zeitgrenze 30 s) in einem anderen Prozess
 
 KONTO_DATEI = paths.INSTALL / "chatgpt_konto.json"   # alter Ort – nur noch für den Umzug in den Tresor

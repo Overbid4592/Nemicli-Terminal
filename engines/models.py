@@ -24,7 +24,6 @@ except Exception:                        # Selbsttest ohne Bootstrap
     _ROOT = Path(__file__).resolve().parent.parent      # Projekt-Wurzel
 MODELS_DIR = _ROOT / "Models"            # früherer Modell-Ort (Altcode-kompatibel)
 
-LLM_DIR = MODELS_DIR                     # Alias (Altcode-kompatibel)
 
 
 STRENGTHS: dict[str, tuple[str, str]] = {

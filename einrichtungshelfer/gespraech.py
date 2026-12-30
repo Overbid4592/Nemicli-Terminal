@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 from einrichtungshelfer.schema import ATOMAR, aktion_gueltig, aktion_lesen, zustand
 
-NAME = "Gemma"
+NAME = "Installations-Assistent"     # Beschriftung in der Oberfläche
+ICH = "Gemma"                        # so stellt sich das Modell im Satz vor
 MAX_VERSUCHE = 3
 
 
@@ -45,7 +46,7 @@ class Gespraech:
         self.pers = ""
 
     def einsetzen(self, text: str) -> str:
-        for k, v in (("{ich}", NAME), ("{name}", self.name or self.ersatzname or "du"),
+        for k, v in (("Einrichtungs-Helfer", NAME), ("{ich}", ICH), ("{name}", self.name or self.ersatzname or "du"),
                      ("{liste}", ", ".join(self.personen)), ("{pers}", self.pers or self.standard)):
             text = text.replace(k, v)
         return text

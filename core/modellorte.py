@@ -224,7 +224,7 @@ LivePortrait liegt im Ordner "LivePortrait", mit den Unterordnern wie im Origina
   Portraetmodell/LivePortrait/base_models/...
   Portraetmodell/LivePortrait/retargeting_models/...
 """,
-    "helfer": """=== Helfermodelle (Einrichtungs-Helfer) ===
+    "helfer": """=== Helfermodelle (Installations-Assistent) ===
 
 Ein Ordner je Modell, Ordnername = Modellname, darin die .gguf.
   Helfermodell/gemma4-e2b/gemma-4-E2B-it-Q4_K_M.gguf
@@ -250,7 +250,7 @@ sie liegt im Datenordner unter Wache/vorpruefer/. Rechnen braucht torch und tran
 _ZWECK = {"chat": "Chatten (eigener GGUF-Motor)", "sehen": "Bilder ansehen", "bild": "Bilder malen",
           "stimme": "Sprechen", "musik": "Musik", "suche": "Gedaechtnis: Suche",
           "sortieren": "Gedaechtnis: Treffer sortieren", "portraet": "Gesichter bewegen",
-          "helfer": "Einrichtungs-Helfer", "wache": "Wache: Alarme vorpruefen"}
+          "helfer": "Installations-Assistent", "wache": "Wache: Alarme vorpruefen"}
 
 _UEBERSICHT = """=== KI-Modelle ===
 
@@ -278,6 +278,7 @@ def karte() -> list[tuple[str, str]]:
 # eine vom Nutzer geänderte bleibt. Wer einen Text ändert, trägt die neue Summe hier nach (tests/test_modellorte.py
 # nennt sie); die alten bleiben stehen.
 AUSGELIEFERT: frozenset[str] = frozenset("""
+11bd4d2d6882c68b 7d605a9f9d0eba7c
 24b9909dccf9e3de 65356783f3de1189 bf59026566a30f0f 771db6569ac55311 126e8da7681cf956 aa771d0cfcaef9f8
 1f500d8b144657d5 4af646a0f22d50ce a9d936a5882c2a90 60ba5c84eb304770 b6ebce1a467ad7f7 2b39bb8fb0db93eb
 c6d630999ecc51c9 83a7b5bad8414afc 8a5e4cdb27c9e0d9 7caa4ca669159fd9 0fd4ba2b1881814d 5480545e19a528f2

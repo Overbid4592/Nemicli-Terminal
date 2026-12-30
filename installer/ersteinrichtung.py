@@ -252,7 +252,7 @@ class Fenster:
         f = self.f = tk.Tk()
         f.withdraw()
         self.m = f.winfo_fpixels("1i") / 96
-        f.title("NemiCLI einrichten")
+        f.title("NemiCLI – Installations-Assistent")
         f.configure(bg=GRUND)
         f.resizable(False, False)
         if (icon := WURZEL / "nemicli.ico").exists():

@@ -130,10 +130,6 @@ def _hex(rgb) -> str:
     return "#%02x%02x%02x" % tuple(max(0, min(255, int(v))) for v in rgb)
 
 
-def _misch(a, b, t: float):
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
-
-
 def _qc(rgb, alpha: int = 255) -> QColor:
     return QColor(*(max(0, min(255, int(v))) for v in rgb), alpha)
 
@@ -2018,7 +2014,7 @@ class Kugel:
     (wie beim Tray), `chat(text, bilder)` ist die Coroutine für das Gespräch,
     `sichtbar()` sagt, ob die Kugel gerade gezeigt werden soll.
     Im Hauptthread anlegen, `laufen()` blockiert; aus anderen Threads nur
-    `im_gui(...)`, `stop()`, `blase_spaeter(...)`."""
+    `im_gui(...)`, `stop()`."""
 
     def __init__(self, *, stand, chat, schleife: asyncio.AbstractEventLoop, sichtbar,
                  name: str, nutzer: str, nemicli_oeffnen, screenshot, chat_neu=None, name_von=None,
@@ -2764,10 +2760,6 @@ class Kugel:
         self._ankuendigung_bis = time.time() + ANKUENDIGUNG_S
         self.fenster.beschaeftigt = True
         QTimer.singleShot(int(ANKUENDIGUNG_S * 1000), zeigen)
-
-    def blase_spaeter(self, text: str, sekunden: float = 8.0) -> None:
-        """Dasselbe aus einem fremden Thread."""
-        O.im_gui(lambda: self.blase(text, sekunden))
 
     def _blase_platzieren(self) -> None:
         if self._blase is None:

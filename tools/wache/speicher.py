@@ -582,11 +582,6 @@ class Speicher:
                             (time.time(), kennung))
             self._c.commit()
 
-    def wk_liste(self, limit: int = 300) -> list[dict]:
-        with self._lock:
-            return [dict(r) for r in self._c.execute(
-                "SELECT * FROM wiedererkennung ORDER BY zuletzt DESC LIMIT ?", (limit,))]
-
     def alarm_loeschen(self, aid: str) -> bool:
         """Den Alarm-Eintrag entfernen (die Ereignisse bleiben). Nur für die Hand des Nutzers im Wache-Fenster."""
         with self._lock:

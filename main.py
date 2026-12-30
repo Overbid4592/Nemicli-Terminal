@@ -115,6 +115,7 @@ import dazwischen
 import plan
 import modes
 import ersatzbank
+import fremddaten
 import webanzeige
 import browserhand
 import stats
@@ -1048,6 +1049,14 @@ def _stimme_stopp() -> None:
         pass
 
 
+def _hintergrund_hinweise() -> str:
+    """Notizen aus dem Hintergrund; steht Netz-Inhalt darin, gilt die Netz-Sperre schon in dieser Runde."""
+    text = lernschleife.hinweise_abholen(PS.active().key)
+    if fremddaten.im_text(text):
+        actions.fremdinhalt()
+    return text
+
+
 async def converse(backend, user_text: str, images: list[str] | None = None) -> list[dict]:
     """Eine Nutzer-Runde; gibt die Werkzeugbilanz zurück (tool, status)."""
     records = []
@@ -1069,7 +1078,7 @@ async def converse(backend, user_text: str, images: list[str] | None = None) -> 
     user_text += "" if stop or images else persona.mal_vorschlag(frage_nutzer)   # Bausteine für schönere Bilder
     user_text += plan.runden_hinweis()  # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
-    user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
+    user_text += _hintergrund_hinweise()                             # was im Hintergrund geschah
     user_text += _neuigkeiten(PS.active().key)                       # nach einem Update: was neu ist
     user_text += await _runde_beobachten(ui.info)                    # was sich seit dem letzten Blick geändert hat
     user_text += kiwertung.notiz_abholen()                           # ➕/➖ des Nutzers zur letzten Antwort
@@ -2112,7 +2121,7 @@ async def web_converse(backend, user_text, images, emit, confirm, erlaubt=None, 
     user_text += "" if stop or images else persona.mal_vorschlag(user_text)
     user_text += plan.runden_hinweis()             # offene Liste bzw. offenes Ziel
     user_text += ("\n\n" + notstopp.STOP_RUNDE) if stop else notstopp.hinweis_abholen()
-    user_text += lernschleife.hinweise_abholen(PS.active().key)     # was im Hintergrund geschah
+    user_text += _hintergrund_hinweise()                             # was im Hintergrund geschah
     user_text += _neuigkeiten(PS.active().key)                       # nach einem Update: was neu ist
     user_text += await _runde_beobachten(lambda t: emit({"t": "note", "text": t}))
     user_text += kiwertung.notiz_abholen()                           # ab hier wie in converse

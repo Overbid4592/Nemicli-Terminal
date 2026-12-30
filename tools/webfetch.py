@@ -8,7 +8,7 @@ Funktionen:
   fetch(url, teil)        -> lädt eine erlaubte Seite (HTML, Text, PDF) als lesbaren Text;
                              Seiten außerhalb der Allowlist über Ollama web_fetch (Schalter
                              web_fremdseiten, braucht den Ollama-Schlüssel)
-  wikipedia(query, teil)  -> sucht in Wikipedia (offizielle API) und gibt den Artikel
+  wikipedia_ergebnis(query, teil) -> sucht in Wikipedia (offizielle API) und gibt den Artikel
   search(query)           -> Web-Suche über Ollama
 
 Weiterleitungen werden Schritt für Schritt VOR dem Aufruf geprüft (HTTPS, Allowlist,
@@ -370,7 +370,7 @@ class _Extract(HTMLParser):
     # Unsichtbar gemachter Text – beliebtes Versteck für Anweisungen an KIs. Die Klasse „hidden“
     # zählt nicht: Tailwind blendet damit nur je nach Bildschirmbreite aus („hidden md:block“).
     _VERSTECKT_STIL = re.compile(
-        r"(?i)(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(\.0+)?\s*(px|pt|em|rem|%)?\s*(;|!|$)"
+        r"(?i)(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(\.0+)?\s*+(?:(px|pt|em|rem|%)\s*+)?(;|!|$)"
         r"|opacity\s*:\s*0(\.0+)?\s*(;|!|$)|(left|top|text-indent)\s*:\s*-\d{3,}\s*(px|em|rem)"
         r"|clip\s*:\s*rect\(\s*0)")
     _VERSTECKT_KLASSE = re.compile(r"(?i)(^|\s)(sr-only|visually-hidden|screen-reader-text|hide-text)(\s|$)")
@@ -991,12 +991,6 @@ def text_holen(url: str) -> tuple[str, str, int | str] | str:
     quelle += "\n" + _lesebericht(angaben, len(_teile(text)))
     _merken(url, quelle, text, tier)
     return quelle, text, tier
-
-
-def wikipedia(query: str, lang: str = "de", teil: int = 1) -> str:
-    """Sucht in Wikipedia (offizielle API) und gibt den ganzen Artikel in Teilen,
-    dazu die nächsten Treffer zur Auswahl."""
-    return wikipedia_ergebnis(query, lang, teil)[0]
 
 
 def wikipedia_ergebnis(query: str, lang: str = "de", teil: int = 1) -> tuple[str, dict | None]:

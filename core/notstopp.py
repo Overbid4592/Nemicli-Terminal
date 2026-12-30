@@ -132,10 +132,6 @@ def stop_runde() -> bool:
     return _zustand["stop_runde"]
 
 
-def runde_start() -> float:
-    return _zustand["start"]
-
-
 def hinweis_abholen() -> str:
     """Einmal nach einem Not-Stopp: Hinweis an die nächste Nachricht der KI."""
     if not _zustand["nachwirken"]:

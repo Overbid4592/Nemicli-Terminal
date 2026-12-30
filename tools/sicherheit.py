@@ -74,16 +74,33 @@ _OPTION_GEFAEHRLICH = re.compile(
     r"--git-dir|--work-tree)(?![\w-])")
 # VS Code (`code` steht auf der Whitelist): Server und Tunnel öffnen den Rechner nach außen, Entwicklungs-
 # erweiterungen und der Debug-Port führen fremden Code aus, Remote-Adressen verbinden zu anderen Rechnern.
-_CODE_BEFEHL = re.compile(r"""(?i)(?:^|[;|&\r\n({])\s*&?\s*["']?code(?:\.cmd|\.exe)?["']?(?![\w.-])""")
+# Anfang eines Befehls samt Leerraum. Nach einem Zeilenumbruch zählt nur dieselbe Zeile (der nächste Umbruch ist selbst
+# ein Anfang), sonst rechnet die Suche bei vielen Leerzeilen quadratisch und mehr.
+_BEFEHLSANFANG = r"(?:(?:^|[;|&({])\s*+|[\r\n][^\S\r\n]*+)"
+_CODE_BEFEHL = re.compile(r"(?i)" + _BEFEHLSANFANG + r"""(?:&\s*+)?["']?code(?:\.cmd|\.exe)?["']?(?![\w.-])""")
 _CODE_GEFAEHRLICH = re.compile(
     r"(?i)(?<![\w-])(serve-web|tunnel|--extensiondevelopmentpath|--extensiontestspath|--inspect[\w-]*|"
     r"--enable-proposed-api|--remote|--folder-uri|--file-uri|--server-data-dir)(?![\w-])")
+
+
+# git nimmt jede eindeutige Abkürzung eines langen Schalters an (--upload-pac)
+_GIT_WORT = re.compile(r"(?i)(?<![\w-])git(?![\w-])")
+_LANGER_SCHALTER = re.compile(r"(?<![\w-])--[A-Za-z][A-Za-z-]*")
+_GIT_GEFAEHRLICH = ("--upload-pack", "--receive-pack", "--exec", "--config", "--output", "--ext-diff", "--textconv",
+                    "--open-files-in-pager", "--git-dir", "--work-tree")
+_GIT_HARMLOS = {"--text"}                   # eigener Schalter, zugleich Anfang von --textconv
+
+
+def _git_abkuerzung(schalter: str) -> bool:
+    return schalter not in _GIT_HARMLOS and any(g.startswith(schalter) for g in _GIT_GEFAEHRLICH)
 
 
 def _option_gefaehrlich(roh: str) -> bool:
     """Auch in Anführungszeichen und mit ` dazwischen: PowerShell reicht das Argument so weiter."""
     for text in (roh, roh.replace("`", "")):
         if _OPTION_GEFAEHRLICH.search(text):
+            return True
+        if _GIT_WORT.search(text) and any(_git_abkuerzung(m.group().lower()) for m in _LANGER_SCHALTER.finditer(text)):
             return True
         if _CODE_BEFEHL.search(text) and _CODE_GEFAEHRLICH.search(text):
             return True
@@ -399,11 +416,11 @@ def _python_normal(segment: str, basis: Path | None = None) -> str:
 
 
 _TEST_LAEUFER = re.compile(
-    r"(?i)(?:^|[;|&\r\n({])\s*&?\s*[\"']?(?:[^\s\"';|&]*[\\/])?(?:(?:python3?|py)(?:\.exe)?[\"']?\s+-m\s+(pytest|unittest)"
+    r"(?i)" + _BEFEHLSANFANG + r"(?:&\s*+)?[\"']?(?:[^\s\"';|&]*[\\/])?(?:(?:python3?|py)(?:\.exe)?[\"']?\s+-m\s+(pytest|unittest)"
     r"|uv(?:\.exe)?[\"']?\s+run\s+(pytest)|(pytest)(?:\.exe)?[\"']?)(?![\w.-])([^;|&\r\n]*)")
 
 
-_ORTSWECHSEL = re.compile(r"(?i)(?:^|[;|&\r\n({])\s*(?:cd|chdir|sl|set-location|push-location|pushd)(?![\w-])")
+_ORTSWECHSEL = re.compile(r"(?i)" + _BEFEHLSANFANG + r"(?:cd|chdir|sl|set-location|push-location|pushd)(?![\w-])")
 
 
 def _pfadartig(wert: str) -> bool:
@@ -558,7 +575,7 @@ def auto_grund(act: dict) -> str | None:
 _GIT_ROT = re.compile(r"(?i)\bgit\b[^;|&\r\n]*?\s(push|reset\s+--hard|clean|filter-branch|filter-repo|update-ref|"
                       r"reflog\s+(?:expire|delete)|gc\s+--prune|rebase(?!\s+--(?:continue|abort)))\b")
 _SYSTEM_INSTALL = re.compile(r"(?i)(?<![\w-])(winget|choco|chocolatey|scoop|msiexec|npm|npx|pnpm|yarn)(?:\.exe)?\b")
-_PIP_INSTALL = re.compile(r"(?i)(?:^|[;|&\s])&?\s*[\"']?([^\s\"';|&]*?)(pip3?(?:\.exe)?|python3?(?:\.exe)?\s+-m\s+pip|"
+_PIP_INSTALL = re.compile(r"(?i)(?:^|[;|&\s])[\"']?([^\s\"';|&]*?)(pip3?(?:\.exe)?|python3?(?:\.exe)?\s+-m\s+pip|"
                           r"py(?:\.exe)?\s+-m\s+pip)[\"']?\s+install\b")
 # git, das fremden Code aus dem Netz holt (läuft danach im Projekt ohne Frage)
 _GIT_NETZ = re.compile(r"(?i)\bgit\b[^;|&\r\n]*?\s(pull|fetch|clone|submodule\s+update|lfs\s+(?:pull|fetch))\b")

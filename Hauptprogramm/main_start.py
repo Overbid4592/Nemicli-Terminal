@@ -2140,7 +2140,7 @@ async def main():
     try:
         import wizard as _W
         if _W.erster_start():
-            ui.info("👋 Zum ersten Mal hier? Tippe  /einrichten  – der Einrichtungs-Assistent führt dich "
+            ui.info("👋 Zum ersten Mal hier? Tippe  /einrichten  – der Installations-Assistent führt dich "
                     "durch alles Nötige.")
     except Exception:
         pass
@@ -2265,13 +2265,13 @@ def selftest(out=print) -> int:
     except Exception as e:
         fehler += 1
         print(f"  FEHLT Allowlist: {e}")
-    try:                                   # Einrichtungs-Helfer: Gemma nur mit ausgeliefertem LoRA
+    try:                                   # Installations-Assistent: Gemma nur mit ausgeliefertem LoRA
         from einrichtungshelfer import gemmahelfer as GH
         angebot = GH.angeboten()
-        print(f"  info Einrichtungs-Helfer: {', '.join(angebot) if angebot else 'keiner – /einrichten läuft klassisch'}")
+        print(f"  info KI-Helfer für /einrichten: {', '.join(angebot) if angebot else 'keiner – /einrichten läuft klassisch'}")
     except Exception as e:
         fehler += 1
-        print(f"  FEHLT Einrichtungs-Helfer: {e}")
+        print(f"  FEHLT KI-Helfer für /einrichten: {e}")
     import imagegen
     grund = imagegen.missing_reason_aktiv()
     motor = imagegen.active_label()

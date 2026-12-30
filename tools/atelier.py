@@ -614,7 +614,7 @@ def system_prompt(name: str) -> str:
 
 
 def _rein(text, grenze: int) -> str:
-    return re.sub(r"</(stand)", r"<\\/\1", str(text or "")[:grenze], flags=re.IGNORECASE)
+    return re.sub(r"<(\s*/\s*)(stand)", r"<\\\1\2", str(text or "")[:grenze], flags=re.IGNORECASE)
 
 
 def stand_text(a: dict) -> str:

@@ -169,7 +169,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                        _ABGELEHNT_TEXT=("Aktion '{tool}' wurde vom Nutzer ABGELEHNT. "
                                         "Führe sie nicht aus und frage, wie es weitergehen soll."),
                        PS=NS(active=lambda: NS(name="Test", key="test"), ist_leer=lambda *_: False),
-                       lernschleife=NS(hinweise_abholen=lambda wer: ""), _neuigkeiten=lambda wer: "",
+                       _hintergrund_hinweise=lambda: "", _neuigkeiten=lambda wer: "",
                        kiwertung=NS(notiz_abholen=lambda: ""), gesetzbuch=NS(erinnerung=lambda **_k: ""),
                        _stimme_stopp=lambda: None, _vorlesen_auto=lambda text: None,
                        _voice_an=lambda: False, _kurzfassung=lambda text: text, _LETZTE_ANTWORT=[""],

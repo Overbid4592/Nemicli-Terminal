@@ -5962,7 +5962,7 @@ async def start_spiele(ctx: "Ctx"):
 
 def _migrate_ref(old: str | None) -> str | None:
     """Alte gemerkte Modellnamen (ohne Anbieter-Präfix) ins neue Ref-Schema heben."""
-    if not old:
+    if not old or old.startswith("funke:"):          # nicht mehr mitgeliefertes Modell: neu wählen
         return None
     if ":" in old:                       # schon im neuen Format
         return old
@@ -6006,7 +6006,19 @@ async def cloud_backend(ref: str, strength: str = M.DEFAULT_STRENGTH):
     """Ein Cloud-Modell (Anthropic oder OpenAI-kompatibel) – ohne Modellwechsel, der lokale Motor bleibt
     geladen. Auch für Helfer wie die Gedächtnis-Pflege."""
     import zeichensperre
+    # Die Anbieter-Bibliothek braucht beim ersten Laden bis zu zwei Sekunden: im Faden, die Oberfläche läuft weiter.
+    await asyncio.to_thread(_cloud_bibliothek_laden, M.split_ref(ref)[0])
     return zeichensperre.sperren(_cloud_backend_bauen(ref, strength))
+
+
+def _cloud_bibliothek_laden(provider: str) -> None:
+    import importlib
+    name = "anthropic" if provider == "anthropic" else None if provider == "neutrino" else "openai"
+    if name and name not in sys.modules:
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass                                  # die Meldung kommt beim Bauen des Backends
 
 
 def _cloud_backend_bauen(ref: str, strength: str):
@@ -7251,7 +7263,7 @@ async def _helfer_frage(helfer, schritt: str, esc_hinweis: str = "Abgebrochen �
                                                              ("__abbruch__", "Abbrechen")])
             if wert != "__frage__":
                 break
-            frage = (await ask_text(f"Deine Frage an {G.NAME}")).strip()
+            frage = (await ask_text("Deine Frage an den Assistenten")).strip()
             if not frage:
                 continue
             ui.nutzer_sagt(frage)
@@ -7259,7 +7271,7 @@ async def _helfer_frage(helfer, schritt: str, esc_hinweis: str = "Abgebrochen �
             if antwort is not None and antwort.art == "-":
                 ui.helfer_sagt(G.NAME, antwort.text)
             else:                                         # als Antwort verstanden: gilt nicht, gewählt wird im Menü
-                ui.info(f"{G.NAME} hat die Frage nicht sicher verstanden – frag anders oder wähle im Menü.")
+                ui.info(f"Der {G.NAME} hat die Frage nicht sicher verstanden – frag anders oder wähle im Menü.")
             _einrichtung_melden(f"{schritt}: Frage gestellt")
         if wert == "__abbruch__":
             if esc_hinweis:
@@ -7279,7 +7291,7 @@ async def _helfer_frage(helfer, schritt: str, esc_hinweis: str = "Abgebrochen �
         return G.Antwort(art, wert, "")
     versuche = fragen = 0
     while versuche < G.MAX_VERSUCHE:
-        eingabe = (await ask_text(f"Deine Antwort an {G.NAME}")).strip()
+        eingabe = (await ask_text("Deine Antwort an den Assistenten")).strip()
         if not eingabe:                                   # Esc/leer: abbrechen
             if esc_hinweis:
                 ui.info(esc_hinweis)
@@ -7291,7 +7303,7 @@ async def _helfer_frage(helfer, schritt: str, esc_hinweis: str = "Abgebrochen �
             if antwort is not None and antwort.art == "-":
                 ui.helfer_sagt(G.NAME, antwort.text)
             else:
-                ui.info(f"{G.NAME} hat die Frage nicht sicher verstanden – frag anders oder antworte einfach.")
+                ui.info(f"Der {G.NAME} hat die Frage nicht sicher verstanden – frag anders oder antworte einfach.")
             _einrichtung_melden(f"{schritt}: Frage gestellt")
             continue
         versuche += 1
@@ -7541,7 +7553,7 @@ async def _helfer_waehlen() -> str | None:
 
 
 async def run_wizard(nur_offene: bool = False) -> list[str]:
-    """Einrichtungs-Assistent (/einrichten): prüft, fragt, installiert. Rückgabe: Befehle, die danach laufen sollen.
+    """Installations-Assistent (/einrichten): prüft, fragt, installiert. Rückgabe: Befehle, die danach laufen sollen.
 
     Ist ein Gemma-Helfer (mit LoRA) angeboten und gewählt, führt er durch das Gespräch; sonst (oder wenn er
     nicht lädt) der klassische Ablauf. Am Ende werden die Modelle der Motoren angeboten (freiwillig)."""
@@ -7558,12 +7570,12 @@ async def run_wizard(nur_offene: bool = False) -> list[str]:
                 try:
                     helfer = await _run_with_status(f"✨ {G.NAME} wacht auf", lambda _s: GH.helfer_bauen(wahl))
                 except Exception as e:
-                    ui.warn(f"{G.NAME} ließ sich nicht laden ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
+                    ui.warn(f"Der {G.NAME} ließ sich nicht laden ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
                 else:
                     try:
                         return await _helfer_einrichten(helfer)
                     except Exception as e:
-                        ui.warn(f"{G.NAME} ist gestolpert ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
+                        ui.warn(f"Der {G.NAME} ist gestolpert ({fehlertext.klar(e)}) – es geht ohne KI-Helfer weiter.")
 
     ui.info("🧰 Ich schaue nach, was auf diesem PC schon da ist …")
     schritte = await asyncio.to_thread(W.check_all)

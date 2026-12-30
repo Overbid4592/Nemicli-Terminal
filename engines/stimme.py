@@ -371,13 +371,13 @@ def sprechtext(text: str) -> str:
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)                        # Bilder
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)                     # Links: nur der Text
     t = re.sub(r"https?://\S+", "ein Link", t)
-    t = re.sub(r"^\s*\|?\s*:?-{3,}.*$", " ", t, flags=re.M)            # Tabellen-Trennzeilen
+    t = re.sub(r"^\s*+(?:\|\s*+)?:?-{3,}.*$", " ", t, flags=re.M)            # Tabellen-Trennzeilen
     t = t.replace("|", ", ")
     t = re.sub(r"^\s{0,3}#{1,6}\s*", "", t, flags=re.M)
-    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.M)
+    t = re.sub(r"^\s*+[-*•]\s+", "", t, flags=re.M)
     t = re.sub(r"[*_~]{1,3}", "", t)
     t = _EMOJI.sub("", t)
-    t = re.sub(r"\s*\n\s*\n\s*", ". ", t)
+    t = re.sub(r"\s+", lambda m: ". " if m.group().count("\n") > 1 else m.group(), t)
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"(\s*[.,]\s*){2,}", ". ", t)
     return t.strip(" ,")

@@ -66,7 +66,6 @@ _NICHT_LOKAL = _REPARSE | _OFFLINE | _RECALL_OPEN | _RECALL_ZUGRIFF
 
 RESERVE = 200 * 1024 * 1024        # so viel bleibt auf dem Ziel-Laufwerk mindestens frei
 BASIS_TAGE = 30                    # ältere volle Backups: wieder ganz sichern statt Nachtrag
-_META = ("BACKUP.json", "SHA256SUMS.txt")
 BLOCK = 1024 * 1024
 
 LIES_MICH = """\
@@ -446,12 +445,6 @@ def planen(art: str, modelle: bool = False, ganz: bool = False,
     return Plan(art, modelle, neu, ausgelassen,
                 basis={"name": pfad.name, "erstellt": d.get("erstellt"), "sha256": sha},
                 geloescht=sorted(n for n in summen if n not in namen), unveraendert=unveraendert)
-
-
-def schaetzen(art: str, modelle: bool = False) -> tuple[int, int]:
-    """(Anzahl Dateien, Bytes) eines vollen Backups."""
-    dateien, _ = sammeln(art, modelle)
-    return len(dateien), sum(d.groesse for d in dateien)
 
 
 def erstellen(art: str, modelle: bool = False, melde: Callable[[str], None] | None = None,

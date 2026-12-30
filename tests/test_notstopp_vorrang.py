@@ -140,7 +140,7 @@ class EscImFenster(unittest.TestCase):
 
     def test_rueckfragen_und_suche_stoppen_mit(self):
         code = (ROOT / "ui" / "screen_tx.py").read_text(encoding="utf-8")
-        self.assertEqual(code.count("    def action_cancel(self) -> None:\n        esc_notstopp()"), 5)
+        self.assertEqual(code.count("    def action_cancel(self) -> None:\n        esc_notstopp()"), 3)
         self.assertIn("esc_notstopp()                  # auch aus der Suche", code)
 
     def test_andere_reiter_reichen_esc_weiter(self):

@@ -13,13 +13,13 @@ import html
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget
 
 import entpacken
 from fehlertext import klar
-from gui_fenster import FARBE, Knopf, _dunkler_rahmen, app_vorbereiten, farbe, label
+from gui_fenster import FARBE, Knopf, farbe, label
 
 
 STIL = f"""
@@ -301,17 +301,3 @@ class EntpackenFenster(QWidget):
         ereignis.accept()
 
 
-def hauptprogramm(argv: list[str]) -> int:
-    try:
-        a = argumente(argv)
-    except SystemExit:
-        return 2
-    app = app_vorbereiten("NemiCLI.Entpacken")
-    fenster = EntpackenFenster(Path(a.quelle), Path(a.ziel), Path(a.ergebnis), a.profil, a.einlesen)
-    _dunkler_rahmen(fenster)
-    fenster.show()
-    fenster.raise_()
-    fenster.activateWindow()
-    QTimer.singleShot(0, fenster.starten)
-    app.exec()
-    return 0

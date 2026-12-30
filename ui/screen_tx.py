@@ -992,81 +992,6 @@ class _NemiModal(ModalScreen):
                 pass
 
 
-class _SelectScreen(_NemiModal):
-    """Auswahl-Menü: klickbare Knöpfe – oder ↑/↓/Tab · Enter · Esc = letzte Option · 1-9."""
-
-    DEFAULT_CSS = """
-    _SelectScreen > Vertical { width: 90%; max-width: 110; height: auto;
-        background: #11131d; border: round #5b54a8; padding: 1 2; margin-bottom: 7; }
-    _SelectScreen #q { margin-bottom: 1; }
-    _SelectScreen Button { width: 100%; height: 1; min-height: 1; min-width: 10;
-        margin: 0; padding: 0 1; content-align: left middle; text-align: left;
-        background: #11131d; color: #9298ac; }
-    _SelectScreen Button:hover { background: #1c1f30; color: #e4e7f2; }
-    _SelectScreen Button.-sel { background: #1c1f30; color: #e4e7f2; text-style: bold; }
-    _SelectScreen Button:focus { text-style: bold; }
-    """
-    BINDINGS = [Binding("up", "move(-1)", show=False), Binding("down", "move(1)", show=False),
-                Binding("tab", "move(1)", show=False), Binding("enter", "choose", show=False),
-                Binding("escape", "cancel", show=False), Binding("ctrl+c", "cancel", show=False)]
-
-    def __init__(self, question: str, options: list):
-        super().__init__()
-        self.question, self.options, self.sel = question, list(options), 0
-
-    def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Static(Text(terminal_safe(self.question), style="bold"), id="q")
-            for i, (_val, label) in enumerate(self.options):
-                yield Button(Text(f"  {i + 1}. {terminal_safe(str(label))}"), id=f"opt{i}",
-                             compact=True)          # Text statt str: kein Markup; eine Zeile, ohne 3D-Rand
-            yield Static(id="hint")
-            yield Static(id="modus")
-
-    def on_mount(self) -> None:
-        self.query_one("#hint", Static).update(_hints_text(modal=True))
-        self.query_one("#modus", Static).update(_modus_text())
-        self._draw()
-
-    def _draw(self) -> None:
-        p = ui.THEMES[ui.current_theme()]
-        for i, (_val, label) in enumerate(self.options):
-            b = self.query_one(f"#opt{i}", Button)
-            mark = "❯" if i == self.sel else " "
-            b.label = Text(f"{mark} {i + 1}. {terminal_safe(str(label))}",
-                           style=f"bold {p['accent']}" if i == self.sel else "")
-            b.set_class(i == self.sel, "-sel")
-        try:
-            self.query_one(f"#opt{self.sel}", Button).focus()
-        except Exception:
-            pass
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        idx = int(event.button.id[3:])
-        self.dismiss(self.options[idx][0])
-
-    def action_move(self, d: int) -> None:
-        self.sel = (self.sel + d) % len(self.options)
-        self._draw()
-
-    def action_choose(self) -> None:
-        self.dismiss(self.options[self.sel][0])
-
-    def action_cancel(self) -> None:
-        esc_notstopp()                 # ESC in einer Rückfrage stoppt auch die Runde
-        self.dismiss(self.options[-1][0])
-
-    def on_key(self, event: events.Key) -> None:
-        if event.key.isdigit() and event.key != "0":
-            n = int(event.key) - 1
-            if n < len(self.options):
-                event.stop()
-                self.dismiss(self.options[n][0])
-            return
-        super().on_key(event)
-
-
 class _PaletteScreen(_NemiModal):
     """Befehls-Palette (Strg+K): tippen, die passenden Befehle, Einstellungen und Modelle erscheinen –
     ↑/↓ wählen, Enter ausführen (oder Klick), Esc zurück. Tippfehler sind erlaubt."""
@@ -1135,38 +1060,6 @@ class _PaletteScreen(_NemiModal):
     def action_cancel(self) -> None:
         esc_notstopp()                 # ESC in einer Rückfrage stoppt auch die Runde
         self.dismiss(None)
-
-
-class _TextScreen(_NemiModal):
-    """Eine Zeile Text (z.B. API-Key). Enter = OK, Esc = leer."""
-
-    DEFAULT_CSS = """
-    _TextScreen > Vertical { width: 90%; max-width: 110; height: auto;
-        background: #11131d; border: round #5b54a8; padding: 1 2; margin-bottom: 7; }
-    _TextScreen Input { margin-top: 1; }
-    """
-    BINDINGS = [Binding("escape", "cancel", show=False), Binding("ctrl+c", "cancel", show=False)]
-
-    def __init__(self, question: str, password: bool):
-        super().__init__()
-        self.question, self.password = question, password
-
-    def compose(self) -> ComposeResult:
-        p = ui.THEMES[ui.current_theme()]
-        with Vertical():
-            yield Static(Text(terminal_safe(self.question), style=f"bold {p['accent']}"))
-            yield Input(password=self.password, id="inp")
-            yield Static(_hints_text(modal=True))
-
-    def on_mount(self) -> None:
-        self.query_one("#inp", Input).focus()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        self.dismiss(event.value)
-
-    def action_cancel(self) -> None:
-        esc_notstopp()                 # ESC in einer Rückfrage stoppt auch die Runde
-        self.dismiss("")
 
 
 # Prüffenster: graue, eingelassene Lesefläche (dunkle Kante oben/links, helle
@@ -2457,11 +2350,6 @@ class Screen:
         if alt is not None and token is not None and token != alt:
             self._speicher_blitz_bis = time.monotonic() + SPEICHER_BLITZ_S
             self._zeitgeber(SPEICHER_BLITZ_S + 0.1, self._refresh_chrome)
-        self._refresh_chrome()
-
-    def set_vollscan(self, text: str) -> None:
-        """„Vollscan · C:\\ 310/743 GB“ → Badge mit Mini-Balken; "" = weg."""
-        self.vollscan_text = text or ""
         self._refresh_chrome()
 
     # -- Helfer-Agenten -------------------------------------------------------

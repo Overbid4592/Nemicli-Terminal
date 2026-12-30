@@ -1070,14 +1070,6 @@ def kann_bilder() -> bool:
         return False
 
 
-def bilder_einbetten(pfade: list) -> list | None:
-    """Bild-Vektoren vom aktiven Modell (None je unlesbarem Bild); None, wenn es keine Bilder kann.
-    Lädt den Encoder nach wie _embed_texts – nur im Bibliothekar aufrufen."""
-    if not pfade:
-        return None
-    return medien_einbetten([[("bild", str(p))] for p in pfade])
-
-
 def frage_einbetten(text: str, aufgabe: str = "gedaechtnis") -> list[list[float]] | None:
     """Suchanfrage für den Chat einbetten, ohne zu warten: Gemerkte Fragen kommen sofort. Rechnet
     der Bibliothekar gerade oder wird der Encoder umgezogen, None – die Runde sucht dann nur

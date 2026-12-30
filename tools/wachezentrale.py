@@ -599,7 +599,7 @@ def system_prompt(name: str) -> str:
 
 def _rein(text, grenze: int) -> str:
     t = str(text or "")[:grenze]
-    return re.sub(r"</(gewaehlt|stand)", r"<\\/\1", t, flags=re.IGNORECASE)
+    return re.sub(r"<(\s*/\s*)(gewaehlt|stand)", r"<\\\1\2", t, flags=re.IGNORECASE)
 
 
 def wiederholt(aktion: dict, schritte: list[tuple[dict, bool, str]]) -> bool:

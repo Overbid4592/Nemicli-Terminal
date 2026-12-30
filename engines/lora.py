@@ -345,7 +345,6 @@ SKALA_MAX = 64.0                               # alpha/Rang darüber: kaputte od
 RANG_MAX = 1024                                # größerer Rang: keine LoRA mehr, sondern ein halbes Modell
 TENSOR_MAX = 1 << 27                           # Zahlen je Matrix (LoKr-Faktoren dürfen groß sein, aber nicht beliebig)
 _LOHA = (".hada_w1_a", ".hada_w1_b", ".hada_w2_a", ".hada_w2_b")
-_LOKR = (".lokr_w1", ".lokr_w1_a", ".lokr_w1_b", ".lokr_w2", ".lokr_w2_a", ".lokr_w2_b")
 
 
 def _skala(alpha: float, rang: int) -> float:

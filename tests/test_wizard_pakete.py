@@ -1,4 +1,4 @@
-"""Tests für den Paket-Schritt des Einrichtungs-Assistenten (ohne Installation)."""
+"""Tests für den Paket-Schritt des Installations-Assistenten (ohne Installation)."""
 
 import sys
 import tempfile

@@ -324,7 +324,7 @@ KATALOG: tuple[Teil, ...] = (
 )
 
 
-# Grundmodelle des Einrichtungs-Helfers (einrichtungshelfer/gemmahelfer.py): eigener Ordner, damit sie nicht
+# Grundmodelle des Installations-Assistenten (einrichtungshelfer/gemmahelfer.py): eigener Ordner, damit sie nicht
 # als Chat-Modell erscheinen. Immer Q4_K_M von unsloth.
 _E2B = ("unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2")
 _E4B = ("unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3")
@@ -340,11 +340,11 @@ def _helfer_ziel(name: str) -> Callable[[], Path]:
 
 
 HELFER: dict[str, Teil] = {
-    "gemma4-e2b": Teil("gemma4-e2b", "✨ Gemma 4 E2B", "Einrichtungs-Helfer für kleinere Grafikkarten", *_GEMMA_LIZENZ,
+    "gemma4-e2b": Teil("gemma4-e2b", "✨ Gemma 4 E2B", "Installations-Assistent für kleinere Grafikkarten", *_GEMMA_LIZENZ,
                        ziel=_helfer_ziel("gemma4-e2b"), da=_helfer_da("gemma4-e2b"),
                        dateien=(Datei(*_E2B, "gemma-4-E2B-it-Q4_K_M.gguf", 3106738272,
                                       "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"),)),
-    "gemma4-e4b": Teil("gemma4-e4b", "✨ Gemma 4 E4B", "Einrichtungs-Helfer ab etwa 8 GB Grafikspeicher", *_GEMMA_LIZENZ,
+    "gemma4-e4b": Teil("gemma4-e4b", "✨ Gemma 4 E4B", "Installations-Assistent ab etwa 8 GB Grafikspeicher", *_GEMMA_LIZENZ,
                        ziel=_helfer_ziel("gemma4-e4b"), da=_helfer_da("gemma4-e4b"),
                        dateien=(Datei(*_E4B, "gemma-4-E4B-it-Q4_K_M.gguf", 4977171584,
                                       "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"),)),

@@ -69,7 +69,7 @@ img, svg, canvas { display: inline-block; }
 # Lesen
 # ---------------------------------------------------------------------------
 
-URL = re.compile(r"""url\(\s*(["']?)([^"')]+)\1\s*\)""", re.I)      # Gruppe 2: der Pfad
+URL = re.compile(r"""url\(\s*+(["']?)([^"')]++|(?<=\s))\1\s*+\)""", re.I)      # Gruppe 2: der Pfad
 _AUFSCHUB = "\0"                   # Marke vor einer Kurzform, deren var() noch offen ist
 # Kurzform → Probewert, mit dem kurzformen() alle Langformen nennt
 _KURZ_PROBE = {"margin": "0", "padding": "0", "inset": "0", "border-width": "0", "border-color": "red",

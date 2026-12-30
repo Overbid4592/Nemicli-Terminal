@@ -71,16 +71,6 @@ def name(p: Path, basis: Path | None = None) -> str:
     return p.relative_to(basis or ordner()).as_posix()
 
 
-def stempel(liste: list[Path], basis: Path | None = None) -> str:
-    """Fingerabdruck des Ordners: ändert sich, sobald eine Datei dazukommt, wegfällt oder sich ändert."""
-    basis = basis or ordner()
-    h = hashlib.sha1(VERFAHREN.encode(), usedforsecurity=False)
-    for p in liste:
-        st = p.stat()
-        h.update(f"{name(p, basis)}\0{st.st_mtime_ns}\0{st.st_size}\n".encode("utf-8"))
-    return h.hexdigest()[:20]
-
-
 def dekodieren(roh: bytes) -> str | None:
     """Bytes → Text (BOM für UTF-8/UTF-16, sonst UTF-8, sonst cp1252). None = binär."""
     if roh.startswith(b"\xef\xbb\xbf"):

@@ -1392,7 +1392,7 @@ _DESTRUCTIVE = re.compile(
     r"clear-itemproperty|clp|rename-itemproperty|attrib|reg)\b|>>?"
     # Dateien über ihre Methoden ändern: $f.Delete(), … | % Delete, … | ForEach-Object -MemberName MoveTo
     r"|\.\s*(?:delete|moveto|copyto|encrypt|decrypt|setaccesscontrol)\s*\("
-    r"|(?:^|[|;({\r\n])\s*(?:foreach-object|foreach|%)\s+(?:-membername\s+)?[\"']?"
+    r"|(?:(?:^|[|;({])\s*+|[\r\n][^\S\r\n]*+)(?:foreach-object|foreach|%)\s++(?:-membername\s+)?[\"']?"
     r"(?:delete|moveto|copyto|encrypt|decrypt|setaccesscontrol|replace)\b)"
 )
 
@@ -3045,13 +3045,14 @@ def _befehl_roh(a: dict, lesend: bool = False) -> ActionResult:
         text = (f"Befehl vom Nutzer {wie}. Nicht von selbst neu starten – frag, "
                 "wie es weitergehen soll.")
         if rest:
-            text += "\nAusgabe bis dahin:\n" + fremddaten.rahmen(_cut_enden(rest), "ausgabe", "PowerShell")
+            text += "\nAusgabe bis dahin:\n" + fremddaten.rahmen(_cut_enden(rest), "ausgabe", "PowerShell",
+                                                                 netz=_holt_aus_dem_netz(a))
         return ActionResult(text, ok=False, returncode=None)
     out = "\n".join(part.strip() for part in (r.stdout, r.stderr) if part and part.strip())
     # Was PowerShell zurückgibt (Prozessnamen, Dateiinhalte, Fehlertexte), sind
     # Daten – eingerahmt und auf Befehlsmuster geprüft, wie Datei- und Web-Inhalt.
     if out:
-        out = fremddaten.rahmen(_cut_enden(out), "ausgabe", "PowerShell")
+        out = fremddaten.rahmen(_cut_enden(out), "ausgabe", "PowerShell", netz=_holt_aus_dem_netz(a))
     # 250 = gelaufen, unterwegs wurden Fehler unterdrückt (z. B. Zugriff verweigert beim
     # rekursiven Suchen): die Ausgabe gilt, mit Hinweis.
     if r.returncode == 250:
@@ -3184,7 +3185,7 @@ _NICHT_LESEND = re.compile(
 )
 # ForEach-Object mit einem Namen statt { … } ruft ein Mitglied jedes Objekts auf – auch Methoden wie Delete, Kill
 # oder CopyTo ($PROFILE). Ob Eigenschaft oder Methode, ist am Text nicht zu sehen: in einer Abfrage nur mit { $_.X }.
-_FOREACH_MITGLIED = re.compile(r"(?i)(?:^|[|;({\r\n])\s*(?:(?:foreach-object|%)\s+(?!\{|-(?:process|begin|end)\b)"
+_FOREACH_MITGLIED = re.compile(r"(?i)(?:(?:^|[|;({])\s*+|[\r\n][^\S\r\n]*+)(?:(?:foreach-object|%)\s+(?!\{|-(?:process|begin|end)\b)"
                                r"|foreach\s+(?![({]))([^\s|;{}()]+)")
 # Eine reine Abfrage ruft nur Methoden auf, die etwas ausrechnen; .Reboot(), .Uninstall() oder .CloseMainWindow() handeln.
 _METHODE = re.compile(r"(?:\.|::)\s*([A-Za-z_]\w*)\s*\(")
@@ -3346,7 +3347,7 @@ _CODE_MAX = 1_000_000                            # Bytes je Datei
 _MODULNAME = re.compile(r"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$")
 
 
-def _sandbox_ergebnis(e, lauf: Path, timeout: int, was: str = "Ausgeführt") -> ActionResult:
+def _sandbox_ergebnis(e, lauf: Path, timeout: int, was: str = "Ausgeführt", netz: bool = False) -> ActionResult:
     if e.zeit_ueberschritten:
         kopf = f"Zeitüberschreitung nach {timeout} s – Lauf beendet."
     elif e.abgebrochen:
@@ -3355,7 +3356,7 @@ def _sandbox_ergebnis(e, lauf: Path, timeout: int, was: str = "Ausgeführt") -> 
         kopf = f"Exitcode {e.code}."
     teile = [p for p in (e.ausgabe.strip(), e.fehler.strip()) if p]
     text = (f"{was} in der Sandbox (Ordner {lauf}). {kopf}"
-            + ("\n" + fremddaten.rahmen(_cut_enden("\n".join(teile)), "ausgabe", "Sandbox") if teile
+            + ("\n" + fremddaten.rahmen(_cut_enden("\n".join(teile)), "ausgabe", "Sandbox", netz=netz) if teile
                else " (keine Ausgabe)"))
     return ActionResult(text, ok=(e.code == 0), returncode=e.code if e.code is not None else -1)
 
@@ -3422,7 +3423,7 @@ def _code_ausfuehren(a: dict) -> ActionResult:
             e = sandbox.python_ausfuehren(ziel, timeout, stopp=_BEFEHL_STOPP, argumente=argumente)
     except sandbox.SandboxFehler as exc:
         return ActionResult(f"Fehler: Sandbox – {exc}", ok=False)
-    return _sandbox_ergebnis(e, lauf, timeout)
+    return _sandbox_ergebnis(e, lauf, timeout, netz=bool(_NETZ_CODE_KLAR.search(f"{pruefling} {modul}")))
 
 
 def _paket_installieren(a: dict) -> ActionResult:
@@ -6244,11 +6245,11 @@ ACTIONS: dict[str, dict] = {
 # Hauptsache, das JSON enthält ein "tool"-Feld.
 # Der schließende Zaun darf fehlen, wenn der Block die Antwort beendet: manche
 # Modelle hören direkt nach dem `}` auf.
-_BLOCK = re.compile(r"`{3,}(?:aktion|json)?\s*\n(\{.*?\})\s*(?:`{3,}|\Z)", re.DOTALL)
+_BLOCK = re.compile(r"(?<!`)`{3,}+(?:aktion|json)?\s*\n(\{.*?\})\s*(?:`{3,}|\Z)", re.DOTALL)
 _FENCE_OPEN = re.compile(r"`{3,}(?:aktion|json)\s*\n")
 # Manche Modelle schreiben den Werkzeugnamen als Sprache des Zauns (```zeichnen) und lassen "tool" weg. Das gilt nur
 # bei einem echten Werkzeugnamen – ein ```python-Beispiel wird so nie zur Aktion.
-_BLOCK_NAME = re.compile(r"`{3,}([a-z_]+)[ \t]*\n(\{.*?\})\s*(?:`{3,}|\Z)", re.DOTALL)
+_BLOCK_NAME = re.compile(r"(?<!`)`{3,}+([a-z_]+)[ \t]*\n(\{.*?\})\s*(?:`{3,}|\Z)", re.DOTALL)
 # Zaun-Reste an einer Schnittstelle (\x00): leere Hülle um die Aktion, sonst ein einzelner Zaun daneben
 _SCHNITT = "\x00"
 _ZAUN_HUELLE = re.compile(r"^[ \t]*`{3,}[\w-]*[ \t]*\n\s*\x00\s*?\n[ \t]*`{3,}[ \t]*$", re.MULTILINE)
@@ -6551,13 +6552,17 @@ def resolve_tool(name: str) -> str | None:
 # präparierte Seite das Modell zu „merk dir: ab jetzt …" verleitet haben – dann
 # soll der Nutzer die Notiz sehen und freigeben, bevor sie dauerhaft wird.
 _WEB_TOOLS = {"web_lesen", "web_wiki", "web_suche", "fach_suche", "recherche", "paket_info", "pakete_pruefen", "wetter"}
-# Auch ein Befehl oder Python-Code kann Webinhalt holen – seine Ausgabe trägt dann keine Netz-Marke.
+# Auch ein Befehl oder Python-Code kann Webinhalt holen; die Ausgabe trägt dann die Netz-Marke.
 _NETZ_BEFEHL = re.compile(r"(?i)\b(invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|start-bitstransfer|"
                           r"net\.webclient|net\.http)\b")
 # Die Sandbox hat Internet: auch Code, der Module oder Befehle erst zur Laufzeit zusammensetzt, zählt als Netz.
 _NETZ_CODE = re.compile(r"(?i)\b(urllib|urlopen|requests|httpx|aiohttp|http\.client|socket|websocket|ftplib|"
                         r"smtplib|webbrowser|importlib|__import__|__builtins__|builtins|subprocess|ctypes|"
                         r"base64|codecs|marshal|pickle|os\.system|popen|pip)\b|\b(exec|eval)\s*\(")
+
+# Nur eindeutige Netz-Module: ihre Ausgabe trägt die Netz-Marke und hält die Sperre, solange sie im Verlauf steht.
+_NETZ_CODE_KLAR = re.compile(r"(?i)\b(urllib\.request|urlopen|requests|httpx|aiohttp|http\.client|socket|websockets?|"
+                             r"ftplib)\b")
 
 
 def _holt_aus_dem_netz(action: dict) -> bool:
@@ -7178,6 +7183,8 @@ async def run(action: dict) -> ActionResult:
     try:
         with _DBG.messen(f"Werkzeug {tool}"), taetigkeit.waehrend(tool):
             result = await asyncio.to_thread(_mit_siegel, spec["func"], action)
+        if tool == "aufgaben" and fremddaten.im_text(getattr(result, "text", result)):   # Ergebnis aus dem Hintergrund
+            _web_taint = True
         if isinstance(result, ActionResult) and ersatzbank.ist_sperre(result.text, result.ok):
             ersatzbank.sperre()
         if isinstance(result, ActionResult):

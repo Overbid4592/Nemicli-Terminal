@@ -192,10 +192,6 @@ def _laufwerksbuchstaben() -> list[str]:
             if maske & (1 << i) and k.GetDriveTypeW(f"{chr(65 + i)}:\\") in (2, 3, 5, 6)]
 
 
-def laufwerke() -> list[str]:
-    return volumes()[0]
-
-
 def volume_name(wurzel: str) -> str:
     """Bezeichnung eines Volumes („Daten“, „VTOYEFI“) – für den Bericht."""
     if os.name != "nt":

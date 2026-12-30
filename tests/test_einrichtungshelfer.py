@@ -1,4 +1,4 @@
-"""Einrichtungs-Helfer: Format, Lernstoff und Gespräch (Türsteher, Platzhalter, Mitlesen)."""
+"""Installations-Assistent: Format, Lernstoff und Gespräch (Türsteher, Platzhalter, Mitlesen)."""
 import random
 import sys
 import unittest
@@ -106,7 +106,7 @@ class TuerstehTests(unittest.TestCase):
         f = self._gespraech("[anrede=lenny] Hallo {name}! Ich bin {ich}.")
         a = f.sagen("anrede", "ich bin lenny")
         self.assertEqual(("anrede", "Lenny"), (a.art, a.wert))
-        self.assertEqual(f"Hallo Lenny! Ich bin {gespraech.NAME}.", a.text)
+        self.assertEqual(f"Hallo Lenny! Ich bin {gespraech.ICH}.", a.text)
 
     def test_verschriebene_anrede_wird_abgewiesen(self):
         f = self._gespraech("[anrede=Svhea] Hallo {name}!", "[-] Hm, nicht verstanden. Wie soll ich dich nennen?")

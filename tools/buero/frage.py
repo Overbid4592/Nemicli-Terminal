@@ -49,7 +49,7 @@ def jetzt_text(zeit: float | None = None) -> str:
 def _rein(text, grenze: int) -> str:
     """Text kürzen und schließende Rahmen-Marken entschärfen."""
     t = str(text or "")[:grenze]
-    return re.sub(r"</(dokument|markiert)", r"<\\/\1", t, flags=re.IGNORECASE)
+    return re.sub(r"<(\s*/\s*)(dokument|markiert)", r"<\\\1\2", t, flags=re.IGNORECASE)
 
 
 @_gesetzbuch

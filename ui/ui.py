@@ -1901,7 +1901,7 @@ def erinnerung(msg: str) -> None:
 
 
 def helfer_zeile(name: str, text: str) -> Text:
-    """Zeile des Einrichtungs-Helfers – Text ohne Markup, er stammt vom Modell."""
+    """Zeile des Installations-Assistenten – Text ohne Markup, er stammt vom Modell."""
     zeile = Text()
     zeile.append(f"✨ {name}  ", style="accent")
     zeile.append(text)
@@ -2223,7 +2223,6 @@ def _make_prompt_style() -> PTStyle:
 
 
 PROMPT_STYLE = _make_prompt_style()
-PROMPT_FRAGMENTS = [("class:prompt", "  ❯ ")]
 
 
 def input_divider() -> Rule:
@@ -2616,10 +2615,10 @@ def system_panel(rep: dict, todos: list[str]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Einrichtungs-Assistent  (/einrichten)
+# Installations-Assistent  (/einrichten)
 # ---------------------------------------------------------------------------
 
-def wizard_panel(schritte: list[dict], titel: str = "🧰 Einrichtung") -> None:
+def wizard_panel(schritte: list[dict], titel: str = "🧰 Installations-Assistent") -> None:
     """Checkliste: was ist da, was fehlt."""
     body = Text()
     for s in schritte:

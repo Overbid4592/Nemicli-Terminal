@@ -1555,9 +1555,6 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
             zeile = self._zeile(v)
             return [zeile[x].data for x in range(self.schirm.columns)]
 
-        def _zeilen_y(self, nummer: int, oben: int, versatz: int) -> float:
-            return 8 + (nummer - versatz - oben) * self.zh + self.roll
-
         def _bild_setzen(self, nr, hoehe, quelle):
             """Bild Nummer `nr` (QImage aus dem Lade-Faden oder Pfad); None = Bild weg."""
             self.bilder_skaliert = {k: v for k, v in self.bilder_skaliert.items() if k[0] != nr}

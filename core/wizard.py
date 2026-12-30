@@ -1,5 +1,5 @@
 """
-wizard.py - Der Einrichtungs-Assistent (/einrichten).
+wizard.py - Der Installations-Assistent (/einrichten).
 
 Ziel: Jemand startet NemiCLI zum ersten Mal und muss NICHTS über pip,
 Python-Versionen oder CUDA wissen. Der Assistent prüft der Reihe nach, was

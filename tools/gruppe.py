@@ -31,7 +31,7 @@ ROLLEN = {"ideen": "💡 Ideen", "kritik": "🤔 Kritik", "plan": "📋 Plan", "
 _AKTION = re.compile(r"```\s*aktion\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _WERKZEUGE = ("rolle", "malen")
 # Werkzeug-Aufruf ohne ```aktion-Rahmen: nacktes JSON, auch in ```json
-_ROH_START = re.compile(r"(?:```[ \t]*(?:json)?[ \t]*\n?[ \t]*)?\{\s*\"tool\"\s*:", re.IGNORECASE)
+_ROH_START = re.compile(r"(?:```[ \t]*+(?:json[ \t]*+)?(?:\n[ \t]*+)?)?\{\s*\"tool\"\s*:", re.IGNORECASE)
 _LEERZEILEN = re.compile(r"\n[ \t]*(?:\n[ \t]*)+")
 _STILL = re.compile(r"^\W*(?:\[\s*still\s*\]|\(\s*still\s*\)|\*\s*still\s*\*)\W*$", re.IGNORECASE)
 

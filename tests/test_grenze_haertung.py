@@ -65,9 +65,11 @@ class Optionen(unittest.TestCase):
         with mock.patch.object(S, "whitelist", return_value=sorted(S.WHITELIST_VORGABE)):
             for c in ("git fetch --upload-pack=prog.exe", 'git fetch "--upload-pack=prog.exe"',
                       "git fetch --upload`-pack=prog.exe", "code --install-extension x.vsix",
-                      "git diff --output=x.txt", "git diff --ext-diff"):
+                      "git diff --output=x.txt", "git diff --ext-diff", "git fetch --upload-pac=prog.exe",
+                      "git pull --upload-p prog.exe", 'git fetch "--upl=prog.exe"', "git diff --outp=x.txt"):
                 self.assertFalse(S.befehl_harmlos(c), c)
-            self.assertTrue(S.befehl_harmlos("git fetch"))
+            for c in ("git fetch", "git fetch --prune", "git diff --text", "git log --oneline", "git diff --stat"):
+                self.assertTrue(S.befehl_harmlos(c), c)
             self.assertTrue(S.befehl_harmlos("code ."))
 
 

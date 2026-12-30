@@ -99,7 +99,6 @@ OHNE_FIT_CTX = 32768                   # Kontext „max“ bei Builds ohne --fit
 # Gesprächsspeicher (KV) des Servers: nur gleiche Paare für K und V (die CUDA-Kerne der offiziellen Pakete
 # haben Flash Attention nur dafür). Anteil am f16-Platz: q8_0 34 Byte, q4_0 18 Byte je 32 Werte.
 KV_ARTEN = ("f16", "q8_0", "q4_0")
-KV_WAHL = ("auto", *KV_ARTEN)
 KV_ANTEIL = {"f16": (1, 1), "q8_0": (17, 32), "q4_0": (9, 32)}
 KV_BITS = {"f16": 16, "q8_0": 8, "q4_0": 4}
 # Startfehler, nach denen der KV einmal auf f16 zurückgeht (quantisierter V-Cache braucht Flash Attention)

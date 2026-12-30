@@ -159,7 +159,7 @@ def abschnitte(text: str) -> list[tuple[str, object]]:
     def angabe(m) -> tuple[str, str]:
         return m.group(1).strip(), m.group(2).replace("**", "").strip().strip("`")
     text = UK.ohne_aufrufreste(text)
-    text = re.sub(r"[ \t]*\n?[ \t]*(</?kopieren>)[ \t]*\n?", lambda m: f"\n{m.group(1).lower()}\n", text,
+    text = re.sub(r"(?:(?<![ \t])[ \t]++)?(?:\n[ \t]*+)?(</?kopieren>)[ \t]*\n?", lambda m: f"\n{m.group(1).lower()}\n", text,
                   flags=re.IGNORECASE)
     zeilen, i = text.split("\n"), 0
     while i < len(zeilen):

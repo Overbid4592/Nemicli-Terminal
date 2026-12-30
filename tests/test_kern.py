@@ -284,12 +284,10 @@ class KleidungAbsprechen(_Daten):
 
     def test_anleitung_kennt_die_absprache(self):
         import commands
-        import versionsbericht
         quelle = (ROOT / "core" / "persona.py").read_text(encoding="utf-8")
         self.assertIn('outfit: \\"keins\\"', quelle)
         self.assertIn("Kleidung sprichst du mit dem Nutzer ab", quelle)
         self.assertIn("Piercings", commands.hilfe_fuer_ki("/kern"))
-        self.assertIn("keins", dict((v, text) for v, _t, text in versionsbericht.EINTRAEGE)["10.31"])
 
 
 class BildBefehl(unittest.TestCase):

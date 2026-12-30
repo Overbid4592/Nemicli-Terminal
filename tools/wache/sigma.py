@@ -253,10 +253,6 @@ def _vergleicher(soll, mods: list[str]):
     return pruefen
 
 
-def _passt_wert(ist: str, soll, mods: list[str]) -> bool:
-    return _vergleicher(soll, mods)(ist)
-
-
 def _passt_gruppe(gruppe, e, originalname) -> bool:
     for feld, mods, werte in gruppe:
         ist = _feldwert(feld, e, originalname)
