@@ -136,6 +136,19 @@ class GitVerwirft(unittest.TestCase):
                            "git checkout --forc main", 'git -C "mein repo" stash clear'):
                 self.assertTrue(S._git_verwirft(befehl), befehl)
 
+    def test_git_schalter_mit_anfuehrungszeichen(self):
+        for befehl in ('git -c "a" reset --hard', 'git -C "x y" checkout -f', 'git -c "a"b reset --hard',
+                       "git -C 'x'y clean -f", 'git -c "a reset --hard', 'git -c "a -b" -C x reset --hard'):
+            self.assertTrue(S._git_verwirft(befehl), befehl)
+        self.assertFalse(S._git_verwirft('git -C "x y" status'))
+
+    def test_git_viele_schalter_rechnen_nicht_fest(self):
+        for teil in (' -c "a"', ' -! ""', ' -c "a -b"', " -c 'a'"):
+            beginn = time.perf_counter()
+            self.assertFalse(S._git_verwirft("git" + teil * 300 + " x"))
+            self.assertTrue(S._git_verwirft("git" + teil * 300 + " reset --hard"))
+            self.assertLess(time.perf_counter() - beginn, 2, teil)
+
     def test_datei_ohne_endung_im_ordner(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "LIESMICH").write_text("x", encoding="utf-8")

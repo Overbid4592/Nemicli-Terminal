@@ -93,9 +93,12 @@ def _option_gefaehrlich(roh: str) -> bool:
 
 
 # git-Befehle der Whitelist, die mit diesen Schaltern ungesicherte Arbeit verwerfen oder Zweige/Marken löschen.
-_GIT_AUFRUF = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?[\"']?"
-                         r"((?:\s+-[^\s;|&]+(?:\s+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s;|&-][^\s;|&]*))?)*)\s+"
-                         r"[\"']?(checkout|switch|branch|tag|pull|fetch|stash|restore|reset|clean|rm)(?![\w-])"
+# In Schritten statt in einem Muster: verschachtelte Wiederholungen rechnen bei vielen Schaltern exponentiell lange.
+_GIT_START = re.compile(r"(?i)(?<![\w.-])git(?:\.exe)?[\"']?(?=\s)")
+_GIT_OPTION = re.compile(r"\s+-[^\s;|&]+(?=\s)")
+_GIT_WERTE = tuple(re.compile(r"\s+" + wert + r"(?=\s)") for wert in (
+    r"\"[^\"\r\n]*\"", r"'[^'\r\n]*'", r"[^\s;|&-][^\s;|&]*"))
+_GIT_BEFEHL = re.compile(r"(?i)\s+[\"']?(checkout|switch|branch|tag|pull|fetch|stash|restore|reset|clean|rm)(?![\w-])"
                          r"([^;|&\r\n]*)")
 _GIT_VERWERFEN = {
     "reset": {"--hard", "--merge"},
@@ -139,12 +142,28 @@ def _git_dateiname(wort: str) -> bool:
         return True
 
 
+def _git_aufrufe(text: str):
+    """(Befehl, Rest) für jede mögliche Lesart der Schalter vor dem git-Befehl; jede Stelle wird nur einmal geprüft."""
+    gesehen: set[int] = set()
+    for start in _GIT_START.finditer(text):
+        offen = [start.end()]
+        while offen:
+            pos = offen.pop()
+            if pos in gesehen:
+                continue
+            gesehen.add(pos)
+            if m := _GIT_BEFEHL.match(text, pos):
+                yield m.group(1).lower(), m.group(2)
+            if m := _GIT_OPTION.match(text, pos):
+                offen.append(m.end())
+                offen += [w.end() for muster in _GIT_WERTE if (w := muster.match(text, m.end()))]
+
+
 def _git_verwirft(text: str) -> bool:
     """git checkout -- . / -f / datei, restore, reset --hard, clean, stash clear, branch -D, tag -d, pull --force … –
     auch -B (setzt einen Zweig zurück)."""
-    for m in _GIT_AUFRUF.finditer(text):
-        art = m.group(2).lower()
-        worte = [w for w in (t.strip("\"'") for t in m.group(3).split()) if w]
+    for art, rest in _git_aufrufe(text):
+        worte = [w for w in (t.strip("\"'") for t in rest.split()) if w]
         frei = [w for w in worte if not w.startswith("-")]
         if art == "stash":
             if frei and frei[0].lower() in ("clear", "drop"):

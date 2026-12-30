@@ -291,6 +291,17 @@ class PruefenTests(Basis):
         self.assertIn("Internet", text)
         self.assertIn("<video>", text)
 
+    def test_css_verweise_ohne_skripte_und_kommentare(self):
+        from nemiview.pruefen import _css_verweise
+        stil = "<style>p { background: url(fehlt.png) }</style%s>"
+        ordner = self.apps / "endmarken"
+        ordner.mkdir()
+        for ende in ("</script>", "</script >", "</script\n>", "</SCRIPT x>"):
+            self.assertEqual(_css_verweise(ordner, "<script>" + stil % "" + ende), [], ende)
+        self.assertEqual(_css_verweise(ordner, "<!-- " + stil % "" + " --!>"), [])
+        for ende in ("", " "):
+            self.assertEqual(len(_css_verweise(ordner, stil % ende)), 1)
+
     def test_meldet_css_verweise_und_scrollbereiche(self):
         from nemiview.pruefen import pruefen
         ordner = self.apps / "stil"

@@ -34,8 +34,8 @@ def _ausserhalb(ziel: str) -> bool:
 def _css_verweise(ordner: Path, index: str) -> list[str]:
     """url(…) und @import in den Stilen: gezeichnet werden nur Bilder aus dem App-Ordner."""
     funde = []
-    index = re.sub(r"<script\b.*?</script>|<!--.*?-->", "", index, flags=re.S | re.I)
-    stile = re.findall(r"<style[^>]*>(.*?)</style>", index, re.S | re.I)
+    index = re.sub(r"<script\b.*?</script\b[^>]*>|<!--.*?--!?>", "", index, flags=re.S | re.I)
+    stile = re.findall(r"<style[^>]*>(.*?)</style\b[^>]*>", index, re.S | re.I)
     stile += [html.unescape(a or b) for a, b in re.findall(r"""\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", index, re.I)]
     quellen = [(ordner, t) for t in stile]
     quellen += [(p.parent, p.read_text(encoding="utf-8", errors="replace")) for p in sorted(ordner.rglob("*.css"))]
