@@ -19,7 +19,7 @@ from buero import markdown_dok                             # noqa: E402
 
 IBAN = "DE89 3704 0044 0532 0130 00"
 MAHNUNG = {"art": "mahnung", "absender": "Beispiel GmbH", "empfaenger": "Erika Mustermann, Testgasse 7, 12345 Musterstadt",
-           "aktenzeichen": "R-2026-1184", "datum": "03.12.2026", "offen": "420,78", "iban": IBAN}
+           "aktenzeichen": "R-2026-1234", "datum": "03.12.2026", "offen": "222,22", "iban": IBAN}
 
 
 @unittest.skipUnless(os.name == "nt" and tresor.verfuegbar(), "braucht die Windows-Kryptografie")
@@ -170,7 +170,7 @@ class Ordner(Basis):
             self.laufen(['{"tool": "holen", "dateien": ["Meine Post/foto.png", "Meine Post/alt/a.txt", "Meine Post/weg.png"]}',
                          "Fertig."], [json.dumps(MAHNUNG)])
         self.assertEqual([x["name"] for x in self.a["anhaenge"]], ["foto.png", "a.txt"])
-        self.assertIn("420,78 €", self.prompts[1])
+        self.assertIn("222,22 €", self.prompts[1])
 
     def test_frueher(self):
         alt = self.ab.neu("Nemi")
@@ -186,12 +186,12 @@ class Export(Basis):
         from buero import assistenz_export as AE
         A.anhang_daten(self.ab, self.a, "Brief.jpg", b"foto", "bild")
         self.a["gespraech"].append({"von": "du", "text": f"Erika Mustermann, {IBAN}, a@example.com <b>", "zeit": "2026-12-28T10:00:00"})
-        self.laufen(['{"tool": "lesen", "datei": "fehlt.txt"}', "Offen sind 420,78 € bis 17.12.2026."], [json.dumps(MAHNUNG)])
+        self.laufen(['{"tool": "lesen", "datei": "fehlt.txt"}', "Offen sind 222,22 € bis 17.12.2026."], [json.dumps(MAHNUNG)])
         md = AE.als_markdown(self.a, "1.0")
-        for t in ("GING NICHT", "fehlt.txt", "28.12.2026 10:00", "420,78"):
+        for t in ("GING NICHT", "fehlt.txt", "28.12.2026 10:00", "222,22"):
             self.assertIn(t, md)
         zu = AE.verdecken(md, self.ab.akte()["belege"])
-        for t in ("420,78", "Erika", "Testgasse", "DE89", "example.com", "R-2026-1184"):
+        for t in ("222,22", "Erika", "Testgasse", "DE89", "example.com", "R-2026-1234"):
             self.assertNotIn(t, zu)
         self.assertIn("17.12.2026", zu)
         akte = {"belege": [], "angaben": {"1.1": {"notiz": "Geheime Notiz", "kontakt": {"telefon": {"wert": "0999 1", "brief": ""}}}}}
@@ -266,7 +266,7 @@ class Ablauf(Basis):
                      '{"tool": "suchen", "text": "Erika Mustermann Mahnung"}',
                      '{"tool": "seite", "url": "https://boese.example/?x=1"}', "Alles fertig."], [json.dumps(MAHNUNG)])
         self.assertEqual((self.a["status"], self.a["titel"], self.gesucht), ("fertig", "Briefe", ["Beispiel GmbH Öffnungszeiten"]))
-        self.assertIn("420,78 €", self.prompts[0])
+        self.assertIn("222,22 €", self.prompts[0])
         self.assertIn("private Angaben", self.prompts[2])
         self.assertIn("keinem Suchtreffer", self.prompts[3])
         namen = [Path(p).name for p in self.a["gespraech"][-1]["dateien"]]
@@ -327,7 +327,7 @@ class Ablauf(Basis):
 
     def test_netz_grund(self):
         geheim = A.geheimes([U.beleg(MAHNUNG)])
-        for t in (IBAN, "Kontakt a@example.com", "R 2026 1184", "Testgasse 7", "erika mustermann", "Mahnung 420,78 €"):
+        for t in (IBAN, "Kontakt a@example.com", "R 2026 1234", "Testgasse 7", "erika mustermann", "Mahnung 222,22 €"):
             self.assertTrue(A.netz_grund(t, geheim), t)
         for t in ("Schuldnerberatung Musterstadt", "Beispiel GmbH Kundenservice Telefon", "Wetter 12345 Musterstadt"):
             self.assertIsNone(A.netz_grund(t, geheim), t)

@@ -27,12 +27,12 @@ def belege(*werte):
     return raus
 
 
-MAHNUNG = {"art": "mahnung", "absender": "Beispiel GmbH", "aktenzeichen": "R-2026-1184", "datum": "03.12.2026",
-           "offen": "420,78 €", "faellig": "17.12.2026"}
-PLAN = {"art": "ratenplan", "absender": "Muster Inkasso AG", "aktenzeichen": "INK 7730/26-B", "datum": "08.12.2026",
-        "gesamt": "1.836,45 €", "gezahlt": "236,45 €", "offen": "1.600,00", "rate": "80,00", "faellig": "01.02.2027"}
+MAHNUNG = {"art": "mahnung", "absender": "Beispiel GmbH", "aktenzeichen": "R-2026-1234", "datum": "03.12.2026",
+           "offen": "222,22 €", "faellig": "17.12.2026"}
+PLAN = {"art": "ratenplan", "absender": "Muster Inkasso AG", "aktenzeichen": "TEST 0002/A", "datum": "08.12.2026",
+        "gesamt": "1.333,33 €", "gezahlt": "333,33 €", "offen": "1.000,00", "rate": "40,00", "faellig": "01.02.2027"}
 ZAHLUNG = {"art": "ueberweisung", "absender": "Beispiel GmbH", "betrag": "50,00", "datum": "15.12.2026",
-           "betreff": "R-2026-1184 Teilzahlung"}
+           "betreff": "R-2026-1234 Teilzahlung"}
 
 
 class Zusammen(unittest.TestCase):
@@ -110,10 +110,10 @@ class Zusammen(unittest.TestCase):
 
         def ids():
             return [(p["kennung"], p["offen"]) for p in U.auswerten(b, HEUTE)["posten"]]
-        self.assertEqual(ids(), [("1.1", 42078), ("1.2", 8000), ("2.1", 160000)])
+        self.assertEqual(ids(), [("1.1", 22222), ("1.2", 8000), ("2.1", 100000)])
         U.kennungen_festhalten(b)
         b.append({**U.beleg({**r, "offen": "7", "datum": "01.01.2026"}, eingang="2026-12-20"), "nr": 4})     # älter als alle
-        self.assertEqual(ids(), [("1.1", 42078), ("1.2", 8000), ("1.3", 700), ("2.1", 160000)])
+        self.assertEqual(ids(), [("1.1", 22222), ("1.2", 8000), ("1.3", 700), ("2.1", 100000)])
         U.kennungen_festhalten(b)
         self.assertIsNone(K.ausfuehren(b, {"tool": "weglegen", "beleg": 4}))
         self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 3, "zu_beleg": 1}))
@@ -127,7 +127,7 @@ class Zusammen(unittest.TestCase):
     def test_verschiedenes_bleibt_getrennt(self):
         r = {**MAHNUNG, "art": "rechnung"}
         self.assertEqual(len(U.auswerten(belege(r, {**r, "aktenzeichen": "R-2026-2222"}))["posten"]), 2)
-        self.assertEqual(len(U.auswerten(belege(r, {**PLAN, "gesamt": "", "gezahlt": "", "offen": "420,78"}))["posten"]), 2)
+        self.assertEqual(len(U.auswerten(belege(r, {**PLAN, "gesamt": "", "gezahlt": "", "offen": "222,22"}))["posten"]), 2)
         for x, y, soll in (("TBZ", self.LANG, True), ("TBZ " + self.LANG, self.LANG, True), ("ABC", self.LANG, False),
                            ("TBZ GmbH – " + self.LANG + ", Team Service", self.LANG + " (TBZ)", True),
                            (self.LANG + " (TBZ), Versand", self.LANG, True), ("MUSTER BANK", "MUSTER STROM", False),
@@ -137,51 +137,51 @@ class Zusammen(unittest.TestCase):
 
 class Werte(unittest.TestCase):
     def test_betraege(self):
-        for roh, soll in (("1.836,45 €", 183645), ("1600.00", 160000), ("1.600", 160000), ("50", 5000), ("5,5", 550),
+        for roh, soll in (("1.333,33 €", 133333), ("1000.00", 100000), ("1.000", 100000), ("50", 5000), ("5,5", 550),
                           ("-50,00 EUR", 5000), ("1,234.50", 123450), ("12,--", 1200), (12.3, 1230)):
             self.assertEqual(U.cent(roh), soll, roh)
         for roh in ("", None, "unleserlich", "12 oder 13", "1.2.3", True):
             self.assertIsNone(U.cent(roh), roh)
-        self.assertEqual((U.euro(160000), U.euro(37078)), ("1.600 €", "370,78 €"))
+        self.assertEqual((U.euro(100000), U.euro(17222)), ("1.000 €", "172,22 €"))
 
 
 class Rechnen(unittest.TestCase):
     def test_brief_plan_und_ueberweisung(self):
         a = U.auswerten(belege(MAHNUNG, PLAN, ZAHLUNG), HEUTE)
         self.assertEqual([(p["name"], p["offen"], p["geschafft"]) for p in a["posten"]],
-                         [("Beispiel GmbH", 37078, 5000), ("Muster Inkasso AG", 160000, 23645)])
-        self.assertEqual((a["offen"], a["geschafft"]), (197078, 28645))
-        self.assertEqual((a["posten"][1]["rate"], a["posten"][1]["termin"]), (8000, "2027-02-01"))
+                         [("Beispiel GmbH", 17222, 5000), ("Muster Inkasso AG", 100000, 33333)])
+        self.assertEqual((a["offen"], a["geschafft"]), (117222, 38333))
+        self.assertEqual((a["posten"][1]["rate"], a["posten"][1]["termin"]), (4000, "2027-02-01"))
 
     def test_brief_mit_betrag_zaehlt(self):
-        b = belege({"art": "brief", "absender": "Stadtwerke", "aktenzeichen": "2200 5519", "offen": "289,13",
+        b = belege({"art": "brief", "absender": "Stadtwerke", "aktenzeichen": "0000 1234", "offen": "111,11",
                     "datum": "10.12.2026", "antwort_bis": "30.12.2026"})
         p = U.auswerten(b, HEUTE)["posten"][0]
-        self.assertEqual((p["offen"], p["antwort_bis"]), (28913, "2026-12-30"))
+        self.assertEqual((p["offen"], p["antwort_bis"]), (11111, "2026-12-30"))
 
     def test_verwechselter_rest_faellt_auf(self):
-        b = belege({**PLAN, "offen": "236,45"})
+        b = belege({**PLAN, "offen": "333,33"})
         self.assertEqual(b[0]["unklar"], ["offen"])
         a = U.auswerten(b, HEUTE)
         self.assertIsNone(a["posten"][0]["offen"])
-        self.assertIsNone(U.berichtigen(b[0], "offen", "1600"))
-        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 160000)
+        self.assertIsNone(U.berichtigen(b[0], "offen", "1000"))
+        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 100000)
 
     def test_neuer_brief_gilt_und_zahlung_unterwegs(self):
-        spaeter = {**MAHNUNG, "datum": "18.12.2026", "offen": "425,78"}
+        spaeter = {**MAHNUNG, "datum": "18.12.2026", "offen": "227,22"}
         a = U.auswerten(belege(MAHNUNG, ZAHLUNG, spaeter), HEUTE)
-        self.assertEqual((len(a["posten"]), a["offen"], a["posten"][0]["gekreuzt"]), (1, 37578, True))
-        a = U.auswerten(belege(MAHNUNG, ZAHLUNG, {**spaeter, "offen": "375,78"}), HEUTE)
-        self.assertEqual((a["offen"], a["posten"][0]["gekreuzt"]), (37578, False))
+        self.assertEqual((len(a["posten"]), a["offen"], a["posten"][0]["gekreuzt"]), (1, 17722, True))
+        a = U.auswerten(belege(MAHNUNG, ZAHLUNG, {**spaeter, "offen": "177,22"}), HEUTE)
+        self.assertEqual((a["offen"], a["posten"][0]["gekreuzt"]), (17722, False))
 
     def test_doppelt_und_unbekannt(self):
         a = U.auswerten(belege(MAHNUNG, ZAHLUNG, ZAHLUNG,
                                {**ZAHLUNG, "absender": "Unbekannt KG", "betreff": "Miete", "betrag": "7"}), HEUTE)
-        self.assertEqual((a["offen"], a["doppelt"], a["ohne_posten"]), (37078, [3], [4]))
+        self.assertEqual((a["offen"], a["doppelt"], a["ohne_posten"]), (17222, [3], [4]))
 
     def test_inkasso_mit_bezug_ist_dieselbe_forderung(self):
-        a = U.auswerten(belege(MAHNUNG, {**PLAN, "bezug": "R-2026-1184"}), HEUTE)
-        self.assertEqual([(p["name"], p["offen"]) for p in a["posten"]], [("Muster Inkasso AG", 160000)])
+        a = U.auswerten(belege(MAHNUNG, {**PLAN, "bezug": "R-2026-1234"}), HEUTE)
+        self.assertEqual([(p["name"], p["offen"]) for p in a["posten"]], [("Muster Inkasso AG", 100000)])
 
     def test_zwei_forderungen_eines_glaeubigers(self):
         b = belege(MAHNUNG, {**MAHNUNG, "aktenzeichen": "R-2026-2000", "offen": "10"},
@@ -189,7 +189,7 @@ class Rechnen(unittest.TestCase):
         a = U.auswerten(b, HEUTE)
         self.assertEqual((len(a["posten"]), a["ohne_posten"]), (2, [3]))       # nicht eindeutig: nicht raten
         self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 3, "zu_beleg": 1}))
-        self.assertEqual(U.auswerten(b, HEUTE)["posten"][0]["offen"], 37078)
+        self.assertEqual(U.auswerten(b, HEUTE)["posten"][0]["offen"], 17222)
 
     def test_eigene_nummer_geht_vor_kundennummer(self):
         r = {"art": "rechnung", "absender": "Beispiel GmbH", "bezug": "K-5555"}
@@ -212,7 +212,7 @@ class Rechnen(unittest.TestCase):
             self.assertEqual(U.cent(roh, True), soll, roh)
         b = belege(MAHNUNG, {"art": "rechnung", "absender": "Stadtwerke", "offen": "-50,00", "datum": "05.12.2026"})
         a = U.auswerten(b, HEUTE)
-        self.assertEqual((a["offen"], a["posten"][1]["offen"], a["posten"][1]["rate"], a["posten"][1]["termin"]), (37078, -5000, None, None))
+        self.assertEqual((a["offen"], a["posten"][1]["offen"], a["posten"][1]["rate"], a["posten"][1]["termin"]), (17222, -5000, None, None))
         self.assertIn("50 € zurück", U.kontakt_hinweis(a["posten"][1]))
         self.assertIn("Guthaben 50 €", U.uebersicht_text(b, HEUTE))
 
@@ -247,7 +247,7 @@ class Rechnen(unittest.TestCase):
 
 IBAN, IBAN2 = "DE89 3704 0044 0532 0130 00", "DE02120300000000202051"          # öffentliche Beispielnummern
 KONTO = {**MAHNUNG, "anschrift": "Musterweg 1, 12345 Musterstadt", "telefon": "0123 456", "iban": IBAN,
-         "bank": "Musterbank", "kontoinhaber": "Beispiel GmbH", "zweck": "R-2026-1184"}
+         "bank": "Musterbank", "kontoinhaber": "Beispiel GmbH", "zweck": "R-2026-1234"}
 
 
 class Kontakt(unittest.TestCase):
@@ -258,7 +258,7 @@ class Kontakt(unittest.TestCase):
         b = belege({**KONTO, "iban": IBAN[:-1] + "1"})
         self.assertEqual(b[0]["unklar"], ["iban"])
         a = U.auswerten(b, HEUTE)
-        self.assertEqual((a["offen"], a["posten"][0]["kontakt"]["iban"]), (42078, ""))     # Betrag zählt, Konto nicht
+        self.assertEqual((a["offen"], a["posten"][0]["kontakt"]["iban"]), (22222, ""))     # Betrag zählt, Konto nicht
         self.assertIn("nicht sicher lesen", U.kontakt_hinweis(a["posten"][0]))
         self.assertTrue(U.berichtigen(b[0], "iban", "DE1"))
         self.assertIsNone(U.berichtigen(b[0], "iban", IBAN))
@@ -267,7 +267,7 @@ class Kontakt(unittest.TestCase):
     def test_konto_nur_vom_glaeubiger(self):
         a = U.auswerten(belege(KONTO, {**ZAHLUNG, "iban": IBAN2}), HEUTE)["posten"][0]
         self.assertEqual((a["kontakt"]["iban"], a["konto_neu"]), (U.iban_kern(IBAN), False))
-        a = U.auswerten(belege(KONTO, {**PLAN, "bezug": "R-2026-1184"}), HEUTE)["posten"][0]
+        a = U.auswerten(belege(KONTO, {**PLAN, "bezug": "R-2026-1234"}), HEUTE)["posten"][0]
         self.assertEqual((a["name"], a["kontakt"]["iban"], a["kontakt"]["anschrift"]), ("Muster Inkasso AG", "", ""))
 
     def test_neues_konto_faellt_auf(self):
@@ -298,7 +298,7 @@ class Listen(unittest.TestCase):
         m.berechnen()
         self.assertEqual([x.name for x in m.blaetter], ["Übersicht", "Adresse und Bank", "Belege", "ID 1", "ID 2"])
         u, k = m.blaetter[:2]
-        self.assertEqual((m.anzeige(u, 1, 4), m.anzeige(u, 3, 3), m.anzeige(u, 3, 4)), ("370,78 €", "286,45 €", "1.970,78 €"))
+        self.assertEqual((m.anzeige(u, 1, 4), m.anzeige(u, 3, 3), m.anzeige(u, 3, 4)), ("172,22 €", "383,33 €", "1.172,22 €"))
         self.assertEqual((m.anzeige(u, 2, 0), m.anzeige(u, 2, 6)), ("2.1", "01.02.2027"))
         eins = m.blatt("ID 1")
         self.assertEqual([m.anzeige(eins, z, 0) for z in range(7)], ["ID", "1.1", "", "", "Nr.", "1", "3"])
@@ -308,7 +308,7 @@ class Listen(unittest.TestCase):
         self.assertEqual(k.breiten[3], 300)
         kopf, erste, *_ = self._db()
         d = dict(zip(kopf, erste))
-        self.assertEqual((d["IBAN"], d["Noch offen"], d["Verwendungszweck"]), (IBAN, "370,78", "=1+1"))
+        self.assertEqual((d["IBAN"], d["Noch offen"], d["Verwendungszweck"]), (IBAN, "172,22", "=1+1"))
 
     def _tab(self, aendern):
         """Die Excel-Liste öffnen, ändern und speichern: aendern(Mappe, Blatt suchen, Zelle finden)."""
@@ -411,7 +411,7 @@ class Listen(unittest.TestCase):
         self.assertEqual((sum("daneben" in x for x in h), len(list(self.d.iterdir()))), (2, 4))
         self.assertEqual(self._stand()["1.1"]["Notiz"], "bar")
         kopf, eins = self._db()
-        self.assertEqual(eins[kopf.index("Noch offen")], "420,78")
+        self.assertEqual(eins[kopf.index("Noch offen")], "222,22")
 
     def test_liste_ohne_ids_wird_umgestellt(self):
         b = belege(KONTO, PLAN)
@@ -478,7 +478,7 @@ class Ki(unittest.TestCase):
                   {"tool": "berichtigen", "beleg": 1, "feld": "offen", "wert": "viel"},
                   {"tool": "zuordnen", "beleg": 1, "zu_beleg": 1}):
             self.assertTrue(K.ausfuehren(b, a), a)
-        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 42078)
+        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 22222)
         self.assertIsNone(K.ausfuehren(b, {"tool": "weglegen", "beleg": "Beleg 1"}))
         self.assertEqual(U.auswerten(b, HEUTE)["posten"], [])
 
@@ -499,7 +499,7 @@ class FachTest(unittest.TestCase):
         self.assertNotIn(b"Beispiel", roh)
         neu = U.Fach(self.d)
         neu.oeffnen()
-        self.assertEqual((neu.bild(nr), neu.lesen()["belege"][0]["offen"]), (b"Foto Beispiel GmbH", 42078))
+        self.assertEqual((neu.bild(nr), neu.lesen()["belege"][0]["offen"]), (b"Foto Beispiel GmbH", 22222))
 
     def test_anderes_konto(self):
         self.fach.speichern({"belege": belege(MAHNUNG), "gespraech": []})

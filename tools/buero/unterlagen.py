@@ -239,7 +239,7 @@ def leerer_stand() -> dict:
 
 # --- Werte ---------------------------------------------------------------------------------------
 def cent(roh, guthaben: bool = False) -> int | None:
-    """„1.836,45 €“, „1600.00“, „50“ → Cent; None, wenn es kein eindeutiger Betrag ist. Mit `guthaben` zählt ein Minus:
+    """„1.333,33 €“, „1000.00“, „50“ → Cent; None, wenn es kein eindeutiger Betrag ist. Mit `guthaben` zählt ein Minus:
     Eine Abbuchung oder ein Abzug steht oft auch mit Minus da, ist aber kein Guthaben."""
     if isinstance(roh, bool) or roh is None:
         return None
