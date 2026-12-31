@@ -45,10 +45,10 @@ class VersionTests(unittest.TestCase):
 
     def test_alter(self):
         import datetime as dt
-        self.assertEqual(VER.alter_tage(VER.GEBURTSTAG), 0)
-        self.assertEqual(VER.alter_tage(VER.GEBURTSTAG + dt.timedelta(days=111)), 111)
-        self.assertIn("heute 1 Tag alt", VER.alter_text(VER.GEBURTSTAG + dt.timedelta(days=1)))
-        self.assertIn("Geburtstag", [k for k, _ in VER.report()])
+        self.assertEqual(VER.entwicklung_tage(VER.ERSCHAFFEN), 0)
+        self.assertEqual(VER.entwicklung_tage(VER.ERSCHAFFEN + dt.timedelta(days=111)), 111)
+        self.assertIn("seit 1 Tag in Entwicklung", VER.entwicklung_text(VER.ERSCHAFFEN + dt.timedelta(days=1)))
+        self.assertIn("Erschaffen", [k for k, _ in VER.report()])
 
     def test_nummer_hat_zwei_teile(self):
         from unittest import mock

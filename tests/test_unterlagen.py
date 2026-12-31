@@ -36,29 +36,29 @@ ZAHLUNG = {"art": "ueberweisung", "absender": "Beispiel GmbH", "betrag": "50,00"
 
 
 class Zusammen(unittest.TestCase):
-    LANG = "Musterstädter Wohnungs- und Baugesellschaft mbH"
+    LANG = "Testdorfer Ballon- und Zauberladen GmbH"
 
     def test_abkuerzung_und_ratenplan_zaehlen_einmal(self):
-        b = belege({**MAHNUNG, "absender": "MWB", "offen": "900,00", "iban": "DE89370400440532013000"},
-                   {**PLAN, "absender": self.LANG, "gesamt": "", "gezahlt": "", "offen": "900,00", "anschrift": "Testweg 1"},
+        b = belege({**MAHNUNG, "absender": "TBZ", "offen": "330,00", "iban": "DE89370400440532013000"},
+                   {**PLAN, "absender": self.LANG, "gesamt": "", "gezahlt": "", "offen": "330,00", "anschrift": "Testweg 1"},
                    {"art": "mahnung", "absender": self.LANG})
         a = U.auswerten(b)
-        self.assertEqual((len(a["posten"]), a["offen"], a["posten"][0]["name"]), (1, 90000, self.LANG))
+        self.assertEqual((len(a["posten"]), a["offen"], a["posten"][0]["name"]), (1, 33000, self.LANG))
         self.assertEqual((a["posten"][0]["kontakt"]["anschrift"], a["posten"][0]["kontakt"]["iban"][:4]), ("Testweg 1", "DE89"))
 
     def test_mehrere_seiten_eines_ratenplans_zaehlen_einmal(self):
         """Jede Seite einzeln fotografiert: alle gelten als Ratenplan, Name und Nummer sind verschieden gelesen."""
-        plan = {"art": "ratenplan", "offen": "900,00", "datum": "01.12.2026"}
-        seiten = [{**plan, "absender": "MWB mbH – " + self.LANG, "aktenzeichen": "1000/111-22"},
-                  {**plan, "absender": "MWB", "aktenzeichen": "1000/333-22", "iban": "DE89370400440532013000"},
-                  {**plan, "absender": self.LANG + " (MWB), Vermietung", "aktenzeichen": "1000/444-22", "rate": "50,00",
-                   "faellig": "04.01.2027"},
+        plan = {"art": "ratenplan", "offen": "330,00", "datum": "01.12.2026"}
+        seiten = [{**plan, "absender": "TBZ GmbH – " + self.LANG, "aktenzeichen": "T-5001"},
+                  {**plan, "absender": "TBZ", "aktenzeichen": "T-5002", "iban": "DE89370400440532013000"},
+                  {**plan, "absender": self.LANG + " (TBZ), Versand", "aktenzeichen": "T-5003", "rate": "30,00",
+                   "faellig": "15.02.2027"},
                   {"art": "ratenplan", "absender": self.LANG}]
         for folge in (seiten, seiten[::-1]):
             a = U.auswerten(belege(*folge), dt.date(2026, 12, 28))
-            self.assertEqual((len(a["posten"]), a["offen"], a["vielleicht_gleich"]), (1, 90000, []))
+            self.assertEqual((len(a["posten"]), a["offen"], a["vielleicht_gleich"]), (1, 33000, []))
             p = a["posten"][0]
-            self.assertEqual((p["rate"], p["termin"], p["kontakt"]["iban"][:4]), (5000, "2027-01-04", "DE89"))
+            self.assertEqual((p["rate"], p["termin"], p["kontakt"]["iban"][:4]), (3000, "2027-02-15", "DE89"))
 
     def test_zwei_rechnungen_ohne_nummer_zaehlen_beide(self):
         def r(offen, datum, nummer="", art="rechnung"):
@@ -77,7 +77,7 @@ class Zusammen(unittest.TestCase):
             self.assertEqual((a["offen"], sum("Bitte prüfen" in U.kontakt_hinweis(p) for p in a["posten"])), (soll, pruefen), folge)
 
     def test_gleicher_betrag_faellt_auf(self):
-        r = {"art": "rechnung", "absender": "Beispiel GmbH", "offen": "900", "datum": "01.12.2026", "aktenzeichen": "R-1111"}
+        r = {"art": "rechnung", "absender": "Beispiel GmbH", "offen": "330", "datum": "01.12.2026", "aktenzeichen": "R-1111"}
         brief = {**r, "art": "brief", "aktenzeichen": "B-2222"}
         b = belege(r, brief)
         a = U.auswerten(b, HEUTE)
@@ -88,19 +88,19 @@ class Zusammen(unittest.TestCase):
         a = U.auswerten(b, HEUTE)
         self.assertEqual((a["vielleicht_gleich"], [U.kontakt_hinweis(p) for p in a["posten"]]), ([], ["", ""]))
         self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 2, "zu_beleg": 1}))
-        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 90000)
+        self.assertEqual(U.auswerten(b, HEUTE)["offen"], 33000)
         zwei = U.auswerten(belege(r, {**r, "aktenzeichen": "R-2222", "datum": "01.11.2026"}), HEUTE)       # zwei Monatsrechnungen
         self.assertEqual([U.kontakt_hinweis(p) for p in zwei["posten"]], ["", ""])
 
     def test_zugeordnete_seiten_sind_nicht_unklar(self):
-        plan = {"art": "ratenplan", "absender": "Beispiel GmbH", "offen": "900", "aktenzeichen": "P-1111", "datum": "01.12.2026"}
+        plan = {"art": "ratenplan", "absender": "Beispiel GmbH", "offen": "330", "aktenzeichen": "P-1111", "datum": "01.12.2026"}
         ohne = {**plan, "offen": "", "aktenzeichen": ""}
         b = belege(plan, {**ohne, "aktenzeichen": "P-2222"}, ohne)
         a = U.auswerten(b, HEUTE)
-        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (2, 90000, [(2, ["offen"])]))
+        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (2, 33000, [(2, ["offen"])]))
         self.assertIsNone(K.ausfuehren(b, {"tool": "zuordnen", "beleg": 2, "zu_beleg": 1}))
         a = U.auswerten(b, HEUTE)
-        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (1, 90000, []))
+        self.assertEqual((len(a["posten"]), a["offen"], a["unklar"]), (1, 33000, []))
         mahnung = U.auswerten(belege(plan, {**ohne, "art": "mahnung"}), HEUTE)      # unlesbarer Betrag: das muss auffallen
         self.assertEqual(mahnung["unklar"], [(2, ["offen"])])
 
@@ -128,9 +128,9 @@ class Zusammen(unittest.TestCase):
         r = {**MAHNUNG, "art": "rechnung"}
         self.assertEqual(len(U.auswerten(belege(r, {**r, "aktenzeichen": "R-2026-2222"}))["posten"]), 2)
         self.assertEqual(len(U.auswerten(belege(r, {**PLAN, "gesamt": "", "gezahlt": "", "offen": "420,78"}))["posten"]), 2)
-        for x, y, soll in (("MWB", self.LANG, True), ("MWB " + self.LANG, self.LANG, True), ("ABC", self.LANG, False),
-                           ("MWB mbH – " + self.LANG + ", Team Forderung", self.LANG + " (MWB)", True),
-                           (self.LANG + " (MWB), Vermietung", self.LANG, True), ("MUSTER BANK", "MUSTER STROM", False),
+        for x, y, soll in (("TBZ", self.LANG, True), ("TBZ " + self.LANG, self.LANG, True), ("ABC", self.LANG, False),
+                           ("TBZ GmbH – " + self.LANG + ", Team Service", self.LANG + " (TBZ)", True),
+                           (self.LANG + " (TBZ), Versand", self.LANG, True), ("MUSTER BANK", "MUSTER STROM", False),
                            ("Beispiel GmbH", "Beispiel AG", True), ("Muster Bank", "Muster Strom", False)):
             self.assertEqual(U._verwandt(x, y), soll, (x, y))
 

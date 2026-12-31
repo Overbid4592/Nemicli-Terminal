@@ -77,7 +77,7 @@ class Zuhause(unittest.TestCase):
         self.assertEqual([], Z.anstehend(date(2026, 3, 12)))
         self.assertEqual([(0, "Schalttag", 1)], Z.anstehend(date(2025, 2, 28)))
         self.assertEqual([(0, "Schalttag", 4)], Z.anstehend(date(2028, 2, 29)))
-        self.assertIn((1, "Geburtstag von NemiCLI", 1), Z.anstehend(date(2027, 6, 18)))
+        self.assertIn((1, "NemiCLI wurde erschaffen", 1), Z.anstehend(date(2027, 6, 18)))
         self.assertEqual([(1, "Erster Tag", 1)], Z.anstehend(date(2025, 3, 19)))
 
     def test_geschichte_waechst_und_liest_sich_von_vorn(self):

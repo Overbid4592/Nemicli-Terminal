@@ -4,7 +4,7 @@ version.py - Welche NemiCLI läuft hier eigentlich?  (/version, --version)
     VERSION     <Haupt>.<Neben>, von Hand: jede neue Funktion und jede ausgelieferte exe zählt eins weiter.
                 Nach x.99 folgt die nächste Hauptnummer mit .00. Eine weitere Build-Nummer gibt es nicht.
     STAND       Datum des Codes (Jahr.Monat.Tag)
-    GEBURTSTAG  Projektbeginn; daraus das Alter in /version und im Systemprompt
+    ERSCHAFFEN  Projektbeginn; steht in /version und im Systemprompt
 
 Aus dem Quelltext gestartet, steht der kurze Commit-Hash daneben.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 
 VERSION = "11.99 Alpha"
 STAND = "2026.12.31"
-GEBURTSTAG = _dt.date(2026, 6, 19)
+ERSCHAFFEN = _dt.date(2026, 6, 19)
 AUTHOR = "D. Hoffmann (Vibecoder)"
 BUILT_WITH = "Claude Opus 5.5 · Anthropic"
 
@@ -67,15 +67,15 @@ def kurz() -> str:
     return f"v{nummer()}"
 
 
-def alter_tage(heute: _dt.date | None = None) -> int:
-    """Tage seit GEBURTSTAG."""
-    return ((heute or _dt.date.today()) - GEBURTSTAG).days
+def entwicklung_tage(heute: _dt.date | None = None) -> int:
+    """Tage seit ERSCHAFFEN."""
+    return ((heute or _dt.date.today()) - ERSCHAFFEN).days
 
 
-def alter_text(heute: _dt.date | None = None) -> str:
-    """'19.06.2026 · heute 111 Tage alt'."""
-    n = alter_tage(heute)
-    return f"{GEBURTSTAG:%d.%m.%Y} · heute {n} {'Tag' if n == 1 else 'Tage'} alt"
+def entwicklung_text(heute: _dt.date | None = None) -> str:
+    """'19.06.2026 · seit 111 Tagen in Entwicklung'."""
+    n = entwicklung_tage(heute)
+    return f"{ERSCHAFFEN:%d.%m.%Y} · seit {n} {'Tag' if n == 1 else 'Tagen'} in Entwicklung"
 
 
 def label() -> str:
@@ -90,7 +90,7 @@ def report(model: str | None = None, persona: str | None = None) -> list[tuple[s
     """Zeilen für /version: (Bezeichnung, Wert)."""
     g = git_info()
     rows = [("Version", VERSION), ("Stand", STAND),
-            ("Geburtstag", alter_text()),
+            ("Erschaffen", entwicklung_text()),
             ("Entwickelt von", AUTHOR),
             ("Gebaut mit", BUILT_WITH)]
     if g["hash"]:

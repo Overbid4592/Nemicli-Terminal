@@ -232,7 +232,7 @@ def jahrestag(name: str, datum: str, text: str = "") -> Path:
 
 
 def jahrestage() -> list[tuple[date, str, Path | None]]:
-    """(Tag, Name, Datei) – dazu der Geburtstag von NemiCLI (ohne Datei)."""
+    """(Tag, Name, Datei) – dazu der Jahrestag von NemiCLI (ohne Datei)."""
     raus: list[tuple[date, str, Path | None]] = []
     for p in _dateien(JAHRESTAGE):
         if (m := _TAG_DATEI.match(p.stem)):
@@ -242,7 +242,7 @@ def jahrestage() -> list[tuple[date, str, Path | None]]:
                 continue
     try:
         import version
-        raus.append((version.GEBURTSTAG, "Geburtstag von NemiCLI", None))
+        raus.append((version.ERSCHAFFEN, "NemiCLI wurde erschaffen", None))
     except (ImportError, AttributeError):
         pass
     return raus
@@ -360,7 +360,7 @@ def prompt_hinweis() -> str:
 
 def start_zeilen() -> list[str]:
     """Für die Startseite: heutige Jahrestage und neue Zettel an den Nutzer."""
-    raus = [f"🎂 {_jahrestag_satz(*e)}" for e in anstehend(tage=0)]
+    raus = [f"🎉 {_jahrestag_satz(*e)}" for e in anstehend(tage=0)]
     if (n := len(zettel_neu("nutzer"))):
         raus.append(f"💌 {n} neue{'r' if n == 1 else ''} Zettel für dich  ·  /eigenes zettel")
     return raus

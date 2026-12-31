@@ -25,7 +25,7 @@ import wissensnetz
 try:
     import version as _VER
     _VERSION_ZEILE = (f"NemiCLI {_VER.VERSION} (Stand {_VER.STAND}); "
-                      f"Geburtstag von NemiCLI: {_VER.alter_text()}")
+                      f"NemiCLI wurde erschaffen am {_VER.entwicklung_text()}")
 except Exception:
     _VERSION_ZEILE = "NemiCLI"
 

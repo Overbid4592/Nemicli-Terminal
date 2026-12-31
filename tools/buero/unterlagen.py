@@ -295,8 +295,8 @@ _FORM = r"(?i)\b(gmbh|mbh|ag|kg|kgaa|se|ohg|ug|gbr|e\.?\s?v|co|und|der|die|das|f
 
 
 def _verwandt(a, b) -> bool:
-    """Derselbe Gläubiger: gleicher Name oder einer ist die Abkürzung des anderen („MWG“, „MWG Musterstädter
-    Wohnungs-Gesellschaft“ und „Musterstädter Wohnungs-Gesellschaft mbH“)."""
+    """Derselbe Gläubiger: gleicher Name oder einer ist die Abkürzung des anderen („TBZ“, „TBZ Testdorfer
+    Ballon-Zauberladen“ und „Testdorfer Ballon-Zauberladen GmbH“)."""
     if not _name(a) or not _name(b):
         return False
     if _name(a) == _name(b):
