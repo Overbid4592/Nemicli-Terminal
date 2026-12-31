@@ -86,6 +86,8 @@ def _gpu_vorbereitet(fn, args, kw):
     st = sys.modules.get("stimme")
     if st is not None:
         st.gpu_freigeben()                         # die Stimme lädt beim nächsten Satz neu
+    if (h := sys.modules.get("gehoer")) is not None:
+        h.gpu_freigeben()
     _ollama_freigeben()                            # Ollama lädt beim nächsten Chat selbst neu
     nt = sys.modules.get("neutrino")
     if nt is not None:

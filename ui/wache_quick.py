@@ -48,13 +48,19 @@ SCHUTZ = [
                                               "dazukommen.", "protokolle", ""),
     ("dl", "🔗", "Folgen-Netz", "Bewertet ganze Abläufe: welches Programm welches startet und was danach passiert.",
      "dl", ""),
+    ("agenten", "🕵️", "Agent-Wächter", "21 kleine Modelle, je drei pro Bereich, stimmen ab. Die KI sieht das Ergebnis als "
+                                        "Hinweis, einen eigenen Alarm gibt es nicht.", "agenten", ""),
     ("gefahrenrunde", "🩹", "Schwachstellen-Runde", "Schlägt einmal am Tag nach, welche Lücken gerade angegriffen "
                                                    "werden und ob deine Python-Pakete betroffen sind.",
      "gefahrenrunde", ""),
+    ("selbst_scannen", "⏱️", "Von selbst scannen", "Schnellscan alle 6 Stunden, Vollscan alle 7 Tage. Pausiert, solange "
+                                                  "ein Bild entsteht; ein eigener Zeitplan geht vor.", "selbst_scannen", "scans"),
     ("vollscan_plan", "🔍", "Vollscan nach Plan", "Durchsucht die Laufwerke zu den Zeiten, die du festgelegt hast.",
      "vollscan_plan", "scans"),
     ("ordnerwache", "📁", "Ordnerwache", "Bewacht ausgewählte Ordner, merkt sich jede Datei und isoliert "
                                        "Veränderungen.", "ordnerwache", "ordnerwache"),
+    ("nachpruefen", "🔁", "Unklares nachprüfen", "Sucht zu unklaren Alarmen selbst nach neuen Belegen und legt sie der "
+                                                "KI noch einmal vor.", "nachpruefen", ""),
     ("vorpruefer", "🧠", "Vorprüfer", "Ein kleines Modell auf diesem PC schließt einfache Fehlalarme selbst.", "",
      "vorpruefer"),
 ]
@@ -100,6 +106,15 @@ def _zeichen(name: str) -> str:
 # ---------------------------------------------------------------------------------------------- Ansichten
 
 
+def verlauf_ansicht(verlauf) -> list[dict]:
+    """Balken je Tag mit fertigem `anteil` (0 … 1) am stärksten Tag. In QML berechnet, lägen die neuen Zahlen kurz am
+    alten Höchstwert an, und die Balken schössen beim Öffnen über das ganze Fenster."""
+    tage = [{"tag": str(t.get("tag", "")), "alle": max(0, _zahl(t.get("alle"))), "offen": max(0, _zahl(t.get("offen")))}
+            for t in verlauf or [] if isinstance(t, dict)]
+    hoechst = max((t["alle"] for t in tage), default=0) or 1
+    return [{**t, "anteil": t["alle"] / hoechst} for t in tage]
+
+
 def lage_ansicht(lage: dict) -> dict:
     """Kopf links (Schild, Titel, Verlauf), Chips und Statuszeile aus dem Ereignis „lage“."""
     zahl = lage.get("zahl") or {}
@@ -133,8 +148,7 @@ def lage_ansicht(lage: dict) -> dict:
         vp.get("schritt") == "modell" and _zahl(vp.get("urteile")) >= _zahl(vp.get("noetig"), 1))
     return {
         "schild_farbe": schild, "schild_zeichen": zeichen, "titel": titel, "text": " · ".join(teile),
-        "verlauf": [{"tag": str(t.get("tag", "")), "alle": _zahl(t.get("alle")), "offen": _zahl(t.get("offen"))}
-                    for t in lage.get("verlauf") or [] if isinstance(t, dict)],
+        "verlauf": verlauf_ansicht(lage.get("verlauf")),
         "chips": chips,
         "wache_text": f"● {wache}",
         "wache_farbe": {"laeuft": "ok", "still": "warn", "aus": "fehler"}.get(str(lage.get("wache")), "dim"),
@@ -618,7 +632,7 @@ class Bruecke(QObject):
         self._gruppen_bauen()
         self._setzen(liste_leer="" if self.alarme else "Keine Alarme in dieser Ansicht. 🎉")
         if not self.alarme and not self.alarm:
-            self._leer("Keine Alarme in dieser Ansicht. 🎉")
+            self._leer("Sobald es hier einen Alarm gibt, steht alles dazu an dieser Stelle.")
 
     def _gruppen_bauen(self) -> None:
         self._gruppen.angleichen(gruppen_ansicht(self.alarme, self.offene, self.gewaehlt), "schluessel")

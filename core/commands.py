@@ -238,15 +238,17 @@ COMMAND_LIST: list[Cmd] = [
         "Programm-Ordner getrennt: so darf NemiCLI umziehen oder neu gebaut "
         "werden, ohne dass deine Daten das mitmachen. Es wird nichts gelöscht – "
         "beim Wechsel wird kopiert, das Original bleibt liegen."),
-    Cmd("/einrichten", "Einrichten 🧰: prüft, fragt, installiert Fehlendes · Modelle · venv-Fenster · Offline-Doku",
-        "[modelle · venv · doku …]",
-        "`venv` öffnet das Fenster mit dem venv für torch (früher /venv), `doku` lädt die Offline-Doku für den "
+    Cmd("/einrichten", "Einrichten 🧭: Seite im Controllcenter – Python, PyTorch, Pakete, Modelle mit einem Klick",
+        "[modelle · venv · doku · terminal]",
+        "🧭 Öffnet die Seite Einrichten im Controllcenter: sechs Schritte mit Stand (Python und venv, PyTorch, Pakete, "
+        "KI zum Reden, Modelle, Persönlichkeit). „Alles Empfohlene einrichten“ holt nach einer Bestätigung alles, was "
+        "fehlt, mit Fortschritt und Anhalten; Angefangenes geht später weiter. "
+        "`terminal` startet stattdessen den Ablauf hier im Terminal, `venv` öffnet das Fenster mit dem venv für torch (früher /venv), `doku` lädt die Offline-Doku für den "
         "Coding-Assistenten (früher /doku). "
-        "🧰 Prüft, was auf dem PC fehlt, und installiert es auf Wunsch selbst (Python, venv, Pakete). "
-        "torch installierst du selbst im venv-Fenster, das es dir öffnet (/venv). Ist das LoRA eines "
+        "Im Terminal installierst du torch selbst im venv-Fenster, das er dir öffnet (/venv). Ist das LoRA eines "
         "Gemma-Helfers mitgeliefert, wählst du am Anfang Gemma 4 E2B/E4B (Grundmodell Q4_K_M von unsloth, "
         "lädt /einrichten; braucht torch): Gemma fragt im Gespräch Anrede, Persönlichkeit und Cloud/lokal ab. "
-        "Sonst läuft der klassische Ablauf Schritt für Schritt. `/einrichten modelle` (auch am Ende der Einrichtung): "
+        "Sonst läuft der klassische Ablauf Schritt für Schritt. `/einrichten modelle`: "
         "die Modelle der Motoren freiwillig nachladen – Gedächtnis, Reranker, Bildbeschreiber, Stimme, Musik, "
         "Porträt – mit Lizenz und Größe vorab, aus der offiziellen Quelle, SHA-256 geprüft, direkt in "
         "den richtigen Ordner; Esc hält an, nochmal wählen setzt fort. Krea 2 nur als Hinweis (Ordner und "
@@ -495,13 +497,17 @@ COMMAND_LIST: list[Cmd] = [
         "Liste und Stand. Nach 2 Minuten ohne Bild wird er ganz entladen. 'restart': entladen und neu laden. "
         "'debug': Fehlerbericht nach Debugbericht/vision_bericht.txt. 'protokoll': welche Bilder beschrieben "
         "wurden – je Persönlichkeit; dasselbe Bild mit derselben Frage kommt von dort, ohne neu zu laden."),
-    Cmd("/voice", "Stimme 🔊: an (jede Antwort) · knopf (nur auf Anfrage) · aus · jetzt · text",
-        "[an|knopf|aus|jetzt|text]",
+    Cmd("/voice", "Stimme 🔊: an (jede Antwort) · knopf (nur auf Anfrage) · aus · jetzt · text · call",
+        "[an|knopf|aus|jetzt|text|call]",
         "🔊 Stimme der Persönlichkeit (Qwen3-TTS unter KI-Modelle/KI-Stimme/Stimmmodell/). 'an': jede Antwort wird vorgelesen, auf dem "
         "Bildschirm steht nur der Anfang. 'knopf' (Vorgabe): spricht nur auf Anfrage – '/voice jetzt' "
         "oder 🔊 unter einer Antwort im /gui-Fenster liest die Antwort einmal vor – und gibt den Grafikspeicher danach sofort frei. 'aus': bleibt aus, bis du "
         "wieder einschaltest; nichts lädt, auch nicht auf Wunsch der KI. '/voice text' zeigt die letzte Antwort "
-        "ganz, Esc stoppt das Sprechen."),
+        "ganz, Esc stoppt das Sprechen. '/voice call': 📞 freihändig reden wie am Telefon – kurze Pause = Satz fertig, sie "
+        "antwortet mit ihrer Stimme; das Mikrofon ist zu, während sie denkt und spricht. Die Sprache wird auf diesem PC "
+        "zu Text (Hörmodell unter KI-Modelle/KI-Stimme/Hoermodell/, /einrichten modelle). Ein grüner Punkt oben rechts auf dem Desktop blinkt, solange das Mikrofon offen ist. "
+        "Ende: Esc, „auflegen“ oder noch "
+        "einmal /voice call."),
     Cmd("/web", "Web-Allowlist zeigen/filtern · erlauben/sperren · key = Ollama-Suche · fremdseiten · schutz",
         "[wort · erlauben <seite> · sperren <seite> · eigen · key · fremdseiten frei|fragen|aus · "
         "schutz an|aus|aktualisieren · lokal [weg] <port>]",
@@ -630,8 +636,8 @@ COMMAND_LIST: list[Cmd] = [
         "je Stille, nie beim Tippen oder minimiert; sie darf auch still bleiben. ⏰ Aufträge: Sie stellt sich "
         "Wecker (erinnern) und schlägt Zeitplan-Aufträge vor; ist die Bühne offen, arbeitet sie ihre Wecker hier ab "
         "(mit denselben Werkzeugen und Freigaben wie im Terminal). Öffnest du die Bühne, erzählt sie von neuen "
-        "Zeitplan-Berichten seit deinem letzten Besuch (gehört zu „Von sich aus“). Ein Mikrofon-Eingang fehlt "
-        "noch – du schreibst, sie spricht."),
+        "Zeitplan-Berichten seit deinem letzten Besuch (gehört zu „Von sich aus“). Hier schreibst du, sie "
+        "spricht; mit dem Mikrofon geht es im Terminal (/voice call)."),
     Cmd("/musik", "Musik 🎵: Fenster für Songwünsche – die KI arbeitet Stil und Liedtext aus, dann komponieren",
         "",
         "🎵 Wunsch auf Deutsch eintippen (Länge, mit oder ohne Gesang). ✨ Ausarbeiten: die KI macht daraus einen "
@@ -1131,6 +1137,7 @@ UNTERMENUES: dict[str, list[tuple[str, str, str | None]]] = {
         ("aus", "Aus – bleibt aus, nichts lädt", None),
         ("jetzt", "🔊 Letzte Antwort einmal vorlesen", None),
         ("text", "📄 Letzte Antwort ganz lesen", None),
+        ("call", "📞 Gespräch – einfach reden, sie antwortet mit Stimme", None),
     ],
     "/zip": [
         ("", "📦 Stand: Modus, Zielordner", None),

@@ -17,6 +17,7 @@ import re
 from urllib.parse import urlsplit
 
 from .ereignisse import Ereignis
+from .folgen import KOPF, KOPF_WEITER, FolgenDetektor, Kettenbuch, Schritt, Vokabular
 from .merkmale import _SYSTEMORDNER, _erklaeren, _zeitmerkmale, entropie
 
 LERNBAR = ("ki_tat", "ki_prozess")              # Ereignisarten, die das Modell lernt und bewertet
@@ -156,6 +157,38 @@ def ort(e: Ereignis) -> str:
     if any(_unter(p, s.rstrip("\\")) for s in _SYSTEMORDNER):
         return "system"
     return "benutzer" if _unter(p, heim) else "fremd"
+
+
+PAUSE_S = 1800                                  # so lange ohne Tat: neue Kette
+KI_FENSTER = 32
+
+
+class KiKetten(Kettenbuch):
+    """Taten einer KI der Reihe nach, eine Kette je Sitzung. Zeichen: T:<art>|<ort>|<befehl oder werkzeug>."""
+
+    def schritte(self, e: Ereignis) -> list[Schritt]:
+        if e.aktion not in LERNBAR:
+            return []
+        name = ki_name(e).lower() or "?"
+        kette = ("ki", name, str((e.extra or {}).get("sitzung") or ""))
+        k = self._k.get(kette)
+        out = []
+        if k is None or e.zeit - k["zeit"] > PAUSE_S:
+            out += self._neu(kette, name, [KOPF, "S:" + name], [False, False])
+        out += self._anhaengen(kette, f"T:{art(e)}|{ort(e)}|{(befehl(e) or werkzeug(e)).lower()[:60]}")
+        self._k[kette]["zeit"] = e.zeit
+        return out
+
+
+class KiVokabular(Vokabular):
+    SPEZIAL = ("<leer>", KOPF, KOPF_WEITER, "S:~", "T:~", "?")
+    NAMEN = ("S:", "T:")
+
+
+class KiFolgen(FolgenDetektor):
+    KETTENBUCH = KiKetten
+    VOKABULAR = KiVokabular
+    SCHATTEN = "ki_folgen_schatten.log"
 
 
 def subjekt(e: Ereignis) -> str:

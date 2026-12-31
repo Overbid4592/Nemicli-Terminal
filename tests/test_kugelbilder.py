@@ -68,6 +68,20 @@ class KugelbilderTests(unittest.TestCase):
         else:
             sys.modules.pop("rembg", None)
 
+    def test_krea_nach_der_reihe_sofort_entladen(self):
+        krea = types.SimpleNamespace(im_ram=lambda: ["dit"], entladen=mock.Mock())
+        malen = KB._maler()
+        mitten = []
+        KB._maler = lambda: (lambda *a, **k: (mitten.append(krea.entladen.call_count), malen(*a, **k))[1])
+        with mock.patch.dict(sys.modules, {"krea": krea}):
+            KB.malen("Nemi", "small round robot", seed=1)
+            self.assertEqual([0, 0, 0, 0], mitten)            # mitten in der Reihe bleibt Krea geladen
+            krea.entladen.assert_called_once()
+            with mock.patch.object(KB, "freistellen", side_effect=RuntimeError("kaputt")), \
+                    self.assertRaises(RuntimeError):
+                KB.motive_malen("Nemi", ["gluecklich"])
+            self.assertEqual(2, krea.entladen.call_count)    # auch nach einem Abbruch
+
     def test_vermerk_nur_aus_eigenen_bildern(self):
         import bildsperre
         import bildstempel

@@ -701,6 +701,21 @@ class Speicher:
                                    "GROUP BY status", (regel, subjekt.lower())).fetchall()
         return {s: int(n) for s, n in rows}
 
+    def urteile_zu_sha(self, sha256: str, ohne: str = "") -> dict[tuple[str, str], int]:
+        """Urteile der KI und des Nutzers über Alarme zu genau dieser Datei: {(regel, status): anzahl}."""
+        if not re.fullmatch(r"[0-9a-f]{64}", str(sha256 or "")):
+            return {}
+        with self._lock:
+            rows = self._c.execute(
+                "SELECT regel, status, COUNT(*) FROM alarme WHERE messwerte LIKE ? AND id <> ? AND status IN "
+                f"('harmlos', 'echt', 'erledigt') AND urteil_von NOT IN {_AUTO_SQL} GROUP BY regel, status",
+                (f'%"sha256": "{sha256}"%', ohne)).fetchall()
+        aus: dict[tuple[str, str], int] = {}
+        for regel, status, n in rows:                  # erledigt = echter Fund, abgeschlossen
+            k = (regel, "echt" if status == "erledigt" else status)
+            aus[k] = aus.get(k, 0) + int(n)
+        return aus
+
     def letzter_alarm_zu(self, regel: str, subjekt: str) -> Alarm | None:
         """Der jüngste Alarm dieser Regel zu diesem Subjekt (jedes Urteil)."""
         with self._lock:

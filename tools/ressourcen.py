@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
-FREIGEBEN = ("chat", "bilder", "beschreiber", "stimme", "alles")
+FREIGEBEN = ("chat", "bilder", "beschreiber", "stimme", "gehoer", "alles")
 PROZESSE_MAX = 8
 
 
@@ -30,6 +30,8 @@ def geladen() -> list[dict]:
         raus.append({"art": "beschreiber", "name": "👁 Bildbeschreiber", "was": ""})
     if (s := _modul("stimme")) is not None and s.geladen():
         raus.append({"art": "stimme", "name": "🔊 Stimme", "was": ""})
+    if (h := _modul("gehoer")) is not None and h.geladen():
+        raus.append({"art": "gehoer", "name": "🎤 Zuhören", "was": ""})
     if (k := _modul("krea")) is not None and k.im_ram():
         raus.append({"art": "bilder", "name": "🎨 Krea 2", "was": ", ".join(k.im_ram())})
     if (m := _modul("bildmotoren.gemeinsam")) is not None and m.im_ram():
@@ -110,6 +112,8 @@ def freigeben(was: str) -> str:
         b.entladen()
     if was in ("stimme", "alles") and (s := _modul("stimme")) is not None:
         s.freigeben()
+    if was in ("gehoer", "alles") and (h := _modul("gehoer")) is not None:
+        h.freigeben()
     if was in ("bilder", "alles"):
         if (k := _modul("krea")) is not None:
             k.entladen()

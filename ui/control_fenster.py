@@ -35,6 +35,7 @@ import suchnah
 from design import FARBE, schrift
 from gui_fenster import Knopf, _dunkler_rahmen, app_vorbereiten, label
 from office_agent import FLUG_MS, Geistzeiger
+from einricht_seite import EinrichtSeite
 from netz_seite import NetzSeite
 from office_kugel import LICHTHOF, OfficeAI
 
@@ -53,7 +54,8 @@ _OFFEN: list = []                      # das aktuelle Fenster (nach dem Neuaufba
 SEITEN = {"start": 0, "befehl": 1, "gesundheit": 2, "system": 3, "modelle": 4, "terminal": 5, "tresor": 6, "sd": 7,
           "hub": 8, "rangliste": 9, "gesetzbuch": 10, "krea": 11, "loras": 12, "bereich": 13, "bild": 14,
           "kennzeichnung": 15, "nachbearbeitung": 16, "motoren": 17, "privatschutz": 18, "ressourcen": 19,
-          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23, "wissen": 24, "passt": 25, "netz": 26}
+          "office": 20, "freigaben": 21, "guthaben": 22, "krea_raw": 23, "wissen": 24, "passt": 25, "netz": 26,
+          "einrichten": 27}
 EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Kennzeichnung",
                    "nachbearbeitung": "✨ Nachbearbeitung", "motoren": "🧪 Weitere Motoren",
                    "privatschutz": "🕶 Privatschutz", "ressourcen": "🧮 Speicher & Ressourcen",
@@ -61,7 +63,7 @@ EINSTELL_SEITEN = {"bild": "⚙️ Bilder allgemein", "kennzeichnung": "🏷 Ken
                    "guthaben": "🎁 Guthaben", "krea_raw": "🎞 Krea 2 Raw", "wissen": "📇 Wissenskarten"}
 # Seiten, die beim Öffnen ihre Daten von der Sitzung holen ({"op": <id>})
 SEITEN_LADEN = ("gesundheit", "system", "modelle", "tresor", "sd", "hub", "rangliste", "gesetzbuch", "krea", "loras",
-                "passt", "netz")
+                "passt", "netz", "einrichten")
 BEREICH_SATZ = {"favoriten": "Deine Favoriten – die Befehle, die du im Terminal oft brauchst.",
                 "suche": "Treffer in allen Bereichen."}
 HUB_ALS_MODELL = {"chat": "/model", "bild": "/bildmodel", "sehen": "/vision"}    # „Als Modell wählen“ je Art
@@ -716,7 +718,7 @@ class GesundheitSeite(_Seite):
         self.fenster = fenster
         self.lay.addWidget(label("🩺 Gesundheit", 20, "text", fett=True))
         self.lay.addWidget(label("Feste Prüfungen – die KI erklärt sie und behebt nach deinem Ja.", 11, "dim"))
-        knoepfe = QHBoxLayout()
+        knoepfe = FlussLayout()                              # bricht im schmalen Fenster um
         neu = Knopf("Neu prüfen", "🔄", klein=True)
         neu.clicked.connect(lambda: self.fenster.senden({"op": "gesundheit"}))
         knoepfe.addWidget(neu)
@@ -731,7 +733,12 @@ class GesundheitSeite(_Seite):
                               "und der Vergleich zur letzten Messung. Bei Cloud-Modellen kostet das ein paar Token.")
         self.tempo.clicked.connect(self._tempotest)
         knoepfe.addWidget(self.tempo)
-        knoepfe.addStretch(1)
+        self.doktor = Knopf("Nemi-Doktor: an", "🩺", klein=True)
+        self.doktor.setToolTip("Zwei kleine lernende Modelle merken, wenn Speicher, Tempo oder Abläufe von NemiCLI anders "
+                               "sind als sonst. Sie ändern nichts und speichern nur Zahlen und Schrittnamen auf diesem PC.")
+        self.doktor_an = True
+        self.doktor.clicked.connect(lambda: self.fenster.senden({"op": "doktor", "an": not self.doktor_an}))
+        knoepfe.addWidget(self.doktor)
         self.lay.addLayout(knoepfe)
         self.liste = QVBoxLayout()
         self.liste.setSpacing(6)
@@ -747,6 +754,10 @@ class GesundheitSeite(_Seite):
         self.lay.addWidget(self.tempo_text)
         self.lay.addStretch(1)
         self.zeilen([{"bereich": "…", "stufe": "", "text": "wird geprüft"}])
+
+    def doktor_stand(self, an: bool) -> None:
+        self.doktor_an = an
+        self.doktor.setText(f"Nemi-Doktor: {'an' if an else 'aus'}")
 
     def _tempotest(self) -> None:
         self.fenster.senden({"op": "tempotest"})
@@ -3219,9 +3230,10 @@ class ControlFenster(QWidget):
         self.einstell = {k: EinstellSeite(self, k, t) for k, t in EINSTELL_SEITEN.items()}
         self.passt = PasstSeite(self)
         self.netz = NetzSeite(self, _feld_stil())
+        self.einrichten = EinrichtSeite(self)
         for s in (self.start, self.befehl, self.gesundheit, self.system, self.modelle, self.terminal, self.tresor,
                   self.sd, self.hub, self.rangliste, self.gesetzbuch, self.krea, self.loras, self.bereich,
-                  *self.einstell.values(), self.passt, self.netz):
+                  *self.einstell.values(), self.passt, self.netz, self.einrichten):
             self.stapel.addWidget(s)
         self.reiter = ReiterLeiste()
         self.reiter.gewaehlt.connect(self.nutzer_waehlt)
@@ -3824,6 +3836,7 @@ class ControlFenster(QWidget):
             self._rueckfrage(ev)
         elif t == "befunde" and isinstance(ev.get("befunde"), list):
             self.gesundheit.zeilen(ev["befunde"])
+            self.gesundheit.doktor_stand(bool(ev.get("doktor", True)))
         elif t == "system" and isinstance(ev.get("werte"), list):
             self.system.werte(ev["werte"])
         elif t == "modelle" and isinstance(ev.get("liste"), list):
@@ -3867,6 +3880,16 @@ class ControlFenster(QWidget):
             self.passt.setzen(ev)
         elif t == "netz" and isinstance(ev.get("notizen"), list):
             self.netz.setzen(ev)
+        elif t == "einrichten" and isinstance(ev.get("schritte"), list):
+            self.einrichten.setzen(ev)
+        elif t == "einrichten_lauf":
+            self.einrichten.lauf(ev)
+        elif t == "einrichten_ende":
+            self.einrichten.ende(ev)
+        elif t == "einrichten_fehler":
+            self.einrichten.hinweis(str(ev.get("text") or ""))
+        elif t == "seite_zeigen":
+            self.waehlen_id(str(ev.get("id") or "start"))
         elif t == "netz_meldung":
             self.netz.meldung.setText(str(ev.get("text") or ""))
         elif t == "lora_civitai":

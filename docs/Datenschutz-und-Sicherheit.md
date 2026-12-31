@@ -16,6 +16,10 @@ gewählten Modell ab:
 | Lokales Modell im eigenen GGUF-Motor, Ollama, LM Studio, Jan, llama.cpp-Server, vLLM | auf dem eigenen Rechner (Verbindungen nur zu `127.0.0.1`) |
 | Cloud-Modell (z. B. Anthropic, OpenAI, Google, Mistral) | beim jeweiligen Anbieter; es gelten dessen Datenschutz- und Nutzungsbedingungen |
 
+**Mikrofon (`/voice call`):** Offen ist es nur während eines Gesprächs, das der Nutzer selbst startet; ein grüner Punkt
+zeigt es an. Die Sprache wird auf dem eigenen Rechner in Text umgewandelt, die Aufnahme nicht gespeichert. Der Text geht
+wie eine getippte Nachricht an das gewählte Modell.
+
 Auch bei lokalen Modellen können einzelne Werkzeuge Verbindungen ins Internet aufbauen, etwa die Websuche
 (siehe [Abschnitt 4](#4-netzwerkverbindungen)).
 

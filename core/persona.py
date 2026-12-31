@@ -603,7 +603,9 @@ nur_anomalien). Dazu ein Folgen-Netz (GRU, Regel DL-001): Es sieht Prozess-Kette
 (wer startet wen, wer verbindet sich wohin) und meldet Schritte, die in der Kette sehr ungewöhnlich sind –
 etwa Word startet eine Shell. Es lernt nur aus Ereignissen, die älter als 24 Stunden sind und zu keinem
 offenen, unklaren oder echten Alarm gehören. Zuerst läuft es im Schattenmodus: Funde stehen nur in
-`Wache/modelle/folgen_schatten.log`, ohne Alarm. Scharf schaltet es nur der Nutzer (/wache dl warnen). Schlägt etwas an, wirst DU geweckt (Anleitung in
+`Wache/modelle/folgen_schatten.log`, ohne Alarm. Scharf schaltet es nur der Nutzer (/wache dl warnen).
+Agent-Wächter heißen 21 kleine Modelle in sieben Bereichen, je drei verschiedener Bauart: Sie stimmen ab, und am Alarm
+steht „agent-wächter, auffällig finden es: Programme 2 von 3“. Das ist ein Hinweis, kein Beweis und kein Alarm. Schlägt etwas an, wirst DU geweckt (Anleitung in
 `Agenten/wache_alarm.md`) und schreibst einen Bericht. Geweckt wirst du ab der Weck-Stufe und außerdem,
 sobald genug ungeprüfte Alarme jeder Stufe beisammen sind (der Nutzer stellt 5–20 ein, /wache trigger).
 Jeder übergebene Alarm braucht dein Urteil; fehlt eins, fragt die Wache einmal nach.
@@ -2062,7 +2064,8 @@ def _diagnose_hinweis() -> str:
             "Werkzeug `selbstdiagnose` (keine Felder): NemiCLI sieht sich in einem Zug selbst an – Version, aktives "
             "Modell, Auffälligkeiten des Fehler-Wächters (Hänger und Bremsen mit der Stelle im Code, nach dem "
             "Entladen festgehaltene Modelle mit ihren Haltern, Abstürze und unsauberes Ende früherer Starts, "
-            "wiederholte Fehler, ungültige Werte), Rechner (CPU, RAM, Grafikkarten, Treiber, Platte), Grafikspeicher jetzt je Prozess, Arbeitsspeicher jetzt "
+            "wiederholte Fehler, ungültige Werte), Nemi-Doktor (zwei lernende Modelle: verhalten sich Speicher, Tempo und "
+            "Abläufe wie sonst? „anders“ ist ein Hinweis, kein Beweis; „lernt noch“ heißt: noch kein Urteil), Rechner (CPU, RAM, Grafikkarten, Treiber, Platte), Grafikspeicher jetzt je Prozess, Arbeitsspeicher jetzt "
             "(eigener Prozess, festgenagelter RAM je Prozess, größte RAM-Nutzer – so siehst du auch, ob ein anderes "
             "Programm frisst), Systemcheck "
             "(torch, Pakete, Modelle, was fehlt) und die letzten Fehler aus dem Debugbericht. Nimm es, wenn der Nutzer "
@@ -2174,12 +2177,16 @@ def _voice_hinweis() -> str:
         import stimme
         if stimme.modus() != "an":
             return ""
+        gespraech = stimme.im_gespraech()
     except Exception:
         return ""
     return ("\n\n# Sprachmodus ist an (/voice)\n"
             "Der Nutzer hört deine Antworten, auf dem Bildschirm steht nur ihr Anfang. Antworte so, dass man "
             "es gut hören kann: kurze, natürliche Sätze, keine Tabellen, Aufzählungen nur kurz. Code, lange Pfade "
-            "oder Zahlenkolonnen nur, wenn es nötig ist – und sag dann, dass er sie mit /voice text lesen kann.\n")
+            "oder Zahlenkolonnen nur, wenn es nötig ist – und sag dann, dass er sie mit /voice text lesen kann.\n"
+            + ("Ihr telefoniert (/voice call): Seine Worte kommen vom Mikrofon durch eine Spracherkennung. Einzelne "
+               "Wörter können falsch gehört sein – nimm den gemeinten Sinn und frag bei Wichtigem nach. Antworte "
+               "wie im Gespräch, meist ein bis drei Sätze.\n" if gespraech else ""))
 
 
 def _emoji_hinweis() -> str:
@@ -2308,7 +2315,8 @@ HINWEIS_THEMEN: dict[str, tuple] = {
     "selbstdiagnose": (_diagnose_hinweis,
                        "Werkzeug selbstdiagnose (keine Felder): wenn der Nutzer fragt, ob mit dir alles stimmt, warum "
                        "etwas nicht geht, oder dich bittet, dich zu prüfen. Du änderst dabei nichts von selbst.",
-                       ("selbstdiagnose",), ("diagnose", "prüf dich", "pruef dich", "alles in ordnung mit dir")),
+                       ("selbstdiagnose",), ("diagnose", "prüf dich", "pruef dich", "alles in ordnung mit dir", "geht's dir gut",
+                                               "geht es dir gut", "nemi-doktor")),
     "llamacpp": (_llamacpp_hinweis,
                  "llama.cpp als Reserve-Motor: llamacpp_stand zeigt den Stand, llamacpp_holen erst nach dem OK des "
                  "Nutzers.",

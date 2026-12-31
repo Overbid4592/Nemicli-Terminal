@@ -360,7 +360,8 @@ def im_schutzrevier(pfad: str) -> bool:
 
 
 def signatur(exe: str, timeout: float = 12.0) -> dict:
-    """Authenticode-Signatur einer Datei: {status, signierer, gueltig, gecacht}.
+    """Authenticode-Signatur einer Datei: {status, signierer, gueltig, gecacht}; bei einer lesbaren Signatur dazu
+    `abdruck` (SHA-256 des Zertifikats).
 
     status: Valid, NotSigned, HashMismatch, NotTrusted, UntrustedRoot, NotSupportedFileFormat,
     UnknownError. UntrustedRoot (Signatur intakt, Wurzel unbekannt) zählt wie unsigniert – selbst
@@ -442,6 +443,9 @@ def _wintrust():
     wt.CryptCATCatalogInfoFromContext.argtypes = [w.HANDLE, ctypes.POINTER(KatalogDatei), w.DWORD]
     wt.CryptCATAdminReleaseCatalogContext.argtypes = [w.HANDLE, w.HANDLE, w.DWORD]
     wt.CryptCATAdminReleaseContext.argtypes = [w.HANDLE, w.DWORD]
+    c32.CertGetCertificateContextProperty.restype = w.BOOL
+    c32.CertGetCertificateContextProperty.argtypes = [ctypes.c_void_p, w.DWORD, ctypes.c_void_p,
+                                                      ctypes.POINTER(w.DWORD)]
     c32.CertGetNameStringW.restype = w.DWORD
     c32.CertGetNameStringW.argtypes = [ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.c_void_p,
                                        w.LPWSTR, w.DWORD]
@@ -452,30 +456,32 @@ def _wintrust():
     return _WT
 
 
-def _signierer(t: dict, zustand) -> str:
-    """Anzeigename des Signierers aus dem Prüfzustand (CN des ersten Zertifikats)."""
+def _signierer(t: dict, zustand) -> tuple[str, str]:
+    """(Anzeigename, SHA-256) des ersten Zertifikats aus dem Prüfzustand."""
     ct = t["ct"]
     daten = t["wt"].WTHelperProvDataFromStateData(zustand)
     if not daten:
-        return ""
+        return "", ""
     sgnr = t["wt"].WTHelperGetProvSignerFromChain(daten, 0, False, 0)
     if not sgnr:
-        return ""
+        return "", ""
     # CRYPT_PROVIDER_SGNR: DWORD cbStruct, FILETIME, DWORD csCertChain (@12), Zeiger pasCertChain (@16)
     anzahl = ct.c_uint32.from_address(sgnr + 12).value
     kette = ct.c_void_p.from_address(sgnr + 16).value
     if not anzahl or not kette:
-        return ""
+        return "", ""
     zert = ct.c_void_p.from_address(kette + 8).value      # CRYPT_PROVIDER_CERT.pCert
     if not zert:
-        return ""
+        return "", ""
     puffer = ct.create_unicode_buffer(256)
     t["c32"].CertGetNameStringW(zert, 4, 0, None, puffer, 256)   # CERT_NAME_SIMPLE_DISPLAY_TYPE
-    return puffer.value.strip()
+    summe, n = (ct.c_ubyte * 32)(), t["w"].DWORD(32)
+    ok = t["c32"].CertGetCertificateContextProperty(zert, 107, summe, ct.byref(n))   # CERT_SHA256_HASH_PROP_ID
+    return puffer.value.strip(), bytes(summe).hex() if ok and n.value == 32 else ""
 
 
-def _vertrauen(t: dict, info, art: int) -> tuple[int, str]:
-    """WinVerifyTrust ohne Oberfläche und ohne Netzabruf -> (Ergebnis, Signierer)."""
+def _vertrauen(t: dict, info, art: int) -> tuple[int, str, str]:
+    """WinVerifyTrust ohne Oberfläche und ohne Netzabruf -> (Ergebnis, Signierer, Zertifikat-Fingerabdruck)."""
     ct = t["ct"]
     d = t["TrustDaten"]()
     d.cbStruct = ct.sizeof(d)
@@ -486,17 +492,17 @@ def _vertrauen(t: dict, info, art: int) -> tuple[int, str]:
     d.dwStateAction = 1                    # WTD_STATEACTION_VERIFY
     d.dwProvFlags = 0x10 | 0x1000          # keine Sperrlisten, nur Cache – nichts aus dem Netz
     ergebnis = t["wt"].WinVerifyTrust(None, ct.byref(t["aktion"]), ct.byref(d)) & 0xFFFFFFFF
-    name = ""
+    name = abdruck = ""
     try:
         if d.hWVTStateData:
-            name = _signierer(t, d.hWVTStateData)
+            name, abdruck = _signierer(t, d.hWVTStateData)
     finally:
         d.dwStateAction = 2                # WTD_STATEACTION_CLOSE
         t["wt"].WinVerifyTrust(None, ct.byref(t["aktion"]), ct.byref(d))
-    return ergebnis, name
+    return ergebnis, name, abdruck
 
 
-def _katalog(t: dict, pfad: str) -> tuple[int, str] | None:
+def _katalog(t: dict, pfad: str) -> tuple[int, str, str] | None:
     """Windows-Dateien sind oft nicht selbst signiert, sondern über einen Katalog."""
     import msvcrt
     ct, w, wt = t["ct"], t["w"], t["wt"]
@@ -550,15 +556,15 @@ def _pruefen(exe: str, timeout: float) -> dict:
         info = t["DateiInfo"]()
         info.cbStruct = t["ct"].sizeof(info)
         info.pcwszFilePath = exe
-        ergebnis, name = _vertrauen(t, info, 1)
+        ergebnis, name, abdruck = _vertrauen(t, info, 1)
         if ergebnis in _KEINE_SIGNATUR:
             aus_katalog = _katalog(t, exe)
             if aus_katalog is not None:
-                ergebnis, name = aus_katalog
+                ergebnis, name, abdruck = aus_katalog
     except Exception:
         return {"status": "unbekannt", "signierer": "", "gueltig": False}
     status = _STATUS.get(ergebnis, "UnknownError")
-    return {"status": status, "signierer": name, "gueltig": status == "Valid"}
+    return {"status": status, "signierer": name, "gueltig": status == "Valid", "abdruck": abdruck}
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +653,22 @@ def in_installation(pfad: str) -> bool:
         return False
 
 
+def _nachweis(pfad: str) -> dict | None:
+    """Signierter Nachweis einer Bauprobe neben der exe (nachweis.py), None ohne einen."""
+    try:
+        from .nachweis import pruefen
+        return pruefen(pfad)
+    except Exception:
+        return None
+
+
+def gleicht_installierter(name: str, sha256: str) -> bool:
+    """Hat die gleichnamige exe dieser Installation genau diese Prüfsumme?"""
+    if name.lower() not in EIGENE_EXE or not sha256:
+        return False
+    return sha256_datei(os.path.join(installationsordner(), name)) == sha256
+
+
 def eigene_summe(pfad: str) -> str:
     """Abgleich einer NemiCLI-exe mit der SHA256SUMS.txt neben ihr. Leer bei anderen Dateien oder ohne Liste.
     Liste und exe kommen aus demselben Setup: Der Abgleich belegt die installierte Fassung, die Echtheit belegt
@@ -654,6 +676,8 @@ def eigene_summe(pfad: str) -> str:
     p = Path(str(pfad or ""))
     if p.name.lower() not in EIGENE_EXE:
         return ""
+    if not in_installation(pfad) and gleicht_installierter(p.name, sha256_datei(str(p))):
+        return "die exe ist bytegleich mit der installierten (SHA-256); Dateien daneben belegt das nicht"
     try:
         text = (p.parent / SUMMEN_DATEI).read_text("utf-8", errors="replace")[:20_000]
     except OSError:
@@ -699,10 +723,17 @@ def signatur_zeile(exe: str) -> str:
             from .ausweis import angemeldete_exe
             name = Path(str(exe)).name.lower()
             eigen = (name == "nemicli-setup.exe" or name.startswith("nemicli-setup-")
-                     or name in EIGENE_EXE and (in_installation(exe) or angemeldete_exe(exe)))
-            return ("signiert: NemiCLI (selbst erstellt) · " + ort if eigen else
+                     or name in EIGENE_EXE and in_installation(exe))
+            probe = _nachweis(exe) if not eigen and name in EIGENE_EXE else None
+            zusatz = ""
+            if probe is not None:
+                from .nachweis import satz
+                zusatz = f" · {satz(probe)}"
+            # Ein ungültiger Nachweis wiegt schwerer als die Anmeldung.
+            eigen = eigen or (probe["gueltig"] if probe is not None else name in EIGENE_EXE and angemeldete_exe(exe))
+            return (f"signiert: NemiCLI (selbst erstellt) · {ort}{zusatz}" if eigen else
                     "VORSICHT: fremde Datei mit dem selbst erstellten NemiCLI-Zertifikat signiert – "
-                    f"das darf nur NemiCLI selbst tragen · {ort}")
+                    f"das darf nur NemiCLI selbst tragen · {ort}{zusatz}")
         return f"signiert: {s['signierer'] or 'gültig, Aussteller unbekannt'} · {ort}"
     if s["status"] == "NotSigned":
         return f"NICHT signiert · {ort}"

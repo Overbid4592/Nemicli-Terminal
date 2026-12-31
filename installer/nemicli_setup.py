@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 import aufspielen as A
+import windowseintrag as W
 
 
 def _buendel() -> Path:
@@ -96,13 +97,16 @@ def fenster() -> int:
             lay.addWidget(ort)
             lay.addStretch(1)
             hinweis = QtWidgets.QLabel("Ersetzt werden nur die Programmteile (NemiCLI.exe, NemiCLIc.exe, NemiCLIT2, "
-                                       "chrome-erweiterung). venv, Modelle, Config und Daten im Ordner bleiben.")
+                                       "chrome-erweiterung, Deinstallierer). venv, Modelle, Config und Daten im Ordner bleiben.")
             hinweis.setWordWrap(True)
             hinweis.setObjectName("leise")
             lay.addWidget(hinweis)
             self.verknuepfung = QtWidgets.QCheckBox("Verknüpfung auf dem Desktop anlegen")
             self.verknuepfung.setChecked(True)
             lay.addWidget(self.verknuepfung)
+            self.pfad = QtWidgets.QCheckBox("In jedem Terminal mit „nemicli“ starten (PATH)")
+            self.pfad.setChecked(True)
+            lay.addWidget(self.pfad)
             self.balken = QtWidgets.QProgressBar()
             self.balken.hide()
             lay.addWidget(self.balken)
@@ -160,12 +164,27 @@ def fenster() -> int:
                 return
             self.balken.setValue(100)
             text = f"✅ Fertig: NemiCLI {self.build} liegt in {self.ziel}."
+            if not self.inst.build:
+                A.neu_merken(self.ziel)
             if self.verknuepfung.isChecked():
                 try:
                     A.verknuepfung(self.ziel / "NemiCLI.exe")
                     text += "\nDie Verknüpfung liegt auf dem Desktop."
                 except OSError as exc:
                     text += f"\n⚠ Verknüpfung ging nicht: {exc}"
+            try:
+                W.apps_eintragen(self.ziel, self.build, A.programm_bytes(self.ziel))
+                text += "\nDeinstallieren: Windows-Einstellungen → Apps → NemiCLI."
+            except OSError as exc:
+                text += f"\n⚠ Eintrag unter „Apps“ ging nicht: {exc}"
+            try:
+                if self.pfad.isChecked():
+                    W.pfad_eintragen(self.ziel)
+                    text += "\nIn einem neuen Terminal startet „nemicli“ das Programm."
+                else:
+                    W.pfad_entfernen(self.ziel)
+            except OSError as exc:
+                text += f"\n⚠ PATH ging nicht: {exc}"
             self.meldung.setText(text)
             self.los.setText("NemiCLI starten")
             self.los.setEnabled(True)

@@ -1,6 +1,7 @@
 """Wache-Fenster in Qt Quick: Ansichten, Brücke (Klicks -> Aufträge, Ereignisse -> Stand) und QML ohne Warnung."""
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -271,6 +272,48 @@ class Fenster(unittest.TestCase):
             self.assertEqual(f.warnungen, [])
             wurzel = f.ansicht.rootObject()
             self.assertTrue(wurzel.property("hatSteckbrief"))
+        finally:
+            f.close()
+            f.deleteLater()
+
+    def test_balken_bleiben_beim_oeffnen_in_ihrer_karte(self):
+        def balken(o):
+            for c in o.childItems():
+                if c.property("radius") == 3 and c.x() == 3 and c.metaObject().className().startswith("QQuickRectangle"):
+                    yield c.height()
+                yield from balken(c)
+        f = WQ.WacheQuickFenster()
+        try:
+            f.show()
+            APP.processEvents()
+            for faktor in (9, 1):                                       # erst viele, dann wenige Alarme
+                f.bruecke.ereignis({"t": "lage", "verlauf": [{"tag": str(i), "alle": 40 + i * faktor} for i in range(14)]})
+                ende, hoehen = time.time() + 0.8, []
+                while time.time() < ende:
+                    hoehen += balken(f.ansicht.rootObject())
+                    APP.processEvents()
+                    time.sleep(0.01)
+                self.assertGreater(len(hoehen), 14)
+                self.assertLessEqual(max(hoehen), 70.5)
+                self.assertGreaterEqual(min(hoehen), 0)
+            self.assertEqual(f.warnungen, [])
+        finally:
+            f.close()
+            f.deleteLater()
+
+    def test_verlauf_anteile(self):
+        self.assertEqual([], WQ.verlauf_ansicht(None))
+        self.assertEqual([0, 0], [t["anteil"] for t in WQ.verlauf_ansicht([{"alle": 0}, {}])])
+        self.assertEqual([0.5, 1], [t["anteil"] for t in WQ.verlauf_ansicht([{"alle": 5}, {"alle": 10}])])
+
+    def test_grund_ist_nie_weiss_und_leere_liste_steht_nur_einmal(self):
+        f = WQ.WacheQuickFenster()
+        try:
+            self.assertEqual(WQ.FARBE["grund"].lower(), f.ansicht.quickWindow().color().name().lower())
+            f.bruecke.liste_setzen([])
+            z = f.bruecke._zustand
+            self.assertTrue(z["liste_leer"] and z["leer"])
+            self.assertNotEqual(z["liste_leer"], z["leer"])
         finally:
             f.close()
             f.deleteLater()

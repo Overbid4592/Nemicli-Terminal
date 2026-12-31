@@ -13,6 +13,7 @@ KI-Modelle/
 ├─ KI-Vision/Sehmodell/           Bildbeschreiber (.gguf + mmproj)
 ├─ KI-Bild/BildgenKI/             Krea 2 (Ordner Krea2) und weitere Bild-Modelle
 ├─ KI-Stimme/Stimmmodell/         Qwen3-TTS
+├─ KI-Stimme/Hoermodell/          Whisper (Zuhören)
 ├─ KI-Musik/Musikmodell/          ACE Music V1 Flash, ACE-Step 1.5
 ├─ KI-Gedaechtnis/Suchmodell/     Embedding fürs Gedächtnis (Sortiermodell/: Reranker)
 ├─ KI-Portraet/Portraetmodell/    LivePortrait

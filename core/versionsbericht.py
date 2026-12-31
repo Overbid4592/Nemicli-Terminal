@@ -13,6 +13,45 @@ ANZAHL = 6                       # so viele Versionen zeigt der Bericht
 
 # (Version, Titel, Text) – neueste zuerst
 EINTRAEGE: list[tuple[str, str, str]] = [
+    ("11.99", "🛡 Erster Vollscan, Anbieter-Liste vollständig",
+     "Unter /model → „Cloud-Anbieter hinzufügen“ stehen jetzt alle Anbieter, auch die mit vorhandenem Schlüssel (z. B. "
+     "Ollama Cloud, oben mit ✅). Dort wählt der Nutzer ein Modell oder trägt einen anderen API-Key ein. Nach einer Neuinstallation macht die Wache "
+     "einmalig einen Vollscan, sobald Einrichten fertig ist; Schnellscans kommen danach. Entsteht ein Bild, pausiert der Scan."),
+    ("11.98", "🧹 Deinstallieren, Apps und PATH",
+     "NemiCLI steht in den Windows-Einstellungen unter Apps und lässt sich dort deinstallieren; der Nutzer wählt, ob private "
+     "Daten und KI-Modelle bleiben. In einem neuen Terminal startet „nemicli“ das Programm, wenn er den Haken im Setup "
+     "gelassen hat. Du deinstallierst nie selbst, das macht nur er."),
+    ("11.97", "🩺 Nemi-Doktor",
+     "Zwei kleine lernende Modelle merken, wenn Speicher, Tempo oder Abläufe von NemiCLI anders sind als sonst. Der Stand "
+     "steht im Controllcenter unter Gesundheit und im Werkzeug selbstdiagnose. „Lernt noch“ heißt: noch kein Urteil. "
+     "„Anders als sonst“ ist ein Hinweis, kein Beweis."),
+    ("11.96", "🕵️ 21 Agent-Wächter",
+     "In der Wache stimmen 21 kleine lernende Modelle ab, je drei in sieben Bereichen. Am Alarm steht dann zum Beispiel "
+     "„Programme 2 von 3“: ein Hinweis, kein Beweis. Nach dem Update lernen sie erst. Das Wache-Fenster öffnet ohne "
+     "Riesenbalken."),
+    ("11.95", "🛡 Die Wache scannt von selbst",
+     "Die Wache startet Schnellscan (alle 6 Stunden) und Vollscan (alle 7 Tage) selbst, nie während eines Spiels. Am Schild "
+     "neben der Uhr kann der Nutzer per Rechtsklick Scans starten und anhalten oder „Jetzt überprüfen“ wählen. Das "
+     "Ergebnis der Überprüfung bekommst du als Nachricht und erzählst es ihm kurz."),
+    ("11.94", "🛡 Der Wächter arbeitet selbstständiger",
+     "Die Wache sammelt Belege zu jedem Alarm selbst und legt unklare Alarme der KI noch einmal vor, sobald ein neuer "
+     "Beleg auftaucht. Testkopien von NemiCLI lassen sich über einen signierten Nachweis als echt erkennen."),
+    ("11.93", "🧭 Einrichten mit einem Klick",
+     "Im Controllcenter gibt es die Seite Einrichten: sechs Schritte mit Stand (Python und venv, PyTorch, Pakete, KI zum "
+     "Reden, Modelle, Persönlichkeit), dazu alle Modelle der Motoren mit Größe, Lizenz und Laden-Knopf. Fehlt dem Nutzer "
+     "etwas, etwa die Stimme oder das Hörmodell, schick ihn dorthin: /einrichten öffnet die Seite. Installieren und laden "
+     "kann nur er mit seinem Klick. PyTorch installiert sich dort selbst."),
+    ("11.92", "📞 Freihändig reden mit /voice call",
+     "/voice call startet ein Gespräch wie am Telefon: Der Nutzer redet, eine kurze Pause schließt den Satz ab, du "
+     "antwortest mit deiner Stimme. Starten kann es nur der Nutzer; Esc oder „auflegen“ beendet es. Ein grüner Punkt auf "
+     "dem Desktop zeigt das offene Mikrofon. Das Hörmodell (Whisper) rechnet nur auf diesem PC. Beides, "
+     "Gespräch und Hörmodell, steht auch im Controllcenter unter Stimme & Musik. "
+     "Rückfragen beantwortet der Nutzer weiter von Hand."),
+    ("11.91", "🧰 Installations-Assistent, schlankere exe",
+     "Hinter /einrichten steht jetzt der Installations-Assistent: feste Menüs, auf Wunsch führt Gemma 4 das Gespräch. "
+     "Lange, ungewöhnliche Texte halten NemiCLI nicht mehr auf. Kommt über einen Befehl oder eine Hintergrund-Aufgabe Inhalt aus dem Netz, "
+     "gilt die Netz-Sperre sofort. /update bietet ein Paket erst an, wenn die anderen es vertragen; klemmt das Freistellen "
+     "bei /kugel malen, steht der echte Grund in der Meldung."),
     ("11.90", "⚡ Kugel und Terminal laufen flüssig",
      "Die Kugel ruckelt nicht mehr: Die Wache liest laufende Prozesse jetzt in einer schnellen Abfrage und braucht dafür "
      "kaum noch Rechenzeit. Das Terminal-Fenster liest Ausgaben etwa fünfmal so schnell ein und hat als Vorgabe eine "

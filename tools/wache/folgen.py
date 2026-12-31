@@ -46,6 +46,7 @@ import numpy as np
 from . import ausweis
 from .ereignisse import NETZ, PROZESS, Ereignis
 from .gru import GRU
+from .schrittzaehler import Gewohnheit, Zaehler, besitzer_ids
 
 KOPF, KOPF_LIEF, KOPF_WEITER = "^", "^?", "^+"
 FENSTER = 64
@@ -242,6 +243,40 @@ def _ueberraschungen(netz: GRU, folgen: list[tuple[list[int], list[bool]]]) -> l
     return out
 
 
+PROBE_FOLGEN = 300
+
+
+def _probe(netz: GRU, referenz: np.ndarray, partner: tuple, folgen, zeichen: int, ab: float = 0.995) -> dict:
+    """Finden die drei einen vertauschten Schritt? In zurückgehaltenen Folgen wird je ein Schritt durch einen
+    zufälligen anderen ersetzt. Anteile {gefunden, fehlalarm} je Modell und für die Mehrheit (zwei von drei)."""
+    r = np.random.default_rng(7)
+    treffer = {"echt": [], "falsch": []}
+    for ids, bewerten in folgen[:PROBE_FOLGEN]:
+        stellen = [i for i in range(1, len(ids)) if bewerten[i]]
+        if not stellen or zeichen < 3:
+            continue
+        stelle, h, p = int(r.choice(stellen)), netz.anfang(), [m.anfang() for m in partner]
+        for i, z in enumerate(ids[:stelle + 1]):
+            if i == stelle:
+                fremd = int(r.integers(1, zeichen))
+                while fremd == z:
+                    fremd = int(r.integers(1, zeichen))
+                verteilung = netz.verteilung(h)[0]
+                for art, x in (("falsch", z), ("echt", fremd)):
+                    u = -math.log(max(float(verteilung[x]), 1e-12))
+                    s = [np.searchsorted(referenz, u, side="left") / max(1, len(referenz)) >= ab]
+                    s += [m.rang(b, x) >= ab for m, b in zip(partner, p)]
+                    treffer[art].append([*s, sum(s) >= 2])
+            h = netz.schritt(h, z)
+            p = [m.weiter(b, z) for m, b in zip(partner, p)]
+    if not treffer["echt"]:
+        return {}
+    namen = ("folgen", "zaehler", "gewohnheit", "mehrheit")
+    return {name: {"gefunden": round(float(np.mean([t[i] for t in treffer["echt"]])), 3),
+                   "fehlalarm": round(float(np.mean([t[i] for t in treffer["falsch"]])), 3)}
+            for i, name in enumerate(namen)}
+
+
 # ---------------------------------------------------------------- Versionen
 
 def versionen(ordner: Path) -> list[Path]:
@@ -347,6 +382,10 @@ class FolgenDetektor:
         self.referenz: np.ndarray | None = None
         self.kettenbuch = self.KETTENBUCH(fenster)
         self._h: dict[tuple, np.ndarray] = {}
+        self.agenten = True                            # Zähler und Gewohnheit mitlernen und mitbewerten (nur Beleg)
+        self._partner: tuple = ()
+        self._ph: dict[tuple, list] = {}
+        self.partner_raenge: tuple[float, float] | None = None     # zum zuletzt bewerteten Ereignis
         self.version = ""
         self.kopf: dict = {}
         self.bewertet = 0
@@ -373,17 +412,22 @@ class FolgenDetektor:
     def bewerten(self, e: Ereignis) -> tuple[float, str]:
         """(Score, Beschreibung des überraschendsten Schritts). Score 0 = nichts bewertet."""
         with self._lock:
+            self.partner_raenge = None
             schritte = self.kettenbuch.schritte(e)
             netz, vok = self.netz, self.vokabular
+            partner = self._partner if self.agenten else ()
+            hoechste = [0.0] * len(partner)
             if netz is None or vok is None:
                 return 0.0, ""
             best, beschreibung = 0.0, ""
             for s in schritte:
                 if s.ende:
                     self._h.pop(s.kette, None)
+                    self._ph.pop(s.kette, None)
                     continue
+                ph = None if s.neu else self._ph.get(s.kette)
                 if s.neu:
-                    h, gefuettert = netz.anfang(), False
+                    h, gefuettert, ph = netz.anfang(), False, [m.anfang() for m in partner]
                 elif s.kette in self._h:
                     h, gefuettert = self._h[s.kette], True
                 else:
@@ -396,11 +440,21 @@ class FolgenDetektor:
                         if score > best:
                             name = self.kettenbuch.name(s.kette) or _name(e.prozess)
                             best, beschreibung = score, f"{name}: {z} (p={p:.4f})"
+                        if ph and len(ph) == len(partner):
+                            hoechste = [max(a, m.rang(b, i)) for a, m, b in zip(hoechste, partner, ph)]
+                    if ph and len(ph) == len(partner):
+                        ph = [m.weiter(b, i) for m, b in zip(partner, ph)]
                     h = netz.schritt(h, i)
                     gefuettert = True
                 self._h[s.kette] = h
+                if ph and partner:
+                    self._ph[s.kette] = ph
+                else:
+                    self._ph.pop(s.kette, None)
             if best:
                 self.bewertet += 1
+                if partner:
+                    self.partner_raenge = (hoechste[0], hoechste[1])
             return best, beschreibung
 
     def ist_auffaellig(self, score: float) -> bool:
@@ -452,19 +506,29 @@ class FolgenDetektor:
         if len(ref) < 200:
             ref += _ueberraschungen(netz, lern)
         referenz = np.sort(np.asarray(ref, dtype=np.float64))
+        partner = ()
+        if self.agenten:
+            wer = besitzer_ids(vok.zeichen)
+            partner = tuple(k(len(vok), wer).lernen(lern).eichen(pruef) for k in (Zaehler, Gewohnheit))
+        probe = _probe(netz, referenz, partner, pruef, len(vok)) if partner else {}
         sekunden = round(time.perf_counter() - start, 1)
         alle = versionen(self.ordner)
         nummer = int(alle[-1].stem[1:]) + 1 if alle else 1
         kopf = {"zuletzt": time.time(), "folgen": len(folgen), "ereignisse": len(ereignisse),
                 "vokabular": len(vok), "verlust": round(verlauf[-1], 4), "epochen": len(verlauf),
-                "sekunden": sekunden, "referenz": len(referenz)}
+                "sekunden": sekunden, "referenz": len(referenz), "probe": probe}
         name = f"v{nummer:04d}"
-        self._speichern(name, netz, vok, referenz, kopf)
+        self._speichern(name, netz, vok, referenz, kopf, partner)
         with self._lock:
-            self._uebernehmen(name, netz, vok, referenz, kopf)
+            self._uebernehmen(name, netz, vok, referenz, kopf, partner)
         return {"ok": True, "version": name, **kopf}
 
-    def _uebernehmen(self, name, netz, vok, referenz, kopf) -> None:
+    @property
+    def agenten_bereit(self) -> bool:
+        return bool(self.agenten and self.trainiert and self._partner)
+
+    def _uebernehmen(self, name, netz, vok, referenz, kopf, partner=()) -> None:
+        self._partner, self._ph = tuple(partner), {}
         self.netz, self.vokabular, self.referenz = netz, vok, referenz
         self.version, self.kopf = name, dict(kopf)
         self.kettenbuch = self.KETTENBUCH(self.fenster)     # Zustände gehören zum alten Netz
@@ -472,10 +536,11 @@ class FolgenDetektor:
 
     # -------------------------------------------------------------- Speichern
 
-    def _speichern(self, name: str, netz: GRU, vok: Vokabular, referenz: np.ndarray, kopf: dict) -> None:
+    def _speichern(self, name: str, netz: GRU, vok: Vokabular, referenz: np.ndarray, kopf: dict,
+                   partner=()) -> None:
         self.ordner.mkdir(parents=True, exist_ok=True)
         z = {"kopf": kopf, "netz": netz.zustand(), "vokabular": vok.zeichen,
-             "referenz": referenz.tolist(), "fenster": self.fenster}
+             "referenz": referenz.tolist(), "fenster": self.fenster, "partner": [m.zustand() for m in partner]}
         tmp = self.ordner / f"{name}.tmp"
         daten = json.dumps(z).encode("utf-8")
         tmp.write_bytes(daten)
@@ -506,10 +571,11 @@ class FolgenDetektor:
             if len(vok) != netz.V:
                 return False
             referenz = np.asarray(z["referenz"], dtype=np.float64)
+            partner = tuple(k.aus_zustand(p) for k, p in zip((Zaehler, Gewohnheit), z.get("partner") or ()))
         except (OSError, ValueError, KeyError, TypeError):
             return False
         with self._lock:
-            self._uebernehmen(name, netz, vok, referenz, z.get("kopf", {}))
+            self._uebernehmen(name, netz, vok, referenz, z.get("kopf", {}), partner)
         return True
 
     def _siegel_ok(self, daten: bytes, pfad: Path) -> bool:
@@ -546,6 +612,7 @@ class FolgenDetektor:
         with self._lock:
             self.netz = self.vokabular = self.referenz = None
             self.version, self.kopf = "", {}
+            self._partner, self._ph, self.partner_raenge = (), {}, None
             self.kettenbuch = self.KETTENBUCH(self.fenster)
             self._h = {}
             self.bewertet = self.auffaellig = 0
@@ -559,4 +626,5 @@ class FolgenDetektor:
         return {"trainiert": self.trainiert, "version": self.version, "schwelle": self.schwelle,
                 "bewertet": self.bewertet, "auffaellig": self.auffaellig, "pausiert": pausiert(self.ordner),
                 "ketten": len(self.kettenbuch), **{k: self.kopf.get(k) for k in
-                                                   ("zuletzt", "folgen", "vokabular", "verlust", "sekunden")}}
+                                                   ("zuletzt", "folgen", "vokabular", "verlust", "sekunden",
+                                                    "probe")}}

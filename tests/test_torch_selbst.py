@@ -1,4 +1,5 @@
-"""torch installiert der Nutzer selbst im venv-Fenster (/venv): /einrichten und /update zeigen nur den Befehl."""
+"""torch im Terminal: /einrichten terminal und /update zeigen nur den Befehl fürs venv-Fenster (/venv). Installiert wird es
+nur auf der Seite 🧭 Einrichten (tests/test_einrichtseite.py)."""
 
 import sys
 import unittest
@@ -36,7 +37,6 @@ class Befehl(unittest.TestCase):
 
 class Einrichten(unittest.TestCase):
     def test_torch_schritt_nur_hinweis(self):
-        self.assertNotIn("torch", wizard.ERLEDIGER)
         with patch.object(wizard.S, "gpu_info", lambda: {"vendor": "nvidia"}), \
                 patch.object(wizard.syscheck, "compute_cap", lambda: "12.0"), \
                 patch.object(syscheck, "_wheel_for", lambda cap: ("cu132", "Blackwell")),                 patch.object(syscheck, "installierter_bau", lambda: 0.0):

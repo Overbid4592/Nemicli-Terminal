@@ -26,7 +26,7 @@ from . import DB_PFAD, MODELL_ORDNER, ORDNER, TRAINING_LOG
 WORT = "Confirm"
 ARTEN = ("teil", "voll")
 MODELL_SICHERUNG = ORDNER / "modelle_sicherung"
-FOLGEN_ORDNER = ("folgen", "netzfolgen")
+FOLGEN_ORDNER = ("folgen", "netzfolgen", "kifolgen")
 # Dateien im Wache-Ordner, die zur Wache gehören (voll) – alles andere dort (Kugel, Erinnerungen, Aufträge) bleibt.
 VOLL_DATEIEN = ("vollscan.db", "vollscan.db-wal", "vollscan.db-shm", "vollscan.json", "vollscan_starts.json",
                 "eigene_namen.jsonl", "kev_bereiche.json", "paket_funde.json", "gefahrenrunde.json",

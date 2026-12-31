@@ -32,6 +32,7 @@ import numpy as np
 
 from . import TRAINING_LOG, ausweis
 from .ereignisse import Ereignis
+from .nachbarn import Nachbarn
 from .nachbilder import Nachbilder
 from .wald import IsolationForest, Skalierer
 
@@ -127,8 +128,9 @@ class Detektor:
     def __init__(self, pfad: Path, merkmale, *, schwelle: float = 0.97,
                  kontamination: float = 0.02, label: str = "Prozesse & Netz", siegel=None, bei_fremd=None,
                  schatten: bool = False):
-        self.schatten = schatten                      # Nachbilder mitlernen und mitbewerten (nur Protokoll)
+        self.schatten = schatten                      # Nachbilder und Nachbarn mitlernen und mitbewerten (nur Beleg)
         self._netz: Nachbilder | None = None
+        self._nachbarn: Nachbarn | None = None
         self.uhr = True                               # False: Uhrzeit und Wochentag bleiben außen vor
         self.siegel = siegel
         self.bei_fremd = bei_fremd
@@ -200,8 +202,9 @@ class Detektor:
         if len(referenz) > REFERENZ_MAX:              # feste Stützpunkte statt aller Werte: gleicher Rang, kleine Datei
             referenz = np.quantile(referenz, np.linspace(0.0, 1.0, REFERENZ_MAX))
         netz = Nachbilder().anpassen(Xs) if self.schatten else None
+        nachbarn = Nachbarn().anpassen(Xs) if self.schatten else None
         with self._lock:
-            self._netz, self.uhr = netz, uhr
+            self._netz, self._nachbarn, self.uhr = netz, nachbarn, uhr
             if hasattr(arbeit, "anpassen"):
                 if hasattr(self.merkmale, "zustand_laden"):
                     self.merkmale.zustand_laden(arbeit.zustand())
@@ -257,12 +260,25 @@ class Detektor:
 
     def schatten_rang(self, e: Ereignis) -> float | None:
         """Rang des Nachbilders für dieses Ereignis – None ohne Schattenmodell."""
+        return self.schatten_raenge(e)[0]
+
+    def schatten_raenge(self, e: Ereignis) -> tuple[float | None, float | None]:
+        """Ränge von Nachbildern und Nachbarn – je None, solange das Modell nicht gelernt hat oder aus ist."""
         with self._lock:
-            netz, sk, uhr = self._netz, self._skalierer, self.uhr
-            if netz is None or sk is None:
-                return None
+            modelle, sk, uhr = (self._netz, self._nachbarn), self._skalierer, self.uhr
+            if not self.schatten or sk is None or modelle == (None, None):
+                return None, None
             v = np.array([self.merkmale.vektor(e)], dtype=np.float64)
-        return float(netz.rang(sk.anwenden(self._ohne_uhr(v, uhr)))[0])
+        x = sk.anwenden(self._ohne_uhr(v, uhr))
+        # Achsen, die beim Lernen immer gleich waren, haben keinen Maßstab: Schon ein Hauch Abweichung ließe beide
+        # zugleich anschlagen. „Nie gesehen“ meldet dort der Wald (bewerten).
+        if sk.konstant is not None:
+            x[:, sk.konstant] = 0.0
+        return tuple(None if m is None else float(m.rang(x)[0]) for m in modelle)
+
+    @property
+    def agenten_bereit(self) -> bool:
+        return bool(self.schatten and self.trainiert and self._netz is not None and self._nachbarn is not None)
 
     def ist_anomalie(self, score: float) -> bool:
         return score >= self.schwelle
@@ -293,7 +309,8 @@ class Detektor:
                      "referenz": self._referenz.tolist() if self._referenz is not None else None,
                      "merkmale": list(self.merkmale.namen),
                      "merkmale_zustand": self.merkmale.zustand() if hasattr(self.merkmale, "zustand") else None,
-                     "netz": self._netz.zustand() if self._netz else None, "uhr": self.uhr,
+                     "netz": self._netz.zustand() if self._netz else None,
+                     "nachbarn": self._nachbarn.zustand() if self._nachbarn else None, "uhr": self.uhr,
                      "stichprobe": self.stichprobe, "trainings": self.trainings,
                      "zuletzt": self.zuletzt, "kontamination": self.kontamination}
             self.pfad.parent.mkdir(parents=True, exist_ok=True)
@@ -343,6 +360,8 @@ class Detektor:
                 self._skalierer = Skalierer.aus_zustand(z["skalierer"]) if z.get("skalierer") else None
                 self._referenz = np.asarray(z["referenz"], dtype=np.float64) if z.get("referenz") else None
                 self._netz = Nachbilder.aus_zustand(z["netz"]) if self.schatten and z.get("netz") else None
+                self._nachbarn = (Nachbarn.aus_zustand(z["nachbarn"]) if self.schatten and z.get("nachbarn")
+                                  else None)
                 self.uhr = bool(z.get("uhr", True))
                 self.stichprobe = int(z.get("stichprobe", 0))
                 self.trainings = int(z.get("trainings", 0))
@@ -381,7 +400,7 @@ class Detektor:
 
     def zuruecksetzen(self) -> None:
         with self._lock:
-            self._wald = self._skalierer = self._referenz = self._netz = None
+            self._wald = self._skalierer = self._referenz = self._netz = self._nachbarn = None
             self.uhr = True
             self.trainiert = False
             self.stichprobe = self.trainings = 0

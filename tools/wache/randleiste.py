@@ -173,6 +173,9 @@ class _Durchklick(QWidget):
 
 class Zeichen(_Durchklick):
     """Roter Punkt ganz oben rechts: blinkt, solange sie zusieht; heller Blitz bei jedem Foto."""
+    FARBE = (255, 40, 50)
+    RECHTS = 13                                         # Abstand der Punktmitte vom Rand
+    ruht = False                                        # leiser Punkt ohne Blinken
 
     def __init__(self) -> None:
         super().__init__()
@@ -191,21 +194,29 @@ class Zeichen(_Durchklick):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        m = QPointF(self.width() - 13, 13)              # neben dem Schließen-Kreuz großer Fenster, nicht darauf
-        puls = 0.5 + 0.5 * math.sin(time.time() * math.tau / 1.6)
+        m = QPointF(self.width() - self.RECHTS, 13)              # neben dem Schließen-Kreuz großer Fenster, nicht darauf
+        puls = 0.0 if self.ruht else 0.5 + 0.5 * math.sin(time.time() * math.tau / 1.6)
+        rot, gruen, blau = self.FARBE
         t = (time.time() - self._blitz) / BLITZ_S
         hell = 1.0 - t if 0 <= t < 1 else 0.0
         weit = 12 + 18 * hell
         schein = QRadialGradient(m, weit)
-        schein.setColorAt(0.0, QColor(255, 60, 60, int(130 + 60 * puls * (1 - hell) + 60 * hell)))
-        schein.setColorAt(1.0, QColor(255, 40, 40, 0))
+        schein.setColorAt(0.0, QColor(rot, gruen, blau, int((40 if self.ruht else 130) + 60 * puls * (1 - hell) + 60 * hell)))
+        schein.setColorAt(1.0, QColor(rot, gruen, blau, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(schein))
         p.drawEllipse(m, weit, weit)
         p.setPen(QPen(QColor(255, 255, 255, 220), 1.2))
-        p.setBrush(QColor(255, int(35 + 190 * hell), int(45 + 170 * hell), int(120 + 135 * max(puls, hell))))
+        p.setBrush(QColor(*(int(k + (225 - k) * hell) if k < 225 else k for k in self.FARBE), int(120 + 135 * max(puls, hell))))
         p.drawEllipse(m, 5.5 + 1.5 * hell, 5.5 + 1.5 * hell)
         p.end()
+
+
+class MikroZeichen(Zeichen):
+    """Grüner Punkt links neben dem roten: blinkt, solange das Mikrofon offen ist (/voice call); leise, solange das
+    Gespräch läuft, das Mikrofon aber zu ist."""
+    FARBE = (40, 220, 110)
+    RECHTS = 31
 
 
 class Rahmen(_Durchklick):

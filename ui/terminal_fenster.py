@@ -155,13 +155,15 @@ def akzente(thema: dict) -> tuple[str, str]:
 
 def steuer_wert(befehl: str) -> tuple[str, str] | None:
     """Steuerbefehle mit Wert: „grund=rrggbb“ (Grundfarbe des Programms), „cursor=rrggbb“ (Farbe,
-    mit der es seinen Cursor selbst malt), „puls=0|1“ (es arbeitet), „frage=0|1“ (es wartet auf den Nutzer) und die
+    mit der es seinen Cursor selbst malt), „puls=0|1“ (es arbeitet), „frage=0|1“ (es wartet auf den Nutzer),
+    „mikro=0|1|2“ (kein Gespräch, Mikrofon zu, Mikrofon offen) und die
     Schalter von /terminal: „leuchten=0|1“, „weich=0|1“, „geteilt=0|1“, „figur=0|1“, „schweif=0|1“;
     „balken=<Stand>“ für den Taskleisten-Knopf (hintergrund.balken)."""
     m = re.fullmatch(r"(grund|cursor)=([0-9a-fA-F]{6})", befehl or "")
     if m:
         return m.group(1), "#" + m.group(2).lower()
     m = re.fullmatch(r"(puls|frage|leuchten|weich|geteilt|figur|schweif)=([01])", befehl or "") \
+        or re.fullmatch(r"(mikro)=([012])", befehl or "") \
         or re.fullmatch(r"(balken)=(aus|laeuft|fertig|fehler|\d{1,3})", befehl or "")
     return (m.group(1), m.group(2)) if m else None
 
@@ -1268,6 +1270,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
 
         def _takt(self):
             if self.ende:
+                if self.haupt:
+                    self.fenster.mikro_setzen("0")       # Programm weg: kein Mikrofon mehr offen
                 if self.haupt and self.pty is not None and self.pty.exitcode == NEUSTART_CODE:
                     # /restart: NemiCLI hat sich zum Neustart beendet – im selben Fenster neu starten, erst
                     # jetzt, wo der alte Prozess wirklich weg ist (Grafikkarte und Dateien sind frei).
@@ -1388,6 +1392,8 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     self.fenster.kugelform.stand_setzen("arbeitet", an)
             elif name == "frage" and self.haupt:
                 self.fenster.kugelform.stand_setzen("frage", wert == "1")
+            elif name == "mikro" and self.haupt:
+                self.fenster.mikro_setzen(wert)
             elif name == "leuchten":
                 self.fenster.leuchten_setzen(wert == "1")
             elif name == "weich":
@@ -2605,6 +2611,19 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
                     ansicht.raster_anwenden()
                     ansicht.update()
 
+        def mikro_setzen(self, wert: str):
+            """Grüner Punkt auf dem Desktop: „2“ Mikrofon offen, „1“ Gespräch läuft, Mikrofon zu, „0“ weg."""
+            punkt = getattr(self, "_mikro_punkt", None)
+            if wert == "0":
+                if punkt is not None:
+                    punkt.hide()
+                return
+            if punkt is None:
+                from wache.randleiste import MikroZeichen
+                punkt = self._mikro_punkt = MikroZeichen()
+            punkt.ruht = wert == "1"
+            punkt.zeigen((self.screen() or app.primaryScreen()).geometry())
+
         def balken_setzen(self, stand: str):
             """Fortschritt auf dem Taskleisten-Knopf. Fertig oder gescheitert, während man woanders ist: Der Knopf
             macht sich bemerkbar."""
@@ -2823,6 +2842,7 @@ def starten(befehl: list[str], *, ordner: str | None = None, env: dict | None = 
         def closeEvent(self, ev):
             for ansicht in list(self.reiter):
                 ansicht.beenden()
+            self.mikro_setzen("0")
             super().closeEvent(ev)
             # ausdrücklich: hat jemand setQuitOnLastWindowClosed(False) gesetzt (Wache), liefe exec() sonst weiter
             QTimer.singleShot(0, app.quit)

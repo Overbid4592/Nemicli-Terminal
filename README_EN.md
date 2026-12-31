@@ -18,7 +18,7 @@ images, music and speech.**
 
 NemiCLI talks to language models and uses tools while doing so: files, commands, web research, coding, images.
 Every action that changes something is shown first and only carried out after approval. Written in Python, without
-Node.js or transformers. **Alpha, version 11.90** · Windows 11 (Windows 10 untested). The user interface and the
+Node.js. **Alpha, version 11.99** · Windows 11 (Windows 10 untested). The user interface and the
 detailed documentation are in German.
 
 ## Features
@@ -57,7 +57,7 @@ All details (German): [Funktionen](docs/Funktionen.md).
    ```
 
 2. Run the setup – no administrator rights needed. The file is self-signed, so SmartScreen may ask.
-3. In NemiCLI enter `/einrichten`, then choose a model with `/model`.
+3. The Control Center opens on **🧭 Einrichten** (setup): “Alles Empfohlene einrichten” fetches what is missing. Choose the AI model there as well.
 
 From source: `git clone`, then `.\installer.bat`. Requirements and details (German):
 [Installation](docs/Installation.md).

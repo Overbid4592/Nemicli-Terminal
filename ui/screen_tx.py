@@ -22,6 +22,7 @@ import asyncio
 import io
 import os
 import re
+import sys
 import threading
 import time
 from typing import Callable
@@ -1719,6 +1720,8 @@ class _NemiApp(App):
             self.set_timer(0.3, self.nemi._submit_start_text)
 
     def on_unmount(self) -> None:
+        if self.nemi._gespraech is not None:
+            self.nemi._gespraech.set()           # Mikrofon zu
         self.nemi._lebenszeichen_ende()          # Lebenszeichen weg, sobald das Fenster zu ist
 
     # --- Größe: Console-Breite mitziehen (Banner-Padding & Co) ---
@@ -1945,6 +1948,8 @@ class Screen:
         self._wecker: list = []               # fällige Erinnerungen der KI an sich selbst, noch nicht abgearbeitet
         self._kopie_zeichen = 0               # kurze Meldung „📋 n kopiert“ im Rahmen …
         self._kopie_bis = 0.0                 # … bis zu diesem Zeitpunkt
+        self._gespraech = None                # threading.Event, solange /voice call läuft
+        self._mikro = ""                      # Stand des Gesprächs (gehoer.gespraech)
         self.start_text: str | None = None    # --sag: erste Nachricht gleich abschicken
         self._comp_base = None                # (Basistext, Index) für Tab-Vervollständigung
         self._comp_items: list = []
@@ -2668,6 +2673,10 @@ class Screen:
         if self._kopie_zeichen and time.monotonic() < self._kopie_bis:
             left.append("· ", muted)
             left.append(f"📋 {self._kopie_zeichen} Zeichen kopiert ", accent)
+        if self._mikro:
+            left.append("· ", muted)
+            left.append({"hoert": "🎤 ich höre zu · Esc legt auf ", "spricht": "🎤 du sprichst … ",
+                         "schreibt": "📞 einen Moment … "}.get(self._mikro, "📞 Mikrofon zu "), accent)
         if self.helfer_aktiv > 0:
             punkt = (Style(color=p["accent"], bgcolor=_COMPOSER_BG, bold=True) if self._pulse_on
                      else Style(color=p["accent_dim"], bgcolor=_COMPOSER_BG))
@@ -2804,6 +2813,70 @@ class Screen:
             self._vorlegen(text)
         self._input.move_cursor(self._input.document.end)
         self._input.focus()
+
+    # -- Gespräch (/voice call) ------------------------------------------------
+    def gespraech_umschalten(self) -> None:
+        """/voice call: freihändig sprechen – jeder Satz geht an die KI, die Antwort wird vorgelesen. Noch einmal
+        /voice call, „auflegen“ oder Esc beendet es."""
+        if self._gespraech is not None:
+            self._gespraech.set()
+            return
+        import gehoer
+        if gehoer.finden() is None:
+            ui.warn("🎤 Zum Zuhören fehlt noch das Hörmodell: Controllcenter → Stimme & Musik → 🎤 Hörmodell laden, oder "
+                    "/einrichten modelle.")
+            return
+        import stimme
+        stimme.gespraech_setzen(True)
+        self._gespraech = threading.Event()
+        ui.success("📞 Gespräch läuft – sprich einfach los. Das Mikrofon ist zu, während ich nachdenke und rede. "
+                   "Esc unterbricht mich, noch einmal Esc oder „auflegen“ beendet es.")
+        import startseite
+        if not startseite.echtes_fenster():
+            ui.info("💚 Den grünen Punkt auf dem Desktop zeigt nur das eigene NemiCLI-Fenster – hier steht der Stand "
+                    "in der Zeile über der Eingabe.")
+        if not stimme.verfuegbar():
+            ui.info("🔇 Ohne Stimm-Modell antworte ich nur als Text.")
+        threading.Thread(target=self._gespraech_faden, args=(self._gespraech,), daemon=True, name="gespraech").start()
+
+    def _gespraech_frei(self) -> bool:
+        st = sys.modules.get("stimme")
+        return not self.busy and self._modal is None and not (st is not None and st.spricht())
+
+    def _gespraech_faden(self, ende: threading.Event) -> None:
+        import gehoer
+        import stimme
+        threading.Thread(target=gehoer.vorladen, daemon=True, name="gehoer-laden").start()
+        fehler = grund = ""
+        try:
+            grund = gehoer.gespraech(ende, self._gespraech_frei, self._mikro_zeigen,
+                                     lambda text: self._in_oberflaeche(self._gespraech_satz, text))
+        except Exception as exc:
+            fehler = klar(exc)
+        finally:
+            self._gespraech = None
+            self._mikro_zeigen("")
+            stimme.gespraech_setzen(False)
+            gehoer.freigeben()
+        self._in_oberflaeche(lambda: ui.warn(f"📞 Gespräch beendet: {fehler}") if fehler else
+                             ui.info(f"📞 Gespräch beendet ({grund}) – das Mikrofon ist zu."))
+
+    def _in_oberflaeche(self, fn, *args) -> None:
+        try:
+            self.app.call_from_thread(fn, *args)
+        except Exception:                            # Oberfläche ist schon zu
+            pass
+
+    def _mikro_zeigen(self, stand: str) -> None:
+        """Stand des Gesprächs: Kopfzeile (im Takt gezeichnet) und grüner Punkt auf dem Desktop."""
+        if stand == self._mikro:
+            return
+        self._mikro = stand
+        _fenster_melden("mikro=" + ("0" if not stand else "2" if stand in ("hoert", "spricht") else "1"))
+
+    def _gespraech_satz(self, text: str) -> None:
+        if self._gespraech_frei():                   # eine Rückfrage beantwortet nie das Mikrofon
+            self._abschicken(text)
 
     def _vorlegen(self, text: str) -> None:
         """Vorgegebenen Text in die Eingabe legen. Schon Getipptes wartet und steht wieder da, sobald die Vorlage
@@ -3086,6 +3159,24 @@ class Screen:
             else:
                 ui.erinnerung(ER.meldung(d))
         self._wecker_abarbeiten()
+        self._pruefergebnis_erzaehlen()
+
+    def _pruefergebnis_erzaehlen(self) -> None:
+        """„Jetzt überprüfen“ am Wache-Symbol ist fertig: eine Zeile im Chat, dann erzählt es die KI."""
+        if self._wecker or self.busy or self._modal is not None or self.handler is None:
+            return
+        try:
+            import kugelform
+            from wache import pruefergebnis as PE
+            d = None if kugelform.ist_kugel() else PE.abholen()      # als Kugel: im Kugel-Gespräch
+        except Exception:
+            return
+        if d is None:
+            return
+        self._follow = True
+        self._banner_verkleinern()
+        ui.erinnerung(PE.zeile(d))
+        self._zug_starten(PE.auftrag(d))
 
     def _wecker_abarbeiten(self) -> None:
         if not self._wecker or self.busy or self._modal is not None or self.handler is None:
@@ -3208,7 +3299,9 @@ class Screen:
             self.aufgaben_zu()
         if self._modal is not None:
             return                          # das Modal hat eigene Esc-Behandlung
-        import sys
+        if self._gespraech is not None and self._gespraech_frei():
+            self._gespraech.set()           # sie schweigt schon: Esc legt auf
+            return
         st = sys.modules.get("stimme")      # Esc beendet auch das Vorlesen
         if st is not None and st.spricht():
             st.stopp()

@@ -24,6 +24,9 @@ ruff>=0.17.0,<1
 pypdf>=7.2.0
 # /kugel malen: Hintergrund freistellen (Modell isnet-general-use, 176 MB, lädt beim ersten Mal nach ~/.rembg)
 rembg[cpu]>=2.0.87
+# Kommt über rembg (pymatting). Eigene Untergrenze: sonst weicht der Installer bei einem zu neuen numpy auf eine alte
+# Fassung ohne numpy-Obergrenze aus, die dann nicht lädt.
+numba>=0.68.1
 # Porträt-Motor (engines/liveportrait): Gesichtspunkte mit landmark.onnx auf der CPU. Kam bisher nur über rembg.
 onnxruntime>=1.31.0
 # Musik-Cover: Vorlagen in anderer Abtastrate (meist 44,1 kHz) auf 48 kHz umrechnen. Kam bisher nur über rembg.

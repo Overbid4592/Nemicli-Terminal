@@ -3,9 +3,9 @@
 Qt (QSystemTrayIcon, siehe oberflaeche.py). Das Schild wird zur Laufzeit gemalt: grün = Wache läuft, alles ruhig;
 gelb = offene Alarme, noch niemand hat draufgeschaut; rot = die Persönlichkeit
 hat etwas als ECHT eingestuft; grau = Wache gestoppt. Eine Zahl zeigt offene
-Alarme.
+Alarme. Läuft ein Scan, dreht sich im Schild ein Radarstrahl; der Hinweistext nennt den Fortschritt.
 
-Menü: Status · NemiCLI öffnen · Berichte öffnen · (Kugel-Einträge) · Inventar
+Menü: Status · NemiCLI öffnen · Berichte öffnen · Scans · (Kugel-Einträge) · Inventar
 jetzt · Jetzt trainieren · Wache pausieren/fortsetzen · Beenden. Das Menü wird
 beim Aufklappen frisch gebaut, damit Texte wie „pausieren/fortsetzen“ stimmen.
 Läuft im GUI-Thread; `aktualisieren()`/`melden()` dürfen von überall kommen.
@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QAction, QColor, QConicalGradient, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from . import oberflaeche as O
@@ -30,10 +30,13 @@ def _system32(name: str) -> str:
 
 
 FARBEN = {"gruen": (63, 185, 80), "gelb": (210, 153, 34), "rot": (229, 72, 77), "grau": (110, 118, 129)}
+STRAHL = (88, 196, 255)
+BILDER = 16                      # Einzelbilder je Umdrehung
+BILD_MS = 125                    # 8 Bilder je Sekunde: sichtbar, ohne die Taskleiste zu beschäftigen
 
 
-def symbol(farbe: str = "gruen", zahl: int = 0, groesse: int = 64) -> QIcon:
-    """Ein Schild mit Häkchen (oder Zahl) malen."""
+def symbol(farbe: str = "gruen", zahl: int = 0, groesse: int = 64, bild: int = -1) -> QIcon:
+    """Ein Schild mit Häkchen (oder Zahl) malen. `bild` ab 0: Radarstrahl in dieser Stellung (0 … BILDER-1)."""
     pix = QPixmap(groesse, groesse)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
@@ -47,6 +50,15 @@ def symbol(farbe: str = "gruen", zahl: int = 0, groesse: int = 64) -> QIcon:
     p.setBrush(fuellung)
     p.setPen(QPen(f, max(2.0, 4 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     p.drawPolygon(kontur)
+    if bild >= 0:
+        winkel = -360.0 * (bild % BILDER) / BILDER
+        verlauf = QConicalGradient(QPointF(32 * s, 32 * s), winkel)
+        for stelle, deckung in ((0.0, 255), (0.35, 60), (0.5, 0), (0.999, 0), (1.0, 255)):
+            verlauf.setColorAt(stelle, QColor(*STRAHL, deckung))
+        p.setBrush(verlauf)
+        p.setPen(QPen(verlauf, max(2.0, 6 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.drawPolygon(kontur)
     if zahl > 0:
         text = str(zahl) if zahl < 100 else "99+"
         p.setPen(QColor(255, 255, 255))
@@ -60,10 +72,13 @@ def symbol(farbe: str = "gruen", zahl: int = 0, groesse: int = 64) -> QIcon:
 
 
 class Tray:
-    def __init__(self, *, stand, aktion, install_ordner: Path, berichte: Path, extra_menue=None, oeffnen=None):
+    def __init__(self, *, stand, aktion, install_ordner: Path, berichte: Path, extra_menue=None, oeffnen=None,
+                 scans=None, pruefung=None):
         """stand(): dict mit farbe/zahl/text · aktion(name): Menüaktion ausführen ·
         extra_menue(): Liste (text|callable, callback) für weitere Einträge ·
-        oeffnen(): NemiCLI-Fenster öffnen (auch in der exe, siehe kontextmenue.fenster_starten)."""
+        oeffnen(): NemiCLI-Fenster öffnen (auch in der exe, siehe kontextmenue.fenster_starten) ·
+        scans(): dict mit laufend (Liste aus autoscan.laufende) und voll_wartet ·
+        pruefung(): dict mit zahl (offene und unklare Alarme) und laeuft."""
         self._stand = stand
         self._nemicli = oeffnen
         self._aktion = aktion
@@ -73,7 +88,12 @@ class Tray:
         self._icon: QSystemTrayIcon | None = None
         self._menue: QMenu | None = None
         self._takt: QTimer | None = None
-        self._letzt = ("", -1)
+        self._letzt: tuple = ("", -1, False)
+        self._scans = scans
+        self._pruefung = pruefung
+        self._dreh: QTimer | None = None
+        self._bild = 0
+        self._bilder: list[QIcon] = []
 
     # ------------------------------------------------------------- Menü
 
@@ -85,10 +105,14 @@ class Tray:
         s = self._stand()
         kopf = QAction(s.get("text", "🛡 NemiCLI-Wache"), m); kopf.setEnabled(False)
         m.addAction(kopf)
+        self._pruef_menue(m)
         m.addSeparator()
         m.addAction("🛡 Wache-Fenster öffnen", lambda: self._aktion("wache_fenster"))
         m.addAction("NemiCLI öffnen", self._oeffnen)
         m.addAction("Berichte öffnen", lambda: self._ordner(self.berichte))
+        if self._scans is not None:
+            m.addSeparator()
+            self._scan_menue(m)
         if self._extra:
             m.addSeparator()
             for text, cb in self._extra():
@@ -99,6 +123,42 @@ class Tray:
         m.addAction("Wache fortsetzen" if s.get("pausiert") else "Wache pausieren", lambda: self._aktion("pause"))
         m.addSeparator()
         m.addAction("Wache beenden", lambda: self._aktion("beenden"))
+
+    def _pruef_menue(self, m: QMenu) -> None:
+        """„Jetzt überprüfen“ direkt unter dem Stand – nur, wenn etwas offen oder unklar ist."""
+        try:
+            z = self._pruefung() if self._pruefung is not None else {}
+        except Exception:
+            return
+        if z.get("laeuft"):
+            a = QAction("⏳ Wird gerade überprüft …", m)
+            a.setEnabled(False)
+            m.addAction(a)
+        elif z.get("zahl"):
+            m.addAction(f"🔎 Jetzt überprüfen ({z['zahl']})", lambda: self._aktion("pruefen"))
+
+    def _scan_stand(self) -> dict:
+        try:
+            return self._scans() if self._scans is not None else {}
+        except Exception:
+            return {}
+
+    def _scan_menue(self, m: QMenu) -> None:
+        z = self._scan_stand()
+        laufend = {s["art"]: s for s in z.get("laufend") or []}
+        for art, zeichen, name in (("voll", "🔍", "Vollscan"), ("schnell", "⚡", "Schnellscan")):
+            s = laufend.get(art)
+            if s is None:
+                weiter = art == "voll" and z.get("voll_wartet")
+                m.addAction(f"{zeichen} {name} {'fortsetzen' if weiter else 'starten'}",
+                            lambda a=art: self._aktion(f"scan_start:{a}"))
+                continue
+            kopf = QAction(f"{zeichen} {s['text']}{' – pausiert' if s['pausiert'] else ''}", m)
+            kopf.setEnabled(False)
+            m.addAction(kopf)
+            m.addAction(f"      {'▶ Weiter' if s['pausiert'] else '⏸ Pausieren'}",
+                        lambda a=art, p=s["pausiert"]: self._aktion(f"scan_{'weiter' if p else 'pause'}:{a}"))
+            m.addAction("      ⏹ Anhalten", lambda a=art: self._aktion(f"scan_stopp:{a}"))
 
     def _oeffnen(self) -> None:
         if self._nemicli is not None:
@@ -131,11 +191,24 @@ class Tray:
         if self._icon is None:
             return
         s = self._stand()
-        key = (s.get("farbe", "gruen"), int(s.get("zahl", 0)))
+        laufend = self._scan_stand().get("laufend") or []
+        dreht = any(not x["pausiert"] for x in laufend)
+        key = (s.get("farbe", "gruen"), int(s.get("zahl", 0)), dreht)
         if key != self._letzt:
             self._letzt = key
-            self._icon.setIcon(symbol(*key))
-        self._icon.setToolTip(str(s.get("text", "NemiCLI-Wache"))[:127])
+            self._bilder = [symbol(*key[:2], bild=i) for i in range(BILDER)] if dreht else []
+            self._icon.setIcon(self._bilder[self._bild] if dreht else symbol(*key[:2]))
+        if self._dreh is not None and dreht != self._dreh.isActive():
+            self._dreh.start() if dreht else self._dreh.stop()
+        text = str(s.get("text", "NemiCLI-Wache"))
+        if laufend:
+            text = " · ".join(x["text"] + (" (pausiert)" if x["pausiert"] else "") for x in laufend) + "\n" + text
+        self._icon.setToolTip(text[:127])
+
+    def _drehen(self) -> None:
+        if self._icon is not None and self._bilder:
+            self._bild = (self._bild + 1) % BILDER
+            self._icon.setIcon(self._bilder[self._bild])
 
     def melden(self, titel: str, text: str) -> None:
         def _m():
@@ -159,14 +232,16 @@ class Tray:
         self._icon.setContextMenu(self._menue)
         self._icon.activated.connect(self._klick)
         self._icon.show()
+        self._dreh = QTimer(); self._dreh.setInterval(BILD_MS); self._dreh.timeout.connect(self._drehen)
         self._takt = QTimer(); self._takt.setInterval(5000); self._takt.timeout.connect(self._aktualisieren)
         self._takt.start()
         self._aktualisieren()
 
     def stop(self) -> None:
         def _s():
-            if self._takt is not None:
-                self._takt.stop()
+            for t in (self._takt, self._dreh):
+                if t is not None:
+                    t.stop()
             if self._icon is not None:
                 self._icon.hide()
         O.im_gui(_s)

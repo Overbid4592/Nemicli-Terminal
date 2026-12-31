@@ -176,12 +176,12 @@ Item {
     component VerlaufBalken: Item {
         id: verlauf
         readonly property var tage: fenster.lage.verlauf || []
-        readonly property int hoechst: Math.max(1, ...tage.map(t => t.alle), 1)
         property int hoehe: 50
         implicitHeight: hoehe + 16
         Row {
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: verlauf.hoehe
+            clip: true
             Repeater {
                 model: verlauf.tage
                 delegate: Item {
@@ -190,10 +190,10 @@ Item {
                     width: verlauf.width / Math.max(1, verlauf.tage.length); height: verlauf.hoehe
                     Rectangle {
                         x: 3; width: Math.max(2, parent.width - 6); radius: 3
-                        height: Math.max(3, tag.modelData.alle / verlauf.hoechst * verlauf.hoehe)
+                        height: Math.max(3, tag.modelData.anteil * verlauf.hoehe)
                         y: verlauf.hoehe - height
                         color: fenster.hauch("cyan", tag.modelData.alle ? 0.65 : 0.22)
-                        Behavior on height { NumberAnimation { duration: 500; easing.type: Easing.OutBack } }
+                        Behavior on height { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
                         Rectangle {
                             width: parent.width; radius: 3
                             visible: tag.modelData.offen > 0

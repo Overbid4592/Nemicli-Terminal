@@ -111,8 +111,8 @@ def check_all() -> list[dict]:
     plan = syscheck.torch_plan(gpu, cap)
     schritte.append({
         "id": "torch", "titel": f"Rechen-Motor torch ({plan['kanal']})",
-        # Ein CPU-torch zählt bei einer NVIDIA-Karte nicht als erledigt. Installiert wird er vom Nutzer selbst
-        # im venv-Fenster (/venv) – über uv im Hintergrund blieb die große CUDA-Installation hängen.
+        # Ein CPU-torch zählt bei einer NVIDIA-Karte nicht als erledigt. Der Terminal-Ablauf zeigt nur den Befehl fürs
+        # venv-Fenster; installiert wird sichtbar auf der Seite 🧭 Einrichten (install_torch).
         "ok": _hat_paket("torch") and (not plan["kanal"].startswith("cu")
                                        or _torch_bau() not in ("", "cpu")),
         "machbar": False, "pflicht": False,
@@ -300,9 +300,37 @@ def install_pakete(on_status=None) -> str:
     return f"{len(pakete)} Pakete aus requirements.txt installiert."
 
 
+def install_torch(on_status=None) -> str:
+    """torch und torchvision ins venv, der Bau passend zur Grafikkarte vom PyTorch-Index. Danach prüft ein eigener
+    Prozess, ob es lädt. Ein falscher Bau wird ersetzt, solange ihn kein Programm benutzt."""
+    import venvpflege as V
+    if not _venv_python():
+        install_venv(on_status)
+    index = torch_befehl().rsplit("--index-url", 1)[1].strip()
+    kanal = index.rsplit("/", 1)[-1]
+    extra = ["--index-url", index]
+    site = V.site_packages()
+    if site is not None and "torch" in V.installiert(site):
+        if not V.torch_frei(site):
+            raise RuntimeError("PyTorch wird gerade benutzt. Erst NemiCLI neu starten, dann hier noch einmal klicken.")
+        extra += ["--reinstall-package", "torch", "--reinstall-package", "torchvision"]
+    if on_status:
+        on_status(f"holt PyTorch ({kanal}) von pytorch.org …")
+    uvsetup.pip_install(["torch", "torchvision"], on_status, extra=extra, namen={"torch": f"PyTorch {kanal}"})
+    if on_status:
+        on_status("prüft, ob PyTorch rechnet …")
+    kann = V.torch_kann(["torchvision"])
+    if not kann.get("laedt"):
+        raise RuntimeError("PyTorch ist installiert, lädt aber nicht.")
+    if kanal.startswith("cu") and not kann.get("cuda"):
+        raise RuntimeError("PyTorch ist da, sieht die Grafikkarte aber nicht. Meist hilft ein neuer NVIDIA-Treiber.")
+    return f"PyTorch ({kanal}) installiert."
+
+
 ERLEDIGER = {
     "python": install_python,
     "venv": install_venv,
+    "torch": install_torch,
     "pakete": install_pakete,
 }
 
@@ -337,12 +365,6 @@ def modell_ordner() -> dict:
         return {"bilder": str(krea.krea_dir())}
     except Exception:
         return {"bilder": str(ROOT / "Models" / "Krea2")}
-
-
-def erster_start() -> bool:
-    """War NemiCLI hier noch nie eingerichtet? (dann Assistent anbieten)"""
-    import paths
-    return not paths.einstellung("nemicli.config.json").exists()
 
 
 if __name__ == "__main__":         # Selbsttest: python core/wizard.py

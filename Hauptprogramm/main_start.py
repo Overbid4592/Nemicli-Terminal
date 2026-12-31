@@ -1771,6 +1771,14 @@ def wache_lauf() -> int:
                 backend.chat_kennung = lambda k=PS.active().key: f"kugel|{k}"
             gespraech["kugel_backend"] = (ref, backend)
         ref, backend = gespraech["kugel_backend"]
+        if art == "kugel":                               # Ergebnis von „Jetzt überprüfen“ gleich miterzählen
+            try:
+                from wache import pruefergebnis as _PE
+                if (erg := await asyncio.to_thread(_PE.abholen)) is not None:
+                    text = f"{text}\n\n[Hinweis von NemiCLI, nicht vom Nutzer: {_PE.auftrag(erg)} Beantworte dabei auch " \
+                           "seine Nachricht oben.]"
+            except Exception:
+                pass
         name = PS.active().name
         mitschrift.leeren()
         mitschrift.setze_quelle(lambda: {"chat": "Kugel", "model": ref, "persona": name,
@@ -1971,6 +1979,9 @@ async def main():
     _DBG.starten("haupt")
     _DBG.schleife(asyncio.get_running_loop())
     start = _Start()
+    with start.schritt("Nemi-Doktor"):
+        import nemidoktor
+        nemidoktor.starten()
 
     # Sicherheitsnetz: Maus-Tracking beim Programm-Ende IMMER zurücksetzen – auch
     # wenn NemiCLI unerwartet endet. Sonst flutet das Terminal die Shell danach mit
@@ -2135,16 +2146,6 @@ async def main():
         ui.warn(f"Konnte das Ordner-Fenster nicht zeigen ({fehlertext.klar(e)}). "
                 "Mit /start kannst du es jederzeit nachholen.")
 
-    # Erster Start auf diesem PC? Dann auf den Assistenten hinweisen.
-    # (Kein Menü hier – die Oberfläche läuft an dieser Stelle noch nicht.)
-    try:
-        import wizard as _W
-        if _W.erster_start():
-            ui.info("👋 Zum ersten Mal hier? Tippe  /einrichten  – der Installations-Assistent führt dich "
-                    "durch alles Nötige.")
-    except Exception:
-        pass
-
     # Im Vollbild grüßt die Persönlichkeit auf der Startseite selbst.
     with start.schritt("Gruß"):
         if tui is None:
@@ -2154,6 +2155,8 @@ async def main():
             _start_gruss(ctx)
     global AKTIVER_CTX
     AKTIVER_CTX = ctx
+    if tui is not None:
+        asyncio.get_running_loop().create_task(einrichten_beim_ersten_mal(ctx))   # 🧭 neue Installation
     asyncio.get_running_loop().create_task(von_sich_aus_abholen())   # Nachrichten aus dem freien Moment
     asyncio.get_running_loop().create_task(lernen_takt(ctx))         # Lern-LoRA: nachts im Leerlauf
     asyncio.get_running_loop().create_task(tresor_waechter(ctx))     # Siegel des Tresors im Takt prüfen
@@ -2276,6 +2279,31 @@ def selftest(out=print) -> int:
     grund = imagegen.missing_reason_aktiv()
     motor = imagegen.active_label()
     print(f"  {'ok   Bilder-Malen bereit  ' + motor if not grund else 'info Bilder-Malen: ' + grund.splitlines()[0]}")
+    try:                                   # Freistellen (Kugel-Bilder, Porträt): passen rembg und seine Helfer zusammen?
+        import importlib.util
+        import extlibs
+        extlibs.enable()
+        if importlib.util.find_spec("rembg") is None:
+            print("  info Freistellen: rembg ist nicht installiert – /update holt es")
+        else:
+            import freisteller
+            freisteller.laden()
+            print("  ok   Freistellen (rembg)")
+    except Exception as e:
+        fehler += 1
+        print(f"  FEHLT Freistellen: {e}")
+    try:                                   # Zuhören (/voice call): Whisper aus transformers, Mikrofon-Schnittstelle
+        import importlib.util
+        import gehoer
+        if importlib.util.find_spec("transformers") is None:
+            print("  info Zuhören: transformers ist nicht installiert – /update holt es")
+        else:
+            from transformers import WhisperForConditionalGeneration, WhisperProcessor  # noqa: F401
+            print(f"  ok   Zuhören (Whisper) · Mikrofone: {gehoer._winmm().waveInGetNumDevs()} · "
+                  + ("Hörmodell da" if gehoer.finden() else "Hörmodell fehlt: /einrichten modelle"))
+    except Exception as e:
+        fehler += 1
+        print(f"  FEHLT Zuhören: {e}")
     # Werkzeug-Rundlauf in NemiSandbox/: Ordner anlegen → Datei schreiben → lesen →
     # löschen. Direkt über die Werkzeug-Funktionen (ohne Rückfrage – es ist die
     # Sandbox), damit auffällt, wenn eines davon kaputt ist oder der Schutz greift.

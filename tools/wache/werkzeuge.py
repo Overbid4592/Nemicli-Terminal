@@ -99,6 +99,16 @@ def _update_kontext(ev) -> list[str]:
         f"  {z}" for z in treffer]
 
 
+def _beleg_zeilen(sp, al) -> list[str]:
+    """Selbst gesammelte Belege der Wache zum Alarm (belege.py)."""
+    try:
+        from .belege import sammeln
+        zeilen, befund, _ = sammeln(sp, al)
+    except Exception:
+        return []
+    return [f"  {z}" for z in zeilen] + ([f"  NemiCLI-Befund: {befund}"] if befund else [])
+
+
 def _aufgabe_kontext(ev) -> list[str]:
     """Aufgaben-Alarm ohne Pfad (ältere Ereignisse, COM-Handler): Aktion und Datei jetzt nachschlagen."""
     from .systemstand import aufgabe_aufloesen, aufgabe_aus_ereignis
@@ -275,6 +285,8 @@ def status(a: dict) -> str:
         for d in (ml, mld):
             if d.get("fehler"):
                 zeilen.append(f"Modell {d['label']}: {d['fehler']}")
+        from .agenten import stand_zeile as agenten_zeile
+        zeilen.append(agenten_zeile(m.get("agenten")))
         zeilen.append(folgen_zeile(m.get("dl") or {}))
         zeilen.append(netz_zeile(m.get("netz") or {}))
         if m.get("gestoert"):
@@ -351,6 +363,7 @@ def alarme(a: dict) -> str:
                     beleg = vollscan.zeile(str(w))
                     if beleg:
                         zeilen.append(f"  vollscan: {beleg}")
+            zeilen.extend(_beleg_zeilen(sp, al))
             zeilen.extend(_aufgabe_kontext(ev))
             if ev.extra:
                 zeilen.append(f"  extra: {ev.extra}")

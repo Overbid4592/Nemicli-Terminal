@@ -31,6 +31,7 @@ STANDARD = {
     "aktiv": True,                      # Hintergrund-Wache automatisch mit NemiCLI starten?
     "kugel": True,                      # Schwebekugel auf dem Desktop, wenn kein Terminal offen ist
     "vorpruefer": True,                 # lokaler Vorprüfer vor dem Weckruf (nur mit Modell, vorpruefer.py)
+    "nachpruefen": True,                # unklare Alarme bei neuen Belegen selbst wieder aufgreifen (belege.py)
     "autostart_windows": False,         # Eintrag in HKCU\…\Run
     "prozess_intervall": 3.0,
     "netz_intervall": 5.0,
@@ -60,6 +61,9 @@ STANDARD = {
     "daempfen_ab": 3,
     "inventar_beim_start": True,
     "vollscan_plan": True,              # Vollscan nach dem Zeitplan des Nutzers (termin.py)
+    "selbst_scannen": True,             # Schnell- und Vollscan in Abständen von selbst (autoscan.py)
+    "scan_schnell_h": 6,                # Abstand der Schnellscans in Stunden; nur der Nutzer
+    "scan_voll_tage": 7,                # Abstand der Vollscans in Tagen, ohne eigenen Zeitplan; nur der Nutzer
     "ordnerwache": True,                # ausgewählte Ordner bewachen (ordnerwache.py)
     "inventar_stunden": 6.0,
     "inventar_aufgaben": True,
@@ -77,6 +81,7 @@ STANDARD = {
     "dl_schwelle": 0.995,               # Perzentil, ab dem ein Schritt auffällig ist
     "dl_karenz_h": 24,                  # so alt muss ein Ereignis sein, bevor das Netz daraus lernt
     "dl_training_stunden": 6.0,         # höchstens so oft automatisch nachtrainieren
+    "agenten": True,                    # Agent-Wächter (agenten.py): je Bereich drei Modelle, die abstimmen – nur Beleg
     # Netzwächter (netzwaechter.py) – ebenfalls nur für den Nutzer.
     "netz": True,                       # Verbindungen nach draußen mit ML + DL bewerten und lernen
     "netz_alarm": False,                # False = Schattenmodus: Funde nur nach netz_schatten.log
@@ -361,7 +366,8 @@ def anwenden(was: str, wert, *, wer: str, begruendung: str, speicher=None, motor
 
 
 # Ein/Aus-Schalter, die nur der Nutzer im Wache-Fenster umlegt – nie über wache_justieren.
-SCHALTER = ("netz", "protokolle", "dl", "gefahrenrunde", "vollscan_plan", "ordnerwache", "kugel")
+SCHALTER = ("netz", "protokolle", "dl", "gefahrenrunde", "vollscan_plan", "ordnerwache", "kugel",
+            "nachpruefen", "selbst_scannen", "agenten")
 
 
 def schalter_setzen(was: str, an: bool, *, speicher=None, wer: str = "Nutzer") -> str:

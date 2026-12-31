@@ -19,7 +19,7 @@ ABLAUF
      aktiv ist), 1024×1024, gleicher Seed, ganze Sätze ohne Negativ-Prompt.
   3. rembg stellt frei; Rand knapp beschneiden, auf Quadrat auffüllen, 512 px.
   4. Ablage in Persoenlichkeiten/<Name>/, alte Bilder vorher in den Papierkorb.
-Die Kugel merkt es beim nächsten Takt von selbst.
+Die Kugel merkt es beim nächsten Takt von selbst. Nach jeder Reihe wird Krea 2 sofort entladen.
 
 MOTIVE (kugelmotive.py, 20 Bereiche und eigene): /kugel malen <bereich> · alle malt mit derselben
 Beschreibung und demselben Seed wie die Grundbilder (figur.json) und legt sie unter
@@ -31,8 +31,10 @@ gleiche Figur, gleicher Seed, gleicher Ausdruck, nur andere Kleidung (Outfits/<o
 
 from __future__ import annotations
 
+import functools
 import json
 import random
+import sys
 from pathlib import Path
 
 try:                                   # Gesetzbuch des Nutzers: steht vor jeder Anleitung
@@ -188,10 +190,8 @@ def freistellen(quelle: Path, ziel: Path, groesse: int = GROESSE, quadrat: bool 
     vermerk = bildstempel.vermerk() if bildsperre.eigenes_bild(quelle) else None
     bild = Image.open(quelle).convert("RGBA")
     global _rembg_session
-    try:
-        from rembg import new_session, remove
-    except ImportError as exc:
-        raise RuntimeError("rembg fehlt – pip install rembg[cpu]  (stellt den Hintergrund frei)") from exc
+    import freisteller
+    new_session, remove = freisteller.laden()
     if _rembg_session is None:
         _rembg_session = new_session(REMBG_MODELL)
     frei = remove(bild, session=_rembg_session)
@@ -256,6 +256,28 @@ def _maler():
     return imagegen.paint
 
 
+def _krea_frei() -> None:
+    """Krea 2 sofort aus dem Arbeitsspeicher nehmen, falls es Gewichte hält."""
+    krea = sys.modules.get("krea")
+    try:
+        if krea is not None and krea.im_ram():
+            krea.entladen()
+    except Exception:
+        pass
+
+
+def _danach_entladen(fn):
+    """Eine Kugel-Reihe malt am Stück: danach Krea sofort entladen statt die Ruhezeit abzuwarten."""
+    @functools.wraps(fn)
+    def huelle(*a, **k):
+        try:
+            return fn(*a, **k)
+        finally:
+            _krea_frei()
+    return huelle
+
+
+@_danach_entladen
 def malen(name: str, beschreibung: str, *, seed: int | None = None, on_status=None,
           stimmungen=None, kleidung: str = "") -> list[Path]:
     """Alle Stimmungsbilder für `name` malen und ablegen. Gibt die Zieldateien zurück.
@@ -326,6 +348,7 @@ def motive_fehlend(name: str, schluessel: list[str]) -> list[str]:
     return [k for k in schluessel if not (ordner / f"{k}.png").exists()]
 
 
+@_danach_entladen
 def motive_malen(name: str, schluessel: list[str], *, on_status=None, abbruch=None) -> list[Path]:
     """Fehlende Motive malen – gleiche Figur (figur.json) wie die Grundbilder.
     `abbruch()` -> True beendet nach dem laufenden Bild."""
@@ -364,6 +387,7 @@ def figur_fehlend(name: str) -> list[str]:
     return [k for k in FG.POSEN if not (FG.ordner(name) / f"{k}.png").exists()]
 
 
+@_danach_entladen
 def figur_malen(name: str, *, on_status=None, abbruch=None) -> list[Path]:
     """Fehlende Ganzkörper-Posen für die Figur im Terminal-Fenster – gleiche Figur (figur.json, Seed, LoRA)
     wie Kugel und Motive. `abbruch()` -> True beendet nach dem laufenden Bild."""
@@ -528,6 +552,7 @@ def outfit_fehlend(name: str, key: str, motive: list[str], kleidung: str) -> lis
     return [m for m in motive if not (ordner / f"{m}.png").exists()]
 
 
+@_danach_entladen
 def outfit_malen(name: str, key: str, kleidung: str, motive: list[str], *, on_status=None,
                  abbruch=None) -> list[Path]:
     """Fehlende Motive im Outfit malen (gleiche Figur und gleicher Seed wie die Grundbilder).

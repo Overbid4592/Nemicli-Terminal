@@ -15,6 +15,7 @@ import random
 import numpy as np
 
 from .ereignisse import NETZ, PROZESS, Ereignis
+from .nachbarn import Nachbarn
 from .nachbilder import Nachbilder
 from .wald import IsolationForest, Skalierer
 
@@ -64,7 +65,7 @@ def nachstellen(ereignisse: list[Ereignis], zufall: int = 7) -> dict[str, list[E
 
 
 def messen(ereignisse: list[Ereignis], vektoren) -> dict:
-    """`ereignisse` nach Zeit sortiert, `vektoren(liste)` → Merkmalsmatrix. {ok, wald, netz: {gefunden, faelle, ueber}}"""
+    """`ereignisse` nach Zeit sortiert, `vektoren(liste)` → Merkmalsmatrix. {ok, wald, netz, nachbarn, mehrheit: {gefunden, faelle}}"""
     if len(ereignisse) < MINDESTENS:
         return {"ok": False, "grund": f"nur {len(ereignisse)} Ereignisse, {MINDESTENS} nötig"}
     if len(ereignisse) > HOECHSTENS:
@@ -82,11 +83,18 @@ def messen(ereignisse: list[Ereignis], vektoren) -> dict:
     gestellt = {name: sk.anwenden(vektoren(liste)) for name, liste in faelle.items()}
     wald = IsolationForest(baeume=100, stichprobe=256, zufall=42).anpassen(X)
     netz = Nachbilder().anpassen(X)
+    nachbarn = Nachbarn().anpassen(X)
+    stimmen: dict[str, list] = {name: [] for name in ("", *gestellt)}        # "" = unverändert
     out: dict = {"ok": True, "gelernt": schnitt, "geprueft": len(neu)}
-    for name, wert in (("wald", lambda M: -wald.rohwert(M)), ("netz", netz.fehler)):
+    for name, wert in (("wald", lambda M: -wald.rohwert(M)), ("netz", netz.fehler), ("nachbarn", nachbarn.abstand)):
         grenze = float(np.quantile(wert(normal), 1.0 - FEHLALARM))
-        je = {fall: round(float((wert(M) > grenze).mean()), 3) for fall, M in gestellt.items()}
+        for fall, M in (("", normal), *gestellt.items()):
+            stimmen[fall].append(wert(M) > grenze)
+        je = {fall: round(float(stimmen[fall][-1].mean()), 3) for fall in gestellt}
         out[name] = {"gefunden": round(sum(je.values()) / len(je), 3), "faelle": je}
+    einig = {fall: round(float((np.sum(s, axis=0) >= 2).mean()), 4) for fall, s in stimmen.items()}
+    fehl = einig.pop("")
+    out["mehrheit"] = {"gefunden": round(sum(einig.values()) / len(einig), 3), "faelle": einig, "fehlalarm": fehl}
     return out
 
 
@@ -96,5 +104,7 @@ def zeile(r: dict | None) -> str:
     if not r.get("ok"):
         return f"Prüfstand: {r.get('grund', '?')}"
     return (f"Prüfstand (nachgestellte Auffälligkeiten, bei {FEHLALARM:.0%} Fehlalarm gefunden): "
-            f"Isolation Forest {r['wald']['gefunden']:.0%}, Nachbilder {r['netz']['gefunden']:.0%} (im Schatten) · "
+            f"Isolation Forest {r['wald']['gefunden']:.0%}, Nachbilder {r['netz']['gefunden']:.0%} (im Schatten)"
+            + (f", Nachbarn {r['nachbarn']['gefunden']:.0%}, zwei von drei einig {r['mehrheit']['gefunden']:.0%} bei "
+               f"{r['mehrheit']['fehlalarm']:.1%} Fehlalarm" if "mehrheit" in r else "") + " · "
             + ", ".join(f"{f} {w:.0%}/{r['netz']['faelle'].get(f, 0):.0%}" for f, w in r["wald"]["faelle"].items()))

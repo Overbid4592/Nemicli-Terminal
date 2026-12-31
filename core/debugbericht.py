@@ -40,6 +40,7 @@ _takt: threading.Thread | None = None
 _zuletzt_prozesse: dict[int, int] = {}
 _zuletzt_gemeinsam: dict[int, int] = {}
 _zuletzt_tabelle = 0.0
+beobachter = None             # hört jede Zeile mit (nemidoktor), muss sofort zurückkehren
 _nutzer_stand: tuple[list, float] = ([], 0.0)   # (ram_nutzer(), Zeit) – nur der Takt-Faden misst neu
 
 
@@ -461,10 +462,20 @@ def _speicher_kurz() -> str:
             f"frei {s['frei']:,} / {s['gesamt']:,} MB").replace(",", ".") + _ram_kurz()
 
 
+def _mithoeren(text: str) -> None:
+    hoerer = beobachter
+    if hoerer is not None:
+        try:
+            hoerer(text)
+        except Exception:
+            pass
+
+
 def ereignis(text: str, speicher: bool = True) -> None:
     """Eine Zeile: Zeit, Text und (Vorgabe) der Speicherstand."""
     if _datei is None:
         return
+    _mithoeren(text)
     zusatz = f"   [{_speicher_kurz()}]" if speicher else ""
     _schreiben(f"{_zeit()}  {text}{zusatz}")
     if speicher:
@@ -532,6 +543,7 @@ def fehler(wo: str, exc: BaseException | None = None) -> None:
         text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     else:
         text = traceback.format_exc()
+    _mithoeren(f"FEHLER {wo}")
     _schreiben(f"{_zeit()}  FEHLER {wo}   [{_speicher_kurz()}]\n" + "\n".join("    " + z for z in text.splitlines()))
     try:
         import fehlerwaechter

@@ -60,8 +60,8 @@ EXTRA_AUSWAHL = {
                    ("cloud", "☁ Bilder-Cloud: Stand", None),
                    ("cloud neu", "☁ Cloud-Anbieter hinzufügen", None),
                    ("cloud aus", "💻 Zurück auf lokal", None)],
-    "/einrichten": [("", "🧭 Installations-Assistent starten", None),
-                    ("modelle", "📦 Modelle einrichten", None),
+    "/voice": [("modell", "🎤 Hörmodell fürs Gespräch laden", None)],
+    "/einrichten": [("", "🧭 Einrichten öffnen", None),
                     ("venv", "🐍 Python-Umgebung (venv) prüfen", None),
                     ("doku", "📚 Offline-Doku", None)],
     "/einlesen": [("", "📦 Jetzt einlesen", None), ("stand", "📊 Stand des Einlese-Speichers", None)],
@@ -138,6 +138,7 @@ def gesperrt(name: str) -> bool:
 # Einzelne Schalter, die nur der Nutzer stellt: Befehl → erste Wörter des Zusatzes (None = jeder Zusatz).
 # Schutz, Netz, Schlüssel, Protokolle, Motor-Downloads und Fremdprogramme.
 GESPERRT_ZUSATZ: dict[str, frozenset[str] | None] = {
+    "/voice": frozenset({"call", "anruf", "gespraech", "modell"}),        # Mikrofon und Download
     "/web": frozenset({"schutz", "fremdseiten", "lokal", "erlauben", "key"}),
     "/debug": frozenset({"an", "motor"}),
     "/subagenten": None,
@@ -194,7 +195,7 @@ class Reiter(NamedTuple):
 
 LEISTE = (
     ("Überblick", (
-        "gesundheit",
+        "gesundheit", "einrichten",
         Reiter("💻 System & Updates", (
             ("💻 Dein PC", "system"),
             ("🔢 Version & Updates", ("🔢", "Version & Updates", ("/update", "/system", "/einrichten"))))))),
@@ -229,7 +230,7 @@ LEISTE = (
         ("💾", "Sichern & Zurückholen", ("/backup", "/undo", "/zip")),
         ("🚀", "Start & Beenden", ("/start", "/restart", "/exit")))),
 )
-SEITEN_TITEL = {"gesetzbuch": "⚖️ Gesetzbuch", "gesundheit": "🩺 Gesundheit", "system": "💻 System",
+SEITEN_TITEL = {"einrichten": "🧭 Einrichten", "gesetzbuch": "⚖️ Gesetzbuch", "gesundheit": "🩺 Gesundheit", "system": "💻 System",
                 "rangliste": "🏆 Toplist-KI", "hub": "⬇️ Hugging Face", "modelle": "📦 Heruntergeladenes",
                 "krea": "🎛 Krea 2", "loras": "🧩 LoRAs", "passt": "🧬 Was passt?", "sd": "🟫 Stable Diffusion", "terminal": "⌨ Terminal-Befehle",
                 "tresor": "🔐 Tresor", "bild": "⚙️ Allgemein", "kennzeichnung": "🏷 Kennzeichnung",
@@ -367,7 +368,8 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         import syscheck
         rep = syscheck.report(deep=False)
         klick = {"pakete": ("/update", "", "Aktualisieren"), "torchbau": ("/update", "torch", "Aktualisieren")}
-        zeilen = [_befund("Einrichtung", "warn", x, *klick.get(art, ("/einrichten",)), nebenbei=art in ("modell", "bild"))
+        zeilen = [_befund("Einrichtung", "warn", x, *klick.get(art, ()), nebenbei=art in ("modell", "bild"),
+                          **({} if art in klick else {"befehl": "/einrichten", "seite": "einrichten"}))
                   for art, x in syscheck.todo_arten(rep) if art not in ("torch", "platz")]     # haben eigene Prüfungen
         fehlend = [p["name"] for p in rep["pakete"] if not p["da"] and p.get("pflicht")]
         if fehlend:
@@ -378,11 +380,12 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         import venvpflege as V
         site = V.site_packages()
         if site is None:
-            return [_befund("PyTorch", "warn", "noch kein venv – /einrichten legt es an", "/einrichten", nebenbei=True)]
+            return [_befund("PyTorch", "warn", "noch kein venv – unter 🧭 Einrichten anlegen", "/einrichten", nebenbei=True,
+                            seite="einrichten")]
         inst = V.installiert(site)
         if "torch" not in inst:
             return [_befund("PyTorch", "warn", "nicht installiert – fürs Bilder-Malen nötig", "/einrichten",
-                            nebenbei=True)]
+                            nebenbei=True, seite="einrichten")]
         if (bau := V._torch_eintrag(inst)) is not None:
             return [_befund("PyTorch", "fehler", bau.hinweis, "/venv", "", "venv-Fenster öffnen")]
         zeilen = [_befund("PyTorch", "ok", f"{inst['torch']} – passt zu Karte und Treiber")]
@@ -398,7 +401,7 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
         ordner = memory.modell_ordner()
         if ordner is not None:
             return [_befund("Gedächtnis", "ok", memory.encoder_status())]
-        return [_befund("Gedächtnis", "warn", memory.encoder_status(), "/einrichten", "modelle", "Einrichten",
+        return [_befund("Gedächtnis", "warn", memory.encoder_status(), "/einrichten", knopf="Einrichten", seite="einrichten",
                         kurz="Das Modell zum Erinnern fehlt noch.")]
 
     def wache():
@@ -426,10 +429,16 @@ def befunde(modell: str = "", online: bool = False) -> list[dict]:
                         frage="Sieh dir die letzten Auffälligkeiten an (Werkzeug pruefen) und erkläre mir kurz, was los "
                               "war und ob ich etwas tun muss.")]
 
+    def doktor():
+        import nemidoktor
+        s = nemidoktor.lage()
+        stufe = {"anders": "warn", "fehler": "fehler"}.get(s["stufe"], "ok")
+        return [_befund("Nemi-Doktor", stufe, s["text"], nebenbei=True)]     # Abstürze zählt schon der Fehler-Wächter
+
     for bereich, fn in (("Programm", programm), ("Rechner", rechner), ("Grafikspeicher", grafikspeicher),
                         ("Einrichtung", systemcheck), ("PyTorch", pytorch), ("Gedächtnis", gedaechtnis),
                         ("Wache", wache),
-                        ("Fehler-Wächter", auffaellig)):
+                        ("Fehler-Wächter", auffaellig), ("Nemi-Doktor", doktor)):
         schritt(bereich, fn)
     return raus
 
@@ -1144,6 +1153,8 @@ SEITEN_STICHWORTE = (
     ("hub", "⬇️ Hugging Face", "Hugging Face herunterladen Modell suchen laden"),
     ("modelle", "📦 Heruntergeladenes", "Modelle Ordner Größe Speicherplatz löschen"),
     ("gesundheit", "🩺 Gesundheit", "Prüfen Fehler reparieren Selbsttest Testbild"),
+    ("einrichten", "🧭 Einrichten", "Installation installieren Assistent venv Python PyTorch torch Pakete Modelle laden "
+                                    "herunterladen Stimme Zuhören Musik Gedächtnis fehlt neu"),
     ("system", "💻 System", "Grafikkarte VRAM RAM Python CUDA Treiber"),
     ("rangliste", "🏆 Toplist-KI", "Toplist Wertung Rangliste Temperatur Wächter"),
     ("gesetzbuch", "⚖️ Gesetzbuch", "Gesetze Richtlinien Regeln"),

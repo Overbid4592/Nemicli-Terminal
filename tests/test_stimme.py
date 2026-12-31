@@ -323,7 +323,7 @@ class Sprachmodus(unittest.TestCase):
         import commands
         self.assertIn("/voice", commands.COMMANDS)
         self.assertEqual([z for z, _, _ in commands.UNTERMENUES["/voice"]],
-                         ["", "an", "knopf", "aus", "jetzt", "text"])
+                         ["", "an", "knopf", "aus", "jetzt", "text", "call"])
 
 
 class Bildermalen(unittest.TestCase):

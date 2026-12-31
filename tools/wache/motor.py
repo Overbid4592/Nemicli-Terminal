@@ -54,6 +54,7 @@ from queue import Empty, Queue
 
 from . import MODELL_ORDNER, ORDNER, TRAINING_LOG, ordner_anlegen
 from .absolvierung import REGEL as ABSOLVIERUNG_REGEL, Absolvierung
+from .agenten import AB, AB_ABFOLGE, Abstimmung
 from . import detektor as _detektor_modul
 from . import folgen as _folgen_modul
 from .detektor import Detektor, NIE_GESEHEN
@@ -61,7 +62,7 @@ from .ereignisse import DATEI, KI, NETZ, PROZESS, SYSTEM, Alarm, Ereignis, Schwe
 from .folgen import FolgenDetektor
 from .inventar import Inventar, PROZESS as INV_PROZESS, neue_als_ereignisse
 from .justierung import einstellungen, rueckhalt
-from .kimodell import LERNBAR as KI_LERNBAR, KiMerkmale, subjekt as ki_subjekt
+from .kimodell import KI_FENSTER, LERNBAR as KI_LERNBAR, KiFolgen, KiMerkmale, subjekt as ki_subjekt
 from .kitracker import KiBaum, KiGegencheck, KiProtokollSensor, KiProzessSensor, tat_text
 from .merkmale import Burst, DateiMerkmale, ProzessMerkmale
 from .netzauskunft import Auskunft
@@ -228,12 +229,13 @@ class Motor:
         # Selbst erzeugte Alarme (WS-001: Wache-Dateien verändert) – gehen beim nächsten Takt hinaus.
         self._selbst_alarme: deque[Alarm] = deque(maxlen=50)
         self._ausweis_pruefen()
+        an = bool(self.e.get("agenten", True))
         self.detektor = Detektor(MODELL_ORDNER / "prozesse.json", self.prozess_merkmale,
                                  schwelle=self.e["schwelle"], kontamination=self.e["kontamination"], schatten=True,
                                  **self._siegel("prozesse"))
         self.datei_detektor = Detektor(MODELL_ORDNER / "dateien.json", DateiMerkmale(self.baseline),
                                        schwelle=self.e["schwelle"],
-                                       kontamination=self.e["kontamination"], label="Dateien",
+                                       kontamination=self.e["kontamination"], label="Dateien", schatten=an,
                                        **self._siegel("dateien"))
         self.folgen = FolgenDetektor(MODELL_ORDNER / "folgen",
                                      schwelle=float(self.e.get("dl_schwelle", 0.995)), **self._siegel("folgen"))
@@ -242,7 +244,8 @@ class Motor:
         self.dl_auffaellig = 0
         self.netz_detektor = Detektor(MODELL_ORDNER / "netz.json", NetzMerkmale(),
                                       schwelle=float(self.e.get("netz_schwelle", 0.99)),
-                                      kontamination=self.e["kontamination"], label="Netz", **self._siegel("netz"))
+                                      kontamination=self.e["kontamination"], label="Netz", schatten=an,
+                                      **self._siegel("netz"))
         self.netz_folgen = NetzFolgen(MODELL_ORDNER / "netzfolgen",
                                       schwelle=float(self.e.get("netz_dl_schwelle", 0.995)), **self._siegel("netzfolgen"))
         self.netz_schatten = SchattenLog(MODELL_ORDNER / NETZ_SCHATTEN)
@@ -275,7 +278,14 @@ class Motor:
         self.ki_protokoll_sensor = KiProtokollSensor(ORDNER / "ki_protokolle.json", gegencheck=self.ki_gegencheck)
         self.ki_detektor = Detektor(MODELL_ORDNER / "ki.json", KiMerkmale(),
                                     schwelle=float(self.e.get("ki_ml_schwelle", 0.995)),
-                                    kontamination=self.e["kontamination"], label="KI", **self._siegel("ki"))
+                                    kontamination=self.e["kontamination"], label="KI", schatten=an, **self._siegel("ki"))
+        self.ki_folgen = KiFolgen(MODELL_ORDNER / "kifolgen", schwelle=AB_ABFOLGE, fenster=KI_FENSTER,
+                                  **self._siegel("kifolgen"))
+        self.abstimmung = Abstimmung(MODELL_ORDNER)
+        self._ki_folgen_training = False
+        self._dl_lock = threading.Lock()                 # Abfolge-Modelle lernen nacheinander, nie gleichzeitig
+        self._spiel_geprueft, self._spiel_laeuft = 0.0, False
+        self._agenten_schalten()
         self.ki_burst, self.ki_burst_nach = Burst(), Burst()
         self.ki_auffaellig = 0
         self._inventar_angestossen = 0.0
@@ -402,10 +412,23 @@ class Motor:
         self.netz_detektor.schwelle = float(self.e.get("netz_schwelle", 0.99))
         self.ki_detektor.schwelle = float(self.e.get("ki_ml_schwelle", 0.995))
         self.netz_folgen.schwelle = float(self.e.get("netz_dl_schwelle", 0.995))
+        self._agenten_schalten()
         self.auskunft.register = bool(self.e.get("netz_besitzer", True))
         self.regeln.stumm = set(self.e.get("stumme_regeln") or [])
         self.regeln.stumm_paare = stumme_paare(self.e)
         self.daempfung_aktualisieren()
+
+    def _agenten_schalten(self) -> None:
+        an = bool(self.e.get("agenten", True))
+        for d in (self.datei_detektor, self.netz_detektor, self.ki_detektor):    # Nachbilder der Programme laufen immer
+            d.schatten = an
+        for f in (self.folgen, self.netz_folgen, self.ki_folgen):
+            f.agenten = an
+
+    def _abstimmen(self, e: Ereignis, bereich: str, erste: bool, raenge, ab: float = AB) -> None:
+        """Agent-Wächter: drei Stimmen zu einem Ereignis zählen. Nur Beleg – erzeugt nie einen Alarm."""
+        if self.e.get("agenten", True) and raenge is not None and None not in raenge:
+            self.abstimmung.abstimmen(e, bereich, (erste, raenge[0] >= ab, raenge[1] >= ab))
 
     def _ausweis_pruefen(self) -> None:
         """Ohne Schlüssel gilt nichts Unterschriebenes: einmal je Start deutlich melden, die Wache läuft weiter."""
@@ -527,6 +550,14 @@ class Motor:
                         self._ki_bewerten(e, alarme)
                     except Exception as exc:
                         self._fehler("ki-modell", exc)
+                    if self.e.get("agenten", True):
+                        try:
+                            score, _ = self.ki_folgen.bewerten(e)
+                            if score:
+                                self._abstimmen(e, "ki_ablauf", self.ki_folgen.ist_auffaellig(score),
+                                                self.ki_folgen.partner_raenge, AB_ABFOLGE)
+                        except Exception as exc:
+                            self._fehler("ki-abläufe", exc)
             return
         # Jede Stufe einzeln abgesichert: scheitert Anreichern oder ML (z. B. Datenbank gesperrt),
         # laufen die festen Regeln trotzdem – fail-closed statt eines stillen Ereignisses.
@@ -556,9 +587,12 @@ class Motor:
                 d = self.datei_detektor if e.kategorie == DATEI else self.detektor
                 score, gruende = d.bewerten(e)
                 e.score = round(score, 4)
-                if (rang := d.schatten_rang(e)) is not None:
-                    e.extra = {**(e.extra or {}), "nb": round(rang, 4)}
+                raenge = d.schatten_raenge(e)
+                if raenge[0] is not None and d is self.detektor:
+                    e.extra = {**(e.extra or {}), "nb": round(raenge[0], 4)}
                 e.anomalie = d.ist_anomalie(score)
+                if d.trainiert:
+                    self._abstimmen(e, "dateien" if e.kategorie == DATEI else "programme", score >= AB, raenge)
                 if e.anomalie:
                     self.anomalien += 1
                     d.anomalien += 1
@@ -610,6 +644,7 @@ class Motor:
         if not score:
             return
         e.extra = {**(e.extra or {}), "dl": round(score, 4)}
+        self._abstimmen(e, "ablauf", self.folgen.ist_auffaellig(score), self.folgen.partner_raenge, AB_ABFOLGE)
         if not self.folgen.ist_auffaellig(score):
             return
         self.dl_auffaellig += 1
@@ -630,6 +665,10 @@ class Motor:
         e.extra = {**e.extra, "netz_ml": round(ml, 4), **({"netz_dl": round(dl, 4)} if dl else {})}
         ml_auff = self.netz_detektor.trainiert and self.netz_detektor.ist_anomalie(ml)
         dl_auff = bool(dl) and self.netz_folgen.ist_auffaellig(dl)
+        if self.netz_detektor.trainiert:
+            self._abstimmen(e, "netz", ml_auff, self.netz_detektor.schatten_raenge(e))
+        if dl:
+            self._abstimmen(e, "netz_ablauf", dl_auff, self.netz_folgen.partner_raenge, AB_ABFOLGE)
         if not (ml_auff or dl_auff):
             return
         self.netz_auffaellig += 1
@@ -663,10 +702,12 @@ class Motor:
         if not d.trainiert:
             return
         score, gruende = d.bewerten(e)
+        raenge = d.schatten_raenge(e)
         with d._lock:
             d.merkmale.gesehen(e)                        # das nächste Mal ist es nicht mehr „neu“
         e.score = round(score, 4)
         e.extra = {**(e.extra or {}), "ki_ml": e.score}
+        self._abstimmen(e, "ki", d.ist_anomalie(score), raenge)
         if not d.ist_anomalie(score):
             return
         d.anomalien += 1
@@ -752,10 +793,21 @@ class Motor:
                 except Exception as exc:
                     self._sensor_fehler("alarm-meldung", f"{type(exc).__name__}: {exc}")
             alarme.clear()
-        if self._training_faellig(jetzt):
+        if self._training_faellig(jetzt) and not self._spielt(jetzt):
             self._seit_training = 0
             self._training_starten()
         return zuletzt
+
+    def _spielt(self, jetzt: float) -> bool:
+        """Läuft ein Spiel im Vordergrund? Dann wartet das automatische Lernen. Höchstens alle 30 s nachgesehen."""
+        if jetzt - self._spiel_geprueft > 30:
+            self._spiel_geprueft = jetzt
+            try:
+                from .lebendig import spiel_im_vordergrund
+                self._spiel_laeuft = spiel_im_vordergrund() is not None
+            except Exception:
+                self._spiel_laeuft = False
+        return self._spiel_laeuft
 
     def _training_faellig(self, jetzt: float) -> bool:
         if not (self.e["ml"] and self.e["lernen"]) or self.detektor.pausiert or self._ml_training:
@@ -993,7 +1045,7 @@ class Motor:
         if wer == "Nutzer":
             for d in (self.detektor, self.datei_detektor, self.netz_detektor, self.ki_detektor):
                 d.pause_aufheben()
-            for o in (self.folgen.ordner, self.netz_folgen.ordner):
+            for o in (self.folgen.ordner, self.netz_folgen.ordner, self.ki_folgen.ordner):
                 _folgen_modul.pause_marke(o).unlink(missing_ok=True)
         with self._lock:
             self._profile_spiegeln()
@@ -1041,6 +1093,7 @@ class Motor:
         _protokoll("wache_training", f"Modell nachtrainiert ({wer})", ergebnis=kurz)
         ergebnis["folgen"] = self.folgen_trainieren(wer, erzwingen=(wer == "Nutzer"))
         ergebnis["netz_folgen"] = self.netz_folgen_trainieren(wer, erzwingen=(wer == "Nutzer"))
+        ergebnis["ki_folgen"] = self.ki_folgen_trainieren(wer, erzwingen=(wer == "Nutzer"))
         for cb in self.bei_training:
             try:
                 cb(ergebnis)
@@ -1063,15 +1116,51 @@ class Motor:
             return {"ok": False, "grund": "KI-Modell ist aus"}
         if self.ki_detektor.pausiert and wer != "Nutzer":
             return {"ok": False, "grund": "zurückgedreht – lernt erst nach einem Training durch den Nutzer"}
-        tage = float(self.e.get("ki_lern_tage", 30))
-        taten = [x for x in self.speicher.lern_ereignisse(jetzt - tage * 86400, jetzt - karenz,
-                                                          limit=ML_LERN_MAX, kategorie=KI,
-                                                          **self._rueckhalt(jetzt))
-                 if x.aktion in KI_LERNBAR]
+        taten = self._ki_taten(jetzt, karenz)
         mindest = int(self.e.get("min_training_ki", 200))
         if len(taten) < mindest:
             return {"ok": False, "grund": f"nur {len(taten)} Taten, {mindest} nötig"}
         return self.ki_detektor.trainieren(taten)
+
+    def _ki_taten(self, jetzt: float, karenz: float) -> list[Ereignis]:
+        tage = float(self.e.get("ki_lern_tage", 30))
+        return [x for x in self.speicher.lern_ereignisse(jetzt - tage * 86400, jetzt - karenz, limit=ML_LERN_MAX,
+                                                         kategorie=KI, **self._rueckhalt(jetzt))
+                if x.aktion in KI_LERNBAR]
+
+    def ki_folgen_trainieren(self, wer: str = "Wache", *, erzwingen: bool = False, warten: bool = False) -> str:
+        """KI-Abläufe (nur Agent-Wächter, kein eigener Alarm) – Takt und Karenz wie beim Folgen-Netz."""
+        if not (self.e.get("agenten", True) and self.e.get("ki", True) and self.e.get("ki_ml", True)):
+            return "KI-Abläufe sind aus"
+        if self._ki_folgen_training:
+            return "KI-Abläufe trainieren schon"
+        if not erzwingen and _folgen_modul.pausiert(self.ki_folgen.ordner):
+            return "KI-Abläufe: zurückgedreht, lernen erst nach einem Training durch den Nutzer wieder"
+        abstand = float(self.e.get("dl_training_stunden", 6.0)) * 3600
+        if not erzwingen and self.ki_folgen.zuletzt and time.time() - self.ki_folgen.zuletzt < abstand:
+            return "KI-Abläufe: nächstes Training später"
+        self._ki_folgen_training = True
+
+        def _lauf():
+            try:
+                with self._dl_lock:
+                    jetzt = time.time()
+                    taten = self._ki_taten(jetzt, float(self.e.get("dl_karenz_h", 24.0)) * 3600)
+                    r = self.ki_folgen.trainieren(taten, abbruch=self._stopp.is_set)
+                kurz = (f"{r['version']}: {r['folgen']} Ketten aus {r['ereignisse']} Taten, {r['sekunden']}s"
+                        if r.get("ok") else r.get("grund", "?"))
+                _log(f"KI-Abläufe ({wer}) – {kurz}")
+                _protokoll("wache_training", f"KI-Abläufe trainiert ({wer})", ergebnis=kurz)
+            except Exception as exc:
+                self._sensor_fehler("ki-ablauf-training", f"{type(exc).__name__}: {exc}")
+            finally:
+                self._ki_folgen_training = False
+
+        t = threading.Thread(target=_lauf, daemon=True, name="wache-kifolgen")
+        t.start()
+        if warten:
+            t.join()
+        return "KI-Abläufe: Training gestartet"
 
     def folgen_trainieren(self, wer: str = "Wache", *, erzwingen: bool = False, warten: bool = False) -> str:
         """Folgen-Netz im eigenen Thread trainieren (dauert Sekunden bis Minuten).
@@ -1093,7 +1182,8 @@ class Motor:
                 karenz = float(self.e.get("dl_karenz_h", 24.0)) * 3600
                 ev = self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000, ohne_ki=True,
                                                    **self._rueckhalt(jetzt))
-                r = self.folgen.trainieren(ev, abbruch=self._stopp.is_set)
+                with self._dl_lock:
+                    r = self.folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
                     kurz = (f"{r['version']}: {r['folgen']} Ketten aus {r['ereignisse']} Ereignissen, "
                             f"{r['vokabular']} Zeichen, Verlust {r['verlust']}, {r['sekunden']}s")
@@ -1132,7 +1222,8 @@ class Motor:
                 ev = [x for x in self.speicher.lern_ereignisse(jetzt - 7 * 86400, jetzt - karenz, limit=60_000,
                                                                ohne_ki=True, **self._rueckhalt(jetzt))
                       if (x.kategorie == NETZ and x.aktion == "conn_open") or x.aktion == "process_stop"]
-                r = self.netz_folgen.trainieren(ev, abbruch=self._stopp.is_set)
+                with self._dl_lock:
+                    r = self.netz_folgen.trainieren(ev, abbruch=self._stopp.is_set)
                 if r.get("ok"):
                     kurz = (f"{r['version']}: {r['folgen']} Ketten aus {r['ereignisse']} Ereignissen, "
                             f"{r['vokabular']} Zeichen, Verlust {r['verlust']}, {r['sekunden']}s")
@@ -1400,6 +1491,11 @@ class Motor:
             "dl": {**self.folgen.stand(), "an": bool(self.e.get("dl", True)),
                    "alarm": bool(self.e.get("dl_alarm", False)), "auffaellig_seit_start": self.dl_auffaellig,
                    "training_laeuft": self._folgen_training},
+            "agenten": {"an": bool(self.e.get("agenten", True)), "zahl": {b: list(z) for b, z in self.abstimmung.zahl.items()},
+                        "bereit": {b: m.agenten_bereit for b, m in (
+                            ("programme", self.detektor), ("dateien", self.datei_detektor), ("netz", self.netz_detektor),
+                            ("ki", self.ki_detektor), ("ablauf", self.folgen), ("netz_ablauf", self.netz_folgen),
+                            ("ki_ablauf", self.ki_folgen))}},
             "programme": self.absolvierung.stand(),
             "netz": {"an": bool(self.e.get("netz", True)), "alarm": bool(self.e.get("netz_alarm", False)),
                      "ml": self.netz_detektor.stand(), "dl": self.netz_folgen.stand(),

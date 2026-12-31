@@ -31,11 +31,17 @@ gehen keine Bilder.
    einem eigenen, nicht öffentlich anerkannten Zertifikat (`CN=NemiCLI`) signiert; SmartScreen oder ein Virenschutz
    können deshalb nachfragen.
 4. NemiCLI starten und den Ordner für die Daten wählen (später änderbar mit `/start`).
-5. `/einrichten` eingeben: holt ein isoliertes Python, legt die Arbeitsumgebung an, zeigt den passenden
-   PyTorch-Befehl und bietet optional Modelle an (Hugging Face, mit SHA-256-Prüfung).
-6. Mit `/model` ein Sprachmodell wählen.
+5. Im Controllcenter öffnet sich **🧭 Einrichten**: „Alles Empfohlene einrichten“ holt ein isoliertes Python, die Pakete,
+   PyTorch passend zur Grafikkarte und auf Wunsch Modelle (Hugging Face, mit SHA-256-Prüfung).
+6. Dort oder mit `/model` ein Sprachmodell wählen.
+
+Mit dem Haken „In jedem Terminal mit „nemicli“ starten“ im Setup startet NemiCLI in jedem neuen Terminal mit `nemicli`.
 
 **Aktualisieren:** eine neuere Setup-Datei ausführen. Sie ersetzt nur das Programm, Daten und Einstellungen bleiben.
+
+**Deinstallieren:** Windows-Einstellungen → Apps → NemiCLI. Entfernt werden Programm, Python-Umgebung, Autostart,
+Rechtsklick-Menü, Verknüpfungen und PATH-Eintrag. „Private Daten behalten?“ und „KI-Modelle behalten?“ sind vorgewählt;
+ohne Haken werden sie nach einer Rückfrage endgültig gelöscht. Fremde Dateien im Ordner bleiben stehen.
 
 ## Aus dem Quellcode
 

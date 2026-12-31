@@ -132,6 +132,9 @@ def widget(datei: str | Path, kontext: dict | None = None, eltern=None, durchsic
         w.setAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop)
         w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         w.setClearColor(Qt.GlobalColor.transparent)
+    else:                                              # ab Werk weiß: blitzt beim Öffnen auf
+        from PySide6.QtGui import QColor
+        w.setClearColor(QColor(farben()["grund"]))
     warnungen: list[str] = []
     _vorbereiten(w.engine(), kontext, warnungen)
     w.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
@@ -152,6 +155,9 @@ def farben_setzen(ansicht) -> None:
     halten = getattr(ansicht.engine(), "_nemi_halten", None)
     if isinstance(halten, dict):
         halten["farbe"] = neu
+    if hasattr(ansicht, "setClearColor") and not ansicht.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+        from PySide6.QtGui import QColor
+        ansicht.setClearColor(QColor(neu["grund"]))
     ansicht.rootContext().setContextProperty("farbe", neu)
 
 

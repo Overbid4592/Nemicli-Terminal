@@ -345,6 +345,34 @@ def tresor_vernichtet_melden() -> None:
         CONTROL_BRUECKE.senden({"t": "tresor_vernichtet", "grund": grund})
 
 
+async def control_oeffnen(ctx: "Ctx", seite: str = "") -> bool:
+    """Controllcenter öffnen oder nach vorne holen, auf Wunsch gleich auf einer Seite. True, wenn es schon offen war."""
+    global CONTROL_BRUECKE  # noqa: PLW0603
+    if CONTROL_BRUECKE is None:
+        CONTROL_BRUECKE = await start_control(ctx)
+    if CONTROL_BRUECKE.verbunden():
+        if seite:
+            CONTROL_BRUECKE.senden({"t": "seite_zeigen", "id": seite})
+        CONTROL_BRUECKE.senden({"t": "vorne"})
+        return True
+    CONTROL_BRUECKE.seiten_wunsch = seite
+    gui_oeffnen(CONTROL_BRUECKE, "--control")
+    return False
+
+
+async def einrichten_beim_ersten_mal(ctx: "Ctx") -> None:
+    """Fehlt die Grundlage (venv), öffnet sich 🧭 Einrichten einmal von selbst. Danach nur noch auf Wunsch."""
+    import einrichtseite
+    if os.environ.get("NEMICLI_TESTLAUF") or config.load().get("einrichten_gezeigt"):
+        return
+    if not await asyncio.to_thread(einrichtseite.grundlage_fehlt):
+        return
+    await asyncio.sleep(2)                              # erst steht die Oberfläche
+    config.update(einrichten_gezeigt=True)
+    await control_oeffnen(ctx, "einrichten")
+    ui.info("🧭 Willkommen! Im Controllcenter ist „Einrichten“ offen. Dort holst du mit einem Klick, was noch fehlt.")
+
+
 async def tresor_zeigen(ctx: "Ctx", name: str = "", titel: str = "") -> None:
     """Schlüssel nur im Controllcenter eintragen: öffnet es auf der Tresor-Seite (mit dem gewünschten Eintrag)."""
     global CONTROL_BRUECKE  # noqa: PLW0603
@@ -3915,6 +3943,9 @@ async def start_control(ctx: "Ctx"):
         if (wunsch := getattr(bruecke, "tresor_wunsch", None)) is not None:
             senden("tresor_zeigen", name=wunsch)
             bruecke.tresor_wunsch = None
+        if (seite := getattr(bruecke, "seiten_wunsch", "")):
+            senden("seite_zeigen", id=seite)
+            bruecke.seiten_wunsch = ""
 
     def eintrag(a: dict) -> None:
         befehl = str(a.get("befehl") or "")
@@ -4011,10 +4042,16 @@ async def start_control(ctx: "Ctx"):
             zustand["online_zeit"] = time.monotonic()
         liste = await asyncio.to_thread(KZ.befunde, ctx.model or "", online)
         zustand["befunde"] = KZ.befunde_text(liste)
-        senden("befunde", befunde=liste)
+        import nemidoktor
+        senden("befunde", befunde=liste, doktor=nemidoktor.an())
         return liste
 
     def gesundheit(_a: dict) -> None:
+        im_loop(befunde_async())
+
+    def doktor_schalten(a: dict) -> None:
+        import nemidoktor
+        nemidoktor.schalten(bool(a.get("an")))
         im_loop(befunde_async())
 
     def start_daten(neu: bool) -> dict:
@@ -4041,6 +4078,43 @@ async def start_control(ctx: "Ctx"):
             senden("startseite", **await asyncio.to_thread(start_daten, neu))
         except Exception as e:
             _DBG.ereignis(f"Controllcenter: Startseite nicht lesbar ({type(e).__name__}: {e})", speicher=False)
+
+    import einrichtseite as ES
+    einrichtung = ES.Lauf(senden, fehlertext.klar)
+
+    async def einrichten_async() -> None:
+        try:
+            daten = await asyncio.to_thread(ES.stand)
+        except Exception as e:
+            senden("einrichten_fehler", text=f"Ich konnte den Stand nicht prüfen: {fehlertext.klar(e)}")
+            return
+        senden("einrichten", **daten, lauf=einrichtung.lage(), neustart=einrichtung.neustart)
+
+    def einrichten_los(a: dict) -> None:
+        """Installieren und laden – nur auf den bestätigten Klick des Nutzers im Fenster."""
+        if einrichtung.laeuft():
+            senden("einrichten_fehler", text="Es läuft schon etwas. Warte kurz oder halte es an.")
+        elif einrichtung.starten(a.get("ids")):
+            _einrichtung_melden("Seite Einrichten: " + ", ".join(ES.aufgaben(a.get("ids"))))
+        else:
+            senden("einrichten_fehler", text="Hier gibt es nichts zu installieren.")
+
+    def einrichten_fenster(_a: dict) -> None:
+        """Notlösung für PyTorch: das venv-Fenster, in dem der Nutzer den Befehl selbst eingibt."""
+        async def lauf():
+            import wizard
+            try:
+                befehl = await asyncio.to_thread(wizard.venv_fenster)
+                senden("einrichten_fehler", text=f"Fenster offen. Gib dort ein:  {befehl}")
+            except Exception as e:
+                senden("einrichten_fehler", text=f"Das Fenster ging nicht auf: {fehlertext.klar(e)}")
+        im_loop(lauf())
+
+    def einrichten_neustart(_a: dict) -> None:
+        if einrichtung.laeuft():
+            senden("einrichten_fehler", text="Erst fertig werden lassen oder anhalten, dann neu starten.")
+        else:
+            im_loop(neustart.ausfuehren())
 
     def besucht(a: dict) -> None:
         """Vom Nutzer geöffnete Seite zählen – danach ordnet sich der Schnellzugriff."""
@@ -4768,7 +4842,7 @@ async def start_control(ctx: "Ctx"):
         rangliste()
 
     handlers = {"start": start, "stand": stand, "eintrag": eintrag, "ausfuehren": ausfuehren, "favorit": favorit,
-                "modus": modus, "gesundheit": gesundheit, "besucht": besucht,
+                "modus": modus, "gesundheit": gesundheit, "doktor": doktor_schalten, "besucht": besucht,
                 "lage": lambda _a: im_loop(startseite_async(True)), "startwerte": lambda _a: im_loop(startseite_async(False)),
                 "system": system_seite, "modelle": modelle_seite,
                 "ordner": ordner, "testbild": testbild, "tempotest": tempotest, "frage": frage_planen, "ergebnis": ergebnis, "stopp": stopp,
@@ -4789,6 +4863,9 @@ async def start_control(ctx: "Ctx"):
                 "gesetz_aendern": gesetz_aendern, "gesetz_ki": gesetz_ki, "gesetz_vergleichen": gesetz_vergleichen,
                 "gesetz_fusion": gesetz_fusion, "gesetz_zurueck": gesetz_zurueck,
                 "atelier": lambda _a: __import__("atelier").wuenschen(), "bereich": bereich,
+                "einrichten": lambda _a: im_loop(einrichten_async()), "einrichten_los": einrichten_los,
+                "einrichten_stopp": lambda _a: einrichtung.anhalten(), "einrichten_fenster": einrichten_fenster,
+                "einrichten_neustart": einrichten_neustart,
                 "frage_antwort": frage_antwort}
 
     def gezaehlt(anzahl: int) -> None:
@@ -7390,12 +7467,15 @@ async def _helfer_einrichten(helfer) -> list[str]:
     return danach
 
 
-async def modelle_einrichten() -> None:
+async def modelle_einrichten(nur: str = "") -> None:
     """/einrichten modelle: die Modelle der Motoren freiwillig nachladen – Liste, Lizenz und Größe lesen,
-    laden aus der offiziellen Quelle (feste Revision, SHA-256 geprüft). Krea 2 nur als Hinweis."""
+    laden aus der offiziellen Quelle (feste Revision, SHA-256 geprüft). Krea 2 nur als Hinweis.
+    `nur`: gleich dieses eine Teil (Knopf im Controllcenter), ohne die Liste."""
     import hfladen as H
     import modellkatalog as K
-    while True:
+    gefragt = False
+    while not (nur and gefragt):
+        gefragt = True
         stand = await asyncio.to_thread(K.stand)
         optionen = [(t.id, f"{'✅' if da else '⬜'} {t.titel}  ·  "
                            f"{H.gb(t.groesse) if t.ladbar else 'Hinweis'}  ·  {t.lizenz}") for t, da in stand]
@@ -7405,7 +7485,7 @@ async def modelle_einrichten() -> None:
         if paket:
             optionen.insert(0, ("__empfohlen__", f"⭐ Empfohlen für deinen PC  ·  {len(paket)} Teil(e)  ·  "
                                                  f"{H.gb(sum(t.groesse for t in paket))}"))
-        wahl = await ask_confirm("Modelle für die Motoren – alles freiwillig, ✅ = schon eingerichtet",
+        wahl = nur or await ask_confirm("Modelle für die Motoren – alles freiwillig, ✅ = schon eingerichtet",
                                  optionen + [("__fertig__", "Fertig  ·  später wieder mit /einrichten modelle")])
         if wahl == "__empfohlen__":
             await _empfohlen_laden(paket, vram)

@@ -515,8 +515,9 @@ async def pick_model(current: str | None) -> str | None:
         stufe1.append(("__cancel__", "Abbrechen"))
         frage = "Cloud-Anbieter oder Lokal?"
     else:                                   # noch kein Modell: die zwei Einstiege zuerst
-        oben = [o for o in stufe1 if o[0] == "cloudadd"] + [hf]
-        stufe1 = oben + [o for o in stufe1 if o[0] != "cloudadd"] + [("__cancel__", "Später")]
+        fertig = [o for o in stufe1 if o[0].startswith("cloud:") and o[0][6:] in provs]    # Schlüssel schon da
+        oben = fertig + [o for o in stufe1 if o[0] == "cloudadd"] + [hf]
+        stufe1 = oben + [o for o in stufe1 if o not in oben] + [("__cancel__", "Später")]
         frage = ("👋 Willkommen! Womit soll NemiCLI denken?  Cloud: API-Key eintragen · "
                  "Lokal: ein Modell auf diesen PC holen")
 
@@ -532,15 +533,25 @@ async def pick_model(current: str | None) -> str | None:
         return None
     # Neuen Anbieter einrichten: auswählen -> Key eintippen -> speichern -> weiter
     if wahl == "cloudadd":
-        opts = [(pid, f"☁  {p.label}" + (f"  ·  {p.note}" if p.note else ""))
-                for pid, p in P.PROVIDERS.items()
-                if not p.available() and not p.keyless]
+        # Alle Anbieter, die mit Schlüssel zuerst: Wer seinen hier sucht, muss ihn finden.
+        opts = [(pid, f"☁  {p.label}  ·  ✅ Schlüssel vorhanden") for pid, p in provs.items()]
+        opts += [(p.id, f"☁  {p.label}" + (f"  ·  {p.note}" if p.note else "")) for p in keyless]
         opts.append(("__cancel__", "Abbrechen"))
         pid = await ask_suche("Welchen Anbieter möchtest du einrichten?", opts)
         if pid == "__cancel__":
             return None
         prov = P.get(pid)
-        if prov.kind == "chatgpt":                # kein Schlüssel: Anmeldung im Browser
+        weiter = "neu"
+        if pid in provs:
+            weiter = await ask_confirm(f"{prov.label} ist schon eingerichtet. Was möchtest du?", [
+                ("modell", "🧠  Modell wählen"),
+                ("neu", "🔐  Neu anmelden" if prov.kind == "chatgpt" else "🔐  Anderen API-Key eintragen"),
+                ("__cancel__", "Abbrechen")])
+        if weiter == "__cancel__":
+            return None
+        if weiter == "modell":
+            wahl = f"cloud:{pid}"
+        elif prov.kind == "chatgpt":              # kein Schlüssel: Anmeldung im Browser
             if not await chatgpt_anmelden():
                 return None
             wahl = f"cloud:{pid}"
@@ -2596,7 +2607,13 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
     elif cmd == "/start":
         await run_reich()
     elif cmd == "/einrichten" and arg.strip().lower() in ("modelle", "models", "modell"):
-        await modelle_einrichten()
+        if OHNE_MENUE.get():                              # Klick im Fenster: die Seite kann mehr als die Liste
+            await control_oeffnen(ctx, "einrichten")
+        else:
+            await modelle_einrichten()
+    elif cmd == "/einrichten" and arg.strip().lower() != "terminal":
+        await control_oeffnen(ctx, "einrichten")
+        ui.success("🧭 Einrichten ist im Controllcenter offen. Lieber hier im Terminal? /einrichten terminal")
     elif cmd == "/einrichten":
         for befehl in await run_wizard():                 # z. B. /model nach der Wahl Cloud/lokal
             await handle_line(ctx, befehl)
@@ -2685,14 +2702,9 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
         else:
             ui.info(f"🚀 Startart: {config.load().get('startart', 'terminal')} – /startart terminal oder fenster.")
     elif cmd == "/control":
-        global CONTROL_BRUECKE  # noqa: PLW0603
-        if CONTROL_BRUECKE is None:
-            CONTROL_BRUECKE = await start_control(ctx)
-        if CONTROL_BRUECKE.verbunden():
-            CONTROL_BRUECKE.senden({"t": "vorne"})
+        if await control_oeffnen(ctx):
             ui.info("🎛 Das Nemi Controllcenter ist schon offen.")
         else:
-            gui_oeffnen(CONTROL_BRUECKE, "--control")
             ui.success(f"🎛 Das Nemi Controllcenter öffnet sich – {PS.active().name} hilft dir beim Einstellen.")
     elif cmd == "/office":
         global OFFICE_BRUECKE  # noqa: PLW0603
@@ -2935,13 +2947,22 @@ async def _befehl_ausfuehren(ctx: "Ctx", cmd: str, arg: str, text: str):
                 ui.console.print(_render("", _LETZTE_ANTWORT[0], done=True))
             else:
                 ui.info("Noch keine Antwort in dieser Sitzung.")
+        elif sub == "modell":
+            await modelle_einrichten("hoeren")
+        elif sub in ("call", "anruf", "gespräch"):
+            if not (VOM_NUTZER.get() or OHNE_MENUE.get()):       # getippt oder Klick im Fenster, nie die KI
+                ui.info("📞 Ein Gespräch startest nur du selbst: Controllcenter → Stimme & Musik oder /voice call.")
+            elif not hasattr(ui.TUI, "gespraech_umschalten"):
+                ui.info("📞 Das Gespräch gibt es nur in der Vollbild-Ansicht.")
+            else:
+                ui.TUI.gespraech_umschalten()
         else:
             m = stimme.modus()
             erklaert = {"aus": "aus – nichts spricht, nichts lädt",
                         "knopf": "Knopf – nur auf Anfrage, danach sofort entladen",
                         "an": "an – jede Antwort wird vorgelesen"}[m]
             ui.info(f"🔊 Stimme: {erklaert} · Modell: {stimme.ordner_info()} · "
-                    "/voice an · knopf · aus · jetzt · text")
+                    "/voice an · knopf · aus · jetzt · text · call")
     elif cmd == "/debug":
         import debugbericht as _DBG
         sub = arg.strip().lower()

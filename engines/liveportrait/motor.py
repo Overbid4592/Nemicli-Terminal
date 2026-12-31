@@ -348,10 +348,8 @@ def freistellen(arr: np.ndarray) -> np.ndarray:
     """Deckkraft (H, W) 0–1 eines RGB-Bildes über rembg – einmal je Porträt, nicht je Bild."""
     global _freistell_sitzung
     from PIL import Image
-    try:
-        from rembg import new_session, remove
-    except ImportError as exc:
-        raise RuntimeError("rembg fehlt – damit wird der Hintergrund freigestellt.") from exc
+    import freisteller
+    new_session, remove = freisteller.laden()
     if _freistell_sitzung is None:
         _freistell_sitzung = new_session(FREISTELL_MODELL)
     maske = remove(Image.fromarray(arr), session=_freistell_sitzung, only_mask=True)

@@ -212,6 +212,20 @@ def msi_bauen() -> Path | None:
     return paket
 
 
+def deinstallierer_bauen() -> bool:
+    """dist/NemiCLI/NemiCLI-Deinstallieren.exe: kleine eigene exe, weil sich ein laufendes Programm nicht selbst löscht."""
+    arbeit = ROOT / "build" / "deinstallierer"
+    befehl = [sys.executable, "-m", "PyInstaller", str(ROOT / "installer" / "deinstallieren.py"), "--onefile", "--windowed",
+              "--noconfirm", "--name", "NemiCLI-Deinstallieren", "--icon", str(ROOT / "nemicli.ico"),
+              "--add-data", f"{ROOT / 'nemicli.ico'};.", "--hidden-import", "tresor",
+              "--distpath", str(ZIEL), "--workpath", str(arbeit), "--specpath", str(arbeit)]
+    for p in ("installer", "core", "tools/wache"):
+        befehl += ["--paths", str(ROOT / p)]
+    for weg in ("torch", "numpy", "PIL", "PySide6", "matplotlib", "paths", "debugbericht", "config"):
+        befehl += ["--exclude-module", weg]
+    return subprocess.run(befehl, cwd=str(ROOT)).returncode == 0
+
+
 def setup_bauen() -> Path | None:
     """dist/NemiCLI-Setup-<Version>.exe: eine Datei, die dist/NemiCLI als ZIP trägt und es in eine
     vorhandene Installation (.nemicli im Benutzerordner) aufspielt oder neu installiert (installer/nemicli_setup.py).
@@ -328,6 +342,10 @@ def main() -> int:
     erweiterung = ZIEL / "chrome-erweiterung"          # dorthin zeigt /chrome (paths.INSTALL)
     shutil.copytree(ROOT / "chrome-erweiterung", erweiterung, dirs_exist_ok=True)
     print(f"  {erweiterung}")
+    _step("Deinstallierer")
+    if not deinstallierer_bauen():
+        print("  Bau des Deinstallierers fehlgeschlagen – Meldung oben lesen.")
+        return 1
     _step("Signieren")
     ergebnis = signieren()
     if "kein-zertifikat" in ergebnis:

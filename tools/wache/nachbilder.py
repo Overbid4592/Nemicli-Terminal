@@ -16,6 +16,7 @@ STAPEL = 128
 LERNRATE = 2e-3
 KLEMME = 10.0                          # Merkmale auf ± so viele Standardabweichungen begrenzen
 REFERENZ_MAX = 2048
+SPIEL = 1e-3                           # kleinere Unterschiede sind Rundung, kein Befund
 
 
 class Nachbilder:
@@ -70,7 +71,7 @@ class Nachbilder:
 
     def rang(self, X: np.ndarray) -> np.ndarray:
         """Anteil des Gelernten, der leichter nachzuzeichnen war (0 … 1). Gleiche Werte zählen nicht als leichter."""
-        return np.searchsorted(self.referenz, self.fehler(X), side="left") / max(1, len(self.referenz))
+        return np.searchsorted(self.referenz, self.fehler(X) - SPIEL, side="left") / max(1, len(self.referenz))
 
     def zustand(self) -> dict:
         return {"gewichte": [np.round(p, 6).tolist() for p in self.gewichte], "referenz": self.referenz.tolist()}

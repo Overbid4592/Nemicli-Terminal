@@ -116,6 +116,10 @@ def _stimme_da() -> bool:
     return any(any("talker" in n for n in g) and any("tokenizer" in n for n in g) for g in map(_ggufs, ordner))
 
 
+def _hoeren_da() -> bool:
+    return any((d / "config.json").is_file() and (d / "model.safetensors").is_file() for d in _alle_unter(*_neu("hoeren")))
+
+
 _MUSIK = [*_neu("musik"), *(b / "Models" / n for b in (_ROOT, _INSTALL) for n in ("Musik", "Music"))]
 
 
@@ -192,6 +196,7 @@ _EMB = ("unsloth/embeddinggemma-2-GGUF", "031f0d4b35536f69ab3509d4893c923264fcf2
 _RR = ("ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF", "a02f48bb4f057028298c21fa033da2b30d7742d5")
 _VL = ("Qwen/Qwen3-VL-4B-Instruct-GGUF", "1cd86afb9a95c410a6038ab3b40d8b578c892266")
 _TTS = ("Serveurperso/Qwen3-TTS-GGUF", "b7ee2e8c7459c3bea99da23e3d178125a7d1713c")
+_WHISPER = ("openai/whisper-large-v3-turbo", "41f01f3fe87f28c78e2fbf8b568835947dd65ed9")
 _ACE = ("Serveurperso/ACE-Step-1.5-GGUF", "666ac70204440867d8c01ba4b119cc79c95b370a")
 _FLASH = ("ACE-Music/ACE-Music-V1-Flash", "24af681c6be59f85cca8213a898de2e0b854ea04")
 _LP = ("KlingTeam/LivePortrait", "82a4fa6735ca58432b6ce39301b4b9ee066dea47")
@@ -254,6 +259,22 @@ KATALOG: tuple[Teil, ...] = (
                         "575610ab1ddcca4dca6bd9a64bcd859d93bbad8764f9cab24e1dbc0c51f62276"),
                   Datei(*_TTS, "qwen-tokenizer-12hz-Q8_0.gguf", 291150624,
                         "1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94"))),
+    Teil("hoeren", "🎤 Zuhören", "reden statt tippen mit /voice call; rechnet nur auf diesem PC "
+         "(Whisper large-v3-turbo)", *_MIT,
+         ziel=lambda: _ziel("hoeren", _INSTALL / "KI-Modelle" / "KI-Stimme" / "Hoermodell") / "whisper-large-v3-turbo",
+         da=_hoeren_da,
+         dateien=tuple(Datei(*_WHISPER, n, g, h) for n, g, h in (
+             ("config.json", 1256, "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a"),
+             ("generation_config.json", 3772, "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c"),
+             ("preprocessor_config.json", 340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
+             ("special_tokens_map.json", 2186, "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74"),
+             ("added_tokens.json", 34648, "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0"),
+             ("normalizer.json", 52666, "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd"),
+             ("merges.txt", 493869, "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6"),
+             ("vocab.json", 1036558, "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387"),
+             ("tokenizer_config.json", 282843, "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389"),
+             ("tokenizer.json", 2710337, "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"),
+             ("model.safetensors", 1617824864, "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1")))),
     Teil("musik", "🎵 Musik", "komponiert Lieder mit Gesang (ACE-Step 1.5 Turbo)", *_MIT,
          ziel=lambda: _ziel("musik", _INSTALL / "Models" / "Music") / "ACE-Step-1.5", da=_musik_da,
          dateien=(Datei(*_ACE, "acestep-v15-turbo-Q8_0.gguf", 2549528000,

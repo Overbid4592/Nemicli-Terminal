@@ -17,11 +17,18 @@ Bausteine (alles ohne Administratorrechte, alles lokal im Datenordner):
   wald.py         eigener Isolation Forest auf numpy – kein scikit-learn
   detektor.py     Modell + Kaltstart + Perzentil-Score + Feedback + Persistenz
   nachbilder.py   kleines Netz (Autoencoder, numpy), läuft im Schatten neben dem Wald
+  nachbarn.py     Abstand zu gewohnten Beispielen (numpy), dritte Stimme neben Wald und Nachbildern
+  schrittzaehler.py  Zähler und Gewohnheit: zwei zählende Stimmen neben dem Folgen-Netz
+  agenten.py      Agent-Wächter: 21 Modelle in sieben Bereichen stimmen ab, Ergebnis als Beleg am Ereignis
   treiberliste.py laufende Treiber gegen bekannte Prüfsummen (LOLDrivers), nur Meldung
   pruefstand.py   findet das Gelernte nachgestellte Auffälligkeiten? Wald gegen Netz nach jedem Training
   motor.py        die Pipeline: sammeln → anreichern → bewerten → Regeln → speichern
                   → alle 200 Ereignisse nachtrainieren → bei Alarm die Persönlichkeit wecken
   wiedererkennung.py  Fingerabdruck je Fall – genau so schon mehrfach harmlos: schließt die Wache selbst
+  autoscan.py     Schnell- und Vollscan in Abständen von selbst
+  belege.py       sammelt Belege vor dem Weckruf, greift unklare Alarme bei neuen Belegen wieder auf
+  pruefergebnis.py  Ergebnis von „Jetzt überprüfen“, bis ein Chat es abholt
+  nachweis.py     signierter Nachweis für Bauproben außerhalb der Installation
   justierung.py   was die Persönlichkeit selbst ändern darf (Schwelle, stumme Regeln) – mit Grenzen
   tray.py         Symbol in der Taskleiste (pystray) – Grün ruhig, Rot: die Persönlichkeit hat was gefunden
   selbsttest.py   synthetische Ereignisse + Angriffsmuster, ohne Wartezeit

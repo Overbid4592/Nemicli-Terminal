@@ -79,6 +79,7 @@ _auftraege: "queue.Queue[tuple[int, str, dict]]" = queue.Queue()
 _generation = 0                    # stopp() erhöht sie: ältere Aufträge verfallen
 _faden: Optional[threading.Thread] = None
 _spielt_bis = 0.0
+_im_gespraech = False              # /voice call läuft
 _zustand = {"spricht": False, "fehler": "", "reste": False}   # reste: Laden gescheitert, Cache evtl. belegt
 
 
@@ -566,6 +567,8 @@ def modus() -> str:
     einschaltet; „knopf“ (Vorgabe) – nur auf Anfrage (Werkzeug vorlesen, Kugel, /voice jetzt), danach
     sofort entladen; „an“ – jede Antwort wird vorgelesen. Alte Werte: True → an, False → aus;
     ohne Eintrag zählt der alte Schalter vorlesen_auto."""
+    if _im_gespraech and verfuegbar():
+        return "an"
     import config
     v = config.load().get("voice_modus")
     if isinstance(v, str) and v.strip().lower() in MODI:
@@ -577,10 +580,25 @@ def modus() -> str:
     return "an" if schalter("vorlesen_auto", False) else "knopf"
 
 
+def im_gespraech() -> bool:
+    return _im_gespraech
+
+
+def gespraech_setzen(an: bool) -> None:
+    """Während /voice call gilt der Modus „an“, ohne ihn zu speichern; danach wieder der eingestellte."""
+    global _im_gespraech
+    _im_gespraech = an
+    if not an and modus() != "an" and not spricht():
+        freigeben()
+
+
 def modus_setzen(neu: str) -> str:
     """Modus speichern; „aus“ beendet Sprechen und gibt das Modell sofort frei."""
+    global _im_gespraech
     import config
     neu = neu if neu in MODI else "knopf"
+    if neu == "aus":
+        _im_gespraech = False
     config.update(voice_modus=neu)
     if neu == "aus":
         stopp()

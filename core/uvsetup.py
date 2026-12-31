@@ -99,10 +99,13 @@ def _aufraeumen() -> None:
             pass
 
 
+ENTPACKT = 1.5                 # so viel größer als der Download ist PyTorch entpackt auf der Platte
+
+
 class _IoZaehler:
-    """Ein-/Ausgabe-Bytes eines Prozesses (GetProcessIoCounters). Netzverkehr
-    zählt Windows unter „Other“ – daran ist der Download ablesbar, auch wenn
-    uv selbst minutenlang nichts ausgibt."""
+    """Ein-/Ausgabe-Bytes eines Prozesses (GetProcessIoCounters). uv entpackt beim Laden gleich auf die Platte: Aus den
+    geschriebenen Bytes ergibt sich der Download, auch wenn uv minutenlang nichts ausgibt. Den Netzverkehr selbst
+    („Other“) zählt Windows bei uv nur zu einem kleinen Teil."""
 
     def __init__(self, pid: int):
         self._h = None
@@ -119,14 +122,14 @@ class _IoZaehler:
             self._h = None
 
     def lesen(self) -> tuple[float, float]:
-        """(Netz-MB, alle MB) – (0, 0), wenn nicht messbar."""
+        """(geladene MB, alle MB) – (0, 0), wenn nicht messbar."""
         if not self._h:
             return 0.0, 0.0
         io = self._IO()
         if not self._k.GetProcessIoCounters(self._h, self._ct.byref(io)):
             return 0.0, 0.0
         mb = 1024 * 1024
-        return io.OtherBytes / mb, (io.ReadBytes + io.WriteBytes + io.OtherBytes) / mb
+        return max(io.OtherBytes, io.WriteBytes / ENTPACKT) / mb, (io.ReadBytes + io.WriteBytes + io.OtherBytes) / mb
 
     def schliessen(self) -> None:
         if self._h:
@@ -230,6 +233,10 @@ def _run(cmd: list[str], on_status=None, timeout: int = 4 * 3600,
                 rate = (netz - netz_alt) / (jetzt - zeit_alt)
                 netz_alt, zeit_alt = netz, jetzt
                 on_status(fortschritt(list(zeilen), netz - netz_start, rate, jetzt - start, namen))
+    except BaseException:                              # on_status hat angehalten: uv nicht weiterlaufen lassen
+        proc.kill()
+        proc.wait()
+        raise
     finally:
         _LAUFEND.discard(proc)
         io.schliessen()
@@ -246,13 +253,13 @@ class _InstallSperre:
     NemiCLI-Fenster hinweg. Zwei uv-Läufe auf dasselbe venv warten sonst
     gegenseitig auf ihre Sperren."""
 
-    def __init__(self) -> None:
-        self._f = None
+    def __init__(self, name: str = "install.lock") -> None:
+        self._f, self._name = None, name
 
     def __enter__(self):
         import msvcrt
         RUNTIME.mkdir(parents=True, exist_ok=True)
-        self._f = open(RUNTIME / "install.lock", "a+")
+        self._f = open(RUNTIME / self._name, "a+")
         self._f.seek(0)
         try:
             msvcrt.locking(self._f.fileno(), msvcrt.LK_NBLCK, 1)
@@ -433,6 +440,23 @@ def pip_install(pakete: list[str], on_status=None, extra: list[str] | None = Non
 
 def install_sperre() -> _InstallSperre:
     return _InstallSperre()
+
+
+def einricht_sperre() -> _InstallSperre:
+    """Hält die Einrichten-Seite über alle Aufgaben, auch beim Laden von Modellen."""
+    return _InstallSperre("einrichten.lock")
+
+
+def wird_eingerichtet() -> bool:
+    """Installiert oder lädt gerade ein NemiCLI-Fenster etwas?"""
+    for name in ("einrichten.lock", "install.lock"):
+        if (RUNTIME / name).exists():
+            try:
+                with _InstallSperre(name):
+                    pass
+            except (RuntimeError, OSError):
+                return True
+    return False
 
 
 def has_package(name: str) -> bool:

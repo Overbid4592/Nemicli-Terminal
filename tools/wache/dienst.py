@@ -29,11 +29,14 @@ import officelink
 
 from . import BERICHTE, DB_PFAD, ordner_anlegen, zugang
 from .justierung import einstellungen
-from .motor import Motor
+from .motor import Motor, _testlauf
 from .ordnerwache import Ordnerwache
 from .speicher import UNKLAR_TAGE
 from .wecker import Wecker
 
+ERSTSCAN_AB_S = 120                    # … der einmalige Vollscan nach einer Neuinstallation früher
+AUTOSCAN_AB_S = 600                    # erst so lange nach dem Start der Wache scannt sie von selbst
+NACHPRUEFEN_S = 1800                   # so oft (Sekunden) sucht die Wache neue Belege zu unklaren Alarmen
 VORPRUEFER_FRAGEN_S = 3600             # so oft (Sekunden) prüft der Dienst, ob der Vorprüfer lernen kann
 VORPRUEFER_GEFRAGT = "vorpruefer_gefragt"
 
@@ -66,6 +69,7 @@ class Dienst:
         self._schalten = threading.Lock()     # Pausieren und Fortsetzen nacheinander, nie gleichzeitig
         self._einstellungs_stand = ""
         self._stoerung_gemeldet = ""
+        self._nachpruefer: threading.Thread | None = None
         self._chat = chat
         self._chat_neu = chat_neu
         self._zuschauen = zuschauen
@@ -79,7 +83,8 @@ class Dienst:
             print(f"Oberfläche nicht verfügbar (PySide6?): {exc} – Wache läuft ohne Schild und Kugel.")
         if mit_tray and self.gui is not None:
             from .tray import Tray
-            self.tray = Tray(stand=self.stand, aktion=self.aktion, install_ordner=install_ordner,
+            self.tray = Tray(stand=self.stand, aktion=self.aktion, install_ordner=install_ordner, scans=self._scans,
+                             pruefung=self._pruefung,
                              berichte=BERICHTE, extra_menue=self._extra_menue, oeffnen=self.nemicli_oeffnen)
 
     # ------------------------------------------------------------- Zustand
@@ -183,6 +188,55 @@ class Dienst:
 
     # ------------------------------------------------------------- Aktionen
 
+    @staticmethod
+    def _scans() -> dict:
+        """Laufende Scans und ob ein angefangener Vollscan wartet – für Symbol und Menü."""
+        from . import autoscan
+        return {"laufend": autoscan.laufende(), "voll_wartet": autoscan.voll_angehalten()}
+
+    def _pruefung(self) -> dict:
+        """Für den Menüpunkt „Jetzt überprüfen“: wie viele Alarme warten und ob die Prüfung schon läuft."""
+        st = self.motor.speicher.alarm_statistik()
+        return {"zahl": st.get("offen", 0) + self.motor.speicher.unklar(time.time() - UNKLAR_TAGE * 86400),
+                "laeuft": self.wecker.wunsch_laeuft()}
+
+    def _scan_aktion(self, name: str) -> None:
+        """scan_start:voll · scan_pause:schnell · scan_weiter:… · scan_stopp:… – im eigenen Faden, der Start wartet."""
+        was, _, art = name.partition(":")
+
+        def _los():
+            from . import scanlauf
+            if art not in scanlauf.ARTEN:
+                return
+            try:
+                text = (scanlauf.starten(art) if was == "scan_start" else
+                        scanlauf.anhalten(art) if was == "scan_stopp" else
+                        scanlauf.pausieren(art, was == "scan_pause"))
+            except Exception as exc:
+                text = f"{type(exc).__name__}: {exc}"
+            self._melden("Wache-Scan", text)
+            if self.tray is not None:
+                self.tray.aktualisieren()
+        threading.Thread(target=_los, daemon=True, name="wache-scan").start()
+
+    def _autoscan(self) -> None:
+        try:
+            from . import autoscan
+            erster = autoscan.erster_offen()
+            art = autoscan.pruefen()
+            if art == "voll" and erster:
+                self._melden("Ich lerne jetzt deinen PC kennen",
+                             "Einmaliger Vollscan nach der Installation, im Hintergrund. Pausieren und anhalten: "
+                             "Rechtsklick auf das Schild.")
+            if art and self.tray is not None:
+                self.tray.aktualisieren()
+        except Exception as exc:
+            try:
+                import debugbericht
+                debugbericht.ereignis(f"Wache: Scan von selbst gescheitert ({type(exc).__name__}: {exc})")
+            except Exception:
+                pass
+
     def _extra_menue(self) -> list[tuple]:
         return [
             (lambda: "Kugel verstecken" if self.kugel_erlaubt else "Kugel zeigen", lambda: self.aktion("kugel")),
@@ -200,7 +254,11 @@ class Dienst:
             return "🎁 Guthaben: unbekannt"
 
     def aktion(self, name: str) -> None:
-        if name == "inventar":
+        if name == "pruefen":                    # still: das Ergebnis erzählt die KI im nächsten offenen Chat
+            threading.Thread(target=self.wecker.jetzt_pruefen, daemon=True, name="wache-jetzt-pruefen").start()
+        elif name.startswith("scan_"):
+            self._scan_aktion(name)
+        elif name == "inventar":
             self.motor.inventar_starten()
         elif name == "training":
             threading.Thread(target=self.motor.trainieren, args=("Nutzer",), daemon=True).start()
@@ -302,6 +360,11 @@ class Dienst:
         if self.gui is not None:
             from . import oberflaeche
             oberflaeche.beenden()
+        try:                                     # ohne Wache weckt niemand einen wegen eines Bildes angehaltenen Scan
+            from . import autoscan
+            autoscan.mal_pause(False)
+        except Exception:
+            pass
         try:
             self.ordnerwache.beenden()
         except Exception:
@@ -327,6 +390,7 @@ class Dienst:
         """Stopp-Datei jede Sekunde, Einstellungen und Lebenszeichen alle 10 s.
         Jeder Schritt ist einzeln abgesichert: ein Fehler (Datei kurz gesperrt) darf
         den Wächter nicht beenden, sonst wirkt /wache stop nicht mehr."""
+        from . import autoscan
         takt = 0
         while not self._ende.wait(1):
             try:
@@ -365,11 +429,35 @@ class Dienst:
                     self.wecker.pruefen()        # Zähl-Trigger, auch für Liegengebliebenes nach dem Start
                 except Exception:
                     pass
+            try:
+                autoscan.mal_pause()
+            except Exception:
+                pass
+            if takt % 60 == 0 and not self.pausiert and not _testlauf() and (
+                    takt >= AUTOSCAN_AB_S or takt >= ERSTSCAN_AB_S and autoscan.erster_offen()):
+                threading.Thread(target=self._autoscan, daemon=True, name="wache-autoscan").start()
+            if takt % NACHPRUEFEN_S == 300 and not self.pausiert and not self._nachpruefer_laeuft():
+                # Prüfsummen dauern: eigener Faden, damit Stopp-Datei und Lebenszeichen weiterlaufen.
+                self._nachpruefer = threading.Thread(target=self._nachpruefen, daemon=True, name="wache-nachpruefen")
+                self._nachpruefer.start()
             if takt % VORPRUEFER_FRAGEN_S == 60:
                 try:
                     self._vorpruefer_fragen()
                 except Exception:
                     pass
+
+    def _nachpruefer_laeuft(self) -> bool:
+        return self._nachpruefer is not None and self._nachpruefer.is_alive()
+
+    def _nachpruefen(self) -> None:
+        try:
+            self.wecker.nachpruefen()
+        except Exception as exc:
+            try:
+                import debugbericht
+                debugbericht.ereignis(f"Wache: Nachprüfen gescheitert ({type(exc).__name__}: {exc})")
+            except Exception:
+                pass
 
     def _vorpruefer_fragen(self) -> None:
         """Reichen die Urteile zum Lernen und ist der Vorprüfer noch nicht gelernt: einmal neben der Uhr melden."""

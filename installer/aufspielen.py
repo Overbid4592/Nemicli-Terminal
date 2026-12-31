@@ -31,8 +31,10 @@ except ImportError:                              # Entwicklung und Tests
 
 ORDNERNAME = ".nemicli"
 ALTER_ORDNERNAME = ".ncli2"                    # früherer Name: eine Installation dort wird weiter aktualisiert
-PROGRAMMTEILE = ("NemiCLI.exe", "NemiCLIc.exe", "NemiCLIT2", "chrome-erweiterung", "SHA256SUMS.txt")
+PROGRAMMTEILE = ("NemiCLI.exe", "NemiCLIc.exe", "NemiCLIT2", "chrome-erweiterung", "SHA256SUMS.txt",
+                 "NemiCLI-Deinstallieren.exe")
 BUILD_DATEI = "NemiCLIT2/build.txt"
+NEU_INSTALLIERT = ".nemicli.neu"
 NEU, ALT = ".setup_neu", ".setup_alt"          # Zwischenordner im Ziel, nur während des Tauschs
 ALTE_ZETTELORDNER = ("ModelGGUF", "Vision")    # frühere Modellorte; heute KI-Modelle/
 
@@ -249,6 +251,27 @@ def alte_zettelordner_entfernen(ziel: Path) -> list[str]:
         except OSError:
             continue
     return weg
+
+
+def neu_merken(ordner: Path) -> None:
+    """Neuinstallation vermerken: Die Wache macht dann zuerst einmalig einen Vollscan (tools/wache/autoscan.py)."""
+    try:
+        (ordner / NEU_INSTALLIERT).write_text("", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def programm_bytes(ordner: Path) -> int:
+    """Größe der Programmteile (für „Apps“)."""
+    summe = 0
+    for t in PROGRAMMTEILE:
+        p = ordner / t
+        for f in p.rglob("*") if p.is_dir() else (p,):
+            try:
+                summe += f.stat().st_size if f.is_file() else 0
+            except OSError:
+                continue
+    return summe
 
 
 # --- Desktop-Verknüpfung ------------------------------------------------------------------------------------

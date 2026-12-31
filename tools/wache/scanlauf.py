@@ -104,7 +104,15 @@ def starten(art: str, install: Path | None = None) -> str:
     return modul(art).starten(install)
 
 
-def pausieren(art: str, an: bool) -> str:
+def pause_grund(art: str) -> str:
+    """Warum pausiert: "" = vom Nutzer, sonst der Grund aus pausieren()."""
+    try:
+        return "".join(_merkzettel(art).read_text(encoding="utf-8").split()[1:2])
+    except OSError:
+        return ""
+
+
+def pausieren(art: str, an: bool, grund: str = "") -> str:
     name = "Schnellscan" if art == "schnell" else "Vollscan"
     p = _prozess(art)
     if p is None:
@@ -114,7 +122,7 @@ def pausieren(art: str, an: bool) -> str:
         if an:
             p.suspend()
             ordner_anlegen()
-            _merkzettel(art).write_text(str(time.time()), encoding="utf-8")
+            _merkzettel(art).write_text(f"{time.time()} {grund}".strip(), encoding="utf-8")
             return f"{name} pausiert."
         p.resume()
         _merkzettel(art).unlink(missing_ok=True)

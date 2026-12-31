@@ -9,18 +9,90 @@ Welche Version hat etwas geändert? Nummer merken, dann mit `Strg+F` suchen.
 
 | Thema | Versionen |
 |---|---|
-| 🔮 Kugel | 11.90 · 11.89 · 11.68 · 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
+| 🔮 Kugel | 11.91 · 11.90 · 11.89 · 11.68 · 11.47 · 11.42 · 11.41 · 11.40 · 11.39 · 11.36 · 11.35 · 11.29 · 11.25 · 11.23 · 11.17 · 11.05 |
 | 🎨 Bilder | 11.89 · 11.87 · 11.85 · 11.75 · 11.74 · 11.71 · 11.70 · 11.66 · 11.65 · 11.60 · 11.59 · 11.58 · 11.57 · 11.55 · 11.50 · 11.48 · 11.40 |
-| 🛡 Wache und Scans | 11.90 · 11.85 · 11.75 · 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
-| 🔒 Schutz und Freigaben | 11.69 · 11.68 · 11.65 · 11.64 · 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 |
-| 🚀 Lokale Modelle | 11.86 · 11.85 · 11.78 · 11.77 · 11.74 · 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
+| 🛡 Wache und Scans | 11.96 · 11.95 · 11.94 · 11.90 · 11.85 · 11.75 · 11.63 · 11.45 · 11.42 · 11.36 · 11.34 · 11.33 · 11.32 · 11.17 · 11.14 · 11.13 · 11.11 · 11.09 |
+| 🔒 Schutz und Freigaben | 11.91 · 11.69 · 11.68 · 11.65 · 11.64 · 11.62 · 11.61 · 11.46 · 11.41 · 11.39 · 11.38 · 11.35 · 11.33 · 11.24 · 11.21 |
+| 🚀 Lokale Modelle | 11.93 · 11.92 · 11.86 · 11.85 · 11.78 · 11.77 · 11.74 · 11.56 · 11.34 · 11.33 · 11.30 · 11.20 · 11.19 |
 | 🧠 Gedächtnis | 11.88 · 11.87 · 11.85 · 11.76 · 11.38 · 11.33 · 11.24 · 11.21 · 11.05 |
 | 🎭 Charaktere | 11.75 · 11.73 · 11.72 · 11.71 · 11.54 · 11.49 · 11.43 |
-| 🖥 Terminal und Bedienung | 11.90 · 11.87 · 11.85 · 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
-| 🔧 Werkzeuge und Helfer | 11.88 · 11.87 · 11.86 · 11.85 · 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
+| 🖥 Terminal und Bedienung | 11.99 · 11.98 · 11.93 · 11.92 · 11.91 · 11.90 · 11.87 · 11.85 · 11.68 · 11.67 · 11.63 · 11.61 · 11.54 · 11.53 · 11.52 · 11.51 · 11.50 · 11.49 · 11.48 · 11.47 · 11.44 · 11.43 |
+| 🔧 Werkzeuge und Helfer | 11.97 · 11.88 · 11.87 · 11.86 · 11.85 · 11.56 · 11.41 · 11.34 · 11.33 · 11.22 · 11.15 · 11.13 · 11.08 |
 | 🖇 Office und Chrome | 11.85 · 11.84 · 11.83 · 11.82 · 11.81 · 11.80 · 11.79 · 11.35 · 11.33 · 11.16 · 11.05 · 11.00 |
 
 ## Versionen
+
+### 11.99 – 31.12.2026: Erster Vollscan nach der Installation, Anbieter-Liste vollständig
+
+- **☁ Alle Anbieter in der Liste:** „Cloud-Anbieter hinzufügen“ zeigt jetzt auch Anbieter, für die schon ein Schlüssel da ist, zum Beispiel Ollama Cloud. Sie stehen oben mit ✅, und die Suche findet sie.
+- **Schlüssel ersetzen:** Bei einem eingerichteten Anbieter lässt sich dort ein Modell wählen oder ein anderer API-Key eintragen.
+- **Erster Start:** Ist schon ein Schlüssel vorhanden, steht dieser Anbieter in `/model` ganz oben.
+- **🛡 Erster Vollscan:** Nach einer Neuinstallation macht die Wache einmalig einen Vollscan, sobald Einrichten fertig ist. Erst danach beginnen die Schnellscans, damit sie den PC schon kennt.
+- **Rücksicht beim Malen:** Entsteht ein Bild, pausiert ein laufender Scan und läuft danach von selbst weiter. Beim Spielen läuft er mit niedriger Priorität weiter.
+
+### 11.98 – 31.12.2026: Deinstallieren, Apps und PATH
+
+- **🧹 Echter Deinstallierer:** Entfernt Programm, venv, Autostart, Rechtsklick-Menü, Verknüpfungen, PATH, Sandbox und Temp-Dateien, dazu Einträge eines NemiCLI, das von Hand gelöscht wurde.
+- **Auswahl:** „Private Daten behalten?“ (Chats, Bilder, Persönlichkeiten, Einstellungen, API-Schlüssel) und „KI-Modelle behalten?“ sind vorgewählt. Vor dem Löschen fragt er noch einmal nach.
+- **Fremdes bleibt:** Gelöscht wird nach festen Listen. Andere Dateien im Ordner bleiben stehen und werden genannt.
+- **Eintrag unter „Apps“:** NemiCLI steht in den Windows-Einstellungen mit Version und Größe und lässt sich dort deinstallieren.
+- **Start im Terminal:** Das Setup trägt NemiCLI auf Wunsch in den PATH ein; danach startet es in jedem neuen Terminal mit `nemicli`.
+
+### 11.97 – 31.12.2026: Nemi-Doktor
+
+- **🩺 Nemi-Doktor:** Zwei kleine lernende Modelle merken, wenn NemiCLI sich anders verhält als sonst. Der Stand steht im Controllcenter unter „Gesundheit“ und in der Selbstdiagnose der KI.
+- **Werte-Doktor:** Vergleicht jede Minute Speicher, Fehler, Startzeit und Schreibtempo mit früheren Starts und nennt den auffälligen Wert.
+- **Ablauf-Doktor:** Kennt die übliche Reihenfolge der Schritte und meldet zum Beispiel, wenn das Laden eines Modells nicht zum Ende kommt.
+- **Lernt erst, urteilt dann:** Ab 5 Starts, 600 Minuten und 3 Tagen, nach einem Update nach einer weiteren Stunde. Er ändert nichts und speichert nur Zahlen und Schrittnamen auf dem PC. Ein Knopf schaltet ihn ab.
+- **Gesundheit im schmalen Fenster:** Die Knöpfe brechen um, statt abgeschnitten zu werden.
+
+### 11.96 – 31.12.2026: 21 Agent-Wächter
+
+- **Agent-Wächter:** 21 kleine lernende Modelle in sieben Bereichen. Je Bereich stimmen drei verschiedener Bauart ab. Die KI sieht das Ergebnis am Alarm als Hinweis, einen eigenen Alarm gibt es nicht. Schalter im Wache-Fenster unter „Schutz“.
+- **Lernen wartet beim Spielen:** Läuft ein Spiel im Vordergrund, lernt die Wache nicht von selbst. Die Modelle für Abläufe lernen nacheinander statt gleichzeitig.
+- **Nachbilder genauer:** Völlig gleiche Ereignisse gelten nicht mehr wegen eines Rundungsrests als auffällig.
+- **Wache-Fenster:** Die Balken der letzten Tage bleiben beim Öffnen in ihrer Karte, und eine leere Alarmliste meldet sich nur einmal.
+- **Fenster öffnen dunkel:** Die Zeichenfläche startet in der Farbe des Fensters statt in Weiß.
+
+### 11.95 – 31.12.2026: Die Wache scannt von selbst
+
+- **Scannen in Abständen:** Schnellscan alle 6 Stunden, Vollscan alle 7 Tage, ohne Zutun. Nie während eines Spiels; der Vollscan wartet auf eine Pause am PC, höchstens zwei Tage. Ein eigener Zeitplan geht beim Vollscan vor. Schalter im Wache-Fenster unter „Schutz“.
+- **Symbol zeigt den Scan:** Läuft einer, dreht sich im Schild neben der Uhr ein Radarstrahl. Der Hinweistext nennt den Fortschritt.
+- **Scans per Rechtsklick:** Voll- und Schnellscan am Schild starten, pausieren, fortsetzen und anhalten.
+- **🔎 Jetzt überprüfen:** Ein Klick am Schild legt alle offenen und unklaren Alarme der KI vor. Das Ergebnis erzählt sie im nächsten offenen Chat, auch wenn die Prüfung scheiterte.
+
+### 11.94 – 31.12.2026: Der Wächter arbeitet selbstständiger
+
+- **Belege selbst sammeln:** Vor jedem Weckruf prüft die Wache, ob die Datei noch dieselbe ist, wer sie gestartet hat, ob sie noch läuft und wie dieselbe Datei früher beurteilt wurde.
+- **Unklares nachprüfen:** Bleibt ein Alarm unklar, sucht die Wache alle 30 Minuten nach neuen Belegen und legt ihn der KI dann noch einmal vor, höchstens zweimal. Schalter im Wache-Fenster unter „Schutz“.
+- **Vergleich mit der Installation:** Liegt eine NemiCLI-exe an einem anderen Ort, erkennt die Wache, ob sie bytegleich mit der installierten ist.
+- **Signierter Nachweis für Bauproben:** `bauprobe.py` legt neben eine Testkopie einen Nachweis. Die Wache prüft Zertifikat, exe, Programmordner, Ort und Frist; die KI kann die Echtheit damit bestätigen.
+- **Unverändert:** Kein Alarm wird unterdrückt, das Urteil fällen weiter die KI oder du.
+
+### 11.93 – 30.12.2026: Einrichten mit einem Klick
+
+- **Neue Seite 🧭 Einrichten im Controllcenter:** Sechs Schritte zeigen, was da ist und was fehlt: Python und venv, PyTorch, Pakete, KI zum Reden, Modelle, Persönlichkeit.
+- **Alles Empfohlene einrichten:** Ein Knopf holt alles Fehlende nacheinander. Größen und Lizenzen stehen vorher da, bestätigt wird einmal. Anhalten geht jederzeit, angefangene Modelle laden später dort weiter.
+- **PyTorch ohne Befehle:** Es installiert sich jetzt selbst, passend zur Grafikkarte, und wird danach geprüft. „Von Hand“ öffnet weiter das venv-Fenster.
+- **Fortschritt berichtigt:** Beim Laden von PyTorch und Paketen blieb die Anzeige fast stehen, obwohl der Download lief.
+- **Neue Installation:** Fehlt das venv, öffnet sich die Seite beim ersten Start einmal von selbst. `/einrichten` führt immer dorthin, `/einrichten terminal` zum bisherigen Ablauf.
+
+### 11.92 – 30.12.2026: Freihändig reden mit /voice call
+
+- **Gespräch wie am Telefon:** Im Controllcenter unter „Stimme & Musik“ auf 📞 Gespräch klicken oder `/voice call` eingeben und losreden. Eine kurze Pause schließt den Satz ab, die Persönlichkeit antwortet mit ihrer Stimme und hört danach wieder zu.
+- **Auflegen:** Esc unterbricht die Antwort, noch einmal Esc, „auflegen“ oder „tschüss“ beendet das Gespräch. Nach 10 Minuten Stille endet es von selbst.
+- **Grüner Punkt auf dem Desktop:** Er blinkt, solange das Mikrofon offen ist, und bleibt dunkelgrün, während die Persönlichkeit denkt oder spricht. Zu sehen im eigenen NemiCLI-Fenster.
+- **Nur auf diesem PC:** Whisper large-v3-turbo wandelt die Sprache lokal in Text um, die Aufnahme wird nicht gespeichert. Das Modell (1,6 GB) lädt ein Knopf im Controllcenter oder `/einrichten modelle`.
+- **Sicher:** Nur der Nutzer startet ein Gespräch, und Rückfragen beantwortet nie das Mikrofon.
+
+### 11.91 – 30.12.2026: Installations-Assistent und schlankere exe
+
+- **Installations-Assistent:** So heißt jetzt der Helfer hinter `/einrichten`. Er führt mit festen Menüs durch alles Nötige, auf Wunsch übernimmt Gemma 4 das Gespräch.
+- **Schlankere exe:** Ungenutzte Qt-Teile (rund 46 MB) und toter Code sind raus.
+- **Keine Hänger bei langen Texten:** Suchmuster, die sich an ungewöhnlichen Texten festrechnen konnten, antworten jetzt in Millisekunden.
+- **Freistellen bleibt heil:** Ein zu neues numpy konnte `/kugel malen` lahmlegen. `/update` nimmt Neues erst, wenn alle Pakete damit klarkommen, die Meldung nennt den echten Grund, und der Selbsttest prüft es mit.
+- **Schutz verbessert:** Inhalte aus dem Netz lösen die Netz-Sperre auch über Befehle, Sandbox und Hintergrund-Aufgaben aus. Die git-Prüfung erkennt abgekürzte Schalter.
+- **Cloud-Modelle ohne Ruckler:** Die Bibliothek des Anbieters lädt im Hintergrund, die Oberfläche läuft weiter.
 
 ### 11.90 – 30.12.2026: Kugel und Terminal laufen flüssig
 

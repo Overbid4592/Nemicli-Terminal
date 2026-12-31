@@ -64,6 +64,12 @@ Lokale Modelle laufen ohne llama.cpp, Ollama oder Server – reines Python und P
 - **Helfer-Agenten** (`/subagenten`): bis zu fünf eigenständige Helfer, nur mit Cloud-Modell.
 - **Erinnerungen, Wecker, Zeitplan:** „Erinnere mich in 20 Minuten …“; Aufträge in der
   Windows-Aufgabenplanung laufen ohne Fenster im Modus „Nur Lesen“ und hinterlassen einen Bericht.
+- **🩺 Nemi-Doktor:** zwei kleine lernende Modelle merken, wenn NemiCLI sich anders verhält als sonst. Der Werte-
+  Doktor vergleicht jede Minute Speicher, Fehler, Startzeit und Schreibtempo mit früheren Starts, der Ablauf-Doktor
+  die Reihenfolge der Schritte (z. B. „Laden kommt nicht zum Ende“). Anzeige unter 🩺 Gesundheit und in der
+  Selbstdiagnose: 🌱 lernt noch · 🟢 wie immer · 🟡 anders als sonst (Hinweis, kein Beweis) · 🔴 Absturz oder Hänger
+  (feste Regel). Er urteilt erst nach 5 Starts, 600 Minuten und 3 Tagen und nach einem Update nach einer weiteren
+  Stunde. Gespeichert werden nur Zahlen und Schrittnamen (`Debugbericht/doktor`). Knopf dort oder Config `nemidoktor`.
 - **Abläufe** (`/ablauf`): Befehlsfolgen aufnehmen und abspielen.
 
 ## Gedächtnis und Lernen
@@ -116,6 +122,8 @@ NemiCLI erzeugt keine Videos aus Text; bewegt werden Porträts und der Tagesrüc
 - **Porträt** (LivePortrait): ein Bild lächelt, zwinkert, nickt und spricht mit der eigenen Stimme. Es geht nur mit
   Bildern, die NemiCLI gemalt hat; Fotos werden abgelehnt.
 - **Stimme** (Qwen3-TTS): jede Persönlichkeit entwirft ihre Stimme aus einer Beschreibung; `/voice` liest vor.
+- **Gespräch** (`/voice call`): freihändig reden, Whisper wandelt die Sprache auf diesem PC in Text um; ein grüner Punkt auf
+  dem Desktop zeigt das offene Mikrofon.
 - **Musik** (ACE Music V1 Flash bis 10 Minuten, ACE-Step 1.5 bis 4 Minuten; Modelle von [ACE Music](https://acemusic.ai)): Songs mit Liedtext, mit ACE-Step auch als Cover eines vorhandenen Songs (`/musik`).
 - **Comic und Tagesrückblick:** eine Comicseite mit derselben Figur; ein Video aus den Bildern des Tages.
 
@@ -172,6 +180,25 @@ Themes (`/theme`), Schriftgrößen je Rolle und Emoji-Stufen (`/emoji`) gelten f
   Fortschritt, Pause, Weiter und Stopp; es läuft auch ohne NemiCLI. Der Schnellscan prüft in Sekunden bis Minuten
   laufende Programme, Autostart, Dienste, Aufgaben, Treiber, Netz und Startbares in Temp und Downloads; rote Funde
   werden Alarme. Beide schreiben einen Bericht, den NemiCLI lesen, aber nicht auslösen kann.
+- **Wache scannt von selbst:** Schnellscan alle 6 Stunden, Vollscan alle 7 Tage (Config `wache.scan_schnell_h`,
+  `wache.scan_voll_tage`). Nach einer Neuinstallation kommt zuerst einmalig ein Vollscan, sobald Einrichten fertig ist;
+  erst danach beginnen die Schnellscans. Entsteht ein Bild, pausiert der Scan so lange; beim Spielen läuft er mit
+  niedriger Priorität weiter. Spätere Vollscans warten auf eine Pause am PC, höchstens zwei Tage. Ein
+  eigener Zeitplan (`/wache termin`) geht beim Vollscan vor. Schalter: Wache-Fenster → Schutz → „Von selbst scannen“.
+  Läuft ein Scan, dreht sich im Schild neben der Uhr ein Radarstrahl. Rechtsklick darauf: starten, pausieren, anhalten.
+- **Agent-Wächter:** 21 kleine lernende Modelle in sieben Bereichen (Programme, Dateien, Netz, KIs und die Abläufe von
+  Programmen, Netz und KIs). Je Bereich stimmen drei verschiedener Bauart ab: Wald, Nachbilder und Nachbarn für einzelne
+  Ereignisse, Folgen-Netz, Zähler und Gewohnheit für Abläufe. Das Ergebnis ist ein Beleg für die KI, kein eigener Alarm;
+  Mehrheiten stehen in `Wache/modelle/agent_waechter.log`. Alles auf numpy, ohne Grafikkarte. Automatisch gelernt wird
+  nicht, solange ein Spiel im Vordergrund läuft. Schalter: Wache-Fenster → Schutz → „Agent-Wächter“.
+- **Jetzt überprüfen:** Rechtsklick auf das Schild legt alle offenen und unklaren Alarme (letzte 7 Tage) sofort der KI vor,
+  still im Hintergrund. Das Ergebnis erzählt sie im nächsten offenen Chat oder im Kugel-Gespräch, auch wenn die Prüfung
+  scheiterte. Weitergegeben werden nur Zahlen und Regeln, kein Text aus den Alarmen.
+- **Wache sammelt Belege selbst:** Vor jedem Weckruf prüft sie Datei, Elternprozess, Verbindungen und frühere Urteile zur
+  selben Datei. Bleibt ein Alarm unklar, sucht sie alle 30 Minuten nach neuen Belegen und legt ihn der KI nur dann noch
+  einmal vor, höchstens zweimal. Schalter: Wache-Fenster → Schutz → „Unklares nachprüfen“.
+- **Bauproben mit Nachweis:** `python bauprobe.py ZIEL` kopiert den fertigen Bau und legt einen signierten Nachweis daneben
+  (höchstens 48 Stunden gültig). Damit kann die KI die Echtheit der Kopie bestätigen; der Alarm selbst kommt weiterhin.
 - Schutzlage im Inventar (`/wache inventar schutz`): Firewall-Profile und eingehende Freigaben, Virenschutz,
   Netzwerk-Typ, Fernzugriff (RDP, Remoteunterstützung), UAC, Secure Boot, Stammzertifikate, Konten, Freigaben,
   USB-Geräte und Browser-Erweiterungen; Unsicheres und Neues melden die Regeln R025–R033.

@@ -60,6 +60,16 @@ class PruefenTests(_Basis):
         self.assertEqual(liste[2].installieren_als, "rich==14.1.0")
         self.assertTrue(liste[1].noetig and not liste[2].noetig)
 
+    def test_update_wartet_auf_andere_pakete(self):
+        bremse = self.site / "bremse-1.0.dist-info"
+        bremse.mkdir()
+        (bremse / "METADATA").write_text("Name: bremse\nRequires-Dist: rich<14,>=13\n", encoding="utf-8")
+        rich = {"name": "rich", "version": "13.0.0", "latest_version": "14.1.0"}
+        namen = lambda liste: [e.name for e in V.pruefen(veraltet=lambda: liste) if e.grund == "update"]
+        self.assertEqual([], namen([rich]))
+        self.assertEqual(["rich"], namen([{**rich, "latest_version": "13.9.0"}]))
+        self.assertEqual(["rich"], namen([rich, {"name": "bremse", "version": "1.0", "latest_version": "2.0"}]))
+
     def test_venv_ohne_pip_bekommt_pip(self):
         (self.site / "pip-26.0.dist-info").rmdir()
         e = {e.name: e for e in V.pruefen(veraltet=lambda: [])}["pip"]

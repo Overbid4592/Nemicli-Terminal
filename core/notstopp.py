@@ -97,9 +97,20 @@ def runde_beginnt(stop_runde: bool = False) -> None:
     _zustand.update(ausgeloest=False, stop_runde=stop_runde, geaendert=[], start=time.time())
 
 
+def _doktor_melden(text: str) -> None:
+    try:
+        import nemidoktor
+        nemidoktor.melden(text)
+    except Exception:
+        pass
+
+
 def runde_aktiv(an: bool) -> None:
     """Runde läuft (an=True) oder ist vorbei (an=False); gepaart in try/finally aufrufen."""
-    _zustand["laufend"] = max(0, _zustand["laufend"] + (1 if an else -1))
+    vorher = _zustand["laufend"]
+    _zustand["laufend"] = max(0, vorher + (1 if an else -1))
+    if bool(vorher) != bool(_zustand["laufend"]):
+        _doktor_melden("@runde an" if an else "@runde aus")
 
 
 def runde_laeuft() -> bool:
@@ -110,6 +121,7 @@ def ausloesen() -> None:
     """ESC/STOP während der Runde: ab jetzt startet nichts mehr, die nächste Runde bekommt den Hinweis.
     Die Todo-Liste bleibt stehen – nach einem Versehen geht es dort weiter."""
     _zustand["ausgeloest"] = True
+    _doktor_melden("@stopp")
     _zustand["nachwirken"] = True
     try:
         import actions

@@ -63,8 +63,9 @@ einfach die KI – sie kennt alle Befehle. Alles zusammen in einem Fenster: `/co
 | `/web` | Allowlist, eigene Seiten, Schutzliste |
 | `/cve` | CVE-Liste als Gefahrenwissen (aktuell über `/update`) |
 | `/vision` · `/voice` | Bildbeschreiber · Stimme |
+| `/voice call` | freihändig reden wie am Telefon |
 | `/start` | Daten-Ordner |
-| `/einrichten [modelle\|venv\|doku]` · `/update` | Einrichten, Arbeitsumgebung, Offline-Doku · aktualisieren |
+| `/einrichten [modelle\|venv\|doku\|terminal]` · `/update` | Seite 🧭 Einrichten im Controllcenter, Arbeitsumgebung, Offline-Doku · aktualisieren |
 | `/system [pc\|selbsttest\|version\|debug\|statistik]` | Rechner · Installation · Version · Debugbericht · Statistik |
 
 ## Oberflächen

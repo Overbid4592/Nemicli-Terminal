@@ -22,7 +22,7 @@ OHNE_KACHEL = frozenset({"/control", "/exit", "/quit", "/restart", "/neustart", 
                          "/undo", "/nemi"})
 SAETZE = {
     "favoriten": "Deine Lieblingsbefehle", "netz": "Notizen für dich und alle KIs", "wissen": "Hilfekarten für die KI", "rangliste": "Deine Wertungen",
-    "hub": "Modelle suchen und laden", "guthaben": "Bilder von sich aus", "kennzeichnung": "Stempel auf Bildern",
+    "einrichten": "Installieren und Modelle laden", "hub": "Modelle suchen und laden", "guthaben": "Bilder von sich aus", "kennzeichnung": "Stempel auf Bildern",
     "krea": "Schritte, CFG, Gegen-Prompt", "nachbearbeitung": "Bilder verfeinern", "krea_raw": "Krea 2 ohne Turbo",
     "sd": "SDXL, Pony, Illustrious", "motoren": "Weitere Bildmodelle", "loras": "Stile und Figuren",
     "passt": "Welche Dateien zusammengehören", "freigaben": "Was die KI allein darf",

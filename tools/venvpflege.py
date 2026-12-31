@@ -138,8 +138,13 @@ def _dev_wuensche() -> list[str]:
 
 def _gebraucht_von(site: Path) -> set[str]:
     """Pakete, die ein installiertes Paket verlangt (Requires-Dist ohne Extras)."""
+    return set(_verlangt(site))
+
+
+def _verlangt(site: Path) -> dict[str, list[tuple[str, object]]]:
+    """{Paket: [(wer es verlangt, erlaubte Versionen)]} aus den installierten Paketen."""
     from packaging.requirements import Requirement
-    raus: set[str] = set()
+    raus: dict[str, list[tuple[str, object]]] = {}
     for d in site.glob("*.dist-info"):
         eigener = norm(d.name.partition("-")[0])
         if eigener in ALTLASTEN:
@@ -158,8 +163,13 @@ def _gebraucht_von(site: Path) -> set[str]:
             if r.marker is not None and "extra" in str(r.marker):
                 continue
             if r.marker is None or r.marker.evaluate():
-                raus.add(norm(r.name))
+                raus.setdefault(norm(r.name), []).append((eigener, r.specifier))
     return raus
+
+
+def _gesperrt(neu: str, verlangt: list[tuple[str, object]], auch_neu: set[str]) -> bool:
+    """Schließt ein installiertes Paket diese Version aus? Gibt es auch von ihm eine neuere, entscheidet der Installer."""
+    return any(wer not in auch_neu and not spez.contains(neu, prereleases=True) for wer, spez in verlangt)
 
 
 def _ueberfluessig(site: Path, inst: dict[str, str], wuensche: dict) -> list[Eintrag]:
@@ -529,12 +539,15 @@ def pruefen(veraltet: Optional[Callable[[], list[dict]]] = None,
         elif r.specifier and not r.specifier.contains(inst[n], prereleases=True):
             raus.append(Eintrag(n, inst[n], "", spez, "passt nicht"))
     erledigt = {e.name for e in raus}
-    for v in veraltet():
+    neuere = list(veraltet())
+    auch_neu = {norm(str(v.get("name", ""))) for v in neuere}
+    verlangt = _verlangt(site)
+    for v in neuere:
         n = norm(str(v.get("name", "")))
         neu = str(v.get("latest_version", ""))
         if n in erledigt or n not in wuensche or not neu:
             continue
-        if wuensche[n].specifier.contains(neu, prereleases=True):
+        if wuensche[n].specifier.contains(neu, prereleases=True) and not _gesperrt(neu, verlangt.get(n, []), auch_neu):
             raus.append(Eintrag(n, inst.get(n, str(v.get("version", ""))), neu, f"{wuensche[n].name}{wuensche[n].specifier}",
                                 "update"))
     raus += _ueberfluessig(site, inst, wuensche)

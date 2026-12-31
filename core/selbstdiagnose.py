@@ -150,6 +150,11 @@ def _auffaelligkeiten() -> list[str]:
     return [f"- {FW.kurz_text(b)}" for b in reversed(liste)]
 
 
+def _doktor() -> list[str]:
+    import nemidoktor
+    return nemidoktor.bericht()
+
+
 def _fehler() -> list[str]:
     import debugbericht as D
     if not D.an():
@@ -161,6 +166,7 @@ def _fehler() -> list[str]:
 
 
 ABSCHNITTE = (("Programm", _programm), ("Auffälligkeiten (Fehler-Wächter, auch frühere Starts)", _auffaelligkeiten),
+              ("Nemi-Doktor (lernt, was für NemiCLI normal ist)", _doktor),
               ("Rechner", _rechner), ("Grafikspeicher jetzt", _grafikspeicher),
               ("Arbeitsspeicher jetzt", _arbeitsspeicher),
               ("Systemcheck", _systemcheck), ("Fehler aus dem Debugbericht", _fehler))

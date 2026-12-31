@@ -30,6 +30,7 @@ BEREICHE: dict[str, tuple[str, str]] = {
     "sehen":     ("KI-Vision", "Sehmodell"),
     "bild":      ("KI-Bild", "BildgenKI"),
     "stimme":    ("KI-Stimme", "Stimmmodell"),
+    "hoeren":    ("KI-Stimme", "Hoermodell"),
     "musik":     ("KI-Musik", "Musikmodell"),
     "suche":     ("KI-Gedaechtnis", "Suchmodell"),
     "sortieren": ("KI-Gedaechtnis", "Sortiermodell"),
@@ -103,6 +104,7 @@ def _alte_orte(schluessel: str) -> list[Path]:
         "sortieren": [i / "Models" / "reranker"],
         "portraet":  [d / "Models" / "LivePortrait", i / "Models" / "LivePortrait"],
         "helfer":    [i / "Models" / "helfer"],
+        "hoeren":    [],
         "wache":     [],
     }[schluessel]
 
@@ -184,6 +186,17 @@ Beispiel:
   Stimmmodell/Qwen3-TTS/<talker>.gguf
   Stimmmodell/Qwen3-TTS/<tokenizer-12hz>.gguf
 """,
+    "hoeren": """=== Hoermodelle (/voice call) ===
+
+Wandelt Gesprochenes auf diesem PC in Text um. Ein Ordner je Modell, Ordnername = Modellname, darin ein
+Whisper-Modell im Format von transformers (safetensors, kein GGUF, kein CTranslate2):
+  Hoermodell/whisper-large-v3-turbo/config.json
+  Hoermodell/whisper-large-v3-turbo/model.safetensors
+  Hoermodell/whisper-large-v3-turbo/tokenizer.json   (+ die uebrigen kleinen Dateien)
+
+Laden: /einrichten modelle -> Zuhoeren. Rechnen braucht torch und transformers im venv.
+Sprache: hoeren_sprache in der Konfiguration ("de", "en" ... oder "auto").
+""",
     "musik": """=== Musikmodelle (/musik) ===
 
 Ein Ordner je Modell, Ordnername = Modellname. Fuer ACE-Step 1.5 alle Teile in einen Ordner:
@@ -248,7 +261,7 @@ sie liegt im Datenordner unter Wache/vorpruefer/. Rechnen braucht torch und tran
 }
 
 _ZWECK = {"chat": "Chatten (eigener GGUF-Motor)", "sehen": "Bilder ansehen", "bild": "Bilder malen",
-          "stimme": "Sprechen", "musik": "Musik", "suche": "Gedaechtnis: Suche",
+          "stimme": "Sprechen", "hoeren": "Zuhoeren (Mikrofon)", "musik": "Musik", "suche": "Gedaechtnis: Suche",
           "sortieren": "Gedaechtnis: Treffer sortieren", "portraet": "Gesichter bewegen",
           "helfer": "Installations-Assistent", "wache": "Wache: Alarme vorpruefen"}
 
@@ -278,6 +291,7 @@ def karte() -> list[tuple[str, str]]:
 # eine vom Nutzer geänderte bleibt. Wer einen Text ändert, trägt die neue Summe hier nach (tests/test_modellorte.py
 # nennt sie); die alten bleiben stehen.
 AUSGELIEFERT: frozenset[str] = frozenset("""
+d62636e7c1ab5cba 31dfc1b1896f8bfa
 11bd4d2d6882c68b 7d605a9f9d0eba7c
 24b9909dccf9e3de 65356783f3de1189 bf59026566a30f0f 771db6569ac55311 126e8da7681cf956 aa771d0cfcaef9f8
 1f500d8b144657d5 4af646a0f22d50ce a9d936a5882c2a90 60ba5c84eb304770 b6ebce1a467ad7f7 2b39bb8fb0db93eb

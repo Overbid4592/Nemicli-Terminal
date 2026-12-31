@@ -1042,12 +1042,17 @@ def _lora_abgleich(engine, datei, nachrichten=None) -> None:
 
 
 def _stimme_platz_machen() -> int | None:
-    """Passt das Modell mit dem eingestellten Kontext nicht neben die geladene Stimme, räumt sie
-    die GPU (sie lädt beim nächsten Satz neu). Gibt den neuen freien VRAM zurück."""
+    """Passt das Modell mit dem eingestellten Kontext nicht neben Stimme und Gehör, räumen sie die GPU
+    (sie laden beim nächsten Gebrauch neu). Gibt den neuen freien VRAM zurück."""
     import sys
+    h = sys.modules.get("gehoer")
+    try:
+        geraeumt = h is not None and h.gpu_freigeben()
+    except Exception:
+        geraeumt = False
     st = sys.modules.get("stimme")
     if st is None or getattr(st, "_modell", None) is None:
-        return None
+        return _frei_vram() if geraeumt else None
     try:
         st.gpu_freigeben()
     except Exception:
@@ -2359,6 +2364,9 @@ class GgufChat:
             raise
         erzeugt = len(engine.last_ids)
         eingabe = max(0, engine._pos - erzeugt)
+        if not schleife and "erstes_token" in zeiten:
+            import nemidoktor
+            nemidoktor.tempo(erzeugt, time.time() - t - zeiten["erstes_token"])
         yield {"type": "usage", "input": eingabe, "output": erzeugt}
         if frisch:
             zeiten["gelesen"] = max(0, eingabe - engine.last_cached)
